@@ -172,6 +172,55 @@ class _ThrowingReadTarget implements RestoreTarget {
   Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
 }
 
+/// Journal store whose write always fails, simulating a full disk while the
+/// restore journal is persisted.
+class _FailingJournalStore implements RestoreJournalStore {
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Object? read() => null;
+
+  @override
+  Future<void> write(Map<String, dynamic> journal) async =>
+      throw StateError('injected journal failure');
+
+  @override
+  Future<void> delete() async {}
+}
+
+class _JournalFailService extends DataBackupService {
+  @override
+  RestoreJournalStore openRestoreJournalStore() => _FailingJournalStore();
+}
+
+/// Probes, on every target write, whether the restore journal already exists:
+/// the journal must be durable before the first box is touched (#3929).
+class _JournalProbeTarget implements RestoreTarget {
+  _JournalProbeTarget(this.inner, this.onWrite);
+
+  final RestoreTarget inner;
+  final void Function() onWrite;
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) {
+    onWrite();
+    return inner.writeAll(records);
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
 /// Throws on snapshot read for one box, before any clear has run.
 class _FailingReadService extends DataBackupService {
   _FailingReadService(this.failBox);
@@ -182,6 +231,35 @@ class _FailingReadService extends DataBackupService {
   RestoreTarget openRestoreTarget(String name) {
     final target = super.openRestoreTarget(name);
     return name == failBox ? _ThrowingReadTarget(target) : target;
+  }
+}
+
+class _ProbeService extends DataBackupService {
+  _ProbeService(this.journalSeenAtWrite);
+
+  final List<bool> journalSeenAtWrite;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    return _JournalProbeTarget(target, () {
+      final journal = Hive.isBoxOpen(HiveBoxNames.restoreJournal)
+          ? Hive.box(HiveBoxNames.restoreJournal)
+                .get(DataBackupService.restoreJournalKey)
+          : null;
+      journalSeenAtWrite.add(journal != null);
+    });
+  }
+}
+
+/// Counts target opens so a clean launch can be proven not to touch boxes.
+class _CountingRestoreService extends DataBackupService {
+  int targetOpens = 0;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    targetOpens++;
+    return super.openRestoreTarget(name);
   }
 }
 
@@ -3452,6 +3530,232 @@ void main() {
         // The old identity no longer owns the session.
         final oldLatest = await repository.getLatest('old-student');
         expect(oldLatest.data!.data, isNull);
+      });
+    });
+
+    group('restore journal (#3929)', () {
+      test('is persisted before the first target write and cleared after',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        final journalSeen = <bool>[];
+
+        final applied = await _ProbeService(journalSeen).applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'a', 'value': 'A'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record['value'],
+        );
+
+        expect(applied.error, isNull);
+        expect(sessions.get('a'), 'A');
+        expect(journalSeen, isNotEmpty);
+        expect(journalSeen, everyElement(isTrue));
+        expect(
+          journalBox.containsKey(DataBackupService.restoreJournalKey),
+          isFalse,
+        );
+      });
+
+      test('a journal write failure aborts before touching any box', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('existing', 'kept');
+
+        final result = await _JournalFailService().applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'a', 'value': 'A'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record['value'],
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('nothing was restored'));
+        expect(sessions.get('existing'), 'kept');
+        expect(sessions.containsKey('a'), isFalse);
+      });
+
+      test('completes an interrupted merge restore from its journal',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        // Simulated kill: the first record was applied, the second was not.
+        await sessions.put('a', 'A');
+        await sessions.put('untouched', 'U');
+        await journalBox.put(DataBackupService.restoreJournalKey, {
+          'version': DataBackupService.restoreJournalVersion,
+          'phase': 'applying',
+          'merge': true,
+          'startedAt': '2026-01-01T00:00:00.000Z',
+          'boxes': {
+            HiveBoxNames.sessions: {'a': 'A', 'b': 'B'},
+          },
+        });
+
+        final recovered = await DataBackupService().recoverPendingRestore();
+
+        expect(recovered.isSuccess, isTrue);
+        expect(recovered.data!.recovered, isTrue);
+        expect(recovered.data!.migrationError, isNull);
+        expect(sessions.get('a'), 'A');
+        expect(sessions.get('b'), 'B');
+        expect(sessions.get('untouched'), 'U');
+        expect(
+          journalBox.containsKey(DataBackupService.restoreJournalKey),
+          isFalse,
+        );
+
+        // Idempotent: a second launch finds nothing to do.
+        final second = await DataBackupService().recoverPendingRestore();
+        expect(second.isSuccess, isTrue);
+        expect(second.data!.recovered, isFalse);
+        expect(sessions.get('b'), 'B');
+      });
+
+      test('completes an interrupted overwrite restore and drops stale keys',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        await sessions.put('stale', 'OLD');
+        await sessions.put('a', 'A');
+        await journalBox.put(DataBackupService.restoreJournalKey, {
+          'version': DataBackupService.restoreJournalVersion,
+          'phase': 'applying',
+          'merge': false,
+          'startedAt': '2026-01-01T00:00:00.000Z',
+          'boxes': {
+            HiveBoxNames.sessions: {'a': 'A', 'b': 'B'},
+          },
+        });
+
+        final recovered = await DataBackupService().recoverPendingRestore();
+
+        expect(recovered.isSuccess, isTrue);
+        expect(sessions.get('a'), 'A');
+        expect(sessions.get('b'), 'B');
+        expect(sessions.containsKey('stale'), isFalse);
+      });
+
+      test('a clean launch with no journal does not touch target boxes',
+          () async {
+        await Hive.openBox(HiveBoxNames.restoreJournal);
+        final counting = _CountingRestoreService();
+
+        final recovered = await counting.recoverPendingRestore();
+
+        expect(recovered.isSuccess, isTrue);
+        expect(recovered.data!.recovered, isFalse);
+        expect(counting.targetOpens, 0);
+      });
+
+      test('a corrupt journal fails explicitly and is kept, not discarded',
+          () async {
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        await journalBox.put(DataBackupService.restoreJournalKey, {
+          'version': DataBackupService.restoreJournalVersion,
+          'phase': 'applying',
+          'merge': true,
+          'boxes': 'not a map',
+        });
+
+        final recovered = await DataBackupService().recoverPendingRestore();
+
+        expect(recovered.isFailure, isTrue);
+        expect(recovered.error, contains('could not be read'));
+        expect(
+          journalBox.containsKey(DataBackupService.restoreJournalKey),
+          isTrue,
+        );
+      });
+
+      test('the journal box is never part of an export', () async {
+        await Hive.openBox(HiveBoxNames.restoreJournal);
+        await Hive.box(HiveBoxNames.restoreJournal).put(
+          DataBackupService.restoreJournalKey,
+          {
+            'boxes': {
+              HiveBoxNames.sessions: {'a': 'A'},
+            },
+          },
+        );
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final collected = DataBackupService().collectAllBoxData();
+
+        expect(collected.isSuccess, isTrue);
+        expect(
+          collected.data!.boxData.containsKey(HiveBoxNames.restoreJournal),
+          isFalse,
+        );
+      });
+
+      test('recovery reruns the post-restore session migration', () async {
+        HiveInitializer.registerAdapters();
+        final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+        await versions.put('version', DatabaseMigration.currentVersionNum);
+        await versions.put(SessionMigrationService.flag, 1);
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await Hive.openBox(HiveBoxNames.settings);
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        await legacy.put(
+          's1',
+          jsonEncode({
+            'id': 's1',
+            'startTime': '2025-01-01T10:00:00.000Z',
+            'plannedDurationMinutes': 25,
+          }),
+        );
+        await journalBox.put(DataBackupService.restoreJournalKey, {
+          'version': DataBackupService.restoreJournalVersion,
+          'phase': 'applying',
+          'merge': true,
+          'startedAt': '2026-01-01T00:00:00.000Z',
+          'boxes': {
+            // themeMode is read `as int` by its consumers, so the settings
+            // contract only accepts an int here.
+            HiveBoxNames.settings: {'themeMode': 2},
+          },
+        });
+
+        final recovered = await DataBackupService().recoverPendingRestore();
+
+        expect(recovered.isSuccess, isTrue);
+        expect(recovered.data!.migrationError, isNull);
+        expect(typed.get('s1'), isA<Session>());
+        expect(legacy.containsKey('s1'), isFalse);
+        expect(
+          journalBox.containsKey(DataBackupService.restoreJournalKey),
+          isFalse,
+        );
+      });
+
+      test('clearing study data discards a pending journal', () async {
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+        final journalBox = await Hive.openBox(HiveBoxNames.restoreJournal);
+        await journalBox.put(DataBackupService.restoreJournalKey, {
+          'version': DataBackupService.restoreJournalVersion,
+          'phase': 'applying',
+          'merge': true,
+          'startedAt': '2026-01-01T00:00:00.000Z',
+          'boxes': {
+            HiveBoxNames.sessions: {'a': 'A'},
+          },
+        });
+
+        final cleared = await DataBackupService().clearStudyData();
+
+        expect(cleared.isSuccess, isTrue);
+        expect(
+          journalBox.containsKey(DataBackupService.restoreJournalKey),
+          isFalse,
+        );
       });
     });
   });

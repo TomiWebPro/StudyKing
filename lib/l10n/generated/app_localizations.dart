@@ -12566,6 +12566,12 @@ abstract class AppLocalizations {
   /// **'Restore backup'**
   String get restoreBackup;
 
+  /// Snackbar shown at startup when an interrupted backup restore could not be rolled forward or its session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.'**
+  String get restoreRecoveryIncomplete;
+
   /// Screen-reader label for the drag handle that reorders topics
   ///
   /// In en, this message translates to:

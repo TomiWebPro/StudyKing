@@ -9928,6 +9928,10 @@
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
   },
+  "restoreRecoveryIncomplete": "An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.",
+  "@restoreRecoveryIncomplete": {
+    "description": "Snackbar shown at startup when an interrupted backup restore could not be rolled forward or its session migration failed"
+  },
   "reorderTopic": "Reorder topic",
   "@reorderTopic": {
     "description": "Screen-reader label for the drag handle that reorders topics"

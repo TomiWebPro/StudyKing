@@ -7896,6 +7896,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get restoreBackup => 'Restaurar copia';
 
   @override
+  String get restoreRecoveryIncomplete =>
+      'No se pudo completar una restauración interrumpida. Es posible que falten algunos datos: restaure su última copia de seguridad desde Ajustes si es necesario.';
+
+  @override
   String get reorderTopic => 'Reordenar tema';
 
   @override

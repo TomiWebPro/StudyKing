@@ -357,11 +357,30 @@ void main() async {
 /// controller (#1790) instead of relying on provider creation order.
 Future<Result<void>> _runAppInitialization({
   void Function(SettingsBox)? onSettingsLoaded,
+  void Function()? onRestoreRecoveryWarning,
 }) async {
   SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
+
+    // Complete a restore a previous launch started but a kill interrupted,
+    // before any repository reads the boxes (#3929). A failure is not fatal:
+    // the app must stay usable so the user can restore their backup again;
+    // the journal is kept and retried on the next launch.
+    final recovery = await DataBackupService().recoverPendingRestore();
+    if (recovery.isFailure) {
+      _mainLogger.w(
+        'Could not recover an interrupted restore: ${recovery.error}',
+      );
+      onRestoreRecoveryWarning?.call();
+    } else if (recovery.data?.migrationError != null) {
+      _mainLogger.w(
+        'Interrupted restore completed, but session migration failed: '
+        '${recovery.data!.migrationError}',
+      );
+      onRestoreRecoveryWarning?.call();
+    }
 
     // Initialize all repositories through DatabaseService
     final mainDb = DatabaseService(
@@ -901,6 +920,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// Set when a startup that followed a local-data reset succeeds: the
   /// shell then offers the existing backup import (#3403).
   bool _restoreEntryPending = false;
+
+  /// Set when an interrupted restore could not be completed (or only
+  /// partially migrated) at startup: the shell warns the user once so the
+  /// mixed state is never silent (#3929).
+  bool _restoreRecoveryWarning = false;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
@@ -931,6 +955,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _startupLaunched = true;
     _startupStateNotifier.value = AppStartupState.initializing;
 
+    var restoreRecoveryWarning = false;
     final innerInitializer = widget.startupInitializer ??
         () => _runAppInitialization(
               onSettingsLoaded: (settings) {
@@ -940,6 +965,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                     .read(settingsProvider.notifier)
                     .applyPreloadedSettings(settings);
               },
+              onRestoreRecoveryWarning: () => restoreRecoveryWarning = true,
             );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
@@ -981,6 +1007,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             setState(() {
               _initialized = true;
               _startupKeyFailureKind = null;
+              _restoreRecoveryWarning = restoreRecoveryWarning;
             });
             _startAutoBackupTimer();
           })
@@ -1381,6 +1408,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             setState(() => _restoreEntryPending = false);
           }
         },
+        restoreRecoveryWarning: _restoreRecoveryWarning,
+        onRestoreRecoveryWarningShown: () {
+          if (_restoreRecoveryWarning && mounted) {
+            setState(() => _restoreRecoveryWarning = false);
+          }
+        },
       ),
       onGenerateRoute: (settings) =>
           onGenerateRoute(settings, ref.read(studentIdServiceProvider)),
@@ -1468,11 +1501,22 @@ class MainScreen extends ConsumerStatefulWidget {
   /// state can consume its pending flag.
   final VoidCallback? onRestorePromptShown;
 
+  /// Warns once that an interrupted restore could not be completed (or only
+  /// partially migrated) at startup, so the user knows a backup restore may
+  /// be needed (#3929). One-shot like [restoreBackupPrompt].
+  final bool restoreRecoveryWarning;
+
+  /// Called right after the recovery warning is shown, so the owning app
+  /// state can consume its pending flag.
+  final VoidCallback? onRestoreRecoveryWarningShown;
+
   const MainScreen({
     super.key,
     this.fixedStudentId,
     this.restoreBackupPrompt = false,
     this.onRestorePromptShown,
+    this.restoreRecoveryWarning = false,
+    this.onRestoreRecoveryWarningShown,
   });
 
   @override
@@ -1499,10 +1543,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // First-launch work may open the onboarding dialog (a fresh install
-      // after a reset has no profile); the restore prompt must come after
-      // it, or its snackbar would expire behind the modal barrier.
+      // after a reset has no profile); the restore prompts must come after
+      // it, or their snackbars would expire behind the modal barrier.
       await _handleFirstLaunch();
-      if (!mounted || !widget.restoreBackupPrompt) return;
+      if (!mounted) return;
+      if (widget.restoreRecoveryWarning) {
+        _showRestoreRecoveryWarning();
+        widget.onRestoreRecoveryWarningShown?.call();
+      }
+      if (!widget.restoreBackupPrompt) return;
       _showRestoreBackupPrompt();
       widget.onRestorePromptShown?.call();
     });
@@ -1609,6 +1658,32 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     } catch (e) {
       _mainLogger.w('_handleFirstLaunch failed', e);
     }
+  }
+
+  /// Startup warning for an interrupted restore that could not be completed
+  /// (#3929): points the user at the backup import instead of letting a
+  /// possibly mixed data state stay silent.
+  void _showRestoreRecoveryWarning() {
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n?.restoreRecoveryIncomplete ??
+              'An interrupted restore could not be completed. Some data may '
+                  'be missing - restore your latest backup from Settings if '
+                  'needed.',
+        ),
+        duration: const Duration(seconds: 15),
+        action: SnackBarAction(
+          label: l10n?.restoreBackup ?? 'Restore backup',
+          onPressed: () => Navigator.pushNamed(
+            context,
+            AppRoutes.settings,
+            arguments: const SettingsScreenArgs(openBackupImport: true),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Post-reset restore entry (#3403): reuses the Settings screen's
