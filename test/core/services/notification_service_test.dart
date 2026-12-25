@@ -88,6 +88,25 @@ void main() {
       expect(service.init(), completes);
     });
 
+    test('Linux notification action label follows the app language (#318)',
+        () async {
+      final service = NotificationService();
+      service.setAppLocalizations(AppLocalizationsEs());
+      await service.init();
+      expect(service.linuxDefaultActionName, 'Abrir');
+
+      // A later language switch updates the label without a restart.
+      service.setAppLocalizations(AppLocalizationsEn());
+      expect(service.linuxDefaultActionName, 'Open');
+    });
+
+    test('Linux notification action label falls back to English before l10n',
+        () async {
+      final service = NotificationService();
+      await service.init();
+      expect(service.linuxDefaultActionName, 'Open');
+    });
+
     group('init tap handler registration', () {
       const response = NotificationResponse(
         notificationResponseType:

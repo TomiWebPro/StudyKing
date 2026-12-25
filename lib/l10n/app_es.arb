@@ -9792,6 +9792,7 @@
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
   "mathSymbolNotEqual": "distinto de",
+  "notificationActionOpen": "Abrir",
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"

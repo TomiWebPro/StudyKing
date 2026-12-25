@@ -18,6 +18,8 @@ dependencies:
   flutter_riverpod: ^2.4.11
   meta: ^1.16.0
   collection: ^1.19.1
+  # Grapheme-cluster-safe truncation of user-facing text (#318).
+  characters: ^1.4.0
 
   # Database
   hive: ^2.2.3

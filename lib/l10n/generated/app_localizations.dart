@@ -12692,6 +12692,12 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
+  /// Action button on a Linux notification that opens StudyKing
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get notificationActionOpen;
+
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:

@@ -9966,6 +9966,10 @@
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
   "mathSymbolNotEqual": "not equal",
+  "notificationActionOpen": "Open",
+  "@notificationActionOpen": {
+    "description": "Action button on a Linux notification that opens StudyKing"
+  },
   "failedToLoadQuestions": "Could not load questions.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
