@@ -64,5 +64,24 @@ void main() {
       expect(exercise.evaluable, isFalse);
       expect(exercise.result.score, 0.5);
     });
+
+    test('carries the measured active exercise interval', () {
+      final exercise = EvaluatedExercise(
+        questionText: 'Balance: H2 + O2 -> H2O',
+        studentAnswer: '2H2 + O2 -> 2H2O',
+        result: const EvaluationResult(score: 0.9, explanation: 'ok'),
+        evaluatedAt: DateTime(2026, 11, 21, 10, 30),
+        activeDurationMs: 125000,
+      );
+
+      expect(exercise.activeDurationMs, 125000);
+    });
+
+    test('leaves an unmeasured interval null instead of inventing one', () {
+      // Legacy/restored questions have no pose timestamp; a missing interval
+      // must stay missing so lesson end can record it as an absent
+      // observation instead of a fabricated equal share of class time.
+      expect(build(0.9).activeDurationMs, isNull);
+    });
   });
 }
