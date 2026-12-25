@@ -683,6 +683,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get colorBlueGrey => 'Blue Grey';
 
   @override
+  String get colorBlack => 'Black';
+
+  @override
+  String get colorRed => 'Red';
+
+  @override
+  String get colorBrown => 'Brown';
+
+  @override
+  String get colorGrey => 'Grey';
+
+  @override
+  String get colorDefaultInk => 'Default ink';
+
+  @override
+  String get strokeWidthThin => 'Thin stroke';
+
+  @override
+  String get strokeWidthMedium => 'Medium stroke';
+
+  @override
+  String get strokeWidthThick => 'Thick stroke';
+
+  @override
   String get profile => 'Profile';
 
   @override

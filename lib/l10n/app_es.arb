@@ -732,6 +732,38 @@
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
+  "colorBlack": "Negro",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Rojo",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Marrón",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Gris",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "colorDefaultInk": "Tinta predeterminada",
+  "@colorDefaultInk": {
+    "description": "Color label for the default drawing ink (matches the canvas text colour)"
+  },
+  "strokeWidthThin": "Trazo fino",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Trazo medio",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Trazo grueso",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
+  },
   "profile": "Perfil",
   "@profile": {
     "description": "Title for profile screen"

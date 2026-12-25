@@ -1148,6 +1148,54 @@ abstract class AppLocalizations {
   /// **'Blue Grey'**
   String get colorBlueGrey;
 
+  /// Color label for black
+  ///
+  /// In en, this message translates to:
+  /// **'Black'**
+  String get colorBlack;
+
+  /// Color label for red
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get colorRed;
+
+  /// Color label for brown
+  ///
+  /// In en, this message translates to:
+  /// **'Brown'**
+  String get colorBrown;
+
+  /// Color label for grey
+  ///
+  /// In en, this message translates to:
+  /// **'Grey'**
+  String get colorGrey;
+
+  /// Color label for the default drawing ink (matches the canvas text colour)
+  ///
+  /// In en, this message translates to:
+  /// **'Default ink'**
+  String get colorDefaultInk;
+
+  /// Stroke width option label for the thin drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thin stroke'**
+  String get strokeWidthThin;
+
+  /// Stroke width option label for the medium drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Medium stroke'**
+  String get strokeWidthMedium;
+
+  /// Stroke width option label for the thick drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thick stroke'**
+  String get strokeWidthThick;
+
   /// Title for profile screen
   ///
   /// In en, this message translates to:
