@@ -161,8 +161,10 @@ class MasteryState extends HiveObject {
       totalAttempts: json['totalAttempts'] ?? 0,
       correctAttempts: json['correctAttempts'] ?? 0,
       averageTimeMs: (json['averageTimeMs'] ?? 0.0).toDouble(),
-      lastAttempt: DateTime.parse(json['lastAttempt']),
-      lastUpdated: DateTime.parse(json['lastUpdated']),
+      // toJson writes UTC ISO strings; restore to local so a restored row
+      // buckets on the student's local day like a live one (#3350).
+      lastAttempt: DateTime.parse(json['lastAttempt']).toLocal(),
+      lastUpdated: DateTime.parse(json['lastUpdated']).toLocal(),
       currentStreak: json['currentStreak'] ?? 0,
       bestStreak: json['bestStreak'] ?? 0,
       recentConfidence: List<int>.from(json['recentConfidence'] ?? []),

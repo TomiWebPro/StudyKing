@@ -142,42 +142,25 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     final prepQueue = ref.watch(prepQueueServiceProvider);
     final queuedPrep = prepQueue.queuedTasks;
     final filteredTasks = _filteredTasks(tasks);
-    // Phone widths (#895): two fixed 140dp filters plus the active chip
-    // overflow the non-wrapping AppBar actions Row at 320-360dp, squeezing
-    // the title to zero and pushing controls off-screen. Below 600dp the
-    // filters/active chip move to a wrapping toolbar below the app bar.
     final screenWidth = MediaQuery.sizeOf(context).width;
     final useCompactFilterLayout = screenWidth < 600;
+    final filterWidth = useCompactFilterLayout ? 160.0 : 220.0;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.llmTaskManager),
-        actions: useCompactFilterLayout
-            ? const []
-            : [
-                // Task-type filter dropdown (Vision Next-Term section 4.2)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
-                ),
-                // Session filter dropdown (Vision Next-Term section 0 steerability)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildSessionFilter(tasks)),
-                ),
-                if (activeTasks.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 12),
-                    child: _buildActiveChip(context, l10n, activeTasks),
-                  ),
-              ],
       ),
       body: Column(
         children: [
-          if (useCompactFilterLayout) ...[
-            _buildCompactFilterToolbar(context, l10n, tasks, activeTasks),
-            const Divider(height: 1),
-          ],
+          _buildFilterToolbar(
+            context,
+            l10n,
+            tasks,
+            activeTasks,
+            filterWidth: filterWidth,
+            compact: useCompactFilterLayout,
+          ),
+          const Divider(height: 1),
           Expanded(
             child: tasks.isEmpty && queuedPrep.isEmpty
                 ? Center(
@@ -244,23 +227,25 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     );
   }
 
-  Widget _buildTaskTypeFilter(List<LlmTask> tasks) {
+  Widget _buildTaskTypeFilter(List<LlmTask> tasks, {double? width}) {
     return _TaskTypeFilterDropdown(
       taskType: _selectedTaskType,
       onChanged: (String? newValue) {
         setState(() => _selectedTaskType = newValue);
       },
       allTasks: tasks,
+      width: width,
     );
   }
 
-  Widget _buildSessionFilter(List<LlmTask> tasks) {
+  Widget _buildSessionFilter(List<LlmTask> tasks, {double? width}) {
     return _SessionFilterDropdown(
       sessionId: _selectedSessionId,
       onChanged: (String? newValue) {
         setState(() => _selectedSessionId = newValue);
       },
       allTasks: tasks,
+      width: width,
     );
   }
 
@@ -275,27 +260,31 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     );
   }
 
-  /// Compact-width filter toolbar (#895): a wrapping row below the app
-  /// bar holding both fixed-width filters and the active-count chip, so
-  /// every control stays reachable on 320-360dp phones (the chip wraps
-  /// to a second line when it does not fit beside the filters).
-  Widget _buildCompactFilterToolbar(
+  /// Filter toolbar below the app bar across all widths: keeps the outlined
+  /// dropdown labels clear of the AppBar edge on wide windows while wrapping
+  /// gracefully on 320-360dp phones (#895).
+  Widget _buildFilterToolbar(
     BuildContext context,
     AppLocalizations l10n,
     List<LlmTask> tasks,
-    List<LlmTask> activeTasks,
-  ) {
+    List<LlmTask> activeTasks, {
+    required double filterWidth,
+    required bool compact,
+  }) {
     return Container(
       width: double.infinity,
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 16,
+        vertical: 12,
+      ),
       child: Wrap(
-        spacing: 8,
+        spacing: compact ? 8 : 12,
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
-          SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+          _buildTaskTypeFilter(tasks, width: filterWidth),
+          _buildSessionFilter(tasks, width: filterWidth),
           if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
         ],
       ),
@@ -309,7 +298,10 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       result = result.where((t) => t.taskType == _selectedTaskType).toList();
     }
     if (_selectedSessionId != null) {
-      result = result.where((t) => t.sessionId == _selectedSessionId).toList();
+      // Tasks without a sessionId are always shown (see the
+      // _SessionFilterDropdown doc contract); only tasks that carry a
+      // sessionId are constrained by the selected session.
+      result = result.where((t) => t.sessionId == null || t.sessionId == _selectedSessionId).toList();
     }
     return result;
   }
@@ -456,10 +448,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Icon(Icons.monetization_on,
                   size: 18, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 8),
-              Text(
-                l10n.tokenUsageSummary,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: AppWeight.title,
+              Expanded(
+                child: Text(
+                  l10n.tokenUsageSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
             ],
@@ -554,17 +550,29 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // #3458: no flexible child meant the title plus the dominance badge
+        // overflowed at large text scales; the badge wraps to its own line.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
-            Icon(Icons.pie_chart, size: 18, color: cs.primary),
-            const SizedBox(width: 8),
-            Text(
-              l10n.tokenAllocation,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: AppWeight.title,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.pie_chart, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    l10n.tokenAllocation,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: AppWeight.title,
+                        ),
                   ),
+                ),
+              ],
             ),
-            const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -834,6 +842,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   ) {
     final budget = service.budget;
     final spending = service.spendingByCategory();
+    final costs = service.costByCategory();
     final cs = Theme.of(context).colorScheme;
 
     return Container(
@@ -842,18 +851,29 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // #3458: the pause icon wraps under the title at large text scales.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Icon(Icons.account_tree,
-                  size: 18, color: cs.primary),
-              const SizedBox(width: 8),
-              Text(
-                l10n.preparationBudget,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.account_tree,
+                      size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      l10n.preparationBudget,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: AppWeight.title,
+                          ),
                     ),
+                  ),
+                ],
               ),
-              const Spacer(),
               if (!budget.enabled)
                 Icon(Icons.pause, size: 16, color: cs.onSurfaceVariant),
             ],
@@ -873,7 +893,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 category,
                 budget,
                 spending[category] ?? 0,
-                service.remainingFor(category))),
+                service.remainingFor(category),
+                costs[category] ?? 0.0)),
           ],
         ],
       ),
@@ -887,12 +908,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     PrepBudget budget,
     int spent,
     int remaining,
+    double estimatedCost,
   ) {
     final cap = budget.caps[category] ?? 0;
     // Tokens reserved by running jobs are already gone from [remaining], so
     // the bar counts them too (#3850).
     final used = spent > cap - remaining ? spent : cap - remaining;
     final spentRatio = cap > 0 ? (used / cap).clamp(0.0, 1.0) : 0.0;
+    final isOverBudget = cap > 0 && used >= cap;
     final color = cap > 0 && used >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
@@ -902,6 +925,9 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Single-line header: category, then "spent / cap · cost ·
+          // remaining" counters (issue #896). Keeping the cost/remaining on
+          // the existing line avoids growing the fixed-height body column.
           Row(
             children: [
               Expanded(
@@ -913,11 +939,15 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              Flexible(
+                child: Text(
+                  '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)} · ${l10n.prepBudgetBarDetail(formatCurrency(estimatedCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2), formatCompactNumber(remaining, l10n.localeName))}',
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
               ),
             ],
           ),
@@ -934,6 +964,23 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
+          if (isOverBudget) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 14, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 4),
+                Text(
+                  l10n.prepBudgetOverBudget,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                        fontWeight: AppWeight.medium,
+                      ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1051,8 +1098,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               children: [
                 Icon(Icons.access_time, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(l10n.startedLabel(_formatTime(task.startTime)),
-                    style: Theme.of(context).textTheme.bodySmall),
+                Expanded(
+                  child: Text(l10n.startedLabel(_formatTime(task.startTime)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
               ],
             ),
             if (task.endTime != null) ...[
@@ -1062,8 +1113,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   Icon(Icons.access_time_filled, size: 14,
                       color: Theme.of(context).colorScheme.onSurfaceVariant),
                   const SizedBox(width: 4),
-                  Text(l10n.endedLabel(_formatTime(task.endTime!)),
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Expanded(
+                    child: Text(l10n.endedLabel(_formatTime(task.endTime!)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
                 ],
               ),
             ],
@@ -1148,7 +1203,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 
   void _retryTask(LlmTask task, LlmTaskManager taskManager) {
-    taskManager.retryTask(task.id);
+    final newTaskId = taskManager.retryTask(task.id);
+    if (newTaskId.isEmpty) {
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n?.retryNotAllowed ?? 'Cannot retry this task')),
+      );
+    }
   }
 
   String _formatTime(DateTime dt) {
@@ -1186,11 +1247,13 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
   final String? taskType;
   final void Function(String?) onChanged;
   final List<LlmTask> allTasks;
+  final double? width;
 
   const _TaskTypeFilterDropdown({
     required this.taskType,
     required this.onChanged,
     required this.allTasks,
+    this.width,
   });
 
   @override
@@ -1214,6 +1277,7 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
     ];
 
     return DropdownMenu<String>(
+      width: width,
       label: Text(l10n.taskTypeFilterLabel),
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
@@ -1250,11 +1314,13 @@ class _SessionFilterDropdown extends StatelessWidget {
   final String? sessionId;
   final void Function(String?) onChanged;
   final List<LlmTask> allTasks;
+  final double? width;
 
   const _SessionFilterDropdown({
     required this.sessionId,
     required this.onChanged,
     required this.allTasks,
+    this.width,
   });
 
   @override
@@ -1275,6 +1341,7 @@ class _SessionFilterDropdown extends StatelessWidget {
     ];
 
     return DropdownMenu<String>(
+      width: width,
       label: Text(l10n.sessionFilterLabel),
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
