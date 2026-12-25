@@ -485,6 +485,42 @@ void main() {
       expect(client.callCount, 0);
     });
 
+    test('unsupported stream locale is terminal unless a prompt is supplied (#3439)',
+        () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'message': {'content': 'Hello'},
+        'done': true,
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.ollama, apiKey: ''),
+        httpClient: client,
+      );
+      final events = await service.chatStreamEvents(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+      ).toList();
+      expect(events.single, isA<LlmStreamLocaleError>());
+      expect((events.single as LlmStreamLocaleError).localeName, 'zz');
+      expect(await service.chatStream(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+      ).toList(), isEmpty);
+      expect(client.callCount, 0);
+
+      final explicit = await service.chatStreamEvents(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+        systemPrompt: 'Use the supplied prompt.',
+      ).toList();
+      expect((explicit.first as LlmStreamContent).text, 'Hello');
+      expect(explicit.last, isA<LlmStreamDone>());
+      expect(client.callCount, 1);
+    });
+
     test('chat with a boundary-resolved region variant locale succeeds',
         () async {
       // es-MX resolves to es at the locale boundary, so the value handed to
@@ -1840,9 +1876,10 @@ void main() {
         await service.chat(
           message: 'Hi',
           modelId: 'gpt-4',
-          feature: 'test',
+          feature: 'conversation_intent',
         );
         expect(usageMeter.getRecords().length, 1);
+        expect(usageMeter.getRecords().single.taskType, 'classification');
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
@@ -2629,6 +2666,80 @@ void main() {
       });
     });
 
+    group('retry backoff cancellation (#1922)', () {
+      test('cancelling during backoff does not start another attempt',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Server Error', 500);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 3,
+            initialDelay: Duration(milliseconds: 400),
+          ),
+        );
+
+        final sub = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-cancel')
+            .listen((_) {}, onError: (_) {});
+
+        // Wait until the first (failing) attempt has hit the network; the
+        // generator is now in the retry backoff.
+        for (var i = 0; i < 200 && client.callCount == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(client.callCount, 1);
+
+        await sub.cancel();
+
+        // Well past the backoff delay (and the 500ms call throttle): the
+        // cancelled retry must not have created a second billable request.
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        expect(client.callCount, 1);
+      });
+
+      test('normal retry after a transient error still works', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Recovered"}}]})}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 2,
+            initialDelay: Duration(milliseconds: 10),
+          ),
+        );
+
+        final chunks = await service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-ok')
+            .toList();
+        expect(chunks.join(), 'Recovered');
+        expect(client.callCount, 2);
+      });
+    });
+
     group('streaming usage payload parsing', () {
       test('OpenRouter stream parses usage and records nonzero tokens and cost', () async {
         final client = _FakeHttpClient();
@@ -3122,6 +3233,61 @@ void main() {
         );
         expect(config.hasBackup, isFalse);
       });
+
+      // #4092: the backup decision must apply the same keyless-endpoint
+      // rule as the primary path (#1030) instead of only exempting Ollama.
+      test('returns true for a keyless loopback custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns true for a keyless LAN custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://192.168.1.50:8080/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider at a public '
+          'endpoint without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+        );
+        expect(config.hasBackup, isFalse);
+      });
+
+      test('returns true for a custom backup provider with a key at a '
+          'public endpoint', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+          backupApiKey: 'backup-key',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider without a base '
+          'URL and without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+        );
+        expect(config.hasBackup, isFalse);
+      });
     });
 
     group('provider capability gate', () {
@@ -3372,12 +3538,22 @@ void main() {
           apiKey: 'primary-key',
           backupProvider: LlmProvider.openAI,
           backupApiKey: 'backup-key',
+          backupBaseUrl: 'https://backup.example.com/v1',
           backupModel: 'gpt-4',
         );
-        final service = LlmService(config: config, httpClient: client);
+        // maxAttempts: 0 disables primary retries, so a second HTTP call can
+        // only come from the backup failover branch.
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
         final result = await service.chat(message: 'Hi', modelId: 'primary-model');
         expect(result.data, 'Backup response');
         expect(callCount, 2);
+        expect(client.lastUrl, 'https://backup.example.com/v1/chat/completions');
+        expect(client.lastHeaders?['Authorization'], 'Bearer backup-key');
+        expect(client.lastBody, contains('"model":"gpt-4"'));
       });
 
       test(
@@ -3462,6 +3638,49 @@ void main() {
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(message: 'Hi', modelId: 'm');
         expect(result.isFailure, isTrue);
+      });
+
+      // #4092: a keyless loopback backup (LM Studio, llama.cpp, vLLM) is a
+      // real backup even without an API key, so failover must reach it.
+      test('uses a keyless loopback custom backup on server error', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          if (client.callCount == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'Backup response'},
+                },
+              ],
+              'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'primary-key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+          backupModel: 'local-model',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'primary-model',
+        );
+        expect(result.data, 'Backup response');
+        expect(client.callCount, 2);
+        expect(client.lastUrl, contains('localhost:1234'));
       });
     });
 
@@ -5784,6 +6003,45 @@ void main() {
       expect(client.callCount, 2);
     });
 
+    for (final invalid in ['not-json', '{"message":{"content":42}}']) {
+      test('Ollama rejects $invalid before a valid terminator (#3457)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          '{"message":{"content":"A"},"done":false}\n'
+          '$invalid\n'
+          '{"done":true}\n',
+          200,
+        );
+        final cache = LlmResponseCache();
+        await cache.init();
+        final manager = LlmTaskManager();
+        await manager.init();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+          taskManager: manager,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final before = cache.size;
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm-3457'),
+          emitsInOrder([
+            'A',
+            emitsError(predicate((Object e) =>
+                e.toString().contains('Ollama sent a malformed stream chunk'))),
+            emitsDone,
+          ]),
+        );
+        expect(cache.size, before);
+        expect(manager.tasks.first.status, LlmTaskStatus.failed);
+        expect(manager.activeTasks, isEmpty);
+      });
+    }
+
     test('Ollama stream without done:true fails and is not cached', () async {
       final client = _FakeHttpClient();
       client.handler = (_) async {
@@ -5883,6 +6141,94 @@ void main() {
         emitsInOrder(['Fresh', emitsDone]),
       );
       expect(client.callCount, 2);
+    });
+  });
+
+  group('custom provider without base URL fails closed (#1893)', () {
+    LlmService customService(_FakeHttpClient client, {String baseUrl = ''}) {
+      return LlmService(
+        config: LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'custom-secret-key',
+          baseUrl: baseUrl,
+        ),
+        httpClient: client,
+      );
+    }
+
+    test('chat performs no HTTP request and returns an explanatory failure',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0,
+          reason: 'the custom key must never be sent to a default host');
+      expect(client.lastUrl, isNull);
+    });
+
+    test('chatWithImage performs no HTTP request without a base URL',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chatWithImage(
+        message: 'Describe this',
+        modelId: 'my-model',
+        imageDataUrl: 'data:image/png;base64,AAAA',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('chatStream performs no HTTP request without a base URL', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final events = await service
+          .chatStream(message: 'Hello', modelId: 'my-model')
+          .toList();
+
+      // Master's plain-text view localizes the typed setup error; the
+      // missing custom host is reported without any HTTP request.
+      expect(
+        events,
+        [
+          lookupAppLocalizations(const Locale('en'))
+              .llmSetupMissingCustomBaseUrl,
+        ],
+      );
+      expect(client.callCount, 0);
+      expect(client.lastUrl, isNull);
+    });
+
+    test('whitespace-only base URL also fails closed', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client, baseUrl: '   ');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('custom provider with a base URL uses only that endpoint', () async {
+      final client = _FakeHttpClient();
+      final service =
+          customService(client, baseUrl: 'https://custom.example.com/v1');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isSuccess, isTrue);
+      expect(client.callCount, 1);
+      expect(client.lastUrl, contains('custom.example.com'));
+      expect(client.lastUrl, isNot(contains('api.openai.com')));
     });
   });
 
@@ -6076,6 +6422,7 @@ void main() {
           ),
         ),
       );
+
     });
   });
 
@@ -6486,6 +6833,277 @@ void main() {
       // Completed in the stream finally, so none of the per-line raced
       // reads stay registered on the long-lived completer.
       expect(task.cancelCompleter!.isCompleted, isTrue);
+    });
+  });
+
+  group('structured tool calls (#1415 transport slice)', () {
+    const tool = LlmToolDefinition(
+      name: 'read_source_content',
+      description: 'Read an ingested source',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'sourceId': {'type': 'string'},
+        },
+      },
+    );
+
+    test('OpenAI-compatible request declares tools and parses tool_calls',
+        () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'choices': [
+          {
+            'message': {
+              'content': null,
+              'tool_calls': [
+                {
+                  'id': 'call_1',
+                  'type': 'function',
+                  'function': {
+                    'name': 'read_source_content',
+                    'arguments': '{"sourceId":"s1"}',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chatCompletion(
+        message: 'Summarize my source',
+        modelId: 'm',
+        tools: const [tool],
+      );
+
+      expect(result.isSuccess, isTrue);
+      final completion = result.data!;
+      expect(completion.content, isNull);
+      expect(completion.toolCalls, hasLength(1));
+      expect(completion.toolCalls.single.id, 'call_1');
+      expect(completion.toolCalls.single.name, 'read_source_content');
+      expect(completion.toolCalls.single.argumentsAsMap, {'sourceId': 's1'});
+
+      final body = jsonDecode(client.lastBody!) as Map<String, dynamic>;
+      expect(body['tools'], [tool.toJson()]);
+      expect(body['tool_choice'], 'auto');
+    });
+
+    test('Ollama request declares tools without tool_choice', () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'message': {
+          'content': '',
+          'tool_calls': [
+            {
+              'function': {
+                'name': 'read_source_content',
+                'arguments': '{"sourceId":"s2"}',
+              },
+            },
+          ],
+        },
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chatCompletion(
+        message: 'Go',
+        modelId: 'llama3',
+        tools: const [tool],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.toolCalls.single.name, 'read_source_content');
+      final body = jsonDecode(client.lastBody!) as Map<String, dynamic>;
+      expect(body['tools'], [tool.toJson()]);
+      expect(body.containsKey('tool_choice'), isFalse);
+    });
+
+    test('requests without tools carry no tool fields', () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      await service.chat(message: 'Hello', modelId: 'm');
+
+      final body = jsonDecode(client.lastBody!) as Map<String, dynamic>;
+      expect(body.containsKey('tools'), isFalse);
+      expect(body.containsKey('tool_choice'), isFalse);
+    });
+
+    test('the text API still fails on a pure tool-call reply', () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'choices': [
+          {
+            'message': {
+              'content': null,
+              'tool_calls': [
+                {
+                  'id': 'c1',
+                  'function': {'name': 'f', 'arguments': '{}'},
+                },
+              ],
+            },
+          },
+        ],
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Provider returned no completion content');
+    });
+
+    test('malformed tool call entries are skipped, valid ones kept',
+        () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'choices': [
+          {
+            'message': {
+              'tool_calls': [
+                'not-a-map',
+                {
+                  'function': {'name': ''},
+                },
+                {
+                  'id': 'c2',
+                  'function': {'name': 'ok', 'arguments': '{}'},
+                },
+              ],
+            },
+          },
+        ],
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chatCompletion(
+        message: 'Hi',
+        modelId: 'm',
+        tools: const [tool],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.toolCalls.single.name, 'ok');
+      expect(result.data!.toolCalls.single.id, 'c2');
+    });
+
+    test('text and tool calls can arrive together', () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'choices': [
+          {
+            'message': {
+              'content': 'One moment.',
+              'tool_calls': [
+                {
+                  'id': 'c1',
+                  'function': {'name': 'f', 'arguments': '{}'},
+                },
+              ],
+            },
+          },
+        ],
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chatCompletion(
+        message: 'Hi',
+        modelId: 'm',
+        tools: const [tool],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, 'One moment.');
+      expect(result.data!.toolCalls.single.id, 'c1');
+    });
+
+    test('tool-bearing requests bypass the response cache', () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'choices': [
+          {
+            'message': {
+              'content': 'cached?',
+              'tool_calls': [
+                {
+                  'id': 'c1',
+                  'function': {'name': 'f', 'arguments': '{}'},
+                },
+              ],
+            },
+          },
+        ],
+      };
+      final cache = LlmResponseCache();
+      await cache.init();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+        cache: cache,
+      );
+      addTearDown(service.dispose);
+
+      await service.chatCompletion(
+        message: 'Hi',
+        modelId: 'm',
+        tools: const [tool],
+      );
+      await service.chatCompletion(
+        message: 'Hi',
+        modelId: 'm',
+        tools: const [tool],
+      );
+
+      expect(client.callCount, 2);
     });
   });
 }

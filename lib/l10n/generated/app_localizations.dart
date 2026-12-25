@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -758,6 +755,24 @@ abstract class AppLocalizations {
   /// **'Topic selection coming soon!'**
   String get topicSelectionComingSoon;
 
+  /// What is missing before practice can start: there is material, but no question
+  ///
+  /// In en, this message translates to:
+  /// **'No questions yet. Create some first.'**
+  String get createQuestionsFirst;
+
+  /// Label of the number of topics that were studied
+  ///
+  /// In en, this message translates to:
+  /// **'Topics studied'**
+  String get topicsStudied;
+
+  /// Shown instead of weak areas while no question has been answered yet
+  ///
+  /// In en, this message translates to:
+  /// **'Answer a few questions first, then your weak areas can be found.'**
+  String get noAnswersForWeakAreas;
+
   /// Message shown when the user has no weak topics
   ///
   /// In en, this message translates to:
@@ -1129,6 +1144,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Blue Grey'**
   String get colorBlueGrey;
+
+  /// Color label for black
+  ///
+  /// In en, this message translates to:
+  /// **'Black'**
+  String get colorBlack;
+
+  /// Color label for red
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get colorRed;
+
+  /// Color label for brown
+  ///
+  /// In en, this message translates to:
+  /// **'Brown'**
+  String get colorBrown;
+
+  /// Color label for grey
+  ///
+  /// In en, this message translates to:
+  /// **'Grey'**
+  String get colorGrey;
+
+  /// Color label for the default drawing ink (matches the canvas text colour)
+  ///
+  /// In en, this message translates to:
+  /// **'Default ink'**
+  String get colorDefaultInk;
+
+  /// Stroke width option label for the thin drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thin stroke'**
+  String get strokeWidthThin;
+
+  /// Stroke width option label for the medium drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Medium stroke'**
+  String get strokeWidthMedium;
+
+  /// Stroke width option label for the thick drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thick stroke'**
+  String get strokeWidthThick;
 
   /// Title for profile screen
   ///
@@ -1592,6 +1655,12 @@ abstract class AppLocalizations {
   /// **'Retry'**
   String get retry;
 
+  /// Message shown when a task retry is refused because the task did not fail
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot retry this task — only failed tasks can be retried'**
+  String get retryNotAllowed;
+
   /// Confirmation text for sign out
   ///
   /// In en, this message translates to:
@@ -1753,6 +1822,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
+
+  /// Lists the backup boxes a restore did not overwrite because some of their records were skipped
+  ///
+  /// In en, this message translates to:
+  /// **'Left untouched because records were skipped: {boxes}'**
+  String importSkippedBoxes(String boxes);
 
   /// Shown when the restore wrote data but the follow-up legacy session migration failed
   ///
@@ -2487,6 +2562,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quick Guide is thinking...'**
   String get quickGuideIsThinking;
+
+  /// Screen-reader status while an AI reply streams into the chat
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant is responding'**
+  String get assistantResponding;
+
+  /// Screen-reader announcement once an AI reply has finished streaming
+  ///
+  /// In en, this message translates to:
+  /// **'Response complete'**
+  String get assistantResponseComplete;
 
   /// Label for suggested prompt chips
   ///
@@ -3271,7 +3358,7 @@ abstract class AppLocalizations {
   /// Section title for weak areas with accuracy threshold
   ///
   /// In en, this message translates to:
-  /// **'Weak Areas (Accuracy < 60%)'**
+  /// **'Weak Areas (Accuracy < 70%)'**
   String get weakAreasAccuracy;
 
   /// Title for upload screen
@@ -3369,6 +3456,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
+
+  /// Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load your student profile. Please try again.'**
+  String get studentIdUnavailable;
 
   /// Number of files picked for upload
   ///
@@ -3916,6 +4009,18 @@ abstract class AppLocalizations {
   /// **'Review Mistakes'**
   String get reviewMistakes;
 
+  /// Title for the practice screen entry listing uncorrected mistakes from earlier sessions
+  ///
+  /// In en, this message translates to:
+  /// **'Review Pending Mistakes'**
+  String get reviewPendingMistakes;
+
+  /// Description for the pending mistake review entry
+  ///
+  /// In en, this message translates to:
+  /// **'Re-practice mistakes from earlier sessions'**
+  String get reviewPendingMistakesDescription;
+
   /// Description for mistake review
   ///
   /// In en, this message translates to:
@@ -4141,7 +4246,7 @@ abstract class AppLocalizations {
   /// Application version for About dialog
   ///
   /// In en, this message translates to:
-  /// **'v1.0.0'**
+  /// **'Version unavailable'**
   String get aboutVersion;
 
   /// Copyright notice for About dialog
@@ -4215,6 +4320,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accessibility'**
   String get accessibility;
+
+  /// No description provided for @experimentalMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Mode'**
+  String get experimentalMode;
+
+  /// No description provided for @experimentalModeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Try interface ideas that are still in progress. Your study data is not affected.'**
+  String get experimentalModeDescription;
+
+  /// No description provided for @interfaceStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface Style'**
+  String get interfaceStyle;
+
+  /// No description provided for @interfaceStyleStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get interfaceStyleStandard;
+
+  /// No description provided for @interfaceStyleStandardDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'The regular StudyKing look'**
+  String get interfaceStyleStandardDescription;
+
+  /// No description provided for @interfaceStyle1999.
+  ///
+  /// In en, this message translates to:
+  /// **'1999'**
+  String get interfaceStyle1999;
+
+  /// No description provided for @interfaceStyle1999Description.
+  ///
+  /// In en, this message translates to:
+  /// **'Rain, film grain and a clock tower'**
+  String get interfaceStyle1999Description;
+
+  /// No description provided for @interfaceStyleHighContrastNote.
+  ///
+  /// In en, this message translates to:
+  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'**
+  String get interfaceStyleHighContrastNote;
+
+  /// No description provided for @interfaceStyleReplay.
+  ///
+  /// In en, this message translates to:
+  /// **'Replay the opening'**
+  String get interfaceStyleReplay;
+
+  /// No description provided for @archiveRewindCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'The rain is going back up'**
+  String get archiveRewindCaption;
+
+  /// No description provided for @archiveCoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Before the rain stops'**
+  String get archiveCoverTitle;
 
   /// Title for high contrast toggle
   ///
@@ -4449,6 +4620,17 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accuracy Trend'**
   String get accuracyTrend;
+
+  /// Screen-reader summary of the accuracy trend sparkline
+  ///
+  /// In en, this message translates to:
+  /// **'Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.'**
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  );
 
   /// Loading text shown while syllabus progress is being fetched
   ///
@@ -5284,6 +5466,12 @@ abstract class AppLocalizations {
   /// **'The correct answer is: {answer}'**
   String correctAnswerIs(String answer);
 
+  /// Expandable header for the detailed markscheme steps in answer feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Marking steps'**
+  String get markschemeSteps;
+
   /// Feedback when all required steps are identified
   ///
   /// In en, this message translates to:
@@ -5325,6 +5513,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh stats'**
   String get refreshStats;
+
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
 
   /// Error message when starting a session fails
   ///
@@ -5895,6 +6095,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
   String get planChangedSinceProposal;
+
+  /// Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
+  String get rescheduleChangedSinceProposal;
 
   /// Fallback action title
   ///
@@ -6736,6 +6942,12 @@ abstract class AppLocalizations {
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
 
+  /// Message when the redistribute action finds no missed minutes
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to redistribute'**
+  String get nothingToRedistribute;
+
   /// Heading for the study pace adjustment controls
   ///
   /// In en, this message translates to:
@@ -6801,6 +7013,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Calendar'**
   String get calendar;
+
+  /// Day-cell semantics suffix for a rest day in the planner calendar
+  ///
+  /// In en, this message translates to:
+  /// **'Rest day'**
+  String get calendarRestDay;
+
+  /// Day-cell semantics suffix for a day with a roadmap milestone deadline
+  ///
+  /// In en, this message translates to:
+  /// **'Milestone deadline'**
+  String get calendarMilestoneDeadline;
 
   /// Button label to redistribute workload
   ///
@@ -7285,8 +7509,14 @@ abstract class AppLocalizations {
   /// Welcome back message after absence
   ///
   /// In en, this message translates to:
-  /// **'Welcome back! You\'ve been away for {days} days.'**
+  /// **'Welcome back! You\'ve been away for {days, plural, =1{1 day} other{{days} days}}.'**
   String welcomeBackDays(int days);
+
+  /// Welcome back message after a longer (14+ days) absence
+  ///
+  /// In en, this message translates to:
+  /// **'Welcome back! It\'s been {days} days - let\'s start with one short, focused session.'**
+  String welcomeBackExtendedDays(int days);
 
   /// Title for absence detection banner
   ///
@@ -7297,13 +7527,13 @@ abstract class AppLocalizations {
   /// Body for absence detection banner
   ///
   /// In en, this message translates to:
-  /// **'You haven\'t used StudyKing in {days} days. How would you like to proceed?'**
+  /// **'You haven\'t used StudyKing in {days, plural, =1{1 day} other{{days} days}}. How would you like to proceed?'**
   String absenceDetectedBody(int days);
 
   /// Button to extend study plan
   ///
   /// In en, this message translates to:
-  /// **'Extend study plan by {days} days'**
+  /// **'Extend study plan by {days, plural, =1{1 day} other{{days} days}}'**
   String extendPlan(int days);
 
   /// Label for missed lessons
@@ -7333,7 +7563,7 @@ abstract class AppLocalizations {
   /// Description for catch-up bottom sheet
   ///
   /// In en, this message translates to:
-  /// **'You were away for {days} days. Choose a catch-up strategy:'**
+  /// **'You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:'**
   String catchUpDescription(int days);
 
   /// Redistribute workload option in catch-up sheet
@@ -7345,13 +7575,13 @@ abstract class AppLocalizations {
   /// Extend plan option in catch-up sheet
   ///
   /// In en, this message translates to:
-  /// **'Extend plan by {days} days'**
+  /// **'Extend plan by {days, plural, =1{1 day} other{{days} days}}'**
   String catchUpExtend(int days);
 
   /// Success message after extending plan
   ///
   /// In en, this message translates to:
-  /// **'Study plan extended by {days} days'**
+  /// **'Study plan extended by {days, plural, =1{1 day} other{{days} days}}'**
   String planExtended(int days);
 
   /// Error message when extending plan fails
@@ -7970,6 +8200,12 @@ abstract class AppLocalizations {
   /// **'Understand the topic'**
   String get defaultLessonGoal;
 
+  /// Notice shown when the LLM lesson plan was discarded and the generic default plan is used
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.'**
+  String get lessonPlanDefaultNotice;
+
   /// Default section title for introduction
   ///
   /// In en, this message translates to:
@@ -8101,6 +8337,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
   String backupUnreadableRecordsWarning(String records);
+
+  /// Snackbar shown when the backup file was created successfully but sharing it failed
+  ///
+  /// In en, this message translates to:
+  /// **'Backup saved, but it could not be shared. File: {path}'**
+  String backupCreatedShareFailed(String path);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8329,6 +8571,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'DB Version'**
   String get backupBoxDbVersion;
+
+  /// Backup box display name for bulk ingestion jobs
+  ///
+  /// In en, this message translates to:
+  /// **'Bulk Ingestion'**
+  String get backupBoxBulkIngestionJobs;
+
+  /// Backup box display name for concept maps
+  ///
+  /// In en, this message translates to:
+  /// **'Concept Maps'**
+  String get backupBoxConceptMaps;
+
+  /// Backup box display name for flashcards
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcards'**
+  String get backupBoxFlashcards;
+
+  /// Backup box display name for idle background tasks
+  ///
+  /// In en, this message translates to:
+  /// **'Idle Tasks'**
+  String get backupBoxIdleTasks;
+
+  /// Backup box display name for learning preferences
+  ///
+  /// In en, this message translates to:
+  /// **'Learning Preferences'**
+  String get backupBoxLearningPreferences;
+
+  /// Backup box display name for lesson feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson Feedback'**
+  String get backupBoxLessonFeedback;
+
+  /// Backup box display name for lesson recaps
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson Recaps'**
+  String get backupBoxLessonRecaps;
+
+  /// Backup box display name for plan advisor suggestions
+  ///
+  /// In en, this message translates to:
+  /// **'Plan Advisor Suggestions'**
+  String get backupBoxPlanAdvisorSuggestions;
+
+  /// Backup box display name for the active plan selection
+  ///
+  /// In en, this message translates to:
+  /// **'Plan Context'**
+  String get backupBoxPlanContext;
+
+  /// Backup box display name for study guides
+  ///
+  /// In en, this message translates to:
+  /// **'Study Guides'**
+  String get backupBoxStudyGuides;
 
   /// Warning when exporting backup with sensitive data included
   ///
@@ -8651,7 +8953,7 @@ abstract class AppLocalizations {
   /// Hint shown in focus timer when no subjects exist yet
   ///
   /// In en, this message translates to:
-  /// **'Add subjects in Settings to track focus by subject.'**
+  /// **'Add a subject to track focus by subject.'**
   String get addSubjectsForFocusHint;
 
   /// Button label when retrying an operation
@@ -9006,6 +9308,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reprocess'**
   String get reprocess;
+
+  /// Reason stored on a source whose processing was interrupted by a previous app process
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was interrupted by an app restart. Reprocess this source to continue.'**
+  String get sourceProcessingInterrupted;
 
   /// Label showing number of sources with pluralization
   ///
@@ -9661,6 +9969,12 @@ abstract class AppLocalizations {
   /// **'Answer Options'**
   String get answerOptions;
 
+  /// Accessible label for an answer key control in the question editor
+  ///
+  /// In en, this message translates to:
+  /// **'Mark option {number} as correct'**
+  String markOptionCorrect(int number);
+
   /// Button to add an option
   ///
   /// In en, this message translates to:
@@ -9864,6 +10178,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import failed: {error}'**
   String importFailedWithError(String error);
+
+  /// Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage
+  ///
+  /// In en, this message translates to:
+  /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
+  String legacyApiKeysNotPreserved(String error);
 
   /// Label for scheduled time
   ///
@@ -10102,7 +10422,7 @@ abstract class AppLocalizations {
   /// Label showing number of topics
   ///
   /// In en, this message translates to:
-  /// **'{count} topics'**
+  /// **'{count, plural, =1{1 topic} other{{count} topics}}'**
   String topicCountTemplate(int count);
 
   /// Popup menu item for topic dependencies
@@ -11429,6 +11749,12 @@ abstract class AppLocalizations {
   /// **'Upload a photo of your work'**
   String get uploadPhotoOfWork;
 
+  /// Hint text for the typed alternative when answering a graph drawing question
+  ///
+  /// In en, this message translates to:
+  /// **'Describe your graph answer...'**
+  String get describeYourGraphAnswer;
+
   /// Status label shown while a student-uploaded image is being interpreted by vision
   ///
   /// In en, this message translates to:
@@ -11729,6 +12055,12 @@ abstract class AppLocalizations {
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
 
+  /// Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong while processing this upload. Please try again.'**
+  String get pipelineErrorUnexpected;
+
   /// Content pipeline error: the student cancelled the run
   ///
   /// In en, this message translates to:
@@ -11896,6 +12228,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Per-category estimated cost and remaining tokens shown under a preparation budget bar
+  ///
+  /// In en, this message translates to:
+  /// **'{cost} · {remaining} tokens remaining'**
+  String prepBudgetBarDetail(String cost, String remaining);
+
+  /// Warning shown when a preparation budget category has reached or exceeded its token cap
+  ///
+  /// In en, this message translates to:
+  /// **'Over budget'**
+  String get prepBudgetOverBudget;
 
   /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
   ///
@@ -12106,6 +12450,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Easy'**
   String get flashcardEasy;
+
+  /// Message after a focus session was ended early; the time counts
+  ///
+  /// In en, this message translates to:
+  /// **'{time} saved'**
+  String studyTimeSaved(String time);
+
+  /// Button that looks again whether something is due
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get checkAgain;
 
   /// Empty state when no flashcards are due for review
   ///
@@ -12526,6 +12882,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate

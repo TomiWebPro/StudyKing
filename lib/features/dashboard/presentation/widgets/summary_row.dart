@@ -2,6 +2,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
@@ -31,6 +32,10 @@ class SummaryRow extends StatelessWidget {
     final totalHours = stats.totalStudyTimeHours.toDouble();
     final dailyActivity = stats.dailyActivity;
     final topicsStudied = stats.topicsStudied;
+    // The plain word reads as if there were none.
+    final topicsLabel = R99Style.maybeOf(context) == null
+        ? l10n.topics
+        : l10n.topicsStudied;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,7 +66,7 @@ class SummaryRow extends StatelessWidget {
               l10n.accuracy,
               l10n.studyTime,
               l10n.attemptsToday,
-              l10n.topics,
+              topicsLabel,
               l10n.totalAttempts,
             ];
             final heights = <double>[];
@@ -124,7 +129,7 @@ class SummaryRow extends StatelessWidget {
                 minLabelHeight: heights[3 ~/ columns],
                 icon: Icons.book,
                 value: formatCompactNumber(topicsStudied, l10n.localeName),
-                label: l10n.topics,
+                label: topicsLabel,
                 accent: Theme.of(context).colorScheme.secondary,
               ),
               MetricCard(
