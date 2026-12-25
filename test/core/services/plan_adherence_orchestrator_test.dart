@@ -1148,6 +1148,7 @@ void main() {
           targetQuestionsPerDay: 15,
         );
         final gatedService = _GatedPlanService();
+        final originalConfig = gatedService.config;
         final gatedAdapter = PlanAdherenceOrchestrator(
           adherenceRepository: adherenceRepo,
           planRepository: planRepo,
@@ -1177,6 +1178,7 @@ void main() {
         // Each run read its own adjusted target (60*0.5, then 60*0.8),
         // never the other run's value.
         expect(gatedService.minutesAtGate, [30.0, 48.0]);
+        expect(gatedService.config, same(originalConfig));
       });
     });
 

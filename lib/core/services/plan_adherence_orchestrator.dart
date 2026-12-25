@@ -432,8 +432,8 @@ class PlanAdherenceOrchestrator {
         restDayFrequency: 7,
       );
 
-      final previousConfig = _planService.config;
       return await _regenerations.run('plan-regeneration', () async {
+        final previousConfig = _planService.config;
         _planService.config = adjustedConfig;
         try {
           return await _planService.generatePlan(studentId);
