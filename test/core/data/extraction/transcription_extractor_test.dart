@@ -1487,6 +1487,40 @@ void main() {
         }
       });
 
+      test('forwards the locale language hint to the ASR engine', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_lang_test_');
+        try {
+          final file = File('${dir.path}/test.mp3');
+          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+          final asrEngine = _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async => const TranscriptionResult(
+              text: 'transcrito',
+              extractionMethod: 'whisper_api',
+            ),
+          );
+
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            localeName: 'es',
+            asrEngine: asrEngine,
+          );
+
+          await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: null,
+          );
+
+          // The student's locale must reach Whisper so 30 s chunks are not
+          // auto-detected independently (mixing languages mid-lecture).
+          expect(asrEngine.lastLanguage, 'es');
+          extractor.dispose();
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
       test('falls back to the multimodal media API, never the text LLM, when '
           'ASR returns empty (#1102)', () async {
         final dir = Directory.systemTemp.createTempSync('asr_fallback_test_');
@@ -1651,6 +1685,10 @@ class _FakeAsrEngine extends AsrEngine {
   final bool isAvailable;
   final Future<TranscriptionResult> Function(String filePath) onTranscribeFile;
 
+  /// Language hint of the most recent [transcribeFile] call, so tests can
+  /// assert the locale is forwarded.
+  String? lastLanguage;
+
   _FakeAsrEngine({
     required this.isAvailable,
     required this.onTranscribeFile,
@@ -1661,6 +1699,7 @@ class _FakeAsrEngine extends AsrEngine {
     required String filePath,
     String? language,
   }) {
+    lastLanguage = language;
     return onTranscribeFile(filePath);
   }
 }
