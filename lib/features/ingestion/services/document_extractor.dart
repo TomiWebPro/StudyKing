@@ -2950,11 +2950,13 @@ class DocumentExtractor {
         .where((f) => f.name.startsWith('ppt/slides/slide') && f.name.endsWith('.xml'))
         .toList()
       ..sort(_comparePartNames);
+    // #4119: part names are creation order; iterate presentation order.
+    final orderedSlideFiles = _orderPptxSlides(archive, slideFiles);
 
     var slideNumber = 0;
     var slideCount = 0;
     var failedSlides = 0;
-    for (final slideFile in slideFiles) {
+    for (final slideFile in orderedSlideFiles) {
       slideNumber++;
       slideCount++;
       final String xmlContent;
@@ -2998,6 +3000,65 @@ class DocumentExtractor {
     return Result.success(
       (stripImagePlaceholders(buffer.toString().trim()), figures),
     );
+  }
+
+  /// Orders PPTX slide parts the way the deck presents them (#4119).
+  ///
+  /// PowerPoint keeps part names stable when slides are moved, so
+  /// `ppt/slides/slideN.xml` order is creation order, not the order the
+  /// student sees. The visible order lives in `ppt/presentation.xml`
+  /// `<p:sldIdLst>`, whose `r:id` entries resolve through
+  /// `ppt/_rels/presentation.xml.rels` to the slide parts (the XLSX path
+  /// resolves workbook order the same way, :2590). Slides that metadata
+  /// does not cover keep their part-name order after the resolved ones;
+  /// missing or invalid metadata returns [slideFiles] unchanged.
+  List<ArchiveFile> _orderPptxSlides(
+    Archive archive,
+    List<ArchiveFile> slideFiles,
+  ) {
+    if (slideFiles.length < 2) return slideFiles;
+    final presentationFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/presentation.xml',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (presentationFile.size == 0 || relsFile.size == 0) return slideFiles;
+    try {
+      final targets = <String, String>{};
+      for (final rel in XmlDocument.parse(
+        utf8.decode(relsFile.content),
+      ).findAllElements('Relationship')) {
+        final id = rel.getAttribute('Id');
+        final target = rel.getAttribute('Target');
+        if (id == null || target == null) continue;
+        targets[id] = target.startsWith('/')
+            ? _normalizeZipPath(target)
+            : _normalizeZipPath('ppt/$target');
+      }
+      final slidesByName = {for (final file in slideFiles) file.name: file};
+      final ordered = <ArchiveFile>[];
+      final seen = <String>{};
+      // Match the `r:id` (not the numeric `id`) of each listed slide.
+      for (final slideId in XmlDocument.parse(
+        utf8.decode(presentationFile.content),
+      ).findAllElements('sldId', namespace: '*')) {
+        final rId = slideId.getAttribute('r:id');
+        final part = rId != null ? targets[rId] : null;
+        final file = part != null ? slidesByName[part] : null;
+        if (file != null && seen.add(file.name)) ordered.add(file);
+      }
+      if (ordered.isEmpty) return slideFiles;
+      for (final file in slideFiles) {
+        if (seen.add(file.name)) ordered.add(file);
+      }
+      return ordered;
+    } catch (e) {
+      _logger.w('Failed to read PPTX presentation order: $e');
+      return slideFiles;
+    }
   }
 
   /// Resolves [rId] from the relationship part of the slide [slidePath]
