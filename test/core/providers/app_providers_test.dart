@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -59,32 +60,65 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
+class _PendingProbeNotificationService extends NotificationService {
+  int reads = 0;
+
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    reads++;
+    return Result.success(<int>{});
+  }
+}
+
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.5-flash'));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
   });
 
   group('app providers', () {
+    test('the engagement planner can reconcile lesson reminders (#3365)',
+        () async {
+      final notifications = _PendingProbeNotificationService();
+      final container = ProviderContainer(overrides: [
+        notificationServiceProvider.overrideWithValue(notifications),
+      ]);
+      addTearDown(container.dispose);
+
+      await container
+          .read(engagementPlannerServiceProvider)
+          .reconcileLessonReminders();
+
+      expect(notifications.reads, 1);
+    });
+
     test('shellTabProvider defaults to home', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(shellTabProvider), equals(ShellTab.home));
     });
 
+    test('a tab can be asked for twice', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final asked = <ShellTab>[];
+      container.listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
+      for (var i = 0; i < 2; i++) {
+        container.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice);
+      }
+      expect(asked, [ShellTab.practice, ShellTab.practice]);
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
-    });
-
-    test('fontSizeProvider defaults to 16', () {
-      final container = ProviderContainer();
-      addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(16.0));
     });
 
     test('apiKeyProvider defaults to empty', () {
@@ -124,11 +158,11 @@ void main() {
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
         overrides: [
-          fontSizeProvider.overrideWith((ref) => 20.0),
+          localeProvider.overrideWith((ref) => const Locale('es')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(20.0));
+      expect(container.read(localeProvider), equals(const Locale('es')));
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
     });
 
@@ -234,6 +268,112 @@ void main() {
     });
   });
 
+  group('notificationServiceProvider', () {
+    test('behavioral: shared instance is localized via l10nProvider wiring',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer(
+        overrides: [
+          l10nProvider.overrideWith((ref) => AppLocalizationsEn()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Same instance across reads (provider singleton behavior).
+      final first = container.read(notificationServiceProvider);
+      expect(identical(first, container.read(notificationServiceProvider)),
+          isTrue);
+
+      // The wiring (not the consumer) localizes the service, so a show call
+      // through the shared instance succeeds. Fails on master with
+      // 'l10n not initialized'.
+      final result = await first.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: falls back to English when l10nProvider is null',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(notificationServiceProvider)
+          .showNotification(id: 1, title: 'T', body: 'B');
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: locale switch re-localizes the shared instance',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final shownArgs = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          shownArgs.add('${methodCall.method}:${methodCall.arguments}');
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // Starts on the English fallback (l10nProvider is null).
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 1, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Session Complete'));
+
+      // Locale switch must reach the shared instance via the provider's
+      // ref.listen wiring, not a rebuild alone.
+      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 2, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Sesión completada'));
+    });
+  });
+
   group('engagementSchedulerConfigProvider', () {
     test('behavioral: targets the persisted student id, not "default"',
         () async {
@@ -249,11 +389,11 @@ void main() {
       final config = container.read(engagementSchedulerConfigProvider);
 
       expect(config.studentId, equals('student-42'));
-      expect(config.studentId,
-          isNot(equals(EngagementSchedulerConfig.fallbackStudentId)));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isTrue);
     });
 
-    test('behavioral: falls back only when the persisted id is empty',
+    test('behavioral: no fabricated id when the persisted id is empty (#2669)',
         () async {
       final container = ProviderContainer(
         overrides: [
@@ -264,10 +404,14 @@ void main() {
 
       await container.read(studentIdProvider.future);
 
-      expect(
-        container.read(engagementSchedulerConfigProvider).studentId,
-        equals(EngagementSchedulerConfig.fallbackStudentId),
-      );
+      final config = container.read(engagementSchedulerConfigProvider);
+      // The config must carry the empty id through (never the legacy
+      // fabricated 'default'), so the scheduler refuses to create nudges
+      // instead of attributing them to a student that does not exist.
+      expect(config.studentId, equals(''));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isFalse);
+      expect(isUsableSchedulerStudentId(config.studentId), isFalse);
     });
   });
 
@@ -449,14 +593,20 @@ void main() {
     group('updateStats', () {
       test('updates session count', () async {
         await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, 10);
+        expect(fakeRepo.currentSettings.totalSessionCount, 10);
       });
 
       test('updates study time', () async {
         await controller.updateStats(studyTimeMs: 3600000);
+        expect(controller.currentState.totalStudyTimeMs, 3600000);
+        expect(fakeRepo.currentSettings.totalStudyTimeMs, 3600000);
       });
 
       test('updates questions count', () async {
         await controller.updateStats(questions: 50);
+        expect(controller.currentState.totalQuestions, 50);
+        expect(fakeRepo.currentSettings.totalQuestions, 50);
       });
     });
   });
@@ -476,6 +626,25 @@ class _FakeSettingsRepository implements SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     if (shouldThrow) return Result.failure('storage error');
     return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async {
+    if (shouldThrow) return Result.failure('provider read error');
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (shouldThrow) return Result.failure('provider save error');
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
   }
 
   @override
@@ -502,6 +671,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName,
       ocrMode: update.ocrMode,
     );
     return Result.success(null);
@@ -515,10 +685,12 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
 
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 
   @override
   Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);
@@ -542,6 +714,11 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    _settings = _settings.copyWith(
+      totalSessionCount: sessionCount,
+      totalStudyTimeMs: studyTimeMs,
+      totalQuestions: questions,
+    );
     return Result.success(null);
   }
 
@@ -818,7 +995,7 @@ class _SchedulerAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = 0.5, Set<DateTime> restDays = const {}}) async {
     return Result.success(0);
   }
 

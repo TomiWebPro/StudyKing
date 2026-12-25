@@ -426,7 +426,8 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      expect(events, ['put', 'flush', 'delete']);
+      // ...and the delete is flushed too, before the one-shot flag (#3935).
+      expect(events, ['put', 'flush', 'delete', 'flush']);
       expect(source.isEmpty, isTrue);
       expect(target.containsKey('migrated-1'), isTrue);
     });
@@ -547,6 +548,12 @@ class _RecordingSourceBox implements Box<String> {
   Future<void> delete(dynamic key) async {
     events.add('delete');
     await _inner.delete(key);
+  }
+
+  @override
+  Future<void> flush() async {
+    events.add('flush');
+    await _inner.flush();
   }
 
   @override

@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 class LlmUsageRecord {
   final String id;
@@ -85,18 +86,40 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
+}
+
+/// One task type's spend inside a time bucket.
+class _TaskSpend {
+  final int tokens;
+  final double cost;
+
+  const _TaskSpend(this.tokens, this.cost);
+
+  _TaskSpend add(LlmUsageRecord record) =>
+      _TaskSpend(tokens + record.totalTokens, cost + record.cost);
+
+  _TaskSpend subtract(LlmUsageRecord record) =>
+      _TaskSpend(tokens - record.totalTokens, cost - record.cost);
+
+  bool get isEmpty => tokens == 0 && cost == 0;
 }
 
 /// Mutable LLM usage history.
@@ -107,6 +130,25 @@ class LlmUsageRecord {
 /// an unrelated interaction happens to rebuild them (#992).
 class LlmUsageMeter extends ChangeNotifier with InitGate {
   static final Logger _logger = const Logger('LlmUsageMeter');
+
+  /// Reserved box key holding the lifetime aggregates. Raw records are capped
+  /// at 1000 entries, but the totals that enforce prep-budget caps must never
+  /// forget spend just because its raw record was evicted (#394).
+  static const String lifetimeAggregatesKey = '__lifetime_aggregates_v1__';
+
+  /// Reserved box key holding the hourly spend buckets. The lifetime
+  /// aggregates cannot answer rolling-window sums, so the buckets keep
+  /// per-task-type spend for as long as any prep window can still ask
+  /// (#394, architect `canonical-token-meter`).
+  static const String windowAggregatesKey = '__window_aggregates_v1__';
+
+  /// One bucket per hour: fine enough for the rolling windows and cheap
+  /// enough to persist.
+  static const Duration _bucketWidth = Duration(hours: 1);
+
+  /// Retention of the window buckets: the longest prep window
+  /// ([PrepBudgetWindow.week], 7 days) plus the boundary hour and a margin.
+  static const Duration _windowRetention = Duration(days: 8);
 
   bool _isDisposed = false;
 
@@ -122,6 +164,14 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   }
 
   final List<LlmUsageRecord> _records = [];
+  final Map<String, int> _lifetimeTokensByTaskType = {};
+  final Map<String, double> _lifetimeCostByTaskType = {};
+
+  /// Hour bucket (epoch hour) → task type → spend. Pruned to
+  /// [_windowRetention]; answers every `...Since` sum without depending on
+  /// the evictable raw records (#394).
+  final Map<int, Map<String, _TaskSpend>> _windowBuckets = {};
+
   Box? _box;
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
@@ -148,11 +198,84 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     _loadFromBox();
   }
 
+  int _bucketOf(DateTime timestamp) =>
+      timestamp.millisecondsSinceEpoch ~/ _bucketWidth.inMilliseconds;
+
+  void _accumulateLifetime(LlmUsageRecord record) {
+    final key = record.taskType ?? 'unknown';
+    _lifetimeTokensByTaskType[key] =
+        (_lifetimeTokensByTaskType[key] ?? 0) + record.totalTokens;
+    _lifetimeCostByTaskType[key] =
+        (_lifetimeCostByTaskType[key] ?? 0.0) + record.cost;
+  }
+
+  void _accumulateBucket(LlmUsageRecord record) {
+    final key = record.taskType ?? 'unknown';
+    final bucket = _windowBuckets.putIfAbsent(_bucketOf(record.timestamp), () => {});
+    bucket[key] = (bucket[key] ?? const _TaskSpend(0, 0)).add(record);
+  }
+
+  void _accumulateRecord(LlmUsageRecord record) {
+    _accumulateLifetime(record);
+    _accumulateBucket(record);
+  }
+
+  /// Moves one already recorded entry from its old task type to [taskType]
+  /// in both aggregate stores (called by [reattributeUsageTaskType]).
+  void _reattributeAggregates(LlmUsageRecord record, String? oldType) {
+    final from = oldType ?? 'unknown';
+    final to = record.taskType ?? 'unknown';
+    if (from == to) return;
+    _lifetimeTokensByTaskType[from] =
+        (_lifetimeTokensByTaskType[from] ?? 0) - record.totalTokens;
+    _lifetimeCostByTaskType[from] =
+        (_lifetimeCostByTaskType[from] ?? 0.0) - record.cost;
+    _lifetimeTokensByTaskType[to] =
+        (_lifetimeTokensByTaskType[to] ?? 0) + record.totalTokens;
+    _lifetimeCostByTaskType[to] =
+        (_lifetimeCostByTaskType[to] ?? 0.0) + record.cost;
+    final emptiedTokens = _lifetimeTokensByTaskType[from] ?? 0;
+    final emptiedCost = _lifetimeCostByTaskType[from] ?? 0.0;
+    if (emptiedTokens <= 0 && emptiedCost.abs() < 1e-9) {
+      _lifetimeTokensByTaskType.remove(from);
+      _lifetimeCostByTaskType.remove(from);
+    }
+    final bucket = _windowBuckets[_bucketOf(record.timestamp)];
+    if (bucket != null) {
+      final fromSpend = bucket[from];
+      if (fromSpend != null) {
+        final left = fromSpend.subtract(record);
+        if (left.isEmpty) {
+          bucket.remove(from);
+        } else {
+          bucket[from] = left;
+        }
+      }
+      bucket[to] = (bucket[to] ?? const _TaskSpend(0, 0)).add(record);
+    }
+  }
+
+  void _pruneBuckets(DateTime now) {
+    final cutoff = _bucketOf(now.subtract(_windowRetention));
+    _windowBuckets.removeWhere((bucket, _) => bucket < cutoff);
+  }
+
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
     final loaded = <LlmUsageRecord>[];
-    for (final entry in box.values) {
+    Object? lifetimeValue;
+    Object? windowValue;
+    for (final key in box.keys) {
+      final entry = box.get(key);
+      if (key == lifetimeAggregatesKey) {
+        lifetimeValue = entry;
+        continue;
+      }
+      if (key == windowAggregatesKey) {
+        windowValue = entry;
+        continue;
+      }
       if (entry is Map) {
         // One malformed persisted record must never abort the whole restore:
         // init() is fire-and-forget, and the next save rewrites the box from
@@ -163,6 +286,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
         } catch (e) {
           _logger.w('Skipping corrupt usage record', e);
         }
+      } else {
+        _logger.w('Skipping non-map usage record');
       }
     }
     // Merge rather than clear: records created while init was in
@@ -174,7 +299,84 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       ..clear()
       ..addAll(loaded.where((r) => !existingIds.contains(r.id)))
       ..addAll(preInit);
+
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
+    _windowBuckets.clear();
+    final restoredLifetime = _restoreLifetimeAggregates(lifetimeValue);
+    final restoredWindow = _restoreWindowAggregates(windowValue);
+    if (!restoredLifetime) {
+      // Boxes written before the aggregates existed: rebuild from the
+      // surviving raw records (_records already merged the pre-init ones).
+      for (final record in _records) {
+        _accumulateLifetime(record);
+      }
+    } else {
+      // Aggregates describe the persisted records; entries created while
+      // init was in flight are not in the box yet and must still count.
+      for (final record in preInit) {
+        _accumulateLifetime(record);
+      }
+    }
+    if (!restoredWindow) {
+      for (final record in _records) {
+        _accumulateBucket(record);
+      }
+    } else {
+      for (final record in preInit) {
+        _accumulateBucket(record);
+      }
+    }
+    _pruneBuckets(DateTime.now());
     _notifyListeners();
+  }
+
+  /// Restores the lifetime totals; returns whether a valid entry existed.
+  bool _restoreLifetimeAggregates(Object? value) {
+    if (value is! Map) return false;
+    final map = Map<String, dynamic>.from(value);
+    final tokens = map['tokens'];
+    if (tokens is Map) {
+      for (final entry in tokens.entries) {
+        final amount = (entry.value as num?)?.toInt();
+        if (amount != null) {
+          _lifetimeTokensByTaskType[entry.key.toString()] = amount;
+        }
+      }
+    }
+    final cost = map['cost'];
+    if (cost is Map) {
+      for (final entry in cost.entries) {
+        final amount = (entry.value as num?)?.toDouble();
+        if (amount != null) {
+          _lifetimeCostByTaskType[entry.key.toString()] = amount;
+        }
+      }
+    }
+    return true;
+  }
+
+  /// Restores the hourly window buckets; returns whether a valid entry
+  /// existed.
+  bool _restoreWindowAggregates(Object? value) {
+    if (value is! Map) return false;
+    for (final bucketEntry in value.entries) {
+      final bucket = int.tryParse(bucketEntry.key.toString());
+      final byType = bucketEntry.value;
+      if (bucket == null || byType is! Map) continue;
+      final restored = <String, _TaskSpend>{};
+      for (final typeEntry in byType.entries) {
+        final spend = typeEntry.value;
+        if (spend is! Map) continue;
+        final tokens = (spend['tokens'] as num?)?.toInt() ?? 0;
+        final cost = (spend['cost'] as num?)?.toDouble() ?? 0.0;
+        if (tokens != 0 || cost != 0) {
+          restored[typeEntry.key.toString()] = _TaskSpend(tokens, cost);
+        }
+      }
+      if (restored.isNotEmpty) _windowBuckets[bucket] = restored;
+    }
+    return true;
   }
 
   Future<void> _saveToBox() async {
@@ -189,14 +391,26 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final record in _records) {
-        await box.put(record.id, record.toJson());
-      }
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated. rewriteBox also drops keys that no longer exist,
+      // and it keeps the reserved aggregate keys because they are in the map.
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+        lifetimeAggregatesKey: {
+          'tokens': Map<String, int>.of(_lifetimeTokensByTaskType),
+          'cost': Map<String, double>.of(_lifetimeCostByTaskType),
+        },
+        windowAggregatesKey: {
+          for (final bucket in _windowBuckets.entries)
+            '${bucket.key}': {
+              for (final type in bucket.value.entries)
+                type.key: {
+                  'tokens': type.value.tokens,
+                  'cost': type.value.cost,
+                },
+            },
+        },
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -235,14 +449,18 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final recordedAt = timestamp ?? DateTime.now();
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
-        UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+        const TokenPricingConfig();
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,
@@ -250,6 +468,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       sessionId: sessionId,
     );
     _records.add(record);
+    _accumulateRecord(record);
+    _pruneBuckets(recordedAt);
     if (_records.length > 1000) {
       _records.removeAt(0);
     }
@@ -290,7 +510,9 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       final current = record.taskType;
       if (current == taskType) continue;
       if (current != null && keepTaskTypes.contains(current)) continue;
-      _records[i] = record.copyWith(taskType: taskType);
+      final updated = record.copyWith(taskType: taskType);
+      _reattributeAggregates(updated, current);
+      _records[i] = updated;
       changed = true;
     }
     if (changed) {
@@ -349,47 +571,95 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     return _records.fold(0, (sum, r) => sum + r.totalTokens);
   }
 
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
-  /// counting only records timestamped at or after [since] (inclusive).
-  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
-    final totals = <String, double>{};
-    for (final record in _records) {
-      if (record.timestamp.isBefore(since)) continue;
-      final key = record.taskType ?? 'unknown';
-      totals[key] = (totals[key] ?? 0.0) + record.cost;
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
+  ///
+  /// Lifetime totals: they include spend from records already evicted by the
+  /// 1000-record cap, so prep-budget totals are never under-enforced by
+  /// eviction (#394).
+  Map<String, double> getTotalCostPerTaskType() =>
+      Map<String, double>.of(_lifetimeCostByTaskType);
+
+  /// Total tokens grouped by task type.
+  ///
+  /// Lifetime totals, see [getTotalCostPerTaskType] (#394).
+  Map<String, int> getTotalTokensPerTaskType() =>
+      Map<String, int>.of(_lifetimeTokensByTaskType);
+
+  /// Visits every window-bucket entry overlapping [since].
+  ///
+  /// The bucket straddling [since] is corrected by the raw records still
+  /// held: exact for every retained record. Entries evicted from the
+  /// 1000-record cap inside that boundary hour stay counted, which keeps
+  /// prep caps conservative (over-counted by at most one hour) instead of
+  /// under-enforced (#394).
+  void _forEachWindowSpend(
+    DateTime since,
+    void Function(String taskType, int tokens, double cost) visit,
+  ) {
+    final sinceMs = since.millisecondsSinceEpoch;
+    final bucketMs = _bucketWidth.inMilliseconds;
+    final boundary = _bucketOf(since);
+    final corrections = <String, _TaskSpend>{};
+    if (_windowBuckets.containsKey(boundary)) {
+      for (final record in _records) {
+        if (!record.timestamp.isBefore(since)) continue;
+        if (_bucketOf(record.timestamp) != boundary) continue;
+        final key = record.taskType ?? 'unknown';
+        corrections[key] =
+            (corrections[key] ?? const _TaskSpend(0, 0)).add(record);
+      }
     }
-    return totals;
+    for (final entry in _windowBuckets.entries) {
+      if (entry.key * bucketMs + bucketMs <= sinceMs) continue;
+      final correction = entry.key == boundary
+          ? corrections
+          : const <String, _TaskSpend>{};
+      for (final type in entry.value.entries) {
+        final fix = correction[type.key] ?? const _TaskSpend(0, 0);
+        final tokens = type.value.tokens - fix.tokens;
+        final cost = type.value.cost - fix.cost;
+        if (tokens == 0 && cost == 0) continue;
+        visit(type.key, tokens, cost);
+      }
+    }
   }
 
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
-  Map<String, double> getTotalCostPerTaskType() =>
-      getTotalCostPerTaskTypeSince(DateTime(1970));
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
+  /// counting only records timestamped at or after [since] (inclusive).
+  ///
+  /// Served from the persisted hourly buckets, so spend whose raw record was
+  /// evicted by the 1000-record cap still counts inside the window (#394).
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
+    final totals = <String, double>{};
+    _forEachWindowSpend(since, (type, tokens, cost) {
+      totals[type] = (totals[type] ?? 0.0) + cost;
+    });
+    return totals;
+  }
 
   /// Total tokens grouped by task type, counting only records timestamped at
   /// or after [since] (inclusive). Used by the rolling preparation budget so
   /// spend older than the budget window no longer counts against the caps.
+  ///
+  /// Served from the persisted hourly buckets, so spend whose raw record was
+  /// evicted by the 1000-record cap still counts inside the window (#394).
   Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) {
     final totals = <String, int>{};
-    for (final record in _records) {
-      if (record.timestamp.isBefore(since)) continue;
-      final key = record.taskType ?? 'unknown';
-      totals[key] = (totals[key] ?? 0) + record.totalTokens;
-    }
+    _forEachWindowSpend(since, (type, tokens, cost) {
+      totals[type] = (totals[type] ?? 0) + tokens;
+    });
     return totals;
   }
 
-  /// Total tokens grouped by task type.
-  Map<String, int> getTotalTokensPerTaskType() =>
-      getTotalTokensPerTaskTypeSince(DateTime(1970));
-
-  /// Clears all usage records from memory and persists the clear to
-  /// the box via the same ordered save path as [recordUsage], so the
-  /// cleared history stays cleared across restarts.
+  /// Clears all usage records and aggregate stores from memory and persists
+  /// the clear to the box via the same ordered save path as [recordUsage], so
+  /// the cleared history stays cleared across restarts.
   void clear() {
     _records.clear();
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
+    _windowBuckets.clear();
     _persist();
     _notifyListeners();
   }
 }
-
-

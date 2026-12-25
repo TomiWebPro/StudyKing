@@ -8,15 +8,23 @@ on:
   # cover new PRs and every subsequent push to the PR branch.
   pull_request:
 
+# Least privilege: this workflow only reads the repository (tests, coverage)
+# and uploads reports to Codecov using its own token, never the GITHUB_TOKEN.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung test would otherwise hold the job for the 6-hour default (#3391).
+    # A healthy run takes about 22 minutes.
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
           flutter-version: 3.50.3
@@ -27,6 +35,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check test conventions
+        run: bash scripts/check_test_conventions.sh
+
       - name: Install JUnit report converter
         run: dart pub global activate junitreport
 
@@ -36,6 +47,19 @@ jobs:
       # Flutter itself has no JUnit reporter.
       - name: Run tests with coverage
         run: flutter test --coverage --file-reporter json:test-results.json
+
+      # Issue #1841: packages/flutter_to_image is a separate package (the app
+      # consumes it as a path dependency), so the root `flutter test` above
+      # never discovers its test/**. Run its analyzer + suite in its own
+      # package context - a failing test fails this job.
+      - name: Analyze and test flutter_to_image sub-package
+        run: |
+          cd packages/flutter_to_image
+          flutter pub get
+          # Info-level lints (e.g. deprecated_member_use on a newer Flutter)
+          # must not fail the gate; real warnings/errors still do.
+          flutter analyze --no-fatal-infos
+          flutter test
 
       # --base strips the checkout path so test classnames are stable
       # across runners/runs (needed for flake detection on Codecov).
@@ -51,7 +75,7 @@ jobs:
       # of codecov-action with report_type: test_results.
       - name: Upload test results to Codecov
         if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./junit.xml
@@ -61,7 +85,7 @@ jobs:
 
       - name: Upload coverage reports to Codecov
         if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
@@ -74,12 +98,13 @@ jobs:
   # blocking (delete continue-on-error) by 2027-06-30.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
           flutter-version: 3.50.3
