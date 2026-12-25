@@ -97,6 +97,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   final List<ExamQuestionResult> _results = [];
   ExamResult? _examResult;
   DateTime? _questionStartTime;
+  /// Receives focus once an answer is submitted: the Submit button that had
+  /// focus is removed from the tree, so keyboard/switch users would otherwise
+  /// restart navigation from the scope root (#3805).
+  final FocusNode _nextActionFocusNode = FocusNode(
+    debugLabel: 'ExamSessionNav next',
+  );
 
   int _durationMinutes = 30;
   int _questionCount = 10;
@@ -128,6 +134,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     // timer and resets notifier values) without disposing the
     // shared notifiers, so re-entry can re-add listeners safely.
     _examService.cancelExam();
+    _nextActionFocusNode.dispose();
     super.dispose();
   }
 
@@ -620,6 +627,14 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     });
   }
 
+  /// Moves focus to the Next action after the submitted layout replaces the
+  /// focused Submit button (#3805).
+  void _focusNextActionAfterSubmit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isSubmitted) _nextActionFocusNode.requestFocus();
+    });
+  }
+
   Future<void> _submitAnswer() async {
     // A submit is already in flight (e.g. the student pressed Submit and
     // then tried to exit): await that same future instead of starting a
@@ -680,6 +695,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _isFeedbackVisible = true;
         _isSubmitting = false;
       });
+      _focusNextActionAfterSubmit();
       unawaited(_persistExamDraft());
       return;
     }
@@ -778,6 +794,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _isFeedbackVisible = true;
       _isSubmitting = false;
     });
+    _focusNextActionAfterSubmit();
     // Again, now that the draft no longer lists this answer as pending.
     unawaited(_persistExamDraft());
   }
@@ -1061,6 +1078,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                         PracticeSessionNavButtons(
                           onPrevious: null,
                           onNext: _nextQuestion,
+                          nextFocusNode: _nextActionFocusNode,
                         ),
                       ],
                     ),

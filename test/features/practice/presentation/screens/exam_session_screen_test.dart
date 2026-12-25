@@ -1094,6 +1094,38 @@ void main() {
       expect(find.textContaining('Correct'), findsWidgets);
     });
 
+    testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+      await tester.pumpWidget(_buildTestApp(questions: [
+        _typedQuestion(id: 'q1'),
+      ]));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+
+      final submit = find.text('Submit Answer');
+      await tester.ensureVisible(submit);
+      await tester.pump();
+      Focus.of(tester.element(submit)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(submit)).hasFocus, isTrue);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final next = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'Next'),
+      );
+      expect(
+        next.focusNode?.hasFocus,
+        isTrue,
+        reason: 'the focused Submit button is gone; focus must land on Next',
+      );
+    });
+
     testWidgets(
         'confidence picked before submit reaches the recorded attempt (#635)',
         (tester) async {
@@ -1121,6 +1153,7 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Answer q1');
       await tester.pump();
+
       await tester.ensureVisible(find.text('Submit Answer'));
       await tester.pump();
       await tester.tap(find.text('Submit Answer'));
