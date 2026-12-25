@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+import 'package:r99_plates/baked.dart';
 import 'package:r99_plates/film.dart';
 import 'package:r99_plates/jpeg.dart';
 import 'package:r99_plates/scenes.dart';
@@ -24,7 +25,8 @@ const (int, int) size = (360, 402);
 /// The share of the sand that is still above in a frame.
 double _left(int f) => 1 - f / (frames - 1);
 
-List<Float32List> _frame(bool day, int f, int spp) {
+List<Float32List> _frame(bool day, int f, int spp, int baked) {
+  Baked.use(baked);
   final (w, h) = size;
   final out = List.generate(3, (_) => Float32List(w * h));
   final seen = Float32List(w * h * 10);
@@ -35,6 +37,7 @@ List<Float32List> _frame(bool day, int f, int spp) {
     final sum = [0.0, 0.0, 0.0];
     final first = List.filled(10, 0.0);
     var n = spp;
+    tracer.begin();
     for (var s = 0; s < n; s++) {
       tracer.sample(
         glass.left + (x + tracer.rng.next()) / w * glass.width,
@@ -66,12 +69,13 @@ Future<void> main(List<String> args) async {
   final todo = args.length > 3
       ? [for (final f in args[3].split(',')) int.parse(f)]
       : [for (var f = 0; f < frames; f++) f];
+  final baked = await bakeRoom();
   final pictures = <int, img.Image>{};
   var next = 0;
   Future<void> work() async {
     while (next < todo.length) {
       final f = todo[next++];
-      final frame = await Isolate.run(() => _frame(day, f, spp));
+      final frame = await Isolate.run(() => _frame(day, f, spp, baked));
       pictures[f] = develop(frame, size.$1, size.$2, day: day, crop: glass);
     }
   }
