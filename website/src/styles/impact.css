@@ -4,6 +4,7 @@
 .hero .label { margin-bottom: 20px }
 .impact-landscape { object-fit: cover }
 .hero .actions .secondary { background: #ffffffd9 }
+#bill { padding-top: calc(var(--space) - 16px) }
 
 /* Centered closing call-to-action. */
 .impact-cta { text-align: center }

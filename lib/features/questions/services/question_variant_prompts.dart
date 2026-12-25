@@ -77,8 +77,9 @@ String buildVariantGenerationPrompt({
   if (source.options.isNotEmpty) {
     buffer.writeln('- options: ${source.options.join(' | ')}');
   }
-  if (source.markscheme?.correctAnswer.isNotEmpty == true) {
-    buffer.writeln('- original correct answer: ${source.markscheme!.correctAnswer}');
+  final markschemeAnswer = source.markscheme?.correctAnswer ?? '';
+  if (markschemeAnswer.isNotEmpty) {
+    buffer.writeln('- original correct answer: $markschemeAnswer');
   }
   if (source.markscheme?.acceptableAnswers.isNotEmpty == true) {
     buffer.writeln(

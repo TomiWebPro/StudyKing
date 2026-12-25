@@ -39,6 +39,15 @@ class LessonBlock extends HiveObject {
   @HiveField(11)
   final SlideType? slideType;
 
+  /// Structured multiple-choice options for quiz blocks.
+  ///
+  /// `null` means the block was persisted before this field existed (legacy
+  /// data), so the UI may still fall back to dash-line detection in
+  /// [content]. An empty list means the producer explicitly declared "no
+  /// options" (short-answer quiz) and the heuristic must not run.
+  @HiveField(12)
+  final List<String>? options;
+
   LessonBlock({
     required this.id,
     required this.subjectId,
@@ -52,6 +61,7 @@ class LessonBlock extends HiveObject {
     this.chapterOrder,
     this.sectionOrder,
     this.slideType,
+    this.options,
   });
 
   Map<String, dynamic> toJson() => {
@@ -67,6 +77,7 @@ class LessonBlock extends HiveObject {
     'chapterOrder': chapterOrder,
     'sectionOrder': sectionOrder,
     'slideType': slideType?.index,
+    'options': options,
   };
 
   factory LessonBlock.fromJson(Map<String, dynamic> json) {
@@ -88,7 +99,18 @@ class LessonBlock extends HiveObject {
               slideIndex < SlideType.values.length
           ? SlideType.values[slideIndex]
           : null,
+      options: _optionsFromJson(json['options']),
     );
+  }
+
+  /// Decodes the persisted [options] field.
+  ///
+  /// Only a JSON array counts as structured options; a missing/null field
+  /// stays `null` so legacy blocks keep the dash-line fallback, while an
+  /// explicitly persisted empty array stays `[]`.
+  static List<String>? _optionsFromJson(dynamic value) {
+    if (value is! List) return null;
+    return value.map((option) => option?.toString() ?? '').toList();
   }
 
   LessonBlock copyWith({
@@ -104,6 +126,7 @@ class LessonBlock extends HiveObject {
     int? chapterOrder,
     int? sectionOrder,
     SlideType? slideType,
+    List<String>? options,
   }) {
     return LessonBlock(
       id: id ?? this.id,
@@ -118,6 +141,7 @@ class LessonBlock extends HiveObject {
       chapterOrder: chapterOrder ?? this.chapterOrder,
       sectionOrder: sectionOrder ?? this.sectionOrder,
       slideType: slideType ?? this.slideType,
+      options: options ?? this.options,
     );
   }
 }

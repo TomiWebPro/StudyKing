@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 /// Input signals used to estimate how many lessons remain before a single
@@ -44,16 +45,38 @@ class RemainingLessonsEstimate {
   /// How close the student already is to mastery, in the range 0.0..1.0.
   final double masteryProgress;
 
-  const RemainingLessonsEstimate(this.lessonsRemaining, this.masteryProgress);
+  /// Range around [lessonsRemaining] from the observed-pace uncertainty.
+  /// Both equal [lessonsRemaining] when no duration/pace was supplied.
+  final int lessonsRemainingMin;
+  final int lessonsRemainingMax;
+
+  /// True when the question pace was assumed (new learner / sparse data).
+  final bool paceIsAssumed;
+  final int paceSampleSize;
+
+  const RemainingLessonsEstimate(
+    this.lessonsRemaining,
+    this.masteryProgress, {
+    int? lessonsRemainingMin,
+    int? lessonsRemainingMax,
+    this.paceIsAssumed = false,
+    this.paceSampleSize = 0,
+  })  : lessonsRemainingMin = lessonsRemainingMin ?? lessonsRemaining,
+        lessonsRemainingMax = lessonsRemainingMax ?? lessonsRemaining;
 
   @override
   bool operator ==(Object other) =>
       other is RemainingLessonsEstimate &&
       other.lessonsRemaining == lessonsRemaining &&
-      other.masteryProgress == masteryProgress;
+      other.masteryProgress == masteryProgress &&
+      other.lessonsRemainingMin == lessonsRemainingMin &&
+      other.lessonsRemainingMax == lessonsRemainingMax &&
+      other.paceIsAssumed == paceIsAssumed &&
+      other.paceSampleSize == paceSampleSize;
 
   @override
-  int get hashCode => Object.hash(lessonsRemaining, masteryProgress);
+  int get hashCode => Object.hash(lessonsRemaining, masteryProgress,
+      lessonsRemainingMin, lessonsRemainingMax, paceIsAssumed, paceSampleSize);
 }
 
 /// Deterministic estimator for the relative number of lessons remaining until
@@ -90,8 +113,17 @@ class MasteryRemainingLessonsEstimator {
   MasteryRemainingLessonsEstimator();
 
   /// Estimate the lessons remaining for a single topic.
+  ///
+  /// [lessonDurationMinutes] and [pace] route the due-question term through
+  /// the shared [LessonPaceEstimator] so the same remaining questions never
+  /// map to the same lesson count for a 15-minute and a 60-minute lesson.
+  /// With the defaults the historical 5-questions-per-lesson assumption is
+  /// kept.
   static Result<RemainingLessonsEstimate> estimateForTopic(
-      RemainingLessonsTopicInput input) {
+      RemainingLessonsTopicInput input, {
+    int lessonDurationMinutes = 0,
+    QuestionPace pace = const QuestionPace.fallback(),
+  }) {
     try {
       final levelIndex = input.masteryLevel.index;
       if (levelIndex < 0 || levelIndex > maxMasteryIndex) {
@@ -108,7 +140,11 @@ class MasteryRemainingLessonsEstimator {
       final weakLessons =
           (input.weakSubtopics < 0 ? 0 : input.weakSubtopics) *
               lessonsPerWeakSubtopic;
-      final dueLessons = _safeLessonsFromQuestions(input.dueQuestionCount);
+      final dueRange = _dueLessonsRange(
+        input.dueQuestionCount,
+        lessonDurationMinutes: lessonDurationMinutes,
+        pace: pace,
+      );
       final lowAccuracyLessons = (input.accuracy > 0.0 && input.accuracy < 0.6)
           ? correctiveLessonsForLowAccuracy
           : 0;
@@ -120,7 +156,12 @@ class MasteryRemainingLessonsEstimator {
           : 0;
 
       final corrective = weakLessons +
-          dueLessons +
+          dueRange.maxLessons +
+          lowAccuracyLessons +
+          reviewLessons +
+          forgettingLessons;
+      final correctiveMin = weakLessons +
+          dueRange.minLessons +
           lowAccuracyLessons +
           reviewLessons +
           forgettingLessons;
@@ -131,11 +172,23 @@ class MasteryRemainingLessonsEstimator {
       final lessonsRemaining = levelIndex >= maxMasteryIndex
           ? corrective
           : baseLessons + corrective;
+      final lessonsRemainingMin = levelIndex >= maxMasteryIndex
+          ? correctiveMin
+          : baseLessons + correctiveMin;
 
       final progress = _computeProgress(levelIndex, input.accuracy);
 
       return Result.success(
-        RemainingLessonsEstimate(lessonsRemaining, progress),
+        RemainingLessonsEstimate(
+          lessonsRemaining,
+          progress,
+          lessonsRemainingMin: lessonsRemainingMin,
+          lessonsRemainingMax: lessonsRemaining,
+          paceIsAssumed:
+              input.dueQuestionCount > 0 && dueRange.paceIsAssumed,
+          paceSampleSize:
+              input.dueQuestionCount > 0 ? dueRange.paceSampleSize : 0,
+        ),
       );
     } catch (e) {
       _logger.w('Failed to estimate topic remaining lessons', e);
@@ -143,6 +196,24 @@ class MasteryRemainingLessonsEstimator {
         'MasteryRemainingLessonsEstimator.estimateForTopic: $e',
       );
     }
+  }
+
+  /// Due questions converted to a lesson range: through the shared pace when a
+  /// duration is supplied, otherwise through the historical assumption.
+  static LessonsRange _dueLessonsRange(
+    int dueQuestionCount, {
+    required int lessonDurationMinutes,
+    required QuestionPace pace,
+  }) {
+    if (lessonDurationMinutes <= 0) {
+      final lessons = _safeLessonsFromQuestions(dueQuestionCount);
+      return LessonsRange(minLessons: lessons, maxLessons: lessons);
+    }
+    return const LessonPaceEstimator().lessonsForQuestions(
+      remainingQuestions: dueQuestionCount,
+      lessonDurationMinutes: lessonDurationMinutes,
+      pace: pace,
+    );
   }
 
   /// Estimate the lessons remaining across a whole subject.
@@ -153,15 +224,29 @@ class MasteryRemainingLessonsEstimator {
   static Result<RemainingLessonsEstimate> estimateForSubject(
     List<RemainingLessonsTopicInput> topics, {
     int syllabusTopicCount = 0,
+    int lessonDurationMinutes = 0,
+    QuestionPace pace = const QuestionPace.fallback(),
   }) {
     try {
       var total = 0;
+      var totalMin = 0;
+      var paceAssumed = false;
+      var paceSample = 0;
       var progressSum = 0.0;
 
       for (final topic in topics) {
-        final result = estimateForTopic(topic);
+        final result = estimateForTopic(
+          topic,
+          lessonDurationMinutes: lessonDurationMinutes,
+          pace: pace,
+        );
         if (result.isFailure) return Result.failure(result.error);
         total += result.data!.lessonsRemaining;
+        totalMin += result.data!.lessonsRemainingMin;
+        paceAssumed = paceAssumed || result.data!.paceIsAssumed;
+        if (result.data!.paceSampleSize > paceSample) {
+          paceSample = result.data!.paceSampleSize;
+        }
         progressSum += result.data!.masteryProgress;
       }
 
@@ -169,7 +254,9 @@ class MasteryRemainingLessonsEstimator {
       final uncovered =
           (syllabusTopicCount - covered).clamp(0, 1 << 30);
       // Each uncovered topic starts at novice, so it needs the full climb.
-      total += uncovered * (maxMasteryIndex * lessonsPerMasteryLevel);
+      final uncoveredLessons = uncovered * (maxMasteryIndex * lessonsPerMasteryLevel);
+      total += uncoveredLessons;
+      totalMin += uncoveredLessons;
 
       final progressDenominator =
           syllabusTopicCount > 0 ? syllabusTopicCount : covered;
@@ -177,7 +264,14 @@ class MasteryRemainingLessonsEstimator {
           ? (progressSum / progressDenominator).clamp(0.0, 1.0)
           : (covered == 0 ? 0.0 : 1.0);
 
-      return Result.success(RemainingLessonsEstimate(total, avgProgress));
+      return Result.success(RemainingLessonsEstimate(
+        total,
+        avgProgress,
+        lessonsRemainingMin: totalMin,
+        lessonsRemainingMax: total,
+        paceIsAssumed: paceAssumed,
+        paceSampleSize: paceSample,
+      ));
     } catch (e) {
       _logger.w('Failed to estimate subject remaining lessons', e);
       return Result.failure(

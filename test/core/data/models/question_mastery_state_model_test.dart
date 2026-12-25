@@ -184,6 +184,44 @@ void main() {
       });
     });
 
+    group('direct history (#3315)', () {
+      final later = baseTime.add(const Duration(hours: 1));
+
+      test('directMasteryLevel ignores an aggregate written over masteryLevel',
+          () {
+        final direct = QuestionMasteryState(
+          studentId: 'stu1',
+          questionId: 'q1',
+          correctCount: 1,
+          incorrectCount: 2,
+          lastAttempt: baseTime,
+          masteryLevel: 0.2,
+          reviewUrgency: 0.8,
+        );
+        final promoted =
+            direct.copyWith(masteryLevel: 0.95, reviewUrgency: 0.0);
+
+        expect(
+          promoted.directMasteryLevel(now: later),
+          closeTo(direct.directMasteryLevel(now: later), 1e-12),
+        );
+      });
+
+      test('directReviewUrgency restores priority cleared by aggregation', () {
+        final promoted = QuestionMasteryState(
+          studentId: 'stu1',
+          questionId: 'q1',
+          correctCount: 1,
+          incorrectCount: 2,
+          lastAttempt: baseTime,
+          masteryLevel: 0.95,
+          reviewUrgency: 0.0,
+        );
+
+        expect(promoted.directReviewUrgency(now: later), greaterThan(0.0));
+      });
+    });
+
     group('serialization', () {
       test('toJson and fromJson round-trip', () {
         final state = QuestionMasteryState(

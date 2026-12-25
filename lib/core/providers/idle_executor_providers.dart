@@ -64,6 +64,8 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   // dead LlmTask nobody starts (#2127): the executor owns the mapping from a
   // failed parent task back to its IdleTask via LlmTask.sourceId.
   taskManager.onRetry = executor.retryOwnedTask;
+  // Only prep parents carry the source the executor re-runs from.
+  taskManager.retryableTask = (task) => task.sourceId != null;
   // Push budget edits into the live executor; never rebuild it (issue #574).
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     executor.updatePrepBudget(next);
@@ -76,6 +78,7 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   ref.onDispose(() {
     if (taskManager.onRetry == executor.retryOwnedTask) {
       taskManager.onRetry = null;
+      taskManager.retryableTask = null;
     }
     executor.dispose();
   });

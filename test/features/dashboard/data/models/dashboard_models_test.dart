@@ -129,6 +129,8 @@ void main() {
     test('default constructor sets default values', () {
       const entry = WeeklyTrendEntry();
       expect(entry.week, 0);
+      expect(entry.weekNumber, 0);
+      expect(entry.weekStart, isNull);
       expect(entry.improvement, 0.0);
       expect(entry.isGap, isFalse);
     });
@@ -136,6 +138,8 @@ void main() {
     test('fromMap parses all fields', () {
       final entry = WeeklyTrendEntry.fromMap({
         'week': 12,
+        'weekNumber': 3,
+        'weekStart': DateTime(2026, 3, 16),
         'month': 3,
         'attempts': 20,
         'accuracy': 85,
@@ -143,6 +147,8 @@ void main() {
         'isGap': true,
       });
       expect(entry.week, 12);
+      expect(entry.weekNumber, 3);
+      expect(entry.weekStart, DateTime(2026, 3, 16));
       expect(entry.month, 3);
       expect(entry.attempts, 20);
       expect(entry.accuracy, 85);
@@ -150,9 +156,18 @@ void main() {
       expect(entry.isGap, isTrue);
     });
 
+    test('fromMap accepts an ISO weekStart string', () {
+      final entry = WeeklyTrendEntry.fromMap({
+        'weekStart': '2026-03-16T00:00:00.000',
+      });
+      expect(entry.weekStart, DateTime(2026, 3, 16));
+    });
+
     test('fromMap handles missing fields', () {
       final entry = WeeklyTrendEntry.fromMap({});
       expect(entry.week, 0);
+      expect(entry.weekNumber, 0);
+      expect(entry.weekStart, isNull);
       expect(entry.isGap, isFalse);
     });
   });

@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
@@ -136,39 +137,40 @@ class PreGenerateLessonTool extends PrepTool {
       };
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'lesson_prep',
-          modelId: 'lesson_generation',
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
     try {
-      final lessonResult = await _lessonAgentService.generateLesson(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        // Vision §4.1/§4.3 + §0 token principle: when this tool runs as an
-        // off-period prep task, the underlying LLM call must record its tokens
-        // under the 'lesson_prep' feature so LlmTaskType.fromFeature maps it
-        // to a prep-category task type ('background') instead of the live
-        // 'generation' bucket. Without this, actual lesson-prep tokens leak
-        // into totalLiveTokens() and corrupt the prep-vs-live ratio.
-        feature: PrepCategory.lessonPrep.taskTypeKey,
-        taskType: PrepCategory.lessonPrep.taskTypeKey,
+      // #405: one shared completion contract - failure fails the task and is
+      // never announced as ready (#2743); success settles it with the actual
+      // per-call usage instead of the pre-run estimate.
+      final lessonResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'lesson_prep',
+        modelId: 'lesson_generation',
+        body: () async {
+          final generated = await _lessonAgentService.generateLesson(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            // Vision §4.1/§4.3 + §0 token principle: when this tool runs as
+            // an off-period prep task, the underlying LLM call must record
+            // its tokens under the 'lesson_prep' feature so
+            // LlmTaskType.fromFeature maps it to a prep-category task type
+            // ('background') instead of the live 'generation' bucket. Without
+            // this, actual lesson-prep tokens leak into totalLiveTokens() and
+            // corrupt the prep-vs-live ratio.
+            feature: PrepCategory.lessonPrep.taskTypeKey,
+            taskType: PrepCategory.lessonPrep.taskTypeKey,
+          );
+          if (generated.isFailure || generated.data == null) {
+            return Result.failure(
+              generated.error ?? 'Failed to generate lesson',
+            );
+          }
+          return generated;
+        },
       );
 
-      if (lessonResult.isFailure || lessonResult.data == null) {
-        // #2743: a failed generation is never announced as ready — no
-        // completion bookkeeping and no lesson-ready notification.
-        if (taskId.isNotEmpty) {
-          _taskManager?.failTask(
-            taskId,
-            lessonResult.error ?? 'Failed to generate lesson',
-          );
-        }
+      if (lessonResult.isFailure) {
         return {
           'success': false,
           'message': 'Failed to generate lesson',
@@ -176,13 +178,6 @@ class PreGenerateLessonTool extends PrepTool {
         };
       }
       final lesson = lessonResult.data!;
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimate.total,
-        );
-      }
 
       // Vision Next-Term §4.1/§4.3 + agent_must_read.md:98 ("lesson
       // notifications"): when a pre-built lesson becomes available,
@@ -211,7 +206,6 @@ class PreGenerateLessonTool extends PrepTool {
       };
     } catch (e) {
       _logger.w('Lesson pre-generation failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     } finally {
       budgetReservation?.release();

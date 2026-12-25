@@ -2,24 +2,83 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/bounded_body_stream.dart';
 import '../../../core/utils/logger.dart';
 import 'llm_provider_profile.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
+import '../../../core/utils/string_extensions.dart';
+import 'model_pricing_store.dart';
+
+/// Canonical identity of a model id in `<vendor>/<model>` form.
+///
+/// This is the single source of truth for splitting model ids: the [AiModel]
+/// factories and the settings label read these fields instead of re-splitting
+/// the raw id, so one model is identified the same way on every path.
+class ModelIdentity {
+  /// The vendor segment before the first `/`, or `''` when the id is not
+  /// namespaced.
+  final String vendor;
+
+  /// The model part after the first `/` (the whole id when not namespaced).
+  final String model;
+
+  const ModelIdentity({required this.vendor, required this.model});
+
+  factory ModelIdentity.parse(String id) {
+    final separator = id.indexOf('/');
+    if (separator < 0) return ModelIdentity(vendor: '', model: id);
+    return ModelIdentity(
+      vendor: id.substring(0, separator).trim(),
+      model: id.substring(separator + 1).trim(),
+    );
+  }
+
+  /// Whether the id carried a non-empty `<vendor>/` prefix.
+  bool get hasVendor => vendor.isNotEmpty;
+
+  /// Human-readable model name: `:` removed, `-` and `_` rendered as spaces.
+  String get displayName => model
+      .replaceAll(':', '')
+      .replaceAll('-', ' ')
+      .replaceAll('_', ' ')
+      .trim();
+}
 
 class AiModel {
   final String id;
   final String name;
   final String provider;
+
+  /// Vendor parsed from the namespaced [id] (`<vendor>/<model>`), or `''`
+  /// when the id carries no vendor prefix.
+  final String vendor;
   final String? contextLength;
-  final String? pricing;
+  /// Catalog price per token published by the provider listing, or null
+  /// when it published none (the usage meter then falls back to its own
+  /// documented default table).
+  final TokenPricingConfig? pricing;
+
+  /// Provider-reported vision support when the catalog exposes model
+  /// modalities, or null when the listing carries no capability metadata.
   final bool? supportsVision;
+
+  /// Whether this model can serve chat/completion calls.
+  ///
+  /// Provider listings also contain non-chat models (embeddings, TTS,
+  /// whisper, image generation, moderation). Offering one of those as the
+  /// app's chat model makes every tutor/mentor/lesson completion fail, so
+  /// the settings pickers filter on this flag (#2580).
+  final bool isChatCapable;
 
   const AiModel({
     required this.id,
     required this.name,
     required this.provider,
+    this.vendor = '',
     this.contextLength,
     this.pricing,
     this.supportsVision,
+    this.isChatCapable = true,
   });
 
   static bool? _parseSupportsVision(dynamic data) {
@@ -47,6 +106,38 @@ class AiModel {
     return null;
   }
 
+  /// Model-id prefixes that never serve chat completions (OpenAI-style
+  /// listings: embeddings, speech, transcription, image generation,
+  /// moderation).
+  static const List<String> _nonChatIdPrefixes = [
+    'text-embedding',
+    'tts-',
+    'whisper-',
+    'dall-e',
+    'omni-moderation',
+    'text-moderation',
+  ];
+
+  /// Model-id fragments that identify non-chat families regardless of the
+  /// provider (Ollama embeddings such as `nomic-embed-text`,
+  /// `mxbai-embed-large`, `all-minilm`, `bge-m3`, and OpenRouter embedding
+  /// entries like `openai/text-embedding-3-small`).
+  static const List<String> _nonChatIdFragments = [
+    'embed',
+    'all-minilm',
+    'bge-',
+    'bge_',
+  ];
+
+  /// Whether [id] names a chat-capable model. Used to populate
+  /// [isChatCapable] in every listing factory.
+  static bool isChatCapableId(String id) {
+    final normalizedId = id.normalized;
+    if (_nonChatIdPrefixes.any(normalizedId.startsWith)) return false;
+    if (_nonChatIdFragments.any(normalizedId.contains)) return false;
+    return true;
+  }
+
   factory AiModel.fromOpenRouter(dynamic data) {
     String? id = data['id'] as String?;
     String? name = data['name'] as String?;
@@ -55,26 +146,81 @@ class AiModel {
         ? providers?.values.first['id'] as String?
         : null;
     String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    final pricing = _parsePricing(data['pricing']);
 
     id ??= 'unknown';
+    final identity = ModelIdentity.parse(id);
 
-    if (name == null) {
-      final parts = id.split('/');
-      name = parts.last.replaceAll(':', '').replaceAll('-', ' ');
-    }
+    name ??= identity.displayName;
 
     if (provider == null || provider.isEmpty) {
-      provider = 'Unknown';
+      // OpenRouter's /models response has no `providers` map: each id is
+      // namespaced as `<vendor>/<model>` (e.g. `anthropic/claude-3.5-sonnet`),
+      // so the vendor prefix is the model's real provider. Keep `Unknown`
+      // only when nothing is derivable.
+      provider = identity.hasVendor ? identity.vendor : 'Unknown';
     }
 
     return AiModel(
       id: id,
       name: name,
       provider: provider,
+      vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
       supportsVision: _parseSupportsVision(data),
+      isChatCapable: isChatCapableId(id),
+    );
+  }
+
+  /// Parses the listing's `pricing` map (OpenRouter reports USD per token as
+  /// strings, e.g. `{"prompt": "0.000003", "completion": "0.000015"}`) into
+  /// the shared per-token config.
+  ///
+  /// Null when either the prompt or the completion price is missing or
+  /// malformed: registering a half-known price would bill the unknown half
+  /// as free, which is worse than the meter's documented default fallback.
+  /// A missing cached-input price falls back to the prompt price so cached
+  /// input is never billed below fresh input.
+  static TokenPricingConfig? _parsePricing(dynamic raw) {
+    if (raw is! Map) return null;
+    final prompt = double.tryParse('${raw['prompt']}');
+    final completion = double.tryParse('${raw['completion']}');
+    if (prompt == null || completion == null) return null;
+    final cacheRead = double.tryParse('${raw['input_cache_read']}');
+    return TokenPricingConfig(
+      inputCostPerToken: prompt,
+      outputCostPerToken: completion,
+      cachedInputCostPerToken: cacheRead ?? prompt,
+    );
+  }
+
+  static double? _parsePriceValue(dynamic raw) {
+    if (raw is num) return raw.toDouble();
+    if (raw is String) return double.tryParse(raw);
+    return null;
+  }
+
+  /// Parses an OpenAI-compatible listing's nested `cost.text.{input,output}`
+  /// price map (USD per million tokens) into per-token pricing.
+  ///
+  /// Null unless both input and output prices are valid: a half-known price
+  /// would bill the unknown half as free.
+  static TokenPricingConfig? _parseOpenAICompatiblePricing(dynamic raw) {
+    if (raw is! Map) return null;
+    final text = raw['text'];
+    if (text is! Map) return null;
+    final input = text['input'];
+    final output = text['output'];
+    final inputPrice = input is Map ? _parsePriceValue(input['price']) : null;
+    final outputPrice = output is Map ? _parsePriceValue(output['price']) : null;
+    if (inputPrice == null || outputPrice == null) return null;
+    final cache = text['cache_read'];
+    final cachePrice = cache is Map ? _parsePriceValue(cache['price']) : null;
+    return TokenPricingConfig(
+      inputCostPerToken: inputPrice / 1000000,
+      outputCostPerToken: outputPrice / 1000000,
+      cachedInputCostPerToken: (cachePrice ?? inputPrice) / 1000000,
     );
   }
 
@@ -93,11 +239,17 @@ class AiModel {
   @override
   String toString() => 'AiModel(id: $id, name: $name, provider: $provider)';
 
+  /// Builds a model from a bare id using the same canonical [ModelIdentity]
+  /// parse as [AiModel.fromOpenRouter], so both paths agree on vendor and name.
   factory AiModel.fromId(String id) {
-    String name = id.split('/').last.replaceAll(':', '').replaceAll('-', ' ');
-    String provider = 'Unknown';
-
-    return AiModel(id: id, name: name, provider: provider);
+    final identity = ModelIdentity.parse(id);
+    return AiModel(
+      id: id,
+      name: identity.displayName,
+      provider: identity.hasVendor ? identity.vendor : 'Unknown',
+      vendor: identity.vendor,
+      isChatCapable: isChatCapableId(id),
+    );
   }
 
   factory AiModel.fromOllama(dynamic data) {
@@ -106,6 +258,7 @@ class AiModel {
       id: name,
       name: name.replaceAll(':', ' ').replaceAll('-', ' '),
       provider: 'Ollama',
+      isChatCapable: isChatCapableId(name),
     );
   }
 
@@ -121,10 +274,7 @@ class AiModel {
         : id.replaceAll('-', ' ').replaceAll('_', ' ');
     final limit = data['limit'] as Map?;
     final contextLength = limit?['context']?.toString();
-    final cost = data['cost'] as Map?;
-    final textCost = cost?['text'] as Map?;
-    final inputCost = textCost?['input'] as Map?;
-    final pricing = inputCost?['price']?.toString();
+    final pricing = _parseOpenAICompatiblePricing(data['cost']);
     return AiModel(
       id: id,
       name: name,
@@ -132,6 +282,7 @@ class AiModel {
       contextLength: contextLength,
       pricing: pricing,
       supportsVision: _parseSupportsVision(data),
+      isChatCapable: isChatCapableId(id),
     );
   }
 
@@ -142,10 +293,46 @@ class AiModel {
       AiModel.fromOpenAICompatible(data, provider: 'OpenCode Go');
 }
 
+/// Registers every model's catalog price in [TokenPricingConfig], the single
+/// table the usage meter, the task portal and the preparation caps read (#393).
+///
+/// Call this with the listing the app actually fetched: a configured model is
+/// then billed at its real rate instead of the meter's default fallback, so a
+/// cheap and a flagship model no longer cost the same for equal tokens.
+/// Models without a published price keep the documented default.
+/// Returns the number of models registered.
+int registerCatalogPricing(Iterable<AiModel> models) {
+  var registered = 0;
+  for (final model in models) {
+    final pricing = model.pricing;
+    if (pricing == null) continue;
+    TokenPricingConfig.registerModelPricing(model.id, (_) => pricing);
+    registered++;
+  }
+  return registered;
+}
+
+/// [registerCatalogPricing] plus persistence: remembers the learned prices in
+/// [ModelPricingStore] so a restart does not forget them (#393).
+///
+/// Returns the number of models registered in the in-memory table. A failed
+/// persist only logs: the current process still prices correctly.
+Future<int> learnCatalogPricing(Iterable<AiModel> models) async {
+  final registered = registerCatalogPricing(models);
+  if (registered > 0) {
+    await ModelPricingStore.save({
+      for (final model in models)
+        if (model.pricing != null) model.id: model.pricing!,
+    });
+  }
+  return registered;
+}
+
 class ModelListingService {
   final String _apiKey;
   final String _baseUrl;
   final http.Client _httpClient;
+  final Duration _requestTimeout;
   final LlmProvider? _provider;
   static final Logger _logger = const Logger('ModelListingService');
 
@@ -153,10 +340,12 @@ class ModelListingService {
     required String apiKey,
     String baseUrl = '',
     http.Client? httpClient,
+    Duration requestTimeout = Timeouts.apiCall,
     LlmProvider? provider,
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
+        _requestTimeout = requestTimeout,
         _provider = provider;
 
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
@@ -172,8 +361,7 @@ class ModelListingService {
     // URL requested.
     final requestBaseUrl = profile.normalizeBaseUrl(_baseUrl);
     try {
-      if (!isAllowedEndpoint(requestBaseUrl, ollama: profile.allowsLocalHttp)) {
-        return Result.failure('Insecure or invalid provider endpoint');
+      if (!profile.isEndpointAllowed(requestBaseUrl)) {        return Result.failure('Insecure or invalid provider endpoint');
       }
       return await _requestModels(
         url: '$requestBaseUrl${profile.modelsPath}',
@@ -202,7 +390,16 @@ class ModelListingService {
     bool Function(dynamic model)? filter,
     Map<String, String>? headers,
   }) async {
-    final response = await _httpClient.get(Uri.parse(url), headers: headers);
+    final request = http.Request('GET', Uri.parse(url));
+    if (headers != null) request.headers.addAll(headers);
+    final response = await _httpClient.send(request).timeout(_requestTimeout);
+    // Bound the body (#3764): a hostile or broken provider must not be able
+    // to buffer an unbounded response.
+    final bodyResult = await readBoundedBody(
+      response,
+      chunkTimeout: Timeouts.apiCall,
+      deadline: Timeouts.apiCall * 2,
+    );
 
     if (response.statusCode != 200) {
       final message =
@@ -210,9 +407,16 @@ class ModelListingService {
       _logger.w(message);
       return Result.failure(message, errorKind: classifyResultError(message));
     }
+    if (bodyResult.isFailure) {
+      _logger.w('Unusable $providerName models response: ${bodyResult.error}');
+      return Result.failure(
+        bodyResult.error,
+        errorKind: bodyResult.errorKind,
+      );
+    }
 
     try {
-      final decoded = json.decode(response.body);
+      final decoded = json.decode(bodyResult.data!);
       final models = decoded is Map<String, dynamic> ? decoded[listKey] : null;
       if (models is! List) {
         final message =

@@ -2,8 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:hive/src/adapters/date_time_adapter.dart';
+import 'package:hive/src/binary/binary_reader_impl.dart';
+import 'package:hive/src/binary/binary_writer_impl.dart';
+import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
+
+import '../../../helpers/hive_test_utils.dart';
 
 late String _hivePath;
 
@@ -25,8 +31,16 @@ void main() {
   group('LearningPreferenceAdapter', () {
     test('typeId is 43', () => expect(LearningPreferenceAdapter().typeId, 43));
 
-    test('hashCode and equality', () {
-      expect(LearningPreferenceAdapter().hashCode, LearningPreferenceAdapter().hashCode);
+    test('read without lastUpdated uses epoch sentinel, not now', () {
+      final adapter = LearningPreferenceAdapter();
+      // numOfFields=1, field 0 (studentId); no field 7 (lastUpdated).
+      final cache = <int, dynamic>{0: 1, 1: 0, 2: 'stu-missing'};
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.studentId, 'stu-missing');
+      expect(restored.lastUpdated, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
+    test('equality', () {
       expect(LearningPreferenceAdapter() == LearningPreferenceAdapter(), isTrue);
       expect(LearningPreferenceAdapter() == Object(), isFalse);
     });
@@ -58,6 +72,56 @@ void main() {
       expect(restored.methodObservationCounts['exercise'], 1);
       expect(restored.lastUpdated, updated);
       await box.close();
+    });
+
+    // #1133: a frame written without field 0 must decode, not throw.
+    test('reads a manually written frame with field 0 absent', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(LearningPreferenceAdapter());
+      final adapter = LearningPreferenceAdapter();
+      final updated = DateTime(2026, 7, 23);
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(4); // numOfFields (field 0 deliberately absent)
+      writer.writeByte(1);
+      writer.write('quiz');
+      writer.writeByte(6);
+      writer.write({'quiz': 0.7, 'bad': 'not-a-number', 42: 1.5});
+      writer.writeByte(8);
+      writer.write({'quiz': 2, 'bad': 'not-a-count', 42: 3});
+      writer.writeByte(7);
+      writer.write(updated);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.studentId, '');
+      expect(restored.preferredBlockType, 'quiz');
+      expect(restored.methodEffectivenessScores, {'quiz': 0.7});
+      expect(restored.methodObservationCounts, {'quiz': 2});
+      expect(restored.lastUpdated, updated);
+    });
+
+    test('reads a frame whose field 0 has a non-String value as empty id', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(LearningPreferenceAdapter());
+      final adapter = LearningPreferenceAdapter();
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(2);
+      writer.writeByte(0);
+      writer.write(123);
+      writer.writeByte(6);
+      writer.write('not-a-map');
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.studentId, '');
+      expect(restored.methodEffectivenessScores, isEmpty);
+      expect(restored.methodObservationCounts, isEmpty);
     });
 
     test('write/read with defaults', () async {

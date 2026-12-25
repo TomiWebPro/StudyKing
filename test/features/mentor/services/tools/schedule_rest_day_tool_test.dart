@@ -1,9 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'test_helpers.dart';
 
 class _AdvancingClock implements Clock {
@@ -19,15 +23,25 @@ class _AdvancingClock implements Clock {
   DateTime now() => _now;
 }
 
+/// The gate every tool under test uses; [main]'s setUp starts a fresh one per
+/// test and each confirmation below models the student's reply (#3708).
+late ConfirmationGate gate;
+
 void main() {
   group('ScheduleRestDayTool', () {
     late FakePlannerService planner;
 
     setUpAll(() async {
+      // DateFormat needs locale date symbols outside a MaterialApp.
+      await initializeDateFormatting('en');
+      await initializeDateFormatting('es');
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    setUp(() => planner = FakePlannerService());
+    setUp(() {
+      planner = FakePlannerService();
+      gate = ConfirmationGate();
+    });
 
     test('first call only proposes a rest day and never mutates the plan',
         () async {
@@ -35,6 +49,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final date = DateTime(2026, 1, 31);
@@ -62,6 +77,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final date = DateTime(2026, 2, 14);
@@ -70,6 +86,7 @@ void main() {
       });
       final token = proposal['confirmationToken'] as String;
 
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': token,
@@ -96,6 +113,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({
@@ -114,6 +132,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final proposal = await tool.execute({
@@ -121,6 +140,7 @@ void main() {
       });
       final token = proposal['confirmationToken'] as String;
 
+      gate.beginStudentTurn();
       final edited = await tool.execute({
         'date': DateTime(2026, 4, 2).toIso8601String(),
         'confirmationToken': token,
@@ -134,10 +154,11 @@ void main() {
     test('an expired proposal cannot be confirmed', () async {
       planner.markRestDayResult = true;
       final clock = _AdvancingClock(DateTime(2026, 5, 5, 9));
+      gate = ConfirmationGate(clock: clock);
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: ConfirmationGate(clock: clock),
+        confirmationGate: gate,
       );
 
       final date = DateTime(2026, 5, 5);
@@ -149,6 +170,7 @@ void main() {
       // Move past the gate's 15-minute TTL before the confirmation call.
       clock.advance(const Duration(minutes: 16));
 
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': token,
@@ -164,6 +186,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       // The local calendar day of this UTC instant depends on the test
@@ -182,6 +205,7 @@ void main() {
         expectedDay.toIso8601String(),
       );
 
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': expectedDay.toIso8601String(),
         'confirmationToken': token,
@@ -198,6 +222,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       // 23:30Z is already the next day in UTC+ timezones (and 02:00Z on
@@ -216,6 +241,7 @@ void main() {
       );
       expect(planner.markRestDayCallCount, 0);
 
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': raw,
         'confirmationToken': token,
@@ -227,10 +253,39 @@ void main() {
       // marked and reported back to the student.
       expect(planner.lastMarkRestDayDate, expectedDay);
       expect(confirmed['date'], expectedDay.toIso8601String());
+      final message = confirmed['message'] as String;
       expect(
-        confirmed['message'] as String,
-        contains(expectedDay.toIso8601String()),
+        message,
+        contains(formatDate(expectedDay, l10n: AppLocalizationsEn())),
       );
+      expect(message, isNot(contains(expectedDay.toIso8601String())));
+    });
+
+    test('reports the rest day with a localized date in the Spanish locale',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'es',
+        confirmationGate: gate,
+      );
+
+      final date = DateTime(2026, 2, 3);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      gate.beginStudentTurn();
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(
+        confirmed['message'],
+        AppLocalizationsEs().toolScheduleRestDayResult(
+          formatDate(date, l10n: AppLocalizationsEs()),
+        ),
+      );
+      expect(confirmed['message'] as String, isNot(contains('2026-')));
     });
 
     test('localCalendarDay converts a UTC instant to the local day', () {
@@ -251,12 +306,14 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final date = DateTime(2026, 6, 20);
       final proposal = await tool.execute({
         'date': date.toIso8601String(),
       });
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': proposal['confirmationToken'] as String,
@@ -273,12 +330,14 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final date = DateTime(2026, 6, 15);
       final proposal = await tool.execute({
         'date': date.toIso8601String(),
       });
+      gate.beginStudentTurn();
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': proposal['confirmationToken'] as String,
@@ -293,6 +352,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({
@@ -312,6 +372,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({});
@@ -326,6 +387,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       await tool.execute({});

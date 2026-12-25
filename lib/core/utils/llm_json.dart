@@ -34,29 +34,10 @@ class LlmJson {
   /// Returns a failure (and logs the raw structure) when no JSON value can be
   /// decoded.
   static Result<Object?> decode(String raw, {required String context}) {
-    final text = _stripFences(raw).trim();
-    if (text.isEmpty) {
-      _logger.w('$context: empty LLM response, expected JSON');
-      return Result.failure('$context: empty response');
-    }
+    final found = _firstDecodable(raw);
+    if (found != null) return Result.success(found.value);
 
-    final direct = _tryDecode(text);
-    if (direct.ok) {
-      return Result.success(_unwrapStringified(direct.value));
-    }
-
-    final span = _extractJsonSpan(text);
-    if (span != null) {
-      final nested = _tryDecode(span);
-      if (nested.ok) {
-        return Result.success(_unwrapStringified(nested.value));
-      }
-    }
-
-    _logger.w(
-      '$context: could not decode JSON from LLM response: ${_preview(raw)}',
-    );
-    return Result.failure('$context: response is not valid JSON');
+    return Result.failure(_noJsonError(raw, context: context));
   }
 
   /// Decodes [raw] and requires the payload to be a JSON object.
@@ -64,17 +45,50 @@ class LlmJson {
     String raw, {
     required String context,
   }) {
-    final decoded = decode(raw, context: context);
-    if (decoded.isFailure) return Result.failure(decoded.error);
+    final found = _firstDecodable(
+      raw,
+      accept: (value) => value is Map<String, dynamic>,
+    );
+    if (found != null) {
+      return Result.success(found.value as Map<String, dynamic>);
+    }
 
-    final value = decoded.data;
-    if (value is Map<String, dynamic>) return Result.success(value);
+    final any = _firstDecodable(raw);
+    if (any == null) {
+      return Result.failure(_noJsonError(raw, context: context));
+    }
 
     _logger.w(
-      '$context: expected a JSON object, got ${value.runtimeType}: '
+      '$context: expected a JSON object, got ${any.value.runtimeType}: '
       '${_preview(raw)}',
     );
     return Result.failure('$context: expected a JSON object');
+  }
+
+  /// Decodes [raw] and requires the payload to be a JSON array.
+  ///
+  /// A decodable non-array (e.g. a metadata object printed before the array)
+  /// never wins over a later array candidate, so callers that own an array
+  /// contract do not have to re-scan the raw text themselves.
+  static Result<List<dynamic>> decodeList(
+    String raw, {
+    required String context,
+  }) {
+    final found = _firstDecodable(raw, accept: (value) => value is List);
+    if (found != null) {
+      return Result.success(found.value as List<dynamic>);
+    }
+
+    final any = _firstDecodable(raw);
+    if (any == null) {
+      return Result.failure(_noJsonError(raw, context: context));
+    }
+
+    _logger.w(
+      '$context: expected a JSON array, got ${any.value.runtimeType}: '
+      '${_preview(raw)}',
+    );
+    return Result.failure('$context: expected a JSON array');
   }
 
   /// Decodes [raw] and extracts an item list that is either a bare JSON array
@@ -88,21 +102,30 @@ class LlmJson {
     required String itemsKey,
     required String context,
   }) {
-    final decoded = decode(raw, context: context);
-    if (decoded.isFailure) return Result.failure(decoded.error);
-
-    final value = decoded.data;
-    if (value is List) return Result.success(value);
-    if (value is Map<String, dynamic>) {
-      return _itemsFromMap(value, itemsKey: itemsKey, context: context);
+    final found = _firstDecodable(
+      raw,
+      accept: (value) => value is List || value is Map<String, dynamic>,
+    );
+    if (found == null) {
+      final any = _firstDecodable(raw);
+      if (any == null) {
+        return Result.failure(_noJsonError(raw, context: context));
+      }
+      _logger.w(
+        '$context: expected a JSON array or an object with "$itemsKey", got '
+        '${any.value.runtimeType}: ${_preview(raw)}',
+      );
+      return Result.failure(
+        '$context: unexpected response structure (${any.value.runtimeType})',
+      );
     }
 
-    _logger.w(
-      '$context: expected a JSON array or an object with "$itemsKey", got '
-      '${value.runtimeType}: ${_preview(raw)}',
-    );
-    return Result.failure(
-      '$context: unexpected response structure (${value.runtimeType})',
+    final value = found.value;
+    if (value is List) return Result.success(value);
+    return _itemsFromMap(
+      value as Map<String, dynamic>,
+      itemsKey: itemsKey,
+      context: context,
     );
   }
 
@@ -174,38 +197,136 @@ class LlmJson {
     return Result.failure('$context: "$itemsKey" is not a JSON array');
   }
 
-  static String _stripFences(String raw) {
-    final trimmed = raw.trim();
-    // Prefer an outer fence over the first fenced span: JSON strings may hold
-    // their own fences (chart/markdown content), which would end the
-    // non-greedy match early and corrupt the payload.
-    final outer = _outerFence.firstMatch(trimmed);
-    if (outer != null) return outer.group(1) ?? trimmed;
-    final fenced = _fencedBlock.firstMatch(trimmed);
-    if (fenced != null) return fenced.group(1) ?? trimmed;
-    return trimmed;
+  /// First candidate of [raw] that decodes, optionally constrained to a shape.
+  ///
+  /// Candidates are tried in priority order (see [_candidates]); this is what
+  /// keeps a stray bracket or code fence from masking the real payload.
+  static ({Object? value})? _firstDecodable(
+    String raw, {
+    bool Function(Object? value)? accept,
+  }) {
+    for (final candidate in _candidates(raw)) {
+      final decoded = _tryDecode(candidate);
+      if (!decoded.ok) continue;
+      final value = _unwrapStringified(decoded.value);
+      if (accept == null || accept(value)) return (value: value);
+    }
+    return null;
   }
 
-  /// Finds the outermost JSON span inside prose, e.g.
-  /// `Here you go: [{"front": "Q"}] Enjoy!`.
-  static String? _extractJsonSpan(String text) {
-    final objectStart = text.indexOf('{');
-    final arrayStart = text.indexOf('[');
-    if (objectStart < 0 && arrayStart < 0) return null;
+  /// Every plausible JSON payload in [raw], most likely first.
+  ///
+  /// Whole text, then the whole-response fence, then each fenced block (JSON
+  /// fences before unlabelled ones before other languages), then balanced
+  /// `{...}`/`[...]` regions in prose. Deduplicated so a payload is decoded
+  /// once.
+  static Iterable<String> _candidates(String raw) sync* {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
 
-    final int start;
-    if (objectStart < 0) {
-      start = arrayStart;
-    } else if (arrayStart < 0) {
-      start = objectStart;
-    } else {
-      start = objectStart < arrayStart ? objectStart : arrayStart;
+    final seen = <String>{};
+    String? fresh(String? candidate) {
+      final text = candidate?.trim();
+      if (text == null || text.isEmpty || !seen.add(text)) return null;
+      return text;
     }
 
-    final closer = text[start] == '{' ? '}' : ']';
-    final end = text.lastIndexOf(closer);
-    if (end <= start) return null;
-    return text.substring(start, end + 1);
+    final whole = fresh(trimmed);
+    if (whole != null) yield whole;
+
+    // A fence wrapping the whole response is the payload wrapper: use its
+    // content (greedy, so inner fences inside JSON strings survive).
+    final outer = _outerFence.firstMatch(trimmed);
+    if (outer != null) {
+      final content = fresh(outer.group(1));
+      if (content != null) {
+        yield content;
+        yield* _balancedRegions(content).map(fresh).whereType<String>();
+      }
+      return;
+    }
+
+    final blocks = _fencedBlock.allMatches(trimmed).toList();
+    for (var rank = 0; rank < 3; rank++) {
+      for (final block in blocks) {
+        if (_fenceRank(block) != rank) continue;
+        final content = fresh(block.group(1));
+        if (content != null) yield content;
+      }
+    }
+
+    yield* _balancedRegions(trimmed).map(fresh).whereType<String>();
+  }
+
+  /// 0 = `json` fence, 1 = unlabelled fence, 2 = another language.
+  static int _fenceRank(Match block) {
+    final opener = block
+        .group(0)!
+        .substring(3)
+        .split('\n')
+        .first
+        .trim()
+        .toLowerCase();
+    if (opener.startsWith('json')) return 0;
+    if (opener.isEmpty) return 1;
+    return 2;
+  }
+
+  /// Every balanced `{...}`/`[...]` region, left to right, string-aware.
+  static Iterable<String> _balancedRegions(String text) sync* {
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch != '{' && ch != '[') continue;
+      final end = _matchingCloser(text, i);
+      if (end != null) yield text.substring(i, end + 1);
+    }
+  }
+
+  /// Index of the closer matching the opener at [start], or null.
+  ///
+  /// Braces inside JSON strings and escaped quotes do not count.
+  static int? _matchingCloser(String text, int start) {
+    final stack = <String>[];
+    var inString = false;
+    var escaped = false;
+
+    for (var i = start; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == r'\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{' || ch == '[') {
+        stack.add(ch);
+      } else if (ch == '}' || ch == ']') {
+        if (stack.isEmpty) return null;
+        final open = stack.removeLast();
+        final matches =
+            (open == '{' && ch == '}') || (open == '[' && ch == ']');
+        if (!matches) return null;
+        if (stack.isEmpty) return i;
+      }
+    }
+    return null;
+  }
+
+  static String? _noJsonError(String raw, {required String context}) {
+    if (raw.trim().isEmpty) {
+      _logger.w('$context: empty LLM response, expected JSON');
+      return '$context: empty response';
+    }
+    _logger.w(
+      '$context: could not decode JSON from LLM response: ${_preview(raw)}',
+    );
+    return '$context: response is not valid JSON';
   }
 
   static Object? _unwrapStringified(Object? value) {

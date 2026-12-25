@@ -68,7 +68,7 @@ Manages review of incorrect answers:
 
 - `getMistakesFromSession(studentId, subjectId, after?)` — Get mistakes from a session period, deduplicated by question
 - `getPendingMistakes(studentId, subjectId)` — Get mistakes where the last attempt was incorrect and no subsequent correct attempt exists
-- `isQuestionCorrected(questionId)` — Check if a question has ever been answered correctly
+- `isQuestionCorrected(questionId, studentId: ...)` — Check if that student has ever answered a question correctly (another student's correct attempt does not count)
 - `extractRedoQuestions(mistakes)` — Extract `Question` list from `MistakeEntry` list for re-practice
 - Each `MistakeEntry` contains the question, attempt, correct answer, and explanation
 
@@ -77,7 +77,7 @@ Manages review of incorrect answers:
 Pre-session readiness assessment:
 
 - `scoreQuestions(questions)` — Scores a list of questions by urgency (40%), readiness inverse (30%), days since last attempt (20%), confidence gap (10%), and question difficulty (5%)
-- Returns `List<ScoredQuestion>` sorted by descending score for optimal review ordering
+- Returns `Result<List<ScoredQuestion>>` (sorted by descending score for optimal review ordering); the failure carries the mastery-load error so callers can distinguish "no data" from "load failed"
 - Loads topic and question mastery data lazily from `MasteryGraphService`
 
 ### PracticeDataService
@@ -85,10 +85,10 @@ Pre-session readiness assessment:
 Data aggregation for practice metrics:
 
 - `fetchSubjects()` — Get all subjects
-- `loadDueCounts(subjects)` — Load due review counts per subject
-- `loadTopicsWithNames(questionRepo)` — Build topic ID → name map
-- `loadTopicIds(questionRepo)` — Get all unique topic IDs from questions
-- `loadWeakAreaQuestions(masteryService)` — Get questions from weak topics
+- `loadDueCounts(subjects)` → `Result<Map<String, int>>` — Load due review counts per subject; a subject's failed read fails the whole load instead of becoming `0`
+- `loadTopicsWithNames(questionRepo)` → `Result<Map<String, String>>` — Build topic ID → name map (repository failures propagate)
+- `loadTopicIds(questionRepo)` → `Result<List<String>>` — Get all unique topic IDs from questions (repository failures propagate)
+- `loadWeakAreaQuestions(masteryService)` → `Result<List<Question>>` — Get questions from weak topics (student-id, mastery and question failures propagate)
 
 ### QuestionTypeLocalizer
 

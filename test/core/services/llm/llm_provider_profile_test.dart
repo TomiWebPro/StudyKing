@@ -108,11 +108,11 @@ void main() {
 
       expect(LlmProvider.openAI.profile.keyDescription(en), en.openAiKeyDescription);
       expect(LlmProvider.openAI.profile.keyDescription(es), es.openAiKeyDescription);
-      expect(LlmProvider.custom.profile.keyDescription(en), en.customKeyDescription);
-      expect(LlmProvider.custom.profile.keyDescription(es), es.customKeyDescription);
+      expect(LlmProvider.custom.profile.keyDescription(en), en.customEndpointKeyDescription);
+      expect(LlmProvider.custom.profile.keyDescription(es), es.customEndpointKeyDescription);
       expect(LlmProvider.custom.profile.displayName(en), en.customProvider);
       expect(LlmProvider.custom.profile.displayName(es), es.customProvider);
-      expect(LlmProvider.custom.profile.apiKeyHint(en), en.customApiKeyHint);
+      expect(LlmProvider.custom.profile.apiKeyHint(en), en.apiKeyHintCustom);
       expect(LlmProvider.ollama.profile.apiKeyHint(en), en.ollamaNoKeyRequired);
       expect(LlmProvider.openAI.profile.apiKeyHint(en), en.openAiApiKeyHint);
       expect(LlmProvider.openCodeGo.profile.apiKeyHint(en), en.openCodeGoApiKeyHint);

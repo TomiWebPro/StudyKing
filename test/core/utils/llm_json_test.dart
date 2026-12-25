@@ -50,6 +50,49 @@ void main() {
       expect(result.data, equals([1, 2, 3]));
     });
 
+    test('decodes a valid array followed by prose containing another [...]',
+        () {
+      final result = LlmJson.decode(
+        'Here are the variants: [{"text": "Q1"}, {"text": "Q2"}] '
+        'Note: option [B] is the distractor.',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(2));
+      expect(result.data, equals([
+        {'text': 'Q1'},
+        {'text': 'Q2'},
+      ]));
+    });
+
+    test('decodes a nested object wrapped in prose', () {
+      final result = LlmJson.decode(
+        'Result: {"plan": {"days": [1, 2]}, "ok": true} - done.',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals({
+        'plan': {
+          'days': [1, 2],
+        },
+        'ok': true,
+      }));
+    });
+
+    test('ignores brackets inside JSON strings', () {
+      final result = LlmJson.decode(
+        'Here: [{"text": "use [x] and {y} here"}] done',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals([
+        {'text': 'use [x] and {y} here'},
+      ]));
+    });
+
     test('unwraps one level of stringified JSON', () {
       final result = LlmJson.decode(
         '"[{\\"front\\": \\"Q\\", \\"back\\": \\"A\\"}]"',
@@ -60,6 +103,29 @@ void main() {
       expect(result.data, equals([
         {'front': 'Q', 'back': 'A'},
       ]));
+    });
+
+    test('skips a bracketed prose aside before the JSON object', () {
+      final result = LlmJson.decode(
+        'Here [note] is the JSON: {"a": 1}',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals({'a': 1}));
+    });
+
+    test('prefers a JSON fence over an earlier dart fence', () {
+      const raw = '```dart\nvoid main() {}\n```\n```json\n{"a": 1}\n```';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.isSuccess, isTrue);
+      expect(decoded.data, equals({'a': 1}));
+
+      // The dart fence's `{}` must not win just because it decodes first.
+      final object = LlmJson.decodeObject(raw, context: 'test');
+      expect(object.isSuccess, isTrue);
+      expect(object.data, equals({'a': 1}));
     });
 
     test('returns failure for prose without JSON', () {
@@ -98,6 +164,55 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('expected a JSON object'));
+    });
+
+    test('keeps scanning past an earlier decodable non-object', () {
+      const raw = 'Options [1, 2] and the answer {"a": 1}';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.data, equals([1, 2]));
+
+      final object = LlmJson.decodeObject(raw, context: 'test');
+      expect(object.isSuccess, isTrue);
+      expect(object.data, equals({'a': 1}));
+    });
+  });
+
+  group('LlmJson.decodeList', () {
+    test('returns the array', () {
+      final result = LlmJson.decodeList('[1, 2]', context: 'test');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals([1, 2]));
+    });
+
+    test('returns failure for an object', () {
+      final result = LlmJson.decodeList('{"a": 1}', context: 'test');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('expected a JSON array'));
+    });
+
+    test('keeps scanning past an earlier decodable non-list', () {
+      const raw = 'Metadata {"count": 2} variants [{"text": "a"}]';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.data, isA<Map<String, dynamic>>());
+
+      final list = LlmJson.decodeList(raw, context: 'test');
+      expect(list.isSuccess, isTrue);
+      expect(
+        list.data,
+        equals([
+          {'text': 'a'},
+        ]),
+      );
+    });
+
+    test('returns failure for prose without JSON', () {
+      final result = LlmJson.decodeList('no json here', context: 'test');
+
+      expect(result.isFailure, isTrue);
     });
   });
 

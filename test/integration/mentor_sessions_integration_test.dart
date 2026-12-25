@@ -272,6 +272,7 @@ class _FakeLlMService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'test response';
   }

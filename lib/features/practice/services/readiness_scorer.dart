@@ -1,20 +1,13 @@
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
-
-/// Calendar-day difference `a - b` in whole days. Both
-/// arguments are local timestamps; the computation is done
-/// on UTC-normalized dates so a DST transition (a 23h or
-/// 25h calendar day) cannot shift the result the way
-/// elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
+import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 
 class ScoredQuestion {
   final Question question;
@@ -22,11 +15,22 @@ class ScoredQuestion {
   final MasteryState? topicMastery;
   final QuestionMasteryState? questionMastery;
 
+  /// Concept-level verdict from [VariantMasteryRules] over the question's
+  /// variant family: true once the student has demonstrated understanding
+  /// across enough distinct variants of the same concept.
+  final bool conceptMastered;
+
+  /// Concept-level mastery in [0, 1] from [VariantMasteryRules] (average of
+  /// attempted family members); 0 when no family member was attempted.
+  final double conceptMasteryLevel;
+
   const ScoredQuestion({
     required this.question,
     required this.score,
     this.topicMastery,
     this.questionMastery,
+    this.conceptMastered = false,
+    this.conceptMasteryLevel = 0.0,
   });
 }
 
@@ -80,6 +84,12 @@ class ReadinessScorer {
   /// form) rather than repeating the exact question the student failed.
   static const double wrongVariantBoost = 0.15;
 
+  /// Score removed from a question whose variant family is already
+  /// concept-mastered ([VariantMasteryRules.isConceptMastered]): the
+  /// concept has been proven across distinct surface forms, so it needs
+  /// less urgent re-testing than an unmastered one.
+  static const double conceptMasteredPenalty = 0.2;
+
   /// Ids of questions the student recently answered incorrectly. When provided,
   /// the scorer prefers showing a variant of any related concept so the student
   /// re-demonstrates understanding with different values.
@@ -103,48 +113,109 @@ class ReadinessScorer {
     }
   }
 
-  bool _loading = false;
+  /// Single-flight guard for the mastery snapshot read: concurrent callers
+  /// share one in-flight load instead of each starting a duplicate read
+  /// (architect CONVERGE `single-flight-serialization`).
+  final InFlightGuard _loadGuard = InFlightGuard();
 
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
   /// requiring an app restart. Constructor-injected maps skip this entirely.
-  Future<void> _ensureDataLoaded() async {
-    if (_mapsInjected || _loading) return;
-    if (_masteryService == null || _studentIdService == null) return;
-    _loading = true;
+  ///
+  /// Returns a failure when the snapshot could not be read (student id,
+  /// mastery init or either mastery read) so callers can distinguish "no
+  /// mastery data" from "could not load". The previously loaded maps are kept
+  /// on failure - a later successful reload replaces them.
+  Future<Result<void>> _ensureDataLoaded() {
+    if (_mapsInjected ||
+        _masteryService == null ||
+        _studentIdService == null) {
+      return Future.value(Result<void>.success(null));
+    }
+    // Concurrent callers share one in-flight load instead of being told
+    // "success" while the snapshot is still empty. The guard releases the
+    // slot on completion or failure, so a later call retries.
+    return _loadGuard.run('readiness-load', _loadMasteryData);
+  }
 
+  Future<Result<void>> _loadMasteryData() async {
+    final masteryService = _masteryService!;
+    final studentIdService = _studentIdService!;
     try {
-      await _masteryService.init();
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      final initResult = await masteryService.init();
+      if (initResult.isFailure) {
+        return Result.failure(
+          initResult.error ?? 'Failed to initialize mastery service',
+          errorKind: initResult.errorKind,
+        );
+      }
 
-      final topicResult = await _masteryService.getAllTopicMastery(studentId);
-      if (topicResult.isSuccess && topicResult.data != null) {
+      final studentIdResult = studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        return Result.failure(
+          studentIdResult.error ?? 'Student id unavailable',
+          errorKind: studentIdResult.errorKind,
+        );
+      }
+
+      final topicResult = await masteryService.getAllTopicMastery(studentId);
+      if (topicResult.isFailure) {
+        return Result.failure(
+          topicResult.error ?? 'Failed to load topic mastery',
+          errorKind: topicResult.errorKind,
+        );
+      }
+      if (topicResult.data != null) {
         _topicMasteryMap = {
           for (final state in topicResult.data!) state.topicId: state,
         };
       }
 
       final questionResult =
-          await _masteryService.getAllQuestionMastery(studentId);
-      if (questionResult.isSuccess && questionResult.data != null) {
+          await masteryService.getAllQuestionMastery(studentId);
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error ?? 'Failed to load question mastery',
+          errorKind: questionResult.errorKind,
+        );
+      }
+      if (questionResult.data != null) {
         _questionMasteryMap = {
           for (final state in questionResult.data!) state.questionId: state,
         };
       }
+
+      return Result<void>.success(null);
     } catch (e) {
       _logger.w('Error loading mastery data', e);
-    } finally {
-      _loading = false;
+      return Result.failure(e.toString(),
+          errorKind: classifyResultError(e));
     }
   }
 
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
-    await _ensureDataLoaded();
-    if (questions.isEmpty) return [];
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) {
+      return Result.failure(
+        loadResult.error,
+        errorKind: loadResult.errorKind,
+      );
+    }
+    if (questions.isEmpty) return Result.success([]);
 
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = wrongQuestionIds ?? const <String>{};
+
+    final byGroupId = <String, List<Question>>{};
+    for (final q in questions) {
+      if (q.variantGroupId.isNotEmpty) {
+        (byGroupId[q.variantGroupId] ??= []).add(q);
+      }
+    }
 
     final scored = questions.map((q) {
       final topicMastery = _topicMasteryMap[q.topicId];
@@ -153,11 +224,21 @@ class ReadinessScorer {
       final relatedToWrong =
           wrongSet.isNotEmpty && _isRelatedToWrong(q, idToQuestion, wrongSet);
 
+      // Concept-level mastery over the whole variant family (base +
+      // siblings), so a concept proven across distinct surface forms is
+      // deprioritized as a unit instead of per-question.
+      final familyMasteries = _familyMasteriesFor(q, byGroupId);
+      final conceptMastered =
+          VariantMasteryRules.isConceptMastered(familyMasteries);
+      final conceptLevel =
+          VariantMasteryRules.conceptMasteryLevel(familyMasteries);
+
       final score = _computeScore(
         question: q,
         topicMastery: topicMastery,
         questionMastery: questionMastery,
         relatedToWrong: relatedToWrong,
+        conceptMastered: conceptMastered,
       );
 
       return ScoredQuestion(
@@ -165,6 +246,8 @@ class ReadinessScorer {
         score: score,
         topicMastery: topicMastery,
         questionMastery: questionMastery,
+        conceptMastered: conceptMastered,
+        conceptMasteryLevel: conceptLevel,
       );
     }).toList();
 
@@ -174,7 +257,7 @@ class ReadinessScorer {
     final deduped = _deduplicateByVariantGroup(scored);
 
     deduped.sort((a, b) => b.score.compareTo(a.score));
-    return deduped;
+    return Result.success(deduped);
   }
 
   /// Returns per-topic readiness scores for the current student — the SAME
@@ -187,8 +270,14 @@ class ReadinessScorer {
   /// state that drives practice difficulty rather than only raw weak-topic
   /// accuracy. Each entry also carries [TopicReadiness.recentAccuracy] so the
   /// mentor can observe short accuracy trends per topic.
-  Future<List<TopicReadiness>> topicReadiness() async {
-    await _ensureDataLoaded();
+  Future<Result<List<TopicReadiness>>> topicReadiness() async {
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) {
+      return Result.failure(
+        loadResult.error,
+        errorKind: loadResult.errorKind,
+      );
+    }
     final topics = [
       for (final entry in _topicMasteryMap.entries)
         TopicReadiness(
@@ -203,7 +292,31 @@ class ReadinessScorer {
     // Least-ready first — the mentor cares most about what the student is
     // not ready for, matching the practice tool's urgency-first ordering.
     topics.sort((a, b) => a.readinessScore.compareTo(b.readinessScore));
-    return topics;
+    return Result.success(topics);
+  }
+
+  /// Per-variant mastery states for [question]'s family: every question in
+  /// the same `variantGroupId` (from the scored input), plus any ids named
+  /// in `variantIds` links (so a lone family member still aggregates
+  /// siblings that are not in this scoring batch). Members with no mastery
+  /// record yet are simply absent — the rules treat them as unattempted.
+  List<QuestionMasteryState> _familyMasteriesFor(
+    Question question,
+    Map<String, List<Question>> byGroupId,
+  ) {
+    final ids = <String>{question.id, ...question.variantIds};
+    if (question.variantGroupId.isNotEmpty) {
+      final members =
+          byGroupId[question.variantGroupId] ?? const <Question>[];
+      for (final member in members) {
+        ids.add(member.id);
+        ids.addAll(member.variantIds);
+      }
+    }
+    return [
+      for (final id in ids)
+        if (_questionMasteryMap[id] != null) _questionMasteryMap[id]!,
+    ];
   }
 
   /// True when [question] belongs to the same variant family as any question the
@@ -262,12 +375,16 @@ class ReadinessScorer {
     MasteryState? topicMastery,
     QuestionMasteryState? questionMastery,
     bool relatedToWrong = false,
+    bool conceptMastered = false,
   }) {
     final now = DateTime.now();
     double score = 0.0;
 
     if (topicMastery != null) {
-      score += topicMastery.reviewUrgency * urgencyWeight;
+      // Recompute urgency from the time since the last attempt: the persisted
+      // value describes the gap before that attempt, so using it verbatim
+      // ranks a freshly reviewed topic above a neglected one (#1351).
+      score += topicMastery.reviewUrgencyAt(now) * urgencyWeight;
       score += (1.0 - topicMastery.readinessScore) * readinessInverseWeight;
     } else {
       score += 0.8 * urgencyWeight;
@@ -280,7 +397,7 @@ class ReadinessScorer {
       // even when the elapsed span is under 24h (always the
       // case on a 23h DST-transition day).
       final daysSinceLastAttempt =
-          _calendarDayDiff(now, questionMastery.lastAttempt).toDouble();
+          calendarDaysBetween(now, questionMastery.lastAttempt).toDouble();
       final daysNorm = (daysSinceLastAttempt / 30.0).clamp(0.0, 1.0);
       score += daysNorm * daysSinceLastAttemptWeight;
 
@@ -304,6 +421,10 @@ class ReadinessScorer {
 
     if (relatedToWrong) {
       score += wrongVariantBoost;
+    }
+
+    if (conceptMastered) {
+      score -= conceptMasteredPenalty;
     }
 
     return score.clamp(0.0, 1.0);

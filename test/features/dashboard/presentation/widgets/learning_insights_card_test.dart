@@ -54,7 +54,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_l10n.learningStyleInsightsTitle), findsOneWidget);
       expect(find.text(_l10n.preferredContentLabel), findsOneWidget);
-      expect(find.text('QUIZ'), findsOneWidget);
+      expect(find.text(_l10n.blockTypeQuiz), findsOneWidget);
+      expect(find.text('QUIZ'), findsNothing);
       expect(find.text(_l10n.optimalSessionLabel), findsOneWidget);
       expect(find.text(_l10n.minutesValue(40)), findsOneWidget);
       expect(find.text(_l10n.visualLearnerLabel), findsOneWidget);
@@ -87,6 +88,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_l10nEs.learningStyleInsightsTitle), findsOneWidget);
       expect(find.text(_l10nEs.preferredContentLabel), findsOneWidget);
+      expect(find.text(_l10nEs.blockTypeQuiz), findsOneWidget);
+      expect(find.text('QUIZ'), findsNothing);
       expect(find.text(_l10nEs.optimalSessionLabel), findsOneWidget);
       expect(find.text(_l10nEs.minutesValue(40)), findsOneWidget);
       expect(find.text(_l10nEs.visualLearnerLabel), findsOneWidget);
@@ -132,6 +135,60 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_l10n.minutesValue(1)), findsOneWidget);
       expect(find.text('1 minute'), findsOneWidget);
+    });
+
+    // #379 (e): the persisted block-type key must render as a localized label
+    // in every supported locale, not as a raw upper-cased English token.
+    testWidgets('localizes every stored preferred block type', (tester) async {
+      final enLabels = {
+        'text': _l10n.blockTypeText,
+        'visual': _l10n.blockTypeVisual,
+        'explanation': _l10n.blockTypeExplanation,
+        'example': _l10n.blockTypeExample,
+        'exercise': _l10n.blockTypeExercise,
+        'slide': _l10n.blockTypeSlide,
+        'quiz': _l10n.blockTypeQuiz,
+        'summary': _l10n.blockTypeSummary,
+        'analogy': _l10n.blockTypeAnalogy,
+      };
+      final esLabels = {
+        'text': _l10nEs.blockTypeText,
+        'visual': _l10nEs.blockTypeVisual,
+        'explanation': _l10nEs.blockTypeExplanation,
+        'example': _l10nEs.blockTypeExample,
+        'exercise': _l10nEs.blockTypeExercise,
+        'slide': _l10nEs.blockTypeSlide,
+        'quiz': _l10nEs.blockTypeQuiz,
+        'summary': _l10nEs.blockTypeSummary,
+        'analogy': _l10nEs.blockTypeAnalogy,
+      };
+
+      for (final entry in enLabels.entries) {
+        await tester.pumpWidget(_wrap({
+          'hasData': true,
+          'preferredBlockType': entry.key,
+        }));
+        await tester.pumpAndSettle();
+        expect(find.text(entry.value), findsOneWidget, reason: entry.key);
+        expect(find.text(entry.key.toUpperCase()), findsNothing, reason: entry.key);
+
+        await tester.pumpWidget(_wrap({
+          'hasData': true,
+          'preferredBlockType': entry.key,
+        }, locale: const Locale('es')));
+        await tester.pumpAndSettle();
+        expect(find.text(esLabels[entry.key]!), findsOneWidget, reason: entry.key);
+      }
+    });
+
+    testWidgets('unknown legacy block type keeps the raw upper-cased label',
+        (tester) async {
+      await tester.pumpWidget(_wrap({
+        'hasData': true,
+        'preferredBlockType': 'legacy_type',
+      }));
+      await tester.pumpAndSettle();
+      expect(find.text('LEGACY_TYPE'), findsOneWidget);
     });
   });
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
 import 'package:studyking/core/services/llm/llm_provider_profile.dart';
@@ -64,7 +65,9 @@ enum LlmTaskType {
     // covers syllabus/topic-list extraction (ContentPipeline uses the
     // classification model for this), keeping ingestion spend attributable
     // instead of leaking into the 'unknown' bucket (Vision §0 token principle).
-    if (f.contains('classif') || f.contains('topic_extraction')) {
+    if (f.contains('classif') ||
+        f.contains('topic_extraction') ||
+        f == 'conversation_intent') {
       return LlmTaskType.classification;
     }
     // Vision Next-Term §4.1 prep features: all map to background so the
@@ -236,13 +239,18 @@ class ModelRouter {
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
+    'gpt-5',
     'claude',
     'llava',
-    'qwen-vl',
     'pixtral',
     'molmo',
     'internvl',
   };
+
+  /// Families whose ids carry the generation: qwen-vl, qwen2.5-vl, qwen3-vl,
+  /// llama-4, llama4.
+  static final RegExp _multimodalFamilies =
+      RegExp(r'qwen[\d.]*-?vl|llama-?4');
 
   const ModelRouter({
     required this.config,
@@ -305,15 +313,12 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      if (fallbackModelId.isNotEmpty &&
-          modelMetadata[fallbackModelId]?.supportsVision != false) {
-        return Result.success(fallbackModelId);
-      }
-      final metadataVision = _firstVisionModelFromMetadata();
-      if (metadataVision != null) {
-        return Result.success(metadataVision);
-      }
-      return Result.success(_multimodalDefault());
+      // Capability-based fallback (#1894): resolveMultimodal only reuses the
+      // configured or selected model when it is multimodal; for a custom
+      // provider it still returns the selected model (a hardcoded id would
+      // 404 there, #892). The selected model only qualifies when it is
+      // multimodal too (#390).
+      return Result.success(resolveMultimodal(preferredModelId: candidate));
     }
 
     return Result.success(candidate);
@@ -426,6 +431,7 @@ class ModelRouter {
 
   static bool _isMultimodal(String modelId) {
     final m = modelId.toLowerCase();
-    return _multimodalKeywords.any((keyword) => m.contains(keyword));
+    return _multimodalKeywords.any((keyword) => m.contains(keyword)) ||
+        _multimodalFamilies.hasMatch(m);
   }
 }

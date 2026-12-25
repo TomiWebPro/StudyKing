@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -20,6 +21,50 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('DailyActivityHeatmap', () {
+    for (final (name, theme) in [
+      ('light', AppTheme.lightTheme()),
+      ('dark', AppTheme.darkTheme()),
+    ]) {
+      testWidgets('steps can be told apart in $name', (tester) async {
+        final levels = DailyActivityHeatmap.levelsOf(theme);
+        expect(levels, hasLength(5));
+        for (var i = 1; i < levels.length; i++) {
+          expect(
+            ColorUtils.contrastRatio(levels[i - 1], levels[i]),
+            greaterThanOrEqualTo(3),
+            reason: '$name ${i - 1} to $i',
+          );
+        }
+      });
+    }
+    for (final (name, theme) in [
+      ('paper', AppTheme.archive1999Theme(brightness: Brightness.light)),
+      ('night', AppTheme.archive1999Theme(brightness: Brightness.dark)),
+    ]) {
+      testWidgets('1999: one ink gets stronger in $name', (tester) async {
+        final levels = DailyActivityHeatmap.levelsOf(theme);
+        expect(levels, hasLength(5));
+        final light = [for (final c in levels) c.computeLuminance()];
+        final up = light.last > light.first;
+        for (var i = 1; i < levels.length; i++) {
+          expect(light[i] > light[i - 1], up, reason: '${i - 1} to $i');
+          expect(
+            ColorUtils.contrastRatio(levels[i - 1], levels[i]),
+            greaterThanOrEqualTo(1.6),
+            reason: '${i - 1} to $i',
+          );
+          // The steps are closer together, so the bar has to be clear.
+          expect(
+            ColorUtils.contrastRatio(
+              levels[i],
+              ColorUtils.contrastingTextColor(levels[i]),
+            ),
+            greaterThanOrEqualTo(3),
+            reason: 'bar $i',
+          );
+        }
+      });
+    }
     for (final (width, locale, rtl) in [
       (375, 'en', false),
       (375, 'es', true),

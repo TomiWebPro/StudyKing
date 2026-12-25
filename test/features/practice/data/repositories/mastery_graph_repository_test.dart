@@ -475,8 +475,9 @@ void main() {
     group('getWeakTopics', () {
       test('returns topics with low accuracy', () async {
         final now = DateTime.now();
-        final weak = MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5);
-        final strong = MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.9);
+        // #792: only attempted topics can be weak, so the fixtures carry attempts.
+        final weak = MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5, totalAttempts: 10);
+        final strong = MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.9, totalAttempts: 10);
         await repository.updateMasteryState(weak);
         await repository.updateMasteryState(strong);
         final result = await repository.getWeakTopics('s1');
@@ -494,8 +495,8 @@ void main() {
 
       test('excludes other students weak topics', () async {
         final now = DateTime.now();
-        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5));
-        await repository.updateMasteryState(MasteryState(studentId: 's2', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.3));
+        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5, totalAttempts: 10));
+        await repository.updateMasteryState(MasteryState(studentId: 's2', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.3, totalAttempts: 10));
         final result = await repository.getWeakTopics('s1');
         expect(result.data?.length, 1);
         expect(result.data?.first.studentId, 's1');
@@ -503,9 +504,9 @@ void main() {
 
       test('sorts weak topics by accuracy ascending', () async {
         final now = DateTime.now();
-        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5));
-        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.3));
-        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't3', lastAttempt: now, lastUpdated: now, accuracy: 0.6));
+        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5, totalAttempts: 10));
+        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.3, totalAttempts: 10));
+        await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't3', lastAttempt: now, lastUpdated: now, accuracy: 0.6, totalAttempts: 10));
         final result = await repository.getWeakTopics('s1');
         expect(result.data?.first.accuracy, 0.3);
         expect(result.data?.last.accuracy, 0.6);
@@ -579,6 +580,17 @@ void main() {
       await Hive.deleteBoxFromDisk('question_evaluations');
     });
 
+    test('init returns failure when the question evaluation box mismatches',
+        () async {
+      await Hive.box<QuestionEvaluation>('question_evaluations').close();
+      final wrongBox = await Hive.openBox('question_evaluations');
+      final result = await repository.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repository.init()).isSuccess, isTrue);
+    });
+
     test('init opens boxes and supports CRUD', () async {
       final state = MasteryState.initial(studentId: 's1', topicId: 't1');
       await repository.updateMasteryState(state);
@@ -607,8 +619,8 @@ void main() {
 
     test('getWeakTopics works after init', () async {
       final now = DateTime.now();
-      await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5));
-      await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.9));
+      await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now, accuracy: 0.5, totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(studentId: 's1', topicId: 't2', lastAttempt: now, lastUpdated: now, accuracy: 0.9, totalAttempts: 10));
       final result = await repository.getWeakTopics('s1');
       expect(result.isSuccess, isTrue);
       expect(result.data?.length, 1);

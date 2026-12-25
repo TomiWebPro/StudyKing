@@ -8,7 +8,7 @@ import '../../../core/data/models/session_model.dart';
 import '../../../core/routes/app_router.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdProvider, studentIdValueProvider;
+    show StudentIdResolver;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/responsive.dart';
 import '../../../core/widgets/widgets.dart';
@@ -31,6 +31,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   final Map<String, LessonStatusDisplay> _statusCache = {};
   bool _isLoading = true;
   bool _loadFailed = false;
+  bool _isRetrying = false;
   bool _statusLoadFailed = false;
 
   @override
@@ -41,11 +42,9 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   }
 
   Future<void> _loadLessons() async {
-    if (_loadFailed) {
-      setState(() {
-        _loadFailed = false;
-        _isLoading = true;
-      });
+    final retrying = _loadFailed;
+    if (retrying) {
+      setState(() => _isRetrying = true);
     }
     try {
       final repo = ref.read(lessonRepositoryProvider);
@@ -63,6 +62,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       if (!mounted) return;
       setState(() {
         _lessons = all.where((l) => l.topicId == widget.args.topicId).toList();
+        _loadFailed = false;
         _isLoading = false;
       });
     } catch (e) {
@@ -72,19 +72,19 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         _loadFailed = true;
         _isLoading = false;
       });
+    } finally {
+      if (retrying && mounted) {
+        setState(() => _isRetrying = false);
+      }
     }
   }
 
   Future<void> _loadTutorSessionStatuses() async {
     try {
       final repo = ref.read(sessionRepositoryProvider);
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final result = await repo.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w('Failed to load tutor session statuses', result.error);
@@ -193,6 +193,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         ),
         body: ErrorRetryWidget(
           title: l10n.lessonsLoadFailed,
+          retrying: _isRetrying,
           onRetry: _loadLessons,
         ),
       );
@@ -290,7 +291,7 @@ class LessonListLoading extends StatelessWidget {
       ResponsiveUtils.flowMaxWidth,
     ),
     child: CardListSkeleton(
-      heights: List.filled(6, LessonListItem.rowHeight),
+      heights: List.filled(6, LessonListItem.estimatedHeight(context)),
       spacing: ResponsiveUtils.verticalSpacing(context),
     ),
   );

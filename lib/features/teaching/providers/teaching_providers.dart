@@ -22,6 +22,13 @@ final teachingModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.tutor);
 });
 
+/// Model for the per-turn conversation-intent decision (#3471): cheap
+/// structured classification, so it uses the classification model instead of
+/// spending a full tutor-model call on every turn.
+final intentModelIdProvider = Provider<String>((ref) {
+  return ref.watch(modelRouterProvider).resolve(LlmTaskType.classification);
+});
+
 /// Model selected for exercise/answer evaluation (balanced capability).
 final evaluationModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.evaluation);
@@ -47,12 +54,14 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
 /// produces real structured lesson blocks (slides, examples, exercises, recap)
 /// instead of a one-line placeholder (Vision Next-Term §4.1, §4.3).
 ///
-/// Returns null when no API key is configured — the TutorService falls back
-/// to a minimal placeholder in that case, matching the null-agent guard
-/// pattern used by `llmAgentProvider`.
+/// Returns null when the configured provider cannot be used (no API key for
+/// a cloud provider) — the TutorService falls back to a minimal placeholder
+/// in that case, matching the null-agent guard pattern used by
+/// `llmAgentProvider`. Keyless local providers (Ollama) stay enabled
+/// (#1348).
 final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
   final llmService = ref.watch(llmServiceProvider);
-  if (llmService.config.apiKey.isEmpty) return null;
+  if (!llmService.config.canUseProvider) return null;
   return PreGenerateLessonTool(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
     taskManager: ref.watch(llmTaskManagerProvider),
@@ -64,12 +73,13 @@ final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
 
 final tutorServiceProvider = Provider<TutorService>((ref) {
   final database = ref.watch(databaseProvider);
-  return TutorService(
+  final service = TutorService(
     database: database,
     llmService: ref.watch(llmServiceProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     modelId: ref.watch(teachingModelIdProvider),
+    intentModelId: ref.watch(intentModelIdProvider),
     exerciseEvaluator: ref.watch(exerciseEvaluatorProvider),
     conversationRepository: database.conversationRepository,
     voiceService: ref.watch(voiceServiceProvider),
@@ -91,6 +101,11 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     // picture are evaluated and recorded like text answers (#2099).
     visionInterpretationService: ref.watch(visionInterpretationServiceProvider),
   );
+  // Release the service's TaskReconstructor registration when the provider is
+  // rebuilt (e.g. locale change) or the container is disposed, so a stale
+  // TutorService never keeps reconstructing prep tasks (issue #2214).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final lessonRecapRepositoryProvider = Provider<LessonRecapRepository>((ref) {

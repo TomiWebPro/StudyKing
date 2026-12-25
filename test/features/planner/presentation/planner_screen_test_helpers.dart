@@ -14,6 +14,7 @@ import 'package:studyking/features/planner/data/repositories/roadmap_repository.
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -141,11 +142,15 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 }
 
 class FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  void addTopic(Topic topic) => _topics[topic.id] = topic;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(null);
+  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -395,6 +400,7 @@ Widget buildPlannerTestApp({
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
   Clock? clock,
+  List<Override> extraOverrides = const [],
 }) {
   final id = fixedStudentId ?? 'test-student';
   final repo = masteryGraphRepository ?? FakeMasteryGraphRepository();
@@ -427,8 +433,12 @@ Widget buildPlannerTestApp({
     overrides: [
       plannerServiceProvider.overrideWith((ref) => svc),
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+      subjectListProvider.overrideWith(
+        (ref) async => (await subjectRepo.getAll()).data ?? const <Subject>[],
+      ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,

@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -16,7 +17,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Parse PDF / textbook / notes text into structured knowledge-base chunks
 /// so that later lessons, questions, and embeddings can draw on pre-parsed
@@ -205,90 +205,95 @@ class IngestPdfToKbTool extends PrepTool {
       };
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'pdf_ingestion',
-          modelId: _modelId,
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
+    // Kept for the failure payload: how many chunks were parsed before a
+    // later step (persistence) failed, 0 when parsing itself failed.
+    var parsedChunkCount = 0;
     try {
-      final result = await _parseText(textContent, subjectId, topicId, localeName);
-      if (result.isFailure) {
-        // Unparseable/empty LLM output (or a failed LLM call) must not be
-        // reported as a successful ingestion of zero chunks.
-        final error = result.error ?? 'Failed to parse document into chunks';
+      // #405: one shared completion contract - every failure below fails the
+      // task (never a done task for a failed ingestion) and success settles
+      // it with the actual per-call usage instead of the pre-run estimate.
+      final ingestionResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'pdf_ingestion',
+        modelId: _modelId,
+        body: () async {
+          final result = await _parseText(
+            textContent,
+            subjectId,
+            topicId,
+            localeName,
+          );
+          if (result.isFailure) {
+            // Unparseable/empty LLM output (or a failed LLM call) must not
+            // be reported as a successful ingestion of zero chunks.
+            return Result.failure(
+              result.error ?? 'Failed to parse document into chunks',
+            );
+          }
+          final chunks = result.data ?? const <Map<String, String>>[];
+          parsedChunkCount = chunks.length;
+
+          // Vision Next-Term §4.1/§4.3: the parsed chunks must become a
+          // durable knowledge-base artefact, not just a token count. Without
+          // this, the mentor's `search_sources`/RAG can never retrieve what
+          // it just parsed.
+          var sourceId = '';
+          if (_sourceRepository != null && chunks.isNotEmpty) {
+            final persisted = await _persistKnowledgeBase(
+              chunks: chunks,
+              rawText: textContent,
+              title: title,
+              subjectId: subjectId,
+              topicId: topicId,
+              localeName: localeName,
+            );
+            // A repository is wired in production, so a successful run must
+            // yield a non-empty sourceId. A persistence result that succeeds
+            // with no source id (or fails outright) is a failure, never a
+            // reported successful ingestion of nothing.
+            if (persisted.isFailure) {
+              return Result.failure(
+                persisted.error ?? 'Knowledge-base persistence failed',
+              );
+            }
+            sourceId = persisted.data ?? '';
+            if (sourceId.isEmpty) {
+              return Result.failure(
+                'Knowledge-base persistence returned no source',
+              );
+            }
+          }
+
+          return Result.success((
+            chunkCount: chunks.length,
+            sourceId: sourceId,
+          ));
+        },
+      );
+
+      if (ingestionResult.isFailure) {
+        final error = ingestionResult.error ?? 'PDF ingestion failed';
         _logger.w('PDF ingestion failed: $error');
-        if (taskId.isNotEmpty) _taskManager?.failTask(taskId, error);
         return {
           'success': false,
           'error': error,
-          'chunkCount': 0,
+          'chunkCount': parsedChunkCount,
           'sourceId': '',
           'subjectId': subjectId,
           'topicId': topicId,
         };
       }
-      final chunks = result.data ?? const <Map<String, String>>[];
-
-      // Vision Next-Term §4.1/§4.3: the parsed chunks must become a durable
-      // knowledge-base artefact, not just a token count. Without this, the
-      // mentor's `search_sources`/RAG can never retrieve what it just parsed.
-      var sourceId = '';
-      if (result.isSuccess && _sourceRepository != null && chunks.isNotEmpty) {
-        final persisted = await _persistKnowledgeBase(
-          chunks: chunks,
-          rawText: textContent,
-          title: title,
-          subjectId: subjectId,
-          topicId: topicId,
-          localeName: localeName,
-        );
-        // A repository is wired in production, so a successful run must
-        // yield a non-empty sourceId. A persistence result that succeeds
-        // with no source id (or fails outright) is a failure, never a
-        // reported successful ingestion of nothing.
-        if (persisted.isFailure || (persisted.data ?? '').isEmpty) {
-          final error = persisted.isFailure
-              ? (persisted.error ?? 'Knowledge-base persistence failed')
-              : 'Knowledge-base persistence returned no source';
-          _logger.w(
-            'Failed to persist knowledge base for pdf_ingestion',
-            persisted.error ?? error,
-          );
-          if (taskId.isNotEmpty) {
-            _taskManager?.failTask(taskId, error);
-          }
-          return {
-            'success': false,
-            'error': error,
-            'chunkCount': chunks.length,
-            'sourceId': '',
-            'subjectId': subjectId,
-            'topicId': topicId,
-          };
-        }
-        sourceId = persisted.data ?? '';
-      }
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimate.total,
-        );
-      }
+      final outcome = ingestionResult.data!;
 
       return {
-        'success': result.isSuccess,
-        'chunkCount': chunks.length,
-        'sourceId': sourceId,
+        'success': true,
+        'chunkCount': outcome.chunkCount,
+        'sourceId': outcome.sourceId,
         'subjectId': subjectId,
         'topicId': topicId,
       };
     } catch (e) {
       _logger.w('PDF ingestion failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     } finally {
       budgetReservation?.release();
@@ -310,10 +315,20 @@ class IngestPdfToKbTool extends PrepTool {
     final repository = _sourceRepository;
     if (repository == null) return Result.success('');
 
-    final studentId = _studentIdService?.getStudentId().data ?? '';
-    if (studentId.isEmpty) {
-      _logger.w('Cannot persist knowledge base: studentId unresolved');
+    final idService = _studentIdService;
+    if (idService == null) {
+      _logger.w('Cannot persist knowledge base: no student id service');
       return Result.failure('Unable to resolve studentId');
+    }
+    // A failed/empty student id is an error, never a query id.
+    final (studentId: studentId, error: readError) = AgentTool.readStudentId(
+      idService.getStudentId(),
+      tool: name,
+    );
+    if (readError != null) {
+      return Result.failure(
+        readError['error'] as String? ?? 'Unable to resolve studentId',
+      );
     }
 
     final sourceChunks = <SourceChunk>[];
@@ -334,7 +349,7 @@ class IngestPdfToKbTool extends PrepTool {
     // future retrieval noise) on a document that is already ingested: a
     // deferred/repeated mentor run must return the existing source id, not a
     // second copy of the same source and chunks (#1419).
-    final existing = await repository.getByStudent(studentId);
+    final existing = await repository.getByStudent(studentId!);
     if (existing.isFailure) {
       // Best effort: a failed lookup must not lose the newly parsed document.
       _logger.w(

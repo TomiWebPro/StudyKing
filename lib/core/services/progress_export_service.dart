@@ -11,7 +11,9 @@ import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/csv_utils.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_utils.dart';
@@ -20,6 +22,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -63,28 +66,28 @@ class ProgressExportService {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
 
       return jsonEncode({
-        'exportDate': DateTime.now().toUtc().toIso8601String(),
+        'exportDate': formatExportTimestamp(DateTime.now()),
         'overallStats': overallStats,
         'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': attempts.map((a) => {
@@ -92,7 +95,7 @@ class ProgressExportService {
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toUtc().toIso8601String(),
+          'timestamp': formatExportTimestamp(a.timestamp),
         }).toList(),
         'badges': badges,
       });
@@ -106,28 +109,28 @@ class ProgressExportService {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
       final trendResult = await _tracker.getWeeklyTrend(4, studentId: studentId);
       if (trendResult.isFailure) {
-        _logger.w('getWeeklyTrend failed for $studentId: ${trendResult.error}');
+        _logger.w('getWeeklyTrend failed for ${redactIdentifier(studentId)}: ${trendResult.error}');
       }
       final trend = trendResult.data ?? [];
 
@@ -146,7 +149,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${formatExportTimestamp(ms.lastAttempt)},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -155,7 +158,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${formatExportTimestamp(a.timestamp)}');
       }
 
       buffer.writeln();
@@ -168,7 +171,7 @@ class ProgressExportService {
         // tracker's own week-year/week-number fields.
         final isoWeek = isoWeekYearAndNumber(t['weekStart'] as DateTime);
         buffer.writeln(
-            '${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')},${t['attempts']},${t['accuracy']},${t['improvement']}');
+            '${csvCell('${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')}')},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
 
       buffer.writeln();
@@ -177,11 +180,19 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '"${b['name']}","${b['description']}","${_utcIsoString(b['unlockedAt'])}"');
+            '${_quotedCsvCell(b['name'])},${_quotedCsvCell(b['description'])},${_quotedCsvCell(_utcIsoString(b['unlockedAt']))}');
       }
 
       return buffer.toString();
     }, context: 'exportComprehensiveCSV');
+  }
+
+  /// RFC-4180 field for the badge row, which has always been quoted:
+  /// formula neutralization first ([csvCell]), then quote unless already
+  /// quoted so the historic always-quoted shape is preserved.
+  static String _quotedCsvCell(Object? value) {
+    final encoded = csvCell(value);
+    return encoded.startsWith('"') ? encoded : '"$encoded"';
   }
 
   /// Invariant English mastery-level labels for CSV exports.
@@ -272,7 +283,7 @@ class ProgressExportService {
       _ => null,
     };
     if (parsed == null) return value == null ? '' : '$value';
-    return localizedDateTime(parsed, l10n.localeName);
+    return localizedDateTime(parsed, l10n.localeName, unknownLabel: l10n.unknown);
   }
 
   /// UTC ISO-8601 rendering of a [DateTime] or ISO string value for
@@ -285,8 +296,9 @@ class ProgressExportService {
       String s => DateTime.tryParse(s),
       _ => null,
     };
-    return parsed?.toUtc().toIso8601String() ??
-        (value == null ? '' : '$value');
+    return parsed == null
+        ? (value == null ? '' : '$value')
+        : formatExportTimestamp(parsed);
   }
 
   /// Renders the "Recent Activity" date range for the comprehensive PDF,
@@ -296,6 +308,7 @@ class ProgressExportService {
     List<StudentAttempt> attempts,
     AppLocalizations l10n,
   ) {
+    if (attempts.isEmpty) return '-';
     final sorted = List<StudentAttempt>.of(attempts)
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return l10n.pdfDateRange(
@@ -311,23 +324,23 @@ class ProgressExportService {
     return Result.capture(() async {
     final overallStatsResult = await _tracker.getOverallStats(studentId);
     if (overallStatsResult.isFailure) {
-      _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+      _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
     }
     final overallStats = overallStatsResult.data ?? _defaultOverallStats;
     final masteryResult = await _masteryService.getAllTopicMastery(studentId);
     if (masteryResult.isFailure) {
-      _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+      _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
     }
     final masteryStates =
         masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
     final attemptsResult = await _attemptRepo.getByStudent(studentId);
     if (attemptsResult.isFailure) {
-      _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+      _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
     }
     final attempts = attemptsResult.data ?? [];
     final badgesResult = await _tracker.getBadges(studentId);
     if (badgesResult.isFailure) {
-      _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+      _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
     }
     final badges = badgesResult.data ?? [];
     final topicTitles = await _resolveTopicTitles(masteryStates);
@@ -503,25 +516,19 @@ class ProgressExportService {
     final csvResult = await exportComprehensiveCSV(studentId, l10n: l10n);
     if (csvResult.isFailure) {
       _logger.w(
-          'exportComprehensiveCSV failed for $studentId: ${csvResult.error}');
+          'exportComprehensiveCSV failed for ${redactIdentifier(studentId)}: ${csvResult.error}');
       return Result.failure(csvResult.error ?? 'Failed to export CSV');
     }
-    try {
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(shareResult.outcome);
-    } catch (e) {
-      _logger.w('Failed to share CSV for $studentId: $e', e);
-      return Result.failure('Failed to share CSV: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
   Future<Result<ShareOutcome>> shareComprehensiveJSON(
@@ -530,26 +537,26 @@ class ProgressExportService {
     AppLocalizations l10n, {
     Rect? sharePositionOrigin,
   }) async {
-    return Result.capture(() async {
+    final jsonResult = await Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
 
@@ -567,18 +574,21 @@ class ProgressExportService {
         'badges': badges,
       });
 
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return shareResult.outcome;
+      return json;
     }, context: 'shareComprehensiveJSON');
+    if (jsonResult.isFailure) {
+      return Result.failure(jsonResult.error);
+    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(utf8.encode(jsonResult.data!)), name: '$filename.json', mimeType: 'application/json'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
   Future<Result<ShareOutcome>> shareComprehensivePDF(
@@ -590,24 +600,18 @@ class ProgressExportService {
     final pdfResult = await exportComprehensivePDF(studentId, l10n);
     if (pdfResult.isFailure) {
       _logger.w(
-          'exportComprehensivePDF failed for $studentId: ${pdfResult.error}');
+          'exportComprehensivePDF failed for ${redactIdentifier(studentId)}: ${pdfResult.error}');
       return Result.failure(pdfResult.error ?? 'Failed to export PDF');
     }
-    try {
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(shareResult.outcome);
-    } catch (e) {
-      _logger.w('Failed to share PDF for $studentId: $e', e);
-      return Result.failure('Failed to share PDF: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 }

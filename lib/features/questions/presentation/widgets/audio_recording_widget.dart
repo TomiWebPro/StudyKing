@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -42,8 +43,10 @@ class AudioRecordingWidget extends StatefulWidget {
   State<AudioRecordingWidget> createState() => _AudioRecordingWidgetState();
 }
 
-class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
+class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
+    with InFlightStateMixin<AudioRecordingWidget> {
   static final Logger _logger = const Logger('AudioRecordingWidget');
+  static const String _toggleKey = 'toggle';
   final _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   StreamSubscription<Amplitude>? _amplitudeSubscription;
@@ -93,12 +96,19 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
     super.dispose();
   }
 
-  Future<void> _toggleRecording() async {
+  Future<void> _toggleRecording() =>
+      runInFlight<void>(_toggleKey, _performToggle);
+
+  Future<void> _performToggle() async {
     if (_isRecording) {
       try {
         final path = await _audioRecorder.stop();
         if (!mounted) return;
-        _amplitudeSubscription?.cancel();
+        // The subscription cancel is cleanup only: awaiting it delayed the
+        // answer callback past the widget's pump window (gate-1/gate-3
+        // REWORK at e27e05d9). Master cancels it unawaited for the same
+        // reason; the answer path must not depend on it.
+        unawaited(_amplitudeSubscription?.cancel());
         _amplitudeSubscription = null;
         setState(() => _isRecording = false);
         if (path != null && path.isNotEmpty) {
@@ -117,6 +127,10 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
       try {
         if (await _audioRecorder.hasPermission()) {
           if (!mounted) return;
+          // A previous start may have left a subscription behind; never
+          // overwrite it without cancelling it first.
+          await _amplitudeSubscription?.cancel();
+          _amplitudeSubscription = null;
           final dir = await _resolveRecordingDirectory();
           if (!mounted) return;
           final path =
@@ -129,66 +143,128 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
               setState(() {});
             },
           );
+        } else {
+          // A denied microphone grant must never be a silent no-op: the
+          // student would face an unanswerable question with no explanation
+          // (#4116). Mirror the teaching voice bar's denial dialog.
+          _logger.w(
+            'Microphone permission denied; recording not started',
+          );
+          if (!mounted) return;
+          _showPermissionDeniedDialog();
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
+        // The start may have failed before or after the recorder actually
+        // began, so mirror the recorder's own state instead of assuming.
+        var recording = false;
+        try {
+          recording = await _audioRecorder.isRecording();
+        } catch (stateError) {
+          _logger.w(
+            'Failed to read recorder state after start failure',
+            stateError,
+          );
+        }
         if (mounted) {
-          setState(() => _isRecording = false);
+          setState(() => _isRecording = recording);
         }
       }
     }
+  }
+
+  /// Explains a denied microphone grant and offers a retry, mirroring
+  /// `voice_bar.dart` so both voice entry points behave the same (#4116).
+  void _showPermissionDeniedDialog() {
+    final l10n = AppLocalizations.of(context)!;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.microphonePermissionRequired),
+        content: Text(l10n.micPermissionDenied),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_toggleRecording());
+            },
+            child: Text(l10n.retry),
+          ),
+        ],
+      ),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final hasRecording = _localAnswer != null && _localAnswer!.isNotEmpty;
-    return Semantics(
-      button: true,
-      label: _isRecording ? l10n.recordingInProgress : l10n.recordAudio,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OutlinedButton.icon(
-            onPressed: widget.isSubmitted ? null : _toggleRecording,
-            icon: _isRecording
-                ? const Icon(Icons.stop)
-                : Icon(hasRecording ? Icons.mic : Icons.mic_none),
-            label: Text(
-              _isRecording
-                  ? l10n.stopRecording
-                  : hasRecording
-                      ? l10n.recordingComplete
-                      : l10n.startRecording,
+    // Announced by the live region below when the recorder state changes.
+    final statusLabel = _isRecording
+        ? l10n.recordingInProgress
+        : hasRecording
+            ? l10n.recordingComplete
+            : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: widget.isSubmitted || isInFlight(_toggleKey)
+              ? null
+              : _toggleRecording,
+          icon: _isRecording
+              ? const Icon(Icons.stop)
+              : Icon(hasRecording ? Icons.mic : Icons.mic_none),
+          label: Text(
+            _isRecording
+                ? l10n.stopRecording
+                : hasRecording
+                    ? l10n.recordingComplete
+                    : l10n.startRecording,
+          ),
+        ),
+        // The button already exposes its own label and tap action; a second
+        // button annotation here would only duplicate it with a conflicting
+        // name. This separate, always-mounted live region instead announces
+        // the recorder state transitions (start, stop/complete) (#3784).
+        // It is a 1px strip: a zero-size node is pruned from the semantics
+        // tree, while this node stays mounted so every label change is a
+        // live-region update. It renders nothing visible.
+        Semantics(
+          liveRegion: true,
+          label: statusLabel,
+          child: const SizedBox(width: double.infinity, height: 1),
+        ),
+        if (_isRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 8),
+                Text(
+                  l10n.recordingInProgress,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
             ),
           ),
-          if (_isRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.recordingInProgress,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ),
+        if (hasRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _localAnswer!.split('/').last,
+              style: Theme.of(context).textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
             ),
-          if (hasRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _localAnswer!.split('/').last,
-                style: Theme.of(context).textTheme.bodySmall,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

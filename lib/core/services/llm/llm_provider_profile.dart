@@ -5,7 +5,24 @@ import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Supported AI inference providers.
-enum LlmProvider { openRouter, ollama, openAI, openCodeGo, custom }
+enum LlmProvider {
+  openRouter,
+  ollama,
+  openAI,
+  openCodeGo,
+  custom;
+
+  /// Parses a stored provider name, or null when it is unknown.
+  ///
+  /// Callers must fail closed on null instead of guessing a default: the
+  /// stored name is the only record of the student's choice (#977).
+  static LlmProvider? tryParse(String? name) {
+    for (final provider in values) {
+      if (provider.name == name) return provider;
+    }
+    return null;
+  }
+}
 
 /// Wire protocol family used by an [LlmProvider].
 ///
@@ -146,7 +163,8 @@ class LlmProviderProfile {
   }) {
     final headers = <String, String>{
       'Content-Type': 'application/json',
-      if (requiresApiKey) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+      if (requiresApiKey && apiKey.isNotEmpty)
+        'Authorization': '${ApiConfig.bearerAuth}$apiKey',
     };
     final extra = _extraHeaders?.call(
       apiKey: apiKey,
@@ -161,7 +179,7 @@ class LlmProviderProfile {
   /// Builds HTTP headers for model catalog discovery (`GET /models` or `/api/tags`).
   Map<String, String>? buildModelsHeaders({required String apiKey}) {
     final headers = <String, String>{};
-    if (requiresApiKey && (apiKey.isNotEmpty || provider != LlmProvider.openCodeGo)) {
+    if (requiresApiKey && apiKey.isNotEmpty) {
       headers['Authorization'] = '${ApiConfig.bearerAuth}$apiKey';
     }
     final extra = _extraHeaders?.call(
@@ -182,9 +200,9 @@ class LlmProviderProfile {
       modelListProviderName: 'OpenRouter',
       defaultBaseUrl: () => ApiConfig.openRouterBaseUrlString,
       isRecommended: true,
-      defaultModel: 'gemini-2.0-flash',
-      cheapDefaultModel: 'google/gemma-2-2b-it',
-      multimodalDefaultModel: 'google/gemini-2.0-flash-001',
+      defaultModel: 'google/gemini-3.5-flash',
+      cheapDefaultModel: 'google/gemma-3-4b-it',
+      multimodalDefaultModel: 'google/gemini-2.5-flash-lite',
       apiKeyHint: (l10n) => l10n.apiKeyHint,
       keyDescription: (l10n) => l10n.apiKeyDescription,
       setupGuide: (l10n) => l10n.openRouterSetupGuide,
@@ -281,12 +299,21 @@ class LlmProviderProfile {
       defaultModel: 'gpt-4o-mini',
       cheapDefaultModel: 'gpt-4o-mini',
       multimodalDefaultModel: 'gpt-4o-mini',
-      apiKeyHint: (l10n) => l10n.customApiKeyHint,
-      keyDescription: (l10n) => l10n.customKeyDescription,
+      apiKeyHint: (l10n) => l10n.apiKeyHintCustom,
+      keyDescription: (l10n) => l10n.customEndpointKeyDescription,
       setupGuide: (l10n) => l10n.apiBaseUrlDescription,
       parseModel: AiModel.fromOpenAI,
     ),
   };
+
+  /// Whether [url] passes the shared endpoint guard for this provider's
+  /// protocol and locality (Ollama and custom local servers may use plaintext
+  /// loopback/LAN http; hosted providers must use https).
+  bool isEndpointAllowed(String url) => isAllowedEndpoint(
+        url,
+        ollama: wireProtocol == LlmWireProtocol.ollama,
+        localService: provider == LlmProvider.custom,
+      );
 
   /// Returns the profile for [provider].
   static LlmProviderProfile forProvider(LlmProvider provider) =>

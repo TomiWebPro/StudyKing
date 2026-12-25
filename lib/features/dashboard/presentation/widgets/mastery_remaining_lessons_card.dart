@@ -25,6 +25,12 @@ class MasteryRemainingLessonsCard extends StatelessWidget {
       estimate.masteryProgress * 100,
       localeName,
     );
+    final hasRange =
+        estimate.lessonsRemainingMax > estimate.lessonsRemainingMin;
+    final lessonsLabel = hasRange
+        ? l10n.lessonsRange(
+            estimate.lessonsRemainingMin, estimate.lessonsRemainingMax)
+        : l10n.remainingLessonsToMastery(estimate.lessonsRemaining);
 
     return Padding(
       padding: ResponsiveUtils.cardPadding(context),
@@ -35,7 +41,7 @@ class MasteryRemainingLessonsCard extends StatelessWidget {
           const Divider(),
           const SizedBox(height: 8),
           Text(
-            l10n.remainingLessonsToMastery(estimate.lessonsRemaining),
+            lessonsLabel,
             style: theme.textTheme.bodyLarge?.copyWith(
               fontWeight: AppWeight.title,
             ),
@@ -54,9 +60,18 @@ class MasteryRemainingLessonsCard extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          if (estimate.paceIsAssumed) ...[
+            const SizedBox(height: 4),
+            Text(
+              l10n.lessonPaceAssumed,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           Semantics(
             value:
-                '${l10n.remainingLessonsToMastery(estimate.lessonsRemaining)}, '
+                '$lessonsLabel, '
                 '${l10n.masteryProgress}: $progressPercent',
             child: const SizedBox.shrink(),
           ),

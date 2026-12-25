@@ -22,7 +22,6 @@ lib/features/mentor/services/mentor_schedule_handler.dart 4
 lib/features/mentor/services/mentor_service.dart 3
 lib/features/mentor/services/mentor_wellbeing_service.dart 1
 lib/features/mentor/services/tools/create_plan_tool.dart 1
-lib/features/mentor/services/tools/create_practice_session_tool.dart 6
 lib/features/mentor/services/tools/enqueue_question_variants_tool.dart 1
 lib/features/mentor/services/tools/explain_differently_tool.dart 1
 lib/features/mentor/services/tools/get_adherence_trends_tool.dart 1

@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+
 import 'settings_screen_test_helpers.dart';
 
 void main() {
@@ -23,9 +25,14 @@ void main() {
     testWidgets('renders section description', (tester) async {
       await pumpWithSettings(tester);
 
-      await scrollToWidget(tester, find.text('Control where off-period preparation tokens are spent'));
-      expect(find.text('Control where off-period preparation tokens are spent'),
-          findsOneWidget);
+      await scrollToWidget(
+        tester,
+        find.text('Control where off-period preparation tokens are spent'),
+      );
+      expect(
+        find.text('Control where off-period preparation tokens are spent'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows master toggle with correct label', (tester) async {
@@ -33,9 +40,12 @@ void main() {
 
       await scrollToWidget(tester, find.text("Prepare while I'm away"));
       expect(find.text("Prepare while I'm away"), findsOneWidget);
-      expect(find.text(
-          "Generate lessons, question variants, and a knowledge base while you're away"),
-          findsOneWidget);
+      expect(
+        find.text(
+          "Generate lessons, question variants, and a knowledge base while you're away",
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('master toggle is on by default', (tester) async {
@@ -52,13 +62,11 @@ void main() {
       expect(switchTile.value, isTrue);
     });
 
-    testWidgets('disables master toggle and shows disabled caption',
-        (tester) async {
+    testWidgets('disables master toggle and shows disabled caption', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       // Scroll to the section first, then find the toggle
       await scrollToWidget(tester, find.text("Prepare while I'm away"));
@@ -73,18 +81,17 @@ void main() {
 
       expect(fakePrepRepo.current.enabled, isFalse);
       expect(
-          find.text('Preparation budget is off — prep tasks are paused'),
-          findsWidgets);
+        find.text('Preparation budget is off — prep tasks are paused'),
+        findsWidgets,
+      );
     });
 
-    testWidgets('enables master toggle when starting from disabled state',
-        (tester) async {
+    testWidgets('enables master toggle when starting from disabled state', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.current = PrepBudget.defaults.copyWith(enabled: false);
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       expect(fakePrepRepo.current.enabled, isFalse);
 
@@ -101,13 +108,15 @@ void main() {
 
       expect(fakePrepRepo.current.enabled, isTrue);
       expect(
-          find.text('Preparation budget is off — prep tasks are paused'),
-          findsNothing);
+        find.text('Preparation budget is off — prep tasks are paused'),
+        findsNothing,
+      );
     });
 
     // Issue #1557: the switch must never show a value that was not persisted.
-    testWidgets('failed save reverts the master toggle and shows an error',
-        (tester) async {
+    testWidgets('failed save reverts the master toggle and shows an error', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
@@ -123,16 +132,23 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
-          reason: 'a failed save must revert the optimistic toggle');
+      expect(
+        tester.widget<SwitchListTile>(toggle).value,
+        isTrue,
+        reason: 'a failed save must revert the optimistic toggle',
+      );
       expect(fakePrepRepo.current.enabled, isTrue);
-      expect(find.byIcon(Icons.error_outline), findsWidgets,
-          reason: 'the failed save must be surfaced to the student');
+      expect(
+        find.byIcon(Icons.error_outline),
+        findsWidgets,
+        reason: 'the failed save must be surfaced to the student',
+      );
     });
 
     // Issue #1557: no edits may land while the initial load is in flight.
-    testWidgets('master toggle is disabled until the budget load finishes',
-        (tester) async {
+    testWidgets('master toggle is disabled until the budget load finishes', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository()
         ..initGate = Completer<void>();
       await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
@@ -142,8 +158,11 @@ void main() {
         of: find.text("Prepare while I'm away"),
         matching: find.byType(SwitchListTile),
       );
-      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull,
-          reason: 'controls must be disabled while the load is in flight');
+      expect(
+        tester.widget<SwitchListTile>(toggle).onChanged,
+        isNull,
+        reason: 'controls must be disabled while the load is in flight',
+      );
 
       fakePrepRepo.initGate!.complete();
       await tester.pumpAndSettle();
@@ -152,8 +171,9 @@ void main() {
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     });
 
-    testWidgets('shows category rows with labels and percentages',
-        (tester) async {
+    testWidgets('shows category rows with labels and percentages', (
+      tester,
+    ) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
@@ -164,33 +184,52 @@ void main() {
       expect(find.text('Background tasks'), findsOneWidget);
     });
 
-    testWidgets('shows default 40% for PDF ingestion category', (tester) async {
+    // Issue #1041: the five default caps partition the 500k reference, so
+    // their slider percentages are 36/27/18/9/10 and sum to exactly 100%.
+    testWidgets('shows default 36% for PDF ingestion category', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.text('40%'), findsWidgets);
+      expect(find.text('36%'), findsWidgets);
     });
 
-    testWidgets('shows default 30% for question variants', (tester) async {
+    testWidgets('shows default 27% for question variants', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Question bank expansion'));
-      expect(find.text('30%'), findsWidgets);
+      expect(find.text('27%'), findsWidgets);
     });
 
-    testWidgets('shows default 20% for lesson prep', (tester) async {
+    testWidgets('shows default 18% for lesson prep', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Lesson preparation'));
-      expect(find.text('20%'), findsWidgets);
+      expect(find.text('18%'), findsWidgets);
     });
 
-    testWidgets('shows default 10% for embeddings and background',
-        (tester) async {
+    testWidgets('shows default 9% for embeddings and 10% for background', (
+      tester,
+    ) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Embeddings'));
+      expect(find.text('9%'), findsWidgets);
       expect(find.text('10%'), findsWidgets);
+    });
+
+    testWidgets('shows total allocated share of the one reference budget', (
+      tester,
+    ) async {
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Background tasks'));
+      expect(
+        find.text('Total allocated: 100% of the preparation budget'),
+        findsOneWidget,
+        reason:
+            'the caps partition one budget (issue #1041), so the total '
+            'share is shown next to the per-category sliders',
+      );
     });
 
     testWidgets('shows sliders for each category', (tester) async {
@@ -228,17 +267,14 @@ void main() {
 
     testWidgets('shows token counts for each category', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       // The default caps should show token counts
-      // PDF: 200K cap
+      // PDF: 180K cap
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.textContaining('200K'), findsWidgets);
-      // Question: 150K cap
-      expect(find.textContaining('150K'), findsWidgets);
+      expect(find.textContaining('180K'), findsWidgets);
+      // Question: 135K cap
+      expect(find.textContaining('135K'), findsWidgets);
     });
 
     testWidgets('shows live counters from usage meter', (tester) async {
@@ -251,10 +287,7 @@ void main() {
           'background': 10000,
         },
       );
-      await pumpWithSettings(
-        tester,
-        usageMeter: fakeMeter,
-      );
+      await pumpWithSettings(tester, usageMeter: fakeMeter);
 
       // The spendingByCategory from the service should display these values
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
@@ -263,41 +296,41 @@ void main() {
 
     // Issue #2387: each category row must show its own remaining tokens and
     // its own cost label - never the app-wide "Total Cost" string.
-    testWidgets('category row shows remaining tokens and a category cost label',
-        (tester) async {
-      final fakeMeter = FakeLlmUsageMeter(
-        perTaskTypeTokens: {'pdf_ingestion': 50000},
-        perTaskTypeCost: {'pdf_ingestion': 0.05},
-      );
-      await pumpWithSettings(
-        tester,
-        usageMeter: fakeMeter,
-      );
+    testWidgets(
+      'category row shows remaining tokens and a category cost label',
+      (tester) async {
+        final fakeMeter = FakeLlmUsageMeter(
+          perTaskTypeTokens: {'pdf_ingestion': 50000},
+          perTaskTypeCost: {'pdf_ingestion': 0.05},
+        );
+        await pumpWithSettings(tester, usageMeter: fakeMeter);
 
-      await scrollToWidget(tester, find.text('PDF → Knowledge base'));
+        await scrollToWidget(tester, find.text('PDF → Knowledge base'));
 
-      // 200K cap - 50K spent = 150K remaining, rendered next to spent / cap.
-      expect(
-        find.text('50K tokens / 200K tokens · 150K remaining'),
-        findsOneWidget,
-      );
+        // PDF cap - 50K spent = remaining, rendered next to spent / cap.
+        final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
+        expect(
+          find.text(
+            '${formatCompactNumber(50000, 'en')} tokens / '
+            '${formatCompactNumber(cap, 'en')} tokens · '
+            '${formatCompactNumber(cap - 50000, 'en')} remaining',
+          ),
+          findsOneWidget,
+        );
 
-      // The per-category cost is labelled as such; "Total Cost" now only
-      // labels the app-wide total tile.
-      expect(find.text('Category cost'), findsOneWidget);
-      expect(find.text('Total Cost'), findsOneWidget);
-    });
+        // The per-category cost is labelled as such; "Total Cost" now only
+        // labels the app-wide total tile.
+        expect(find.text('Category cost'), findsOneWidget);
+        expect(find.text('Total Cost'), findsOneWidget);
+      },
+    );
 
     // Issue #1068: a failing repository must surface the error with a retry
     // and must not present the permissive defaults (switch on).
-    testWidgets(
-        'failed budget load shows error and retry, switch stays off, '
+    testWidgets('failed budget load shows error and retry, switch stays off, '
         'retry recovers', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository()..shouldFail = true;
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text("Prepare while I'm away"));
       expect(find.text('Something went wrong'), findsWidgets);
@@ -306,8 +339,11 @@ void main() {
         of: find.text("Prepare while I'm away"),
         matching: find.byType(SwitchListTile),
       );
-      expect(tester.widget<SwitchListTile>(tile).value, isFalse,
-          reason: 'failed load must not re-enable preparation');
+      expect(
+        tester.widget<SwitchListTile>(tile).value,
+        isFalse,
+        reason: 'failed load must not re-enable preparation',
+      );
 
       // Storage recovers; tapping Retry loads the persisted budget
       // (defaults: switch on) and clears the error.
@@ -321,14 +357,63 @@ void main() {
       expect(find.text('Something went wrong'), findsNothing);
     });
 
-    testWidgets('hides disabled caption when budget is enabled', (tester) async {
+    testWidgets('hides disabled caption when budget is enabled', (
+      tester,
+    ) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
       expect(
-          find.text('Preparation budget is off — prep tasks are paused'),
-          findsNothing);
+        find.text('Preparation budget is off — prep tasks are paused'),
+        findsNothing,
+      );
     });
+
+    // Issue #3435: the category header Row is unbounded, so the long es label
+    // overflowed at 1.5x and every label at 2.0x. The label must wrap inside
+    // Expanded while the percentage stays visible and inside the row.
+    for (final (locale, scale, label) in const [
+      (Locale('en'), 2.0, 'Question bank expansion'),
+      (Locale('es'), 2.0, 'Expansión del banco de preguntas'),
+      (Locale('es'), 1.5, 'Expansión del banco de preguntas'),
+    ]) {
+      testWidgets('category header rows fit a 375dp phone at ${scale}x '
+          '(${locale.languageCode})', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpWithSettings(tester, locale: locale);
+        tester.view.physicalSize = const Size(375, 3700);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+
+        await scrollToWidget(tester, find.text(label));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        final row = find
+            .ancestor(of: find.text(label), matching: find.byType(Row))
+            .first;
+        final expectedPercent =
+            '${PrepBudget.defaults.percentFor(PrepCategory.questionVariants)}%';
+        final percent = find.descendant(
+          of: row,
+          matching: find.text(expectedPercent),
+        );
+        expect(
+          percent,
+          findsOneWidget,
+          reason: 'the percentage must stay next to its category',
+        );
+        final rowRect = tester.getRect(row);
+        final percentRect = tester.getRect(percent);
+        expect(
+          percentRect.right,
+          lessThanOrEqualTo(rowRect.right),
+          reason: 'the percentage must not be clipped outside the row',
+        );
+        expect(percentRect.width, greaterThan(0));
+      });
+    }
   });
 
   group('SettingsScreen - Quiet Hours', () {
@@ -336,42 +421,48 @@ void main() {
       fakeRepo.settings = SettingsBox();
     });
 
-    testWidgets('renders quiet hours section with title and description',
-        (tester) async {
+    testWidgets('renders quiet hours section with title and description', (
+      tester,
+    ) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
       expect(find.text('Quiet Hours'), findsOneWidget);
-      expect(find.text('Prep tasks pause during these hours to prevent overworking'),
-          findsOneWidget);
+      expect(
+        find.text('Prep tasks pause during these hours to prevent overworking'),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('shows "Set quiet hours" button when no quiet hours configured',
-        (tester) async {
-      await pumpWithSettings(tester);
+    testWidgets(
+      'shows "Set quiet hours" button when no quiet hours configured',
+      (tester) async {
+        await pumpWithSettings(tester);
 
-      await scrollToWidget(tester, find.text('Set quiet hours'));
-      expect(find.text('Set quiet hours'), findsOneWidget);
-      // No dropdown should be present when quiet hours are not configured.
-      expect(find.byType(DropdownButton<int>), findsNothing);
-      // Clear button should not be present either.
-      expect(find.text('Clear quiet hours'), findsNothing);
-    });
+        await scrollToWidget(tester, find.text('Set quiet hours'));
+        expect(find.text('Set quiet hours'), findsOneWidget);
+        // No dropdown should be present when quiet hours are not configured.
+        expect(find.byType(DropdownButton<int>), findsNothing);
+        // Clear button should not be present either.
+        expect(find.text('Clear quiet hours'), findsNothing);
+      },
+    );
 
     testWidgets('shows quiet hours description text', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
-      expect(find.text('Prep tasks pause during these hours to prevent overworking'),
-          findsOneWidget);
+      expect(
+        find.text('Prep tasks pause during these hours to prevent overworking'),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('set quiet hours through "Set quiet hours" button', (tester) async {
+    testWidgets('set quiet hours through "Set quiet hours" button', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text('Set quiet hours'));
       await tester.tap(find.text('Set quiet hours'));
@@ -401,13 +492,41 @@ void main() {
       expect(find.text('Clear quiet hours'), findsOneWidget);
     });
 
+    testWidgets('a late hour can be picked on a phone screen (#3367)',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+
+      for (final hour in ['23:00', '07:00']) {
+        await tester.scrollUntilVisible(
+          find.text(hour),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(find.text(hour));
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(fakePrepRepo.current.quietHoursStart, 23);
+      expect(fakePrepRepo.current.quietHoursEnd, 7);
+    });
+
     testWidgets('clears quiet hours via clear button', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(22, 8);
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
       await tester.pumpAndSettle();
@@ -432,10 +551,7 @@ void main() {
     testWidgets('changing start hour updates the budget', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(22, 8);
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
       await tester.pumpAndSettle();
@@ -461,10 +577,7 @@ void main() {
     testWidgets('changing end hour updates the budget', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(22, 8);
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
       await tester.pumpAndSettle();
@@ -486,14 +599,12 @@ void main() {
       expect(fakePrepRepo.current.quietHoursEnd, 10);
     });
 
-    testWidgets('wraparound window shows both dropdowns with correct values',
-        (tester) async {
+    testWidgets('wraparound window shows both dropdowns with correct values', (
+      tester,
+    ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(23, 6);
-      await pumpWithSettings(
-        tester,
-        prepBudgetRepository: fakePrepRepo,
-      );
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
 
       await scrollToWidget(tester, find.text('Quiet Hours'));
       await tester.pumpAndSettle();
@@ -503,6 +614,37 @@ void main() {
       expect(fakePrepRepo.current.quietHoursStart, 23);
       expect(fakePrepRepo.current.quietHoursEnd, 6);
     });
+
+    // Issue #209: a persisted hour outside 0..23 must be clamped to a real
+    // dropdown item instead of tripping DropdownButton's value assertion.
+    testWidgets(
+      'out-of-range persisted quiet hours are clamped to valid items',
+      (tester) async {
+        final fakePrepRepo = FakePrepBudgetRepository();
+        fakePrepRepo.setQuietHours(24, 8);
+        await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'an out-of-range persisted hour must not assert',
+        );
+
+        await scrollToWidget(tester, find.text('Quiet Hours'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DropdownButton<int>), findsNWidgets(2));
+        // Both dropdowns are backed by real item values: 24 falls back to the
+        // clamped 23, and 8 is already valid.
+        final dropdowns = tester
+            .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
+            .toList();
+        expect(dropdowns.map((d) => d.value), [23, 8]);
+        expect(find.text('23:00'), findsWidgets);
+        expect(find.text('08:00'), findsWidgets);
+      },
+    );
   });
 
   group('SettingsScreen - Per-subject preparation', () {
@@ -510,15 +652,17 @@ void main() {
       fakeRepo.settings = SettingsBox();
     });
 
-    testWidgets('renders per-subject prep section with title and description',
-        (tester) async {
+    testWidgets('renders per-subject prep section with title and description', (
+      tester,
+    ) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Per-subject preparation'));
       expect(find.text('Per-subject preparation'), findsOneWidget);
       expect(
-          find.text('Choose which subjects to prepare during off-periods'),
-          findsOneWidget);
+        find.text('Choose which subjects to prepare during off-periods'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows empty state when no subjects exist', (tester) async {
@@ -528,8 +672,9 @@ void main() {
       expect(find.text('No subjects have been added yet'), findsOneWidget);
     });
 
-    testWidgets(
-        'renders a toggle for each subject when subjects exist', (tester) async {
+    testWidgets('renders a toggle for each subject when subjects exist', (
+      tester,
+    ) async {
       final subjects = [
         Subject(id: 'math', name: 'Mathematics'),
         Subject(id: 'history', name: 'History'),
@@ -553,8 +698,9 @@ void main() {
       expect(switches, findsNWidgets(3));
     });
 
-    testWidgets(
-        'all switches are on when no subjects are disabled', (tester) async {
+    testWidgets('all switches are on when no subjects are disabled', (
+      tester,
+    ) async {
       final subjects = [
         Subject(id: 'math', name: 'Mathematics'),
         Subject(id: 'history', name: 'History'),
@@ -582,8 +728,9 @@ void main() {
       expect(switches, findsNWidgets(2));
     });
 
-    testWidgets(
-        'toggling a subject off adds it to disabledSubjects', (tester) async {
+    testWidgets('toggling a subject off adds it to disabledSubjects', (
+      tester,
+    ) async {
       final subjects = [
         Subject(id: 'math', name: 'Mathematics'),
         Subject(id: 'history', name: 'History'),
@@ -611,8 +758,9 @@ void main() {
       expect(fakePrepRepo.current.disabledSubjects, isNot(contains('history')));
     });
 
-    testWidgets(
-        'toggling a subject back on removes it from disabledSubjects', (tester) async {
+    testWidgets('toggling a subject back on removes it from disabledSubjects', (
+      tester,
+    ) async {
       final subjects = [
         Subject(id: 'math', name: 'Mathematics'),
         Subject(id: 'history', name: 'History'),
@@ -655,7 +803,9 @@ void main() {
       expect(find.text('No subjects have been added yet'), findsOneWidget);
     });
 
-    testWidgets('disabled subjects show switch in off position', (tester) async {
+    testWidgets('disabled subjects show switch in off position', (
+      tester,
+    ) async {
       final subjects = [
         Subject(id: 'math', name: 'Mathematics'),
         Subject(id: 'history', name: 'History'),
@@ -692,5 +842,54 @@ void main() {
       final mathSwitch = tester.widget<SwitchListTile>(mathTile);
       expect(mathSwitch.value, isTrue);
     });
+
+    testWidgets(
+      'quiet hours and per-subject preparation cards span equal full width',
+      (tester) async {
+        for (final subjects in [
+          [Subject(id: 'physics', name: 'Physics')],
+          const <Subject>[],
+        ]) {
+          await pumpWithSettings(tester, subjects: subjects);
+          await scrollToWidget(tester, find.text('Per-subject preparation'));
+
+          final quietHoursCard = find.ancestor(
+            of: find.text('Quiet Hours'),
+            matching: find.byType(Card),
+          );
+          final perSubjectCard = find.ancestor(
+            of: find.text('Per-subject preparation'),
+            matching: find.byType(Card),
+          );
+          final masterToggle = find.ancestor(
+            of: find.text("Prepare while I'm away"),
+            matching: find.byType(SwitchListTile),
+          );
+
+          final quietRect = tester.getRect(quietHoursCard);
+          final perSubjectRect = tester.getRect(perSubjectCard);
+          final masterRect = tester.getRect(masterToggle);
+
+          expect(quietRect.width, perSubjectRect.width);
+          expect(quietRect.left, perSubjectRect.left);
+          expect(quietRect.right, perSubjectRect.right);
+          expect(quietRect.width, masterRect.width);
+
+          // Card applies its 16px horizontal margin to its inner Material.
+          final quietMaterialRect = tester.getRect(
+            find
+                .descendant(of: quietHoursCard, matching: find.byType(Material))
+                .first,
+          );
+          final perSubjectMaterialRect = tester.getRect(
+            find
+                .descendant(of: perSubjectCard, matching: find.byType(Material))
+                .first,
+          );
+          expect(quietMaterialRect.width, perSubjectMaterialRect.width);
+          expect(quietMaterialRect.width, masterRect.width - 32);
+        }
+      },
+    );
   });
 }
