@@ -4,6 +4,7 @@ import '../errors/result.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import '../utils/logger.dart';
+import '../utils/secret_redaction.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -174,11 +175,16 @@ class InstrumentationService {
         actualMinutes: actualMinutes,
         adherenceScore: score,
       );
-      final createResult = await _adherenceRepository?.create(model);
-      if (createResult != null && createResult.isFailure) {
+      final adherenceRepository = _adherenceRepository;
+      if (adherenceRepository == null) {
+        _logger.w('Adherence repository not initialized for ${redactIdentifier(studentId)}');
+        return Result.failure('Adherence repository not initialized');
+      }
+      final createResult = await adherenceRepository.create(model);
+      if (createResult.isFailure) {
         _logger.w(
             'Failed to persist plan adherence for $studentId', createResult.error);
-        return Result.failure(createResult.error);
+        return Result.failure(createResult.error, errorKind: createResult.errorKind);
       }
       return Result.success(null);
     } catch (e) {
@@ -243,6 +249,16 @@ class InstrumentationService {
       final avgImprovement = _improvementTracker.getAverageImprovement(studentId);
 
       final snapshotResult = await _repository.getMasterySnapshot(studentId);
+      if (snapshotResult.isFailure) {
+        // A failed snapshot must not be reported as real zeros: the mastery
+        // figures would be indistinguishable from a student with no data,
+        // and every downstream mentor/dashboard decision would trust them
+        // (#1494, architect direction on failure-as-empty).
+        _logger.w(
+            'getMasterySnapshot failed for ${redactIdentifier(studentId)}', snapshotResult.error);
+        return Result.failure(snapshotResult.error, errorKind: snapshotResult.errorKind);
+      }
+      final snapshot = snapshotResult.data!;
 
       return Result.success({
         'planAdherence': {
@@ -255,12 +271,8 @@ class InstrumentationService {
           'recentImprovementsCount': improvements.length,
           'levelUpsThisWeek': levelUps,
           'averageAccuracyDelta': avgImprovement,
-          'totalTopicsTracked': snapshotResult.isSuccess
-              ? snapshotResult.data!['totalTopics']
-              : 0,
-          'masteredTopics': snapshotResult.isSuccess
-              ? snapshotResult.data!['masteredTopics']
-              : 0,
+          'totalTopicsTracked': snapshot['totalTopics'],
+          'masteredTopics': snapshot['masteredTopics'],
         },
         'generatedAt': DateTime.now().toUtc().toIso8601String(),
       });

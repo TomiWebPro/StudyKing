@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/answer_comparator.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/questions/services/question_variant_decoder.dart';
 
 void main() {
@@ -202,6 +204,72 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, startsWith('correctAnswer:'));
+    });
+
+    group('singleChoice answer stays plain (#3849)', () {
+      test('persists an option containing a comma as plain text', () {
+        final result = decoder.decodeVariant({
+          'text': 'Which is one thousand?',
+          'options': ['1,000', '10'],
+          'correctAnswer': '1,000',
+        }, type: QuestionType.singleChoice);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.correctAnswer, '1,000');
+      });
+
+      test('persists an option containing || as plain text', () {
+        final result = decoder.decodeVariant({
+          'text': 'q',
+          'options': ['x || y', 'z'],
+          'correctAnswer': 'x || y',
+        }, type: QuestionType.singleChoice);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.correctAnswer, 'x || y');
+      });
+
+      test('persists an option starting with [ as plain text', () {
+        final result = decoder.decodeVariant({
+          'text': 'q',
+          'options': ['[base]', 'acid'],
+          'correctAnswer': '[base]',
+        }, type: QuestionType.singleChoice);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.correctAnswer, '[base]');
+      });
+
+      test('the persisted key is the option the grader highlights', () {
+        for (final option in ['1,000', 'x || y', '[base]']) {
+          final result = decoder.decodeVariant({
+            'text': 'q',
+            'options': [option, 'other'],
+            'correctAnswer': option,
+          }, type: QuestionType.singleChoice);
+
+          expect(result.isSuccess, isTrue);
+          final draft = result.data!;
+          expect(draft.options, contains(draft.correctAnswer));
+          expect(
+            AnswerComparator.areEquivalent(draft.correctAnswer, option),
+            isTrue,
+          );
+        }
+      });
+    });
+
+    test('multi-choice codec encoding still round-trips (#3849)', () {
+      final result = decoder.decodeVariant({
+        'text': 'q',
+        'options': ['a,b', 'c'],
+        'correctAnswer': '["a,b","c"]',
+      }, type: QuestionType.multiChoice);
+
+      expect(result.isSuccess, isTrue);
+      final draft = result.data!;
+      expect(draft.correctAnswer, '["a,b","c"]');
+      expect(MultiAnswerCodec.decode(draft.correctAnswer), ['a,b', 'c']);
     });
 
     test('canonicalises every multi-choice answer piece', () {

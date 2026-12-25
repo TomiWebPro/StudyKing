@@ -1459,7 +1459,7 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'Could not read the image. Please try again or type your answer.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'Image interpretation is unavailable. Configure an AI model to enable it.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Weak Areas'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Weak'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, 'What is an API key?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'An API key lets StudyKing use AI services like generating questions and tutoring. You can get one for free from providers like OpenRouter or OpenAI, or run a local model with Ollama.'));
@@ -3223,7 +3223,7 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'No se pudo leer la imagen. Inténtalo de nuevo o escribe tu respuesta.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'La interpretación de imágenes no está disponible. Configura un modelo de IA para activarla.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Áreas por mejorar'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Por mejorar'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, '¿Qué es una clave API?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'Una clave API permite a StudyKing usar servicios de IA como generar preguntas y tutoría. Puede obtener una gratis de proveedores como OpenRouter u OpenAI, o ejecutar un modelo local con Ollama.'));

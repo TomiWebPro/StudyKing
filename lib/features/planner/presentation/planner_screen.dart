@@ -385,6 +385,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       title: l10n.redistribute,
       message: l10n.redistributeConfirm,
       confirmLabel: l10n.redistribute,
+      destructive: false,
     );
     if (confirmed && mounted) {
       await ref

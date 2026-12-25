@@ -95,6 +95,21 @@ class FailingSaveSourceRepository extends SourceRepository {
       Result.failure('simulated write failure');
 }
 
+class ThrowingOpenSourceRepository extends SourceRepository {
+  final List<String> savedKeys = [];
+
+  @override
+  Future<void> openBox(String boxName) async {
+    throw HiveError('simulated open failure for $boxName');
+  }
+
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    savedKeys.add(key);
+    return Result.success(null);
+  }
+}
+
 Source createTestSource({
   String id = 'src-1',
   String title = 'Test Source',
@@ -816,6 +831,20 @@ void main() {
       expect(all.data?.length, 1);
     });
 
+    test('watchChanges emits after a source is written', () async {
+      final repo = SourceRepository();
+      await repo.init();
+      final events = <void>[];
+      final subscription = repo.watchChanges().listen(events.add);
+      // Let the async* wrapper attach to the box's broadcast stream before
+      // the write: Hive drops events emitted with no listener.
+      await Future<void>.delayed(Duration.zero);
+      await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isNotEmpty);
+      await subscription.cancel();
+    });
+
     test('init returns Result.failure when box open fails', () async {
       final repo = _FailingOpenBoxSourceRepository();
       final result = await repo.init();
@@ -1298,6 +1327,46 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
+    });
+  });
+
+  group('SourceRepository ensureOpen boundary', () {
+    late String hivePath;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('hive_source_ensure_test_');
+      hivePath = dir.path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('create returns failure and never saves when the box cannot be opened', () async {
+      final repo = ThrowingOpenSourceRepository();
+      final result = await repo.create(
+        Source(id: 's1', title: 'Test', type: SourceType.pdf),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated open failure'));
+      expect(repo.savedKeys, isEmpty);
+      expect(repo.isOpen, isFalse);
+    });
+
+    test('create still persists when the box opens', () async {
+      if (!Hive.isAdapterRegistered(26)) {
+        Hive.registerAdapter(_TestSourceAdapter());
+      }
+      final repo = SourceRepository();
+      final result = await repo.create(
+        Source(id: 'ok', title: 'Test', type: SourceType.pdf),
+      );
+      expect(result.isSuccess, isTrue);
+      expect((await repo.get('ok')).data?.id, 'ok');
     });
   });
 }
