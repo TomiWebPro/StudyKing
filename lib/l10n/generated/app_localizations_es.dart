@@ -4237,6 +4237,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get calendar => 'Calendario';
 
   @override
+  String get calendarRestDay => 'Día de descanso';
+
+  @override
+  String get calendarMilestoneDeadline => 'Fecha límite de hito';
+
+  @override
   String get redistribute => 'Redistribuir';
 
   @override
@@ -6275,6 +6281,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Importación fallida: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
   }
 
   @override

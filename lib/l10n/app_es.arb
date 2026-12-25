@@ -5289,6 +5289,14 @@
   "@calendar": {
     "description": "Tab label for calendar view"
   },
+  "calendarRestDay": "Día de descanso",
+  "@calendarRestDay": {
+    "description": "Day-cell semantics suffix for a rest day in the planner calendar"
+  },
+  "calendarMilestoneDeadline": "Fecha límite de hito",
+  "@calendarMilestoneDeadline": {
+    "description": "Day-cell semantics suffix for a day with a roadmap milestone deadline"
+  },
   "redistribute": "Redistribuir",
   "@redistribute": {
     "description": "Button label to redistribute workload"
@@ -7897,6 +7905,13 @@
   "importFailedWithError": "Importación fallida: {error}",
   "@importFailedWithError": {
     "description": "Error message for import failure with error detail",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "legacyApiKeysNotPreserved": "La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: {error}",
+  "@legacyApiKeysNotPreserved": {
+    "description": "Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage",
     "placeholders": {
       "error": { "type": "String" }
     }

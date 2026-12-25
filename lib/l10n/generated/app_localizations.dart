@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -7014,6 +7017,18 @@ abstract class AppLocalizations {
   /// **'Calendar'**
   String get calendar;
 
+  /// Day-cell semantics suffix for a rest day in the planner calendar
+  ///
+  /// In en, this message translates to:
+  /// **'Rest day'**
+  String get calendarRestDay;
+
+  /// Day-cell semantics suffix for a day with a roadmap milestone deadline
+  ///
+  /// In en, this message translates to:
+  /// **'Milestone deadline'**
+  String get calendarMilestoneDeadline;
+
   /// Button label to redistribute workload
   ///
   /// In en, this message translates to:
@@ -10094,6 +10109,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import failed: {error}'**
   String importFailedWithError(String error);
+
+  /// Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage
+  ///
+  /// In en, this message translates to:
+  /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
+  String legacyApiKeysNotPreserved(String error);
 
   /// Label for scheduled time
   ///

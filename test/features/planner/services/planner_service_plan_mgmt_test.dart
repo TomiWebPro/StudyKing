@@ -532,6 +532,24 @@ void main() {
       expect(pending.data, hasLength(1));
       expect(pending.data!.first.status, 'pending');
     });
+
+    test('dismissPendingAction is refused while the action is executing '
+        'and never overwrites the in-flight status', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-exec',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'executing',
+      ));
+
+      final result = await service.dismissPendingAction('action-exec');
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get('action-exec')).data?.status,
+          'executing',
+          reason: 'a dismiss during execution must neither cancel nor '
+              'mislabel the execution');
+    });
   });
 
   group('adherence', () {

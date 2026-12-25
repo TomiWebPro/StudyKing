@@ -66,6 +66,32 @@ class _FakeBackupService extends DataBackupService {
   }
 }
 
+/// Settings box whose reads keep working but whose writes always fail, so the
+/// timestamp-write failure path can be exercised (#604).
+class _ThrowingPutBox implements Box<dynamic> {
+  _ThrowingPutBox(this._inner);
+
+  final Box<dynamic> _inner;
+  final List<dynamic> putKeys = [];
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putKeys.add(key);
+    throw HiveError('injected settings write failure');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
+}
+
 /// Backup service whose export stays in flight until the test releases it,
 /// so overlapping auto-backup triggers can be started deterministically.
 class _BlockingBackupService extends _FakeBackupService {
@@ -323,6 +349,41 @@ void main() {
       );
 
       expect(backupService.exportCalls, 1);
+    });
+  });
+
+  group('timestamp writes (#604)', () {
+    test(
+        'awaits the stamps path-before-date and stays due after a write failure',
+        () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final throwingBox = _ThrowingPutBox(settingsBox);
+
+      await runAutoBackupCheck(
+        settingsBox: throwingBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 1);
+      // Path first: the date is the due-predicate, so it is never written
+      // when the path could not be persisted.
+      expect(throwingBox.putKeys, ['lastAutoBackupPath']);
+      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+      expect(settingsBox.get('lastAutoBackupPath'), isNull);
+
+      // The failure is handled and the in-flight guard is released, so the
+      // next check retries instead of awaiting a completed failing future.
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 2);
+      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+      expect(
+        settingsBox.get('lastAutoBackupPath'),
+        '/tmp/auto_backup.skbak',
+      );
     });
   });
 
