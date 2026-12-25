@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +22,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -90,12 +93,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String? _lastSourceId;
   int _processingStageIndex = 0;
   int _processingTotalStages = 6;
-  final Stopwatch _processingStopwatch = Stopwatch();
+  /// Elapsed processing time, refreshed once per second by
+  /// [_processingElapsedTimer] so the label stays live during long stages
+  /// that emit no progress events (#1994).
+  Duration _processingElapsed = Duration.zero;
+  DateTime? _processingStartedAt;
+  Timer? _processingElapsedTimer;
+  late final Clock _clock;
   final GlobalKey _backgroundQueueKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
+    _clock = ref.read(ingestionClockProvider);
     _loadSubjects();
     // Subscribe to the background queue so the UI rebuilds as jobs transition
     // through states (pending → running → completed/failed) when the service
@@ -115,7 +125,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   @override
   void dispose() {
-    _processingStopwatch.stop();
+    _processingElapsedTimer?.cancel();
     widget.bulkIngestionService?.removeListener(_onBulkIngestionChanged);
     _titleController.dispose();
     _contentController.dispose();
@@ -123,6 +133,33 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _titleFocus.dispose();
     _contentFocus.dispose();
     super.dispose();
+  }
+
+  /// Starts the processing clock and its 1-second repaint timer. The timer
+  /// keeps the elapsed label live during long stages that emit no progress
+  /// events (#1994); every path that ends processing must call
+  /// [_stopProcessingElapsed] so it never outlives the upload.
+  void _startProcessingElapsed() {
+    _processingElapsedTimer?.cancel();
+    _processingStartedAt = _clock.now();
+    _processingElapsed = Duration.zero;
+    _processingElapsedTimer = Timer.periodic(Timeouts.second, (_) {
+      final startedAt = _processingStartedAt;
+      if (!mounted || startedAt == null) return;
+      setState(() {
+        _processingElapsed = _clock.now().difference(startedAt);
+      });
+    });
+  }
+
+  void _stopProcessingElapsed() {
+    _processingElapsedTimer?.cancel();
+    _processingElapsedTimer = null;
+    final startedAt = _processingStartedAt;
+    if (startedAt != null) {
+      _processingElapsed = _clock.now().difference(startedAt);
+    }
+    _processingStartedAt = null;
   }
 
   Future<void> _loadSubjects() async {
@@ -234,7 +271,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// deliberate user cancel is not an upload error (#2538): the progress
   /// card is cleared without an "Upload failed" banner.
   void _handlePipelineFailure(Object? error) {
-    _processingStopwatch.stop();
+    _stopProcessingElapsed();
     if (!mounted) return;
     if (_userCancelled) {
       _logger.w('Upload cancelled by user: $error');
@@ -345,6 +382,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// the run actually ends (#484): only then does its continuation clear the
   /// progress card.
   void _cancelProcessing() {
+    _stopProcessingElapsed();
     setState(() {
       _userCancelled = true;
       _isCancelling = true;
@@ -619,9 +657,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _uploadSucceeded = false;
       _lastSourceId = null;
     });
-    _processingStopwatch
-      ..reset()
-      ..start();
+    _startProcessingElapsed();
 
     try {
       final l10n = AppLocalizations.of(context)!;
@@ -661,6 +697,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             _error = _UploadError.modelNotConfigured;
             _isUploading = false;
           });
+          _stopProcessingElapsed();
           return;
         }
 
@@ -699,6 +736,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               _error = null;
               _isUploading = false;
             });
+            _stopProcessingElapsed();
             return;
           }
         }
@@ -805,7 +843,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
 
       if (!mounted) return;
-      _processingStopwatch.stop();
+      _stopProcessingElapsed();
       setState(() {
         _uploadSucceeded = true;
         _isUploading = false;
@@ -863,7 +901,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     } catch (e) {
       _logger.w('Upload failed', e);
-      _processingStopwatch.stop();
+      _stopProcessingElapsed();
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
@@ -875,7 +913,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _processingStageDescription = '';
       });
     } finally {
-      _processingStopwatch.stop();
       // Re-enable the buttons only once the run has actually returned
       // (#1990) - notably after a cooperative cancel resolves.
       if (mounted && _isUploading) {
@@ -1392,7 +1429,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     stageIndex: _processingStageIndex,
                     totalStages: _processingTotalStages,
                     stageDescription: _processingStageDescription,
-                    elapsedSeconds: _processingStopwatch.elapsed.inSeconds,
+                    elapsedSeconds: _processingElapsed.inSeconds,
                     isCancelling: _isCancelling,
                     onCancel: _isCancelling ? null : _cancelProcessing,
                   ),

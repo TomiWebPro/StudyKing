@@ -23,7 +23,8 @@ import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider, ingestionClockProvider;
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
@@ -32,8 +33,19 @@ import 'package:studyking/core/providers/service_providers.dart'
 import 'package:studyking/core/services/student_id_service.dart';
 import '../../../helpers/locale_switch_harness.dart';
 
-class _Subjects extends SubjectRepository {
-  final response = Completer<Result<List<Subject>>>();
+class _TestClock implements Clock {
+  DateTime _now;
+  _TestClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration duration) {
+    _now = _now.add(duration);
+  }
+}
+
+class _Subjects extends SubjectRepository {  final response = Completer<Result<List<Subject>>>();
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -700,12 +712,14 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  Clock? clock,
   bool bulkServiceUnavailable = false,
   List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
+      if (clock != null) ingestionClockProvider.overrideWithValue(clock),
       if (bulkServiceUnavailable)
         bulkIngestionServiceProvider.overrideWith(
             (ref) => throw StateError('bulk ingestion unavailable')),
@@ -1534,6 +1548,86 @@ void main() {
 
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastStudentId, 'student-42');
+      });
+
+      testWidgets(
+          'elapsed label keeps ticking inside a long stage (#1994)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+        final clock = _TestClock(DateTime(2026, 1, 1, 12));
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline, clock: clock));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        // Stage 0 is emitted and its gate is held: no stage change happens
+        // for the whole test, only time passes.
+        expect(find.textContaining('0s elapsed'), findsOneWidget);
+
+        clock.advance(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('1s elapsed'), findsOneWidget,
+            reason: 'elapsed must refresh without a stage change');
+
+        clock.advance(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('4s elapsed'), findsOneWidget);
+
+        for (final gate in pipeline.gates) {
+          if (!gate.isCompleted) gate.complete();
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        // Master shows the success snackbar in addition to this PR's inline
+        // banner, so the message appears more than once (same as the other
+        // success tests in this file).
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      testWidgets('cancel stops the elapsed timer (#1994)', (tester) async {
+        final pipeline = _StagedProgressPipeline();
+        final clock = _TestClock(DateTime(2026, 1, 1, 12));
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline, clock: clock));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        final cancelButton = find.widgetWithText(TextButton, 'Cancel');
+        await tester.ensureVisible(cancelButton);
+        await tester.pump();
+        await tester.tap(cancelButton);
+        await tester.pump();
+
+        // The periodic timer must be stopped by the cancel: if it were left
+        // running, the label would advance to 5s and the test would fail
+        // with "A Timer is still pending" at teardown after this elapse.
+        clock.advance(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.textContaining('0s elapsed'), findsOneWidget);
       });
     });
 

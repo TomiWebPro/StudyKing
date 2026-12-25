@@ -186,7 +186,6 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
     : super(
         questionRepo: FakeQuestionRepository(),
         attemptRepo: FakeAttemptRepository(),
-        srEngine: null,
       );
 
   @override

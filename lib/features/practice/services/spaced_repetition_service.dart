@@ -1,27 +1,35 @@
-import 'dart:convert';
+import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
 import 'package:studyking/core/utils/logger.dart';
 
-/// Service layer for spaced repetition logic.
-/// Uses [SpacedRepetitionEngine] (proper SM-2) for all interval calculations.
+/// Tolerance window used for strict "due" checks (not for session selection).
+/// Questions whose [Question.nextReview] falls within this window before
+/// the review cutoff are considered "due" for badge counting but may be
+/// excluded from session loading to avoid edge-case thrashing.
+/// Set to [Duration.zero] for exact matching.
+Duration dueWindowTolerance = Timeouts.hour;
+
+/// Service layer for spaced-repetition reads: due-question queries, practice
+/// counts and per-question scheduling lookups.
+///
+/// SM-2 scheduling has exactly one writer: [MasteryRecorder.recordAttempt].
+/// The legacy `updateNextReviewDate` writer was deleted (#1956) because it
+/// updated the [Question] store but left `QuestionMasteryState` stale, and
+/// due queries read the mastery state.
 class SpacedRepetitionService {
   static final Logger _logger = const Logger('SpacedRepetitionService');
   final QuestionRepository _questionRepo;
   final AttemptRepository _attemptRepo;
-  final SpacedRepetitionEngine _srEngine;
 
   SpacedRepetitionService({
     required QuestionRepository questionRepo,
     required AttemptRepository attemptRepo,
-    SpacedRepetitionEngine? srEngine,
   })  : _questionRepo = questionRepo,
-        _attemptRepo = attemptRepo,
-        _srEngine = srEngine ?? SpacedRepetitionEngine();
+        _attemptRepo = attemptRepo;
 
   /// Get questions due for review based on next_review date.
   /// Uses [isDue] as the single due predicate.
@@ -78,82 +86,6 @@ class SpacedRepetitionService {
       return Result.failure(e.toString());
     }
   }
-
-  /// Update next_review date for a question using SM-2 engine.
-  /// Maps masteryLevel (0.0–1.0) to an SM-2 grade and delegates to
-  /// [SpacedRepetitionEngine.scheduleReview] for proper interval calculation.
-  /// Stores serialized SM-2 state on the [Question] for progressive tracking.
-  ///
-  /// Prefer calling [MasteryRecorder.recordAttempt] instead, which preserves
-  /// the user's full confidence rating through [SpacedRepetitionEngine.mapConfidenceToGrade].
-  /// This method uses a simplified masteryLevel → grade mapping that discards
-  /// nuanced confidence data.
-  Future<Result<void>> updateNextReviewDate(
-      String questionId, double masteryLevel) async {
-    try {
-      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
-        onMissing: () => SpacedRepetitionErrorCode.notFound.name,
-        logger: _logger,
-        context: 'Failed to read question $questionId for next-review update',
-      );
-      if (questionResult.isFailure) {
-        return Result.failure(
-          questionResult.error,
-          errorKind: questionResult.errorKind,
-        );
-      }
-      final question = questionResult.data!;
-
-      final grade = _masteryLevelToGrade(masteryLevel);
-      final srData = _deserializeSrData(question.srDataJson);
-
-      final srResult = _srEngine.scheduleReview(
-        questionId: questionId,
-        grade: grade,
-        currentData: srData,
-      );
-
-      final updated = question.copyWith(
-        nextReview: srResult.nextReview,
-        srDataJson: _serializeSrData(srResult.updatedData),
-      );
-      final saveResult = await _questionRepo.save(questionId, updated);
-      if (saveResult.isFailure) {
-        _logger.w(
-            'Failed to persist next-review date for $questionId',
-            saveResult.error);
-        return Result.failure(saveResult.error);
-      }
-
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Error updating next review date', e);
-      return Result.failure(e.toString());
-    }
-  }
-
-  /// Binary masteryLevel (0.8/0.2) loses confidence nuance.
-  @Deprecated('Use SpacedRepetitionEngine.mapConfidenceToGrade via MasteryRecorder instead')
-  int _masteryLevelToGrade(double masteryLevel) {
-    if (masteryLevel >= 0.9) return 5;
-    if (masteryLevel >= 0.7) return 4;
-    if (masteryLevel >= 0.5) return 3;
-    if (masteryLevel >= 0.3) return 2;
-    return 1;
-  }
-
-  QuestionSRData _deserializeSrData(String? json) {
-    if (json == null || json.isEmpty) return const QuestionSRData();
-    try {
-      return QuestionSRData.fromJson(jsonDecode(json) as Map<String, dynamic>);
-    } catch (e) {
-      _logger.w('Error deserializing SR data', e);
-      return const QuestionSRData();
-    }
-  }
-
-  String _serializeSrData(QuestionSRData data) =>
-      jsonEncode(data.toJson());
 
   /// Get question due history.
   ///

@@ -49,11 +49,9 @@ final questionEvaluationRepositoryProvider = Provider<QuestionEvaluationReposito
 final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) {
   final questionRepo = ref.watch(questionRepositoryProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
-  final srEngine = ref.watch(spacedRepetitionEngineProvider);
   return SpacedRepetitionService(
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
-    srEngine: srEngine,
   );
 });
 

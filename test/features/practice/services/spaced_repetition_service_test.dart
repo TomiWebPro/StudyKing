@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -5,7 +7,6 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -138,18 +139,6 @@ class _ClosedBoxQuestionRepository extends QuestionRepository {
 
 /// Repository whose reads fail like a closed or corrupt Hive box:
 /// `Result.failure` with null data, the shape #2466 confused with notFound.
-class _FailingReadQuestionRepository extends QuestionRepository {
-  @override
-  Future<Result<Question?>> get(String key) async {
-    return Result.failure('questions box read failed');
-  }
-
-  @override
-  Box<Question> get box => _FakeBox<Question>();
-
-  @override
-  bool get isOpen => true;
-}
 
 class FakeAttemptRepository extends AttemptRepository {
   final _FakeBox<StudentAttempt> _box = _FakeBox<StudentAttempt>();
@@ -185,31 +174,6 @@ class _FailingReadAttemptRepository extends AttemptRepository {
   }
 }
 
-/// Spy engine that records whether the service delegated to it.
-class _SpyEngine extends SpacedRepetitionEngine {
-  bool scheduleCalled = false;
-  String? lastQuestionId;
-  int? lastGrade;
-
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-  }) {
-    scheduleCalled = true;
-    lastQuestionId = questionId;
-    lastGrade = grade;
-    return super.scheduleReview(
-      questionId: questionId,
-      grade: grade,
-      currentData: currentData,
-      now: now,
-    );
-  }
-}
-
 Question _makeQuestion(String id,
     {DateTime? nextReview, String? srDataJson, String subjectId = 'math'}) {
   final now = DateTime(2026, 1, 1);
@@ -227,65 +191,6 @@ Question _makeQuestion(String id,
 }
 
 void main() {
-  group('SpacedRepetitionService.updateNextReviewDate', () {
-    late FakeQuestionRepository questionRepo;
-    late FakeAttemptRepository attemptRepo;
-    late _SpyEngine spyEngine;
-    late SpacedRepetitionService service;
-
-    setUp(() {
-      questionRepo = FakeQuestionRepository();
-      attemptRepo = FakeAttemptRepository();
-      spyEngine = _SpyEngine();
-      service = SpacedRepetitionService(
-        questionRepo: questionRepo,
-        attemptRepo: attemptRepo,
-        srEngine: spyEngine,
-      );
-    });
-
-    test('delegates scheduling to the engine and persists the new state',
-        () async {
-      questionRepo._storage['q1'] = _makeQuestion('q1');
-
-      final result = await service.updateNextReviewDate('q1', 0.95);
-
-      expect(result.isSuccess, isTrue);
-      expect(spyEngine.scheduleCalled, isTrue);
-      expect(spyEngine.lastQuestionId, 'q1');
-      expect(spyEngine.lastGrade, 5);
-
-      final updated = questionRepo._storage['q1']!;
-      expect(updated.nextReview, isNotNull);
-      expect(updated.nextReview!.isAfter(DateTime(2026, 1, 1)), isTrue);
-      expect(updated.srDataJson, isNotNull);
-      expect(updated.srDataJson!.isNotEmpty, isTrue);
-      // The review log must travel with the persisted payload so scheduling
-      // decisions survive a restart (regression guard for the dropped-log bug).
-      expect(updated.srDataJson!, contains('"log"'));
-    });
-
-    test('returns a failure when the question does not exist', () async {
-      final result = await service.updateNextReviewDate('missing', 0.9);
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('notFound'));
-    });
-
-    test('propagates a storage read failure instead of reporting notFound',
-        () async {
-      final failingService = SpacedRepetitionService(
-        questionRepo: _FailingReadQuestionRepository(),
-        attemptRepo: attemptRepo,
-      );
-
-      final result = await failingService.updateNextReviewDate('q1', 0.9);
-
-      expect(result.isFailure, isTrue);
-      expect(result.error, 'questions box read failed');
-      expect(result.error, isNot(contains('notFound')));
-    });
-  });
-
   group('SpacedRepetitionService.isQuestionDueForReview', () {
     late FakeQuestionRepository questionRepo;
     late SpacedRepetitionService service;
@@ -513,26 +418,21 @@ void main() {
 
   group('SpacedRepetitionService write-failure propagation', () {
     test(
-        'updateNextReviewDate propagates a failed save instead of masking it as success',
+        'removeDueQuestions propagates a failed delete instead of masking it as success',
         () async {
       final questionRepo = _FailingWriteQuestionRepository();
       questionRepo._storage['q1'] = _makeQuestion('q1');
-      final spyEngine = _SpyEngine();
       final service = SpacedRepetitionService(
         questionRepo: questionRepo,
         attemptRepo: FakeAttemptRepository(),
-        srEngine: spyEngine,
       );
 
-      final result = await service.updateNextReviewDate('q1', 0.95);
+      final result = await service.removeDueQuestions('q1');
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('not writable'));
-      // The SM-2 schedule was computed but nothing was persisted:
-      // the stored question keeps its pre-update state.
-      expect(spyEngine.scheduleCalled, isTrue);
-      expect(questionRepo._storage['q1']!.nextReview, isNull);
-      expect(questionRepo._storage['q1']!.srDataJson, isNull);
+      // The failed delete must not have removed the question.
+      expect(questionRepo._storage.containsKey('q1'), isTrue);
     });
 
     test(
@@ -822,6 +722,24 @@ void main() {
       final result = await service.getPracticeCountsBySubject(['math']);
       expect(result.isFailure, isTrue);
       expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+  });
+
+  group('single SM-2 writer (#1956)', () {
+    test('the legacy updateNextReviewDate path is gone', () {
+      final srSource = File(
+        'lib/features/practice/services/spaced_repetition_service.dart',
+      ).readAsStringSync();
+      expect(srSource, isNot(contains('Future<Result<void>> updateNextReviewDate')),
+          reason: 'SpacedRepetitionService must not schedule reviews: '
+              'MasteryRecorder is the single SM-2 writer');
+
+      final sessionSource = File(
+        'lib/features/practice/services/practice_session_service.dart',
+      ).readAsStringSync();
+      expect(sessionSource, isNot(contains('Future<Result<void>> updateNextReview')),
+          reason: 'PracticeSessionService must not expose a second '
+              'scheduling path');
     });
   });
 }

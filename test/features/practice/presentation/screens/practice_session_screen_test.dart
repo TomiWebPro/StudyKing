@@ -1592,7 +1592,7 @@ void main() {
     });
 
     group('spaced repetition mode', () {
-      testWidgets('calls _updateNextReview on correct answer', (tester) async {
+      testWidgets('SR-mode correct answer shows feedback', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
@@ -1616,7 +1616,7 @@ void main() {
         expect(find.text(_l10n.correctFeedback), findsWidgets);
       });
 
-      testWidgets('calls _updateNextReview on incorrect answer', (tester) async {
+      testWidgets('SR-mode incorrect answer shows feedback', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
@@ -1638,30 +1638,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.incorrectFeedback), findsWidgets);
-      });
-
-      testWidgets('does not call _updateNextReview when isSpacedRepetition is false', (tester) async {
-        final srService = FakeSpacedRepetitionService();
-        final questions = [
-          question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
-        ];
-
-        await tester.pumpWidget(sessionApp(
-          result: Result.success(questions),
-          isSpacedRepetition: false,
-          srService: srService,
-        ));
-        await tester.tap(find.text('Open Session'));
-        await tester.pumpAndSettle();
-
-        await tester.enterText(find.byType(TextField).first, 'answer');
-        await tester.pump();
-        await tester.ensureVisible(find.text(_l10n.submitAnswer));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pumpAndSettle();
-
-        expect(srService.updateCalls, isEmpty);
       });
     });
 

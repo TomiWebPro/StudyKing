@@ -12,6 +12,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
@@ -44,6 +45,14 @@ import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+
+class _FixedClock implements Clock {
+  final DateTime _now;
+  _FixedClock(this._now);
+
+  @override
+  DateTime now() => _now;
+}
 
 class _BehavioralFakeSourceRepo extends SourceRepository {
   final List<Source> _sources = [];
@@ -300,6 +309,22 @@ void main() {
     setUp(() {
       AppConstants.initialize();
       initSettingsRepository(_FakeSettingsRepository());
+    });
+
+    group('ingestionClockProvider', () {
+      test('defaults to SystemClock and honors an override', () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        expect(container.read(ingestionClockProvider), isA<SystemClock>());
+
+        final fixed = _FixedClock(DateTime(2026, 1, 1));
+        final overridden = ProviderContainer(
+          overrides: [ingestionClockProvider.overrideWithValue(fixed)],
+        );
+        addTearDown(overridden.dispose);
+        expect(overridden.read(ingestionClockProvider).now(),
+            DateTime(2026, 1, 1));
+      });
     });
 
     test('Jev is opt-in and disabled again when its key is removed', () {

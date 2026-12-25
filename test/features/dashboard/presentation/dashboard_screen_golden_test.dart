@@ -61,7 +61,6 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
         readinessScorerProvider,
         spacedRepetitionServiceProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -303,21 +302,6 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
-class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-  }) {
-    return SM2Result(
-      nextReview: _kFixedDate,
-      updatedData: currentData ?? const QuestionSRData(),
-    );
-  }
-}
-
 class _FakeDashboardAttemptRepo extends AttemptRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -356,7 +340,6 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
     : super(
         questionRepo: _FakeDashboardQuestionRepo(),
         attemptRepo: _FakeDashboardAttemptRepo(),
-        srEngine: _FakeDashboardSpacedRepetitionEngine(),
       );
 
   @override

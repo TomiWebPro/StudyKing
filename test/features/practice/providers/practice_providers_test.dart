@@ -324,50 +324,28 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('spacedRepetitionServiceProvider updateNextReviewDate uses overridden repos', () async {
-      final now = DateTime(2026, 5, 1);
-      final question = Question(
-        id: 'q-behave',
-        subjectId: 'sub-1',
-        topicId: 't-1',
-        text: 'Behavioral test question?',
-        type: QuestionType.typedAnswer,
-        difficulty: 2,
-        markscheme: Markscheme(correctAnswer: 'yes'),
-        createdAt: now,
-        updatedAt: now,
-      );
-      final questionRepo = _FakeQuestionRepo([question]);
-      final attemptRepo = FakeAttemptRepository();
-
-      final container = ProviderContainer(
-        overrides: [
-          questionRepositoryProvider.overrideWithValue(questionRepo),
-          attemptRepositoryProvider.overrideWithValue(attemptRepo),
-        ],
-      );
+    test('spacedRepetitionServiceProvider is a singleton per container', () {
+      final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      final srService = container.read(spacedRepetitionServiceProvider);
-      final result = await srService.updateNextReviewDate('q-behave', 0.9);
-      expect(result.isSuccess, isTrue);
+      final first = container.read(spacedRepetitionServiceProvider);
+      final second = container.read(spacedRepetitionServiceProvider);
+      expect(second, same(first));
     });
 
-    test('spacedRepetitionServiceProvider handles error-state when questionRepo fails', () async {
-      final failingQuestionRepo = _FailingQuestionRepo();
-      final attemptRepo = FakeAttemptRepository();
-
+    test('spacedRepetitionServiceProvider uses the overridden questionRepo', () async {
       final container = ProviderContainer(
         overrides: [
-          questionRepositoryProvider.overrideWithValue(failingQuestionRepo),
-          attemptRepositoryProvider.overrideWithValue(attemptRepo),
+          questionRepositoryProvider.overrideWithValue(_FailingQuestionRepo()),
+          attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
         ],
       );
       addTearDown(container.dispose);
 
       final srService = container.read(spacedRepetitionServiceProvider);
-      final result = await srService.updateNextReviewDate('q-nonexistent', 0.5);
+      final result = await srService.getQuestionsDueForReview();
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question repo failure'));
     });
 
     test('mistakeReviewServiceProvider handles error-state when attemptRepo fails', () async {
@@ -861,6 +839,9 @@ class _FakeQuestionRepo extends QuestionRepository {
 class _FailingQuestionRepo extends QuestionRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Box<Question> get box => throw StateError('Question repo failure');
 
   @override
   Future<Result<Question?>> get(String key) async =>

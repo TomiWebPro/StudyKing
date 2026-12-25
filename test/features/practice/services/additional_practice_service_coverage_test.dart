@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -257,41 +256,6 @@ void main() {
       final result = await service.isQuestionDueForReview(q, asOf: DateTime(2026, 5, 12));
       expect(result.isSuccess, isTrue);
       expect(result.data, isFalse);
-    });
-
-    test('_serializeSrData with null previousInterval omits pi', () async {
-      final qRepo = _FakeQuestionRepo(questionBox);
-      final service = SpacedRepetitionService(
-        questionRepo: qRepo,
-        attemptRepo: attemptRepo,
-      );
-      questionBox.put('q1', _createQ(id: 'q1'));
-
-      final result = await service.updateNextReviewDate('q1', 0.5);
-      expect(result.isSuccess, isTrue);
-      final updated = questionBox.get('q1')!;
-      expect(updated.srDataJson, isNotNull);
-      // grade 3 (correct but low confidence), first review => 1 day interval
-      final decoded = _decodeJson(updated.srDataJson!);
-      expect(decoded['r'], 1);
-      expect(decoded['ef'], closeTo(2.36, 0.01));
-    });
-
-    test('_deserializeSrData with valid full JSON parses all fields', () async {
-      final qRepo = _FakeQuestionRepo(questionBox);
-      final service = SpacedRepetitionService(
-        questionRepo: qRepo,
-        attemptRepo: attemptRepo,
-      );
-      questionBox.put('q1', _createQ(
-        id: 'q1',
-        srDataJson: '{"r":3,"ef":2.5,"pi":259200000,"lr":1700000000000}',
-      ));
-
-      final result = await service.updateNextReviewDate('q1', 0.95);
-      expect(result.isSuccess, isTrue);
-      final updated = questionBox.get('q1')!;
-      expect(updated.srDataJson, contains('"r"'));
     });
 
     test('getQuestionsDueForReview returns failure on exception', () async {
@@ -851,28 +815,6 @@ void main() {
 // ─────────────────────────────────────────────────────────────
 //  INTERNAL FAKES
 // ─────────────────────────────────────────────────────────────
-
-Map<String, dynamic> _decodeJson(String s) {
-  // Use dart:convert inline
-  return _parseSimpleJson(s);
-}
-
-Map<String, dynamic> _parseSimpleJson(String s) {
-  final map = <String, dynamic>{};
-  final stripped = s.replaceAll('{', '').replaceAll('}', '').trim();
-  if (stripped.isEmpty) return map;
-  final pairs = stripped.split(',');
-  for (final pair in pairs) {
-    final parts = pair.split(':');
-    if (parts.length == 2) {
-      final key = parts[0].trim().replaceAll('"', '');
-      final val = parts[1].trim().replaceAll('"', '');
-      final numVal = num.tryParse(val);
-      map[key] = numVal ?? val;
-    }
-  }
-  return map;
-}
 
 class _ThrowingBox2<T> implements Box<T> {
   @override
