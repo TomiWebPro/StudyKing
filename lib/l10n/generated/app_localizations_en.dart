@@ -1746,6 +1746,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyHint => 'sk-or-v1-...';
 
   @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
+
+  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override
@@ -2609,8 +2615,36 @@ class AppLocalizationsEn extends AppLocalizations {
       'Rain, film grain and a clock tower';
 
   @override
+  String get interfaceStyle2077 => '2077';
+
+  @override
+  String get interfaceStyle2077Description =>
+      'A city at the window, light on the desk';
+
+  @override
+  String get cityArrivalCaption => 'Time is running forward';
+
+  @override
+  String cityCoverDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'reviews are due',
+      one: 'review is due',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cityCoverClear => 'Nothing is due';
+
+  @override
+  String get cityCoverClearNote =>
+      'Practice something new, or go back to a topic you like.';
+
+  @override
   String get interfaceStyleHighContrastNote =>
-      'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.';
+      'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the other styles.';
 
   @override
   String get interfaceStyleReplay => 'Replay the opening';
@@ -2875,6 +2909,30 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get subjectDue => 'Due';
+
+  @override
+  String get subjectLastStudied => 'Last studied';
+
+  @override
+  String get mentorAskNext => 'What should I study next?';
+
+  @override
+  String get mentorAskWeek => 'Plan my week';
+
+  @override
+  String get mentorAskProgress => 'How am I doing?';
+
+  @override
+  String get mentorAskMove => 'Move one of my lessons';
+
+  @override
+  String get mentorAskGoal => 'Set a goal for this term';
+
+  @override
+  String get mentorAskMotivation => 'Cheer me on';
 
   @override
   String get mentorWelcomeBody =>
@@ -4359,6 +4417,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localeEs => 'Español';
 
   @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
+
+  @override
   String get welcomeToStudyKing => 'Welcome to StudyKing';
 
   @override
@@ -5423,6 +5487,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get focusFirstVisitHelp =>
       'Focus Mode has two modes: Practice (study hub with inline and full practice sessions) and Timer (silent focus timer). Session types (Quick Practice, Spaced Repetition, Weak Areas, Free Focus) affect which questions appear in inline practice. Timer mode is for distraction-free focus without questions. Session stats appear below.';
+
+  @override
+  String get focusFirstVisitShort =>
+      'Study runs a timer, Practice asks questions';
 
   @override
   String get contentManagement => 'Content Management';
@@ -6980,6 +7048,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get openAiSetupGuide =>
       'Visit platform.openai.com/api-keys → Create new key → Copy here';
+
+  @override
+  String get openCodeGoSetupGuide =>
+      'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Sent to OpenCode Go. Get your key from https://opencode.ai/console';
 
   @override
   String get firstPracticeBanner =>

@@ -2,8 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
 
 class SectionHeader extends StatelessWidget {
@@ -46,6 +48,18 @@ class SectionHeader extends StatelessWidget {
             size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
             color: archive.textMuted,
           ),
+          trailing: trailing,
+        ),
+      );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: spacing + 4),
+        child: N77Heading(
+          style: city,
+          icon: icon,
+          title: title,
+          headingLevel: headingLevel,
           trailing: trailing,
         ),
       );

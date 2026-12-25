@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'r99_han.dart';
+
 /// Type, colour and motion tokens of the experimental 1999 interface.
 ///
 /// The palette, the type roles and the rules behind them (a dark ground that
@@ -223,8 +225,12 @@ abstract final class R99Type {
   static const String text = 'NotoSerifText';
   static const String _press = 'packages/flutter_math_fork';
 
+  /// For what the first face has no letters for: above all Chinese, first in
+  /// the print that comes along, then in one the device may have.
   static const List<String> fallback = [
+    R99Han.family,
     'Noto Serif SC',
+    'Noto Serif CJK SC',
     'Source Han Serif SC',
     'Songti SC',
     'STSong',

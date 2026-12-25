@@ -5,8 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
+import 'app_localizations_de.dart';
 import 'app_localizations_en.dart';
 import 'app_localizations_es.dart';
+import 'app_localizations_zh.dart';
 
 // ignore_for_file: type=lint
 
@@ -94,8 +96,10 @@ abstract class AppLocalizations {
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
+    Locale('de'),
     Locale('en'),
     Locale('es'),
+    Locale('zh'),
   ];
 
   /// No description provided for @lessonByCall.
@@ -2956,6 +2960,18 @@ abstract class AppLocalizations {
   /// **'sk-or-v1-...'**
   String get apiKeyHint;
 
+  /// API key field hint for the OpenAI provider
+  ///
+  /// In en, this message translates to:
+  /// **'sk-...'**
+  String get openAiApiKeyHint;
+
+  /// API key field hint for the OpenCode Go provider
+  ///
+  /// In en, this message translates to:
+  /// **'oc_sk_...'**
+  String get openCodeGoApiKeyHint;
+
   /// Hint text for API base URL input
   ///
   /// In en, this message translates to:
@@ -4378,10 +4394,46 @@ abstract class AppLocalizations {
   /// **'Rain, film grain and a clock tower'**
   String get interfaceStyle1999Description;
 
+  /// No description provided for @interfaceStyle2077.
+  ///
+  /// In en, this message translates to:
+  /// **'2077'**
+  String get interfaceStyle2077;
+
+  /// No description provided for @interfaceStyle2077Description.
+  ///
+  /// In en, this message translates to:
+  /// **'A city at the window, light on the desk'**
+  String get interfaceStyle2077Description;
+
+  /// No description provided for @cityArrivalCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Time is running forward'**
+  String get cityArrivalCaption;
+
+  /// Stands under a very large number, the reviews that are due
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{review is due} other{reviews are due}}'**
+  String cityCoverDue(int count);
+
+  /// No description provided for @cityCoverClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is due'**
+  String get cityCoverClear;
+
+  /// No description provided for @cityCoverClearNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice something new, or go back to a topic you like.'**
+  String get cityCoverClearNote;
+
   /// No description provided for @interfaceStyleHighContrastNote.
   ///
   /// In en, this message translates to:
-  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'**
+  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the other styles.'**
   String get interfaceStyleHighContrastNote;
 
   /// No description provided for @interfaceStyleReplay.
@@ -4814,6 +4866,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 correct} other{{count} correct}}'**
   String correctCountLabel(int count);
+
+  /// Label of the number of questions due in a subject
+  ///
+  /// In en, this message translates to:
+  /// **'Due'**
+  String get subjectDue;
+
+  /// Label of the day a subject was studied last
+  ///
+  /// In en, this message translates to:
+  /// **'Last studied'**
+  String get subjectLastStudied;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'What should I study next?'**
+  String get mentorAskNext;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Plan my week'**
+  String get mentorAskWeek;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'How am I doing?'**
+  String get mentorAskProgress;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Move one of my lessons'**
+  String get mentorAskMove;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Set a goal for this term'**
+  String get mentorAskGoal;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Cheer me on'**
+  String get mentorAskMotivation;
 
   /// Welcome message body in mentor screen
   ///
@@ -7245,6 +7345,18 @@ abstract class AppLocalizations {
   /// **'Español'**
   String get localeEs;
 
+  /// Label for the Simplified Chinese language option, in Chinese in every language
+  ///
+  /// In en, this message translates to:
+  /// **'简体中文'**
+  String get localeZh;
+
+  /// Label for the German language option, in German in every language
+  ///
+  /// In en, this message translates to:
+  /// **'Deutsch'**
+  String get localeDe;
+
   /// Onboarding dialog title
   ///
   /// In en, this message translates to:
@@ -8850,6 +8962,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Focus Mode has two modes: Practice (study hub with inline and full practice sessions) and Timer (silent focus timer). Session types (Quick Practice, Spaced Repetition, Weak Areas, Free Focus) affect which questions appear in inline practice. Timer mode is for distraction-free focus without questions. Session stats appear below.'**
   String get focusFirstVisitHelp;
+
+  /// The help of focus mode in one short line, before it is opened. Keep it under 34 letters.
+  ///
+  /// In en, this message translates to:
+  /// **'Study runs a timer, Practice asks questions'**
+  String get focusFirstVisitShort;
 
   /// Section title for content management settings
   ///
@@ -11236,6 +11354,18 @@ abstract class AppLocalizations {
   /// **'Visit platform.openai.com/api-keys → Create new key → Copy here'**
   String get openAiSetupGuide;
 
+  /// Setup guide for OpenCode Go API key
+  ///
+  /// In en, this message translates to:
+  /// **'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'**
+  String get openCodeGoSetupGuide;
+
+  /// Description for OpenCode Go API key field
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenCode Go. Get your key from https://opencode.ai/console'**
+  String get openCodeGoApiKeyDescription;
+
   /// Hint banner shown on practice screen for new users
   ///
   /// In en, this message translates to:
@@ -12862,7 +12992,7 @@ class _AppLocalizationsDelegate
 
   @override
   bool isSupported(Locale locale) =>
-      <String>['en', 'es'].contains(locale.languageCode);
+      <String>['de', 'en', 'es', 'zh'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
@@ -12871,10 +13001,14 @@ class _AppLocalizationsDelegate
 AppLocalizations lookupAppLocalizations(Locale locale) {
   // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
+    case 'de':
+      return AppLocalizationsDe();
     case 'en':
       return AppLocalizationsEn();
     case 'es':
       return AppLocalizationsEs();
+    case 'zh':
+      return AppLocalizationsZh();
   }
 
   throw FlutterError(

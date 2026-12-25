@@ -1,7 +1,9 @@
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 
 class GradientContainer extends StatelessWidget {
   final Color accent;
@@ -28,6 +30,9 @@ class GradientContainer extends StatelessWidget {
         ),
         child: child,
       );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      return N77Panel(style: city, padding: padding, child: child);
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(

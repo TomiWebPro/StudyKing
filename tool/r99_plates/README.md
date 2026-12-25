@@ -177,3 +177,13 @@ clock is, as fractions of the picture; `project` in `lib/tracer.dart` gives the
 same for the corners of the window and its bars (`RoomSpec`). If the room or the
 camera changes, copy the new values to `_Anchor` in that file, to `R99Depth` and
 to the constants at the top of both shaders, and render everything again.
+
+## The same room in 2077
+
+The 2077 interface (`docs/core/experimental_2077_ui.md`) uses the same camera
+and the same five things. `bin/scan.dart` turns their solids into short lines,
+which the app draws as light, and `bin/body.dart` into faces and edges for the
+things at rest. `bin/neon_room.dart` and `bin/neon_city.dart`
+trace the room and the city from the shapes in `lib/neon/`. Their pictures hold
+light and no colours, one lamp to a channel, so the app can set the hour by
+itself.

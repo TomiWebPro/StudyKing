@@ -22,7 +22,10 @@ import 'package:studyking/core/widgets/r99/r99_cover.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_room.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/city_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/badges_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart'
     show DashboardCard;
@@ -280,8 +283,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final vs = ResponsiveUtils.verticalSpacing(context);
     final archive = R99Style.maybeOf(context);
-    // The 1999 interface leaves out a section that has nothing to say.
-    final quiet = archive != null;
+    final city = N77Style.maybeOf(context);
+    // Behind a cover a section that has nothing to say is left out.
+    final quiet = archive != null || city != null;
 
     final padding = ResponsiveUtils.centeredPadding(
       context,
@@ -677,16 +681,52 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final toolbarHeight = ScreenAppBar.heightFor(context);
     final header = DashboardHeader(
       toolbarHeight: toolbarHeight,
-      maxWidth: archive == null
-          ? ResponsiveUtils.dashboardMaxWidth
-          : double.infinity,
+      maxWidth: quiet ? double.infinity : ResponsiveUtils.dashboardMaxWidth,
       onExportTap: _scrollToExport,
     );
-    if (archive != null) {
+    if (quiet) {
       final topInset = MediaQuery.paddingOf(context).top + toolbarHeight;
+      final dueReviews = dueReviewsData?.totalDue ?? 0;
+      final activeDays = {
+        for (final day in dailyTrendData)
+          if (day.attempts > 0 || day.sessions > 0 || day.focusSeconds > 0)
+            day.date,
+      };
+      void practice() => ref.read(shellTabRequestProvider.notifier).state =
+          ShellTabRequest(ShellTab.practice);
+      final links = [
+        // In 2077 the navigation beside it has the same words.
+        if (city == null)
+          (
+            Icons.timer_outlined,
+            l10n.focusTab,
+            () => _openTab(ShellTab.focus),
+          ),
+        (
+          Icons.event_note_outlined,
+          l10n.studyPlanner,
+          () => unawaited(Navigator.pushNamed(context, AppRoutes.planner)),
+        ),
+        (
+          Icons.style_outlined,
+          l10n.flashcards,
+          () => unawaited(Navigator.pushNamed(context, AppRoutes.flashcards)),
+        ),
+      ];
+      final below = Padding(
+        padding: padding + EdgeInsets.only(top: city == null ? 20 : 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: sections,
+        ),
+      );
       return Scaffold(
         extendBodyBehindAppBar: true,
-        appBar: R99CoverBar(style: archive, offset: _offset, child: header),
+        appBar: R99CoverBar(
+          ground: archive?.background ?? city!.ground,
+          offset: _offset,
+          child: header,
+        ),
         body: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (notification.depth == 0) {
@@ -707,46 +747,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ArchiveCover(
-                    onMore: _scrollBelowCover,
-                    style: archive,
-                    topInset: topInset,
-                    stats: overallStatsData,
-                    dueReviews: dueReviewsData?.totalDue ?? 0,
-                    activeDays: {
-                      for (final day in dailyTrendData)
-                        if (day.attempts > 0 ||
-                            day.sessions > 0 ||
-                            day.focusSeconds > 0)
-                          day.date,
-                    },
-                    onPractice: () =>
-                          ref.read(shellTabRequestProvider.notifier).state =
-                              ShellTabRequest(ShellTab.practice),
-                    links: [
-                      (l10n.focusTab, () => _openTab(ShellTab.focus)),
-                      (
-                        l10n.studyPlanner,
-                        () => Navigator.pushNamed(context, AppRoutes.planner),
-                      ),
-                      (
-                        l10n.flashcards,
-                        () =>
-                            Navigator.pushNamed(context, AppRoutes.flashcards),
-                      ),
-                    ],
-                  ),
-                  R99Sheet(
-                    key: _belowCover,
-                    style: archive,
-                    child: Padding(
-                      padding: padding + const EdgeInsets.only(top: 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: sections,
-                      ),
+                  if (archive != null) ...[
+                    ArchiveCover(
+                      onMore: _scrollBelowCover,
+                      style: archive,
+                      topInset: topInset,
+                      stats: overallStatsData,
+                      dueReviews: dueReviews,
+                      activeDays: activeDays,
+                      onPractice: practice,
+                      links: [for (final (_, name, open) in links) (name, open)],
                     ),
-                  ),
+                    R99Sheet(key: _belowCover, style: archive, child: below),
+                  ] else if (city != null) ...[
+                    CityCover(
+                      style: city,
+                      topInset: topInset,
+                      stats: overallStatsData,
+                      dueReviews: dueReviews,
+                      activeDays: activeDays,
+                      onPractice: practice,
+                      links: links,
+                    ),
+                    N77Sheet(key: _belowCover, style: city, child: below),
+                  ],
                 ],
               ),
             ),

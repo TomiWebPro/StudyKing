@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 
 /// Semantic meaning of a snackbar message.
 ///
@@ -15,8 +17,9 @@ enum AppSnackBarKind { success, error, info }
 /// width capped at 420 logical pixels on wide windows (centered by the
 /// [SnackBar] itself when [SnackBar.width] is set).
 ///
-/// Inside an R99 archive the message renders as the paper strip with the
-/// kind's mark instead of the Material container colors.
+/// Inside a room (the R99 archive or the 2077 city) the message renders as
+/// the paper strip with the kind's mark instead of the Material container
+/// colors.
 void showAppSnackBar(
   BuildContext context,
   String message, {
@@ -52,16 +55,24 @@ void showAppSnackBar(
     ),
   };
   final width = MediaQuery.sizeOf(context).width > 452 ? 420.0 : null;
-  final archive = R99Style.maybeOf(context);
+  final city = N77Style.maybeOf(context);
+  final stripMarkColor = city == null
+      ? markColor
+      : switch (kind) {
+          AppSnackBarKind.success => city.good,
+          AppSnackBarKind.error => city.danger,
+          AppSnackBarKind.info => city.signalText,
+        };
+  final inRoom = hasRoomBehind(context);
   final recoloredAction = action == null
       ? null
       : SnackBarAction(
           label: action.label,
           onPressed: action.onPressed,
-          textColor: archive == null ? foreground : markColor,
+          textColor: inRoom ? stripMarkColor : foreground,
         );
   ScaffoldMessenger.of(context).showSnackBar(
-    archive == null
+    !inRoom
         ? SnackBar(
             content: Row(
               children: [
@@ -78,12 +89,12 @@ void showAppSnackBar(
             action: recoloredAction,
             duration: duration ?? const Duration(seconds: 4),
           )
-        // Every message is the same strip of paper; the mark tells them apart.
+        // Every message is the same strip; the mark tells them apart.
         : SnackBar(
             content: Row(
               spacing: 12,
               children: [
-                Icon(markIcon, color: markColor, size: 20),
+                Icon(markIcon, color: stripMarkColor, size: 20),
                 Expanded(child: Text(message)),
               ],
             ),

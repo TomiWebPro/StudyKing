@@ -1,7 +1,8 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException, gzip;
+import 'dart:io'
+    show Directory, File, FileSystemException, Platform, Process, ProcessException, gzip;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -155,6 +156,13 @@ class DataBackupService {
 
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
+
+  /// Test seam: invoked with the staging file after the owner-only mode is
+  /// applied but before it is renamed into the shared directory, so a test
+  /// can assert the archive is never published with a permissive mode
+  /// (#2379). Null in production.
+  @visibleForTesting
+  Future<void> Function(File stagingFile)? onStagingFileReady;
 
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
@@ -1564,6 +1572,11 @@ class DataBackupService {
           // existing file into a generation slot first so the new payload only
           // ever replaces a copy that is still restorable alongside it (#1487).
           if (filename == null) await _rotateBackupGenerations(file);
+          // Restrict before publishing: rename(2) keeps the inode mode, so with
+          // the chmod after the rename the archive appeared in the shared temp
+          // directory as 0664 for a readable window (#2379).
+          await _restrictToOwnerOnly(stagingFile);
+          await onStagingFileReady?.call(stagingFile);
           await stagingFile.rename(file.path);
         } finally {
           try {
@@ -1582,6 +1595,29 @@ class DataBackupService {
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Restricts the finished archive to owner-only access (0600) on POSIX.
+  ///
+  /// The archive holds every backed-up box (settings with API keys, profile
+  /// PII, study history) and lives in a shared temp directory, so the default
+  /// `0644` is world-readable on multi-user desktops (#2379). Windows has no
+  /// POSIX mode, and platforms without a `chmod` binary are logged and
+  /// tolerated: the backup is already written, and deleting it over a
+  /// permission failure would be worse than a permissive mode.
+  Future<void> _restrictToOwnerOnly(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      final chmod = await Process.run('chmod', ['600', file.path]);
+      if (chmod.exitCode != 0) {
+        _logger.w(
+          'Could not restrict backup permissions (chmod exit '
+          '${chmod.exitCode}): ${chmod.stderr}',
+        );
+      }
+    } on ProcessException catch (e) {
+      _logger.w('Could not restrict backup permissions', e);
     }
   }
 

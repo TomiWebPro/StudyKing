@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/utils/media_url_utils.dart';
@@ -35,6 +36,60 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 enum _InputSource { paste, url, file, photo }
 
 class UploadScreen extends ConsumerStatefulWidget {
+  /// Extensions the ingestion picker offers. Must stay in sync with the
+  /// extractors in `DocumentExtractor` (`_extractFromZip` / `_extractRtf`) and
+  /// the supported-file-types table in `docs/features/ingestion.md`
+  /// (#2157, #497).
+  static const List<String> supportedFileExtensions = [
+    'pdf', 'txt', 'md', 'markdown', 'rtf',
+    'jpg', 'jpeg', 'png',
+    'docx', 'epub', 'xlsx', 'pptx', 'odt', 'pages', 'numbers', 'key',
+    'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
+  ];
+
+  /// Extensions extracted by the office-document extractors. They must route
+  /// to [SourceType.document] so the document path (not the plain-text path)
+  /// runs their ZIP/RTF parsing (#2157).
+  static const List<String> documentFileExtensions = [
+    'docx', 'epub', 'md', 'markdown', 'xlsx', 'pptx', 'odt', 'rtf',
+    'pages', 'numbers', 'key',
+  ];
+
+  /// Maps a picked file name (or pasted content) to the [SourceType] that
+  /// selects its extractor. Office/text formats supported by
+  /// [DocumentExtractor] must route to [SourceType.document] (#2157).
+  static SourceType inferSourceType(String name) {
+    // Video links are not only YouTube: Vimeo/direct streams and other
+    // media URLs must reach the video extraction path too (#498).
+    if (isYouTubeUrl(name) || isVideoUrl(name)) {
+      return SourceType.video;
+    }
+    final ext = name.split('.').last.normalized;
+    if (documentFileExtensions.contains(ext)) {
+      return SourceType.document;
+    }
+    switch (ext) {
+      case 'pdf':
+        return SourceType.pdf;
+      case 'jpg':
+      case 'jpeg':
+      case 'png':
+        return SourceType.image;
+      case 'mp3':
+      case 'wav':
+      case 'm4a':
+      case 'ogg':
+        return SourceType.audio;
+      case 'mp4':
+      case 'webm':
+        return SourceType.video;
+      case 'txt':
+        return SourceType.externalResource;
+      default:
+        return SourceType.externalResource;
+    }
+  }
+
   final String? preselectedSubjectId;
   final ContentPipeline? pipeline;
   final BulkIngestionService? bulkIngestionService;
@@ -296,15 +351,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
-        // Every format DocumentExtractor can read must be selectable here:
-        // the picker used to omit xlsx/pptx/odt/pages/numbers/key/rtf even
-        // though the extractor implements them (#497).
-        allowedExtensions: [
-          'pdf', 'txt', 'md', 'markdown', 'rtf',
-          'jpg', 'jpeg', 'png',
-          'docx', 'epub', 'xlsx', 'pptx', 'odt', 'pages', 'numbers', 'key',
-          'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
-        ],
+        allowedExtensions: UploadScreen.supportedFileExtensions,
         withData: false,
         allowMultiple: true,
       );
@@ -466,7 +513,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         filePath: f.path,
         fileName: fileName,
         title: _titleController.text.trim(),
-        sourceType: _resolveUploadSourceType(_inferSourceType(fileName)),
+        sourceType: _resolveUploadSourceType(UploadScreen.inferSourceType(fileName)),
         syllabusMode: _isSyllabus,
         subjectId: _selectedSubjectId ?? '',
         generateQuestions: _generateQuestions,
@@ -681,15 +728,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final l10n = AppLocalizations.of(context)!;
       final pipeline = _getPipeline();
       final inferredType = _useFilePicker && _selectedFiles.isNotEmpty
-          ? _inferSourceType(_selectedFiles.first.name)
+          ? UploadScreen.inferSourceType(_selectedFiles.first.name)
           : _useUrlInput
               // #496: a URL is a web page, never a document type inferred
               // from its path extension (a `.pdf` link must not become a
               // pdf source whose extractor would persist the URL string as
               // its text). Media URLs keep their real extraction path
               // (#498 video links, #2605 image/audio/video).
-              ? (_isMediaSourceType(_inferSourceType(content))
-                  ? _inferSourceType(content)
+              ? (_isMediaSourceType(UploadScreen.inferSourceType(content))
+                  ? UploadScreen.inferSourceType(content)
                   : SourceType.webPage)
               : SourceType.externalResource;
       final sourceType = _resolveUploadSourceType(inferredType);
@@ -1004,46 +1051,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ? SourceType.syllabus
           : inferredType;
 
-  SourceType _inferSourceType(String name) {
-    // Video links are not only YouTube: Vimeo/direct streams and other
-    // media URLs must reach the video extraction path too (#498).
-    if (isYouTubeUrl(name) || isVideoUrl(name)) {
-      return SourceType.video;
-    }
-    final ext = name.split('.').last.normalized;
-    switch (ext) {
-      case 'pdf':
-        return SourceType.pdf;
-      case 'docx':
-      case 'epub':
-      case 'md':
-      case 'markdown':
-      case 'rtf':
-      case 'xlsx':
-      case 'pptx':
-      case 'odt':
-      case 'pages':
-      case 'numbers':
-      case 'key':
-        return SourceType.document;
-      case 'jpg':
-      case 'jpeg':
-      case 'png':
-        return SourceType.image;
-      case 'mp3':
-      case 'wav':
-      case 'm4a':
-      case 'ogg':
-        return SourceType.audio;
-      case 'mp4':
-      case 'webm':
-        return SourceType.video;
-      case 'txt':
-        return SourceType.externalResource;
-      default:
-        return SourceType.externalResource;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1127,7 +1134,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(l10n.uploadContent),
+          title: N77Head(l10n.uploadContent),
         ),
       body: SingleChildScrollView(
         padding: ResponsiveUtils.screenPadding(context),

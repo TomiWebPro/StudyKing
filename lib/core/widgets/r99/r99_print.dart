@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_cloth.dart';
 import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 
 /// Fades a line in and lifts it into place, a beat after the line above it.
@@ -198,6 +200,7 @@ class R99StarLink extends StatefulWidget {
 class _R99StarLinkState extends State<R99StarLink> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   void _use() {
     // The pointer is gone when the page comes back, and nobody says so.
@@ -217,6 +220,7 @@ class _R99StarLinkState extends State<R99StarLink> {
           onTap: _use,
           onHover: (value) => setState(() => _hovered = value),
           onFocusChange: (value) => setState(() => _focused = value),
+          onHighlightChanged: (value) => setState(() => _pressed = value),
           hoverColor: Colors.transparent,
           focusColor: style.text.withValues(alpha: 0.08),
           highlightColor: style.text.withValues(alpha: 0.06),
@@ -236,7 +240,10 @@ class _R99StarLinkState extends State<R99StarLink> {
                 child: child,
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(2, 8, 10, 8),
+                // The line gives way a little under a finger.
+                padding: _pressed && !still
+                    ? const EdgeInsets.fromLTRB(2, 9, 10, 7)
+                    : const EdgeInsets.fromLTRB(2, 8, 10, 8),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 12,
@@ -481,6 +488,7 @@ class _R99TicketState extends State<R99Ticket>
                   tear: t,
                   ring: _focused,
                   rtl: rtl,
+                  pixelRatio: MediaQuery.devicePixelRatioOf(context),
                 ),
                 child: child,
               ),
@@ -496,13 +504,15 @@ class _R99TicketState extends State<R99Ticket>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     ExcludeSemantics(
-                      child: Text(
-                        'READING ROOM  ·  ADMIT ONE',
-                        maxLines: 1,
-                        overflow: TextOverflow.clip,
-                        softWrap: false,
-                        textScaler: TextScaler.noScaling,
-                        style: print,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'READING ROOM  ·  ADMIT ONE',
+                          maxLines: 1,
+                          softWrap: false,
+                          textScaler: TextScaler.noScaling,
+                          style: print,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 7),
@@ -555,13 +565,15 @@ class _TicketPainter extends CustomPainter {
     required this.tear,
     required this.ring,
     required this.rtl,
-  }) : super(repaint: torn);
+    required this.pixelRatio,
+  }) : super(repaint: Listenable.merge([torn, R99Weave.ready]));
 
   final R99Style style;
   final Animation<double> torn;
   final double tear;
   final bool ring;
   final bool rtl;
+  final double pixelRatio;
 
   static const double stub = 74;
   static const double _notch = 6;
@@ -590,7 +602,12 @@ class _TicketPainter extends CustomPainter {
         clockwise: false,
       )
       ..lineTo(0, size.height)
-      ..close();
+      ..close()
+      ..fillType = PathFillType.evenOdd;
+    // The perforation is cut through the paper.
+    for (var y = _notch + 4; y < size.height - _notch - 3; y += 7) {
+      body.addRect(Rect.fromLTWH(fold - 1.8, y, 1.2, 3));
+    }
     final end = Path()
       ..moveTo(fold + _notch, 0)
       ..lineTo(size.width, 0)
@@ -615,7 +632,19 @@ class _TicketPainter extends CustomPainter {
         0xFF0C0D0C,
       ).withValues(alpha: style.isDark ? 0.62 : 0.34)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
-    canvas.drawPath(body.shift(const Offset(7, 10)), shade);
+    // The stub tears from the top: it turns about its lower end.
+    final off = Curves.easeOutCubic.transform(torn.value);
+    void turn() => canvas
+      ..translate(fold + 24 * off, size.height + 5 * off)
+      ..rotate(0.075 * tear * (1 - off) + 0.21 * off)
+      ..translate(-fold + 3 * tear, -size.height);
+    // Both shadows are under the paper: none of them falls on it.
+    canvas.save();
+    turn();
+    canvas
+      ..drawPath(end.shift(const Offset(6, 9)), shade)
+      ..restore()
+      ..drawPath(body.shift(const Offset(7, 10)), shade);
 
     canvas
       ..drawPath(
@@ -630,25 +659,36 @@ class _TicketPainter extends CustomPainter {
             ],
           ).createShader(Offset.zero & size),
       )
-      // The bound edge.
-      ..drawRect(
-        Rect.fromLTWH(0, 0, 9, size.height),
-        Paint()..color = style.accent,
-      )
-      ..drawRect(
-        Rect.fromLTWH(13, 0, 1, size.height),
-        Paint()..color = style.accent.withValues(alpha: 0.7),
+      ..drawPath(
+        body,
+        Paint()..shader = R99GroundPainter.grainShader(dark: false),
       );
+    // The bound edge.
+    paintCloth(
+      canvas,
+      Path()..addRect(Rect.fromLTWH(0, 0, 9, size.height)),
+      Offset.zero & size,
+      style.accent,
+      pixelRatio: pixelRatio,
+      dark: style.isDark,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(13, 0, 1, size.height),
+      Paint()..color = style.accent.withValues(alpha: 0.7),
+    );
+    _paintEdges(canvas, body, size);
 
-    // The stub tears from the top: it turns about its lower end.
-    final off = Curves.easeOutCubic.transform(torn.value);
-    canvas
-      ..save()
-      ..translate(fold + 24 * off, size.height + 5 * off)
-      ..rotate(0.075 * tear * (1 - off) + 0.21 * off)
-      ..translate(-fold + 3 * tear, -size.height)
-      ..drawPath(end.shift(const Offset(6, 9)), shade)
-      ..drawPath(end, Paint()..color = style.accent);
+    canvas.save();
+    turn();
+    paintCloth(
+      canvas,
+      end,
+      Rect.fromLTRB(fold, 0, size.width, size.height),
+      style.accent,
+      pixelRatio: pixelRatio,
+      dark: style.isDark,
+    );
+    _paintEdges(canvas, end, size);
     final mark = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.8
@@ -678,12 +718,6 @@ class _TicketPainter extends CustomPainter {
     );
     canvas.restore();
 
-    final hole = Paint()
-      ..color = style.ink.withValues(alpha: 0.5)
-      ..strokeWidth = 1.2;
-    for (var y = _notch + 4; y < size.height - _notch - 3; y += 7) {
-      canvas.drawLine(Offset(fold - 1.2, y), Offset(fold - 1.2, y + 3), hole);
-    }
     if (ring) {
       canvas.drawRect(
         (Offset.zero & size).inflate(5),
@@ -696,8 +730,26 @@ class _TicketPainter extends CustomPainter {
     canvas.restore();
   }
 
+  /// The thickness of the card: light on the edge towards the lamp, shade on
+  /// the one below.
+  void _paintEdges(Canvas canvas, Path part, Size size) {
+    canvas
+      ..save()
+      ..clipPath(part)
+      ..drawRect(
+        Rect.fromLTWH(0, 0, size.width, 0.75),
+        Paint()..color = const Color(0x8CFFF6E6),
+      )
+      ..drawRect(
+        Rect.fromLTWH(0, size.height - 1, size.width, 1),
+        Paint()..color = const Color(0x523A2412),
+      )
+      ..restore();
+  }
+
   @override
   bool shouldRepaint(_TicketPainter oldDelegate) =>
+      oldDelegate.pixelRatio != pixelRatio ||
       oldDelegate.style != style ||
       oldDelegate.tear != tear ||
       oldDelegate.ring != ring ||
