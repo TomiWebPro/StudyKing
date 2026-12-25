@@ -100,14 +100,22 @@ class ProgressOverlayWidget extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
-          child: LinearProgressIndicator(
-            value: todayProgress,
-            minHeight: AppTheme.regularProgressHeight,
+        // The pale track needs an edge to be seen at 0% (#248).
+        DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.colorScheme.outline),
             borderRadius: AppTheme.progressRadius,
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
-            valueColor: AlwaysStoppedAnimation(progressColor),
+          ),
+          child: ClipRRect(
+            borderRadius: AppRadius.circularXs,
+            child: LinearProgressIndicator(
+              value: todayProgress,
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              valueColor: AlwaysStoppedAnimation(progressColor),
+            ),
           ),
         ),
       ],
@@ -141,12 +149,16 @@ class ProgressOverlayWidget extends StatelessWidget {
     final weekday = DateFormat.E(l10n.localeName);
     final fullWeekday = DateFormat.EEEE(l10n.localeName);
 
+    // The pale "planned" fill is told apart by its outline (#248).
     Widget bar(int minutes, Color color) => Flexible(
       child: Container(
         width: 12,
         height: 60 * minutes.clamp(0, peak) / peak,
         decoration: BoxDecoration(
           color: color,
+          border: minutes > 0
+              ? Border.all(color: theme.colorScheme.primary)
+              : null,
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(AppRadius.mark),
           ),
@@ -219,7 +231,14 @@ class ProgressOverlayWidget extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(width: 8, height: 8, color: color),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: color,
+                        border: Border.all(color: theme.colorScheme.primary),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(label, style: theme.textTheme.labelSmall),

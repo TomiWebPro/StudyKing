@@ -76,6 +76,39 @@ void main() {
     });
   });
 
+  group('syllabusAutocompleteSuggestions', () {
+    test('keeps every common syllabus name', () {
+      expect(commonSyllabusNames.length, 86);
+      for (final name in commonSyllabusNames) {
+        expect(syllabusAutocompleteSuggestions, contains(name));
+      }
+    });
+
+    test('includes every seeded curriculum name', () {
+      for (final entry in curriculumSeedData) {
+        expect(
+          syllabusAutocompleteSuggestions,
+          contains(entry.curriculumName),
+          reason: '${entry.curriculumName} has a seed but no suggestion',
+        );
+      }
+    });
+
+    test('deduplicates names shared by the common list and the seeds', () {
+      expect(
+        syllabusAutocompleteSuggestions.toSet().length,
+        syllabusAutocompleteSuggestions.length,
+      );
+      // 'IB Chemistry' is in both sources and must appear only once.
+      expect(
+        syllabusAutocompleteSuggestions
+            .where((s) => s == 'IB Chemistry')
+            .length,
+        1,
+      );
+    });
+  });
+
   group('findSeedEntry', () {
     test('returns matching entry for exact name', () {
       final entry = findSeedEntry('IB Chemistry');

@@ -44,5 +44,34 @@ void main() {
       expect(restored.isUtc, isFalse);
       expect(restored.millisecondsSinceEpoch, epoch);
     });
+
+    test('missing timestamps decode to the one shared unknown sentinel', () {
+      final missing = DateTimeCodec.orUnknown(null);
+      final missingEpoch = DateTimeCodec.decodeOrUnknown(null);
+
+      expect(missing, DateTimeCodec.unknown);
+      expect(missingEpoch, DateTimeCodec.unknown);
+      expect(DateTimeCodec.isUnknown(missing), isTrue);
+      expect(DateTimeCodec.isUnknown(missingEpoch), isTrue);
+      expect(missing.millisecondsSinceEpoch, 0);
+    });
+
+    test('present timestamps never map to the sentinel', () {
+      final value = DateTime.utc(2025, 6, 15, 10, 30);
+
+      final restored = DateTimeCodec.orUnknown(
+        value,
+        context: 'anything',
+      );
+      final restoredEpoch = DateTimeCodec.decodeOrUnknown(
+        DateTimeCodec.encode(value),
+        isUtc: true,
+      );
+
+      expect(restored, value);
+      expect(DateTimeCodec.isUnknown(restored), isFalse);
+      expect(restoredEpoch, value);
+      expect(DateTimeCodec.isUnknown(restoredEpoch), isFalse);
+    });
   });
 }

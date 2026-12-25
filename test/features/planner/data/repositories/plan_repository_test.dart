@@ -155,7 +155,8 @@ void main() {
         final plan = createPlan(studentId: 'custom-student');
         await repository.savePlan(plan);
         final stored = await repository.loadPlan('custom-student');
-        expect(stored.data, isNotNull);
+        expect(stored.data!.studentId, 'custom-student');
+        expect(stored.data!.planDurationDays, plan.planDurationDays);
       });
 
       test('overwrites existing plan for same student', () async {

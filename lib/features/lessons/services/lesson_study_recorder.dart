@@ -115,11 +115,12 @@ class LessonStudyRecorder {
     for (final outcome in outcomes) {
       final isCorrect = outcome.isCorrect;
       if (isCorrect == null) continue;
-      final masteryResult = await _masteryService.recordAttempt(
+      // Topic mastery only: a lesson block is not in the question bank, so a
+      // question-level row for it would stay "at risk" forever (#3872).
+      final masteryResult = await _masteryService.recordTopicAttempt(
         studentId: studentId,
         topicId: lesson.topicId,
         subjectId: effectiveSubjectId,
-        questionId: 'lesson_${lesson.id}_${outcome.blockId}',
         isCorrect: isCorrect,
         confidence: _neutralConfidence,
         timeSpentMs: perAttemptMs,

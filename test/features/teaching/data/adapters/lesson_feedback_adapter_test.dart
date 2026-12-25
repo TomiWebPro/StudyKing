@@ -15,6 +15,15 @@ void main() {
           isA<TypeAdapter<LessonFeedbackModel>>());
     });
 
+    test('read without createdAt uses epoch sentinel, not now', () {
+      final adapter = LessonFeedbackAdapter();
+      // numOfFields=1, field 0 (id), field 1 (studentId); no field 9.
+      final cache = <int, dynamic>{0: 2, 1: 0, 2: 'fb-missing', 3: 1, 4: 'stu-1'};
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.id, 'fb-missing');
+      expect(restored.createdAt, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
     test('read and write round-trips a fully populated model', () {
       final adapter = LessonFeedbackAdapter();
       final createdAt = DateTime.utc(2026, 3, 14, 9, 30);

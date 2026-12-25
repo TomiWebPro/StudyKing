@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -337,6 +338,43 @@ void main() {
 
       expect(semantics.properties.label, 'custom Lun');
       expect(semantics.properties.value, 'Sin actividad — estuvo ausente esta semana.');
+    });
+
+    testWidgets('bar columns stay within the computed bar width at 2x text (#3465)', (tester) async {
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      await tester.pumpWidget(wrapApp(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(800, 600), textScaler: TextScaler.linear(2)),
+          child: SizedBox(
+            width: 303,
+            child: AnimatedBarChart(
+              data: {for (final day in days) day: 100},
+              accentColor: Colors.blue,
+              reduceMotion: true,
+            ),
+          ),
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+
+      final chart = tester.widget<AnimatedBarChart>(find.byType(AnimatedBarChart));
+      final context = tester.element(find.byType(AnimatedBarChart));
+      final availableWidth = 303 - ResponsiveUtils.cardPadding(context).horizontal;
+      final expectedBarWidth = ((availableWidth - 8 * (days.length - 1)) / days.length)
+          .clamp(AnimatedBarChart.minBarWidth, chart.maxBarWidth);
+      for (final day in days) {
+        final columnWidth = tester.getSize(find.byKey(ValueKey('bar_$day'))).width;
+        expect(
+          columnWidth,
+          lessThanOrEqualTo(expectedBarWidth + 0.01),
+          reason: 'column $day is wider than the computed barWidth',
+        );
+      }
+
+      final countText = tester.widget<Text>(find.text('100').first);
+      expect(countText.maxLines, 1);
+      expect(countText.overflow, TextOverflow.ellipsis);
     });
   });
 }

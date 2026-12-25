@@ -10,7 +10,6 @@
 // See: docs/development/visual-testing.md
 
 import 'package:flutter/material.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,7 +26,6 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/lessons/presentation/lesson_list_screen.dart';
-import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/visual_goldens.dart';
 
 /// Hand-written fake in place of Hive-backed `LessonRepository`.
@@ -122,6 +120,10 @@ final _sessions =
 /// Each call creates a fresh `MaterialApp` widget tree, so `OverlayEntry`
 /// objects from previous renders don't conflict.
 ///
+/// `pushed: true` mirrors production, where the list is reached through the
+/// app router, so the AppBar back affordance and pushed title gutter are
+/// captured instead of the root-route layout.
+///
 /// fixedStudentId per AGENTS.md — avoids StudentIdService singleton / Hive I/O.
 Widget buildLessonGolden(
   Locale locale,
@@ -129,26 +131,10 @@ Widget buildLessonGolden(
   double textScale, {
   Future<Result<List<Lesson>>>? result,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // LessonListScreen already contains its own Scaffold, so no extra Scaffold
     // is needed here — nested scaffds would constrain the body.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         lessonRepositoryProvider.overrideWithValue(
           _FakeLessonRepository(lessons: _lessons, result: result),
@@ -166,6 +152,10 @@ Widget buildLessonGolden(
         ),
       ),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    pushed: true,
   );
 }
 

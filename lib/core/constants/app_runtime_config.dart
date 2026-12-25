@@ -24,4 +24,13 @@ class CacheConfig {
   static const Duration generationCacheTtl = Duration(hours: 24);
   static const Duration summarizationCacheTtl = Duration(hours: 1);
   static const Duration defaultCacheTtl = Duration(minutes: 10);
+
+  /// Upper bound on entries kept in the LLM response cache during a
+  /// session. `set()` evicts expired entries first, then the oldest
+  /// entries, so the box cannot grow without limit between launches.
+  static const int llmResponseCacheMaxEntries = 500;
+
+  /// Responses larger than this are not cached at all: a single entry
+  /// must not be able to dominate the bounded response cache.
+  static const int llmResponseCacheMaxResponseBytes = 1024 * 1024;
 }

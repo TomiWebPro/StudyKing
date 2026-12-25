@@ -1,5 +1,7 @@
 import 'package:studyking/core/data/legacy_type_30.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 /// Structured end-of-lesson recap ("how the class went").
 ///
@@ -7,6 +9,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 /// persisted so it can be surfaced from lesson history / detail screens.
 @HiveType(typeId: 45)
 class LessonRecapModel extends HiveObject implements LegacyType30 {
+  static final Logger _logger = const Logger('LessonRecapModel');
+
+
   @HiveField(0)
   final String id;
 
@@ -60,6 +65,23 @@ class LessonRecapModel extends HiveObject implements LegacyType30 {
 
   @HiveField(17)
   final String? providerName;
+
+  /// Identifiable sentinel for recaps decoded from frames written before
+  /// [generatedAt] was persisted (field 16 missing).
+  ///
+  /// Substituting `DateTime.now()` made a missing timestamp look real and the
+  /// one-shot rewrite then made it permanent (#2616). Epoch 0 in UTC can never
+  /// be a genuine recap time, so callers can tell the value is unknown via
+  /// [hasKnownGeneratedAt].
+  ///
+  /// Aliases the canonical [DateTimeCodec.unknown] sentinel so every model and
+  /// adapter agrees on one unknown value (#2416), while #2616's guarantee
+  /// holds: a missing field is never replaced by `DateTime.now()`.
+  static final DateTime unknownGeneratedAt = DateTimeCodec.unknown;
+
+  /// Whether [generatedAt] is a real timestamp rather than
+  /// [unknownGeneratedAt].
+  bool get hasKnownGeneratedAt => !DateTimeCodec.isUnknown(generatedAt);
 
   LessonRecapModel({
     required this.id,
@@ -152,8 +174,17 @@ class LessonRecapModel extends HiveObject implements LegacyType30 {
     'providerName': providerName,
   };
 
-  factory LessonRecapModel.fromJson(Map<String, dynamic> json) =>
-      LessonRecapModel(
+  factory LessonRecapModel.fromJson(Map<String, dynamic> json) {
+    final generatedAt = json['generatedAt'] != null
+        ? DateTime.tryParse(json['generatedAt'] as String)
+        : null;
+    if (generatedAt == null) {
+      _logger.w(
+        'LessonRecapModel ${json['id']} is missing a valid generatedAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return LessonRecapModel(
         id: json['id'] as String,
         sessionId: json['sessionId'] as String,
         lessonId: json['lessonId'] as String?,
@@ -170,9 +201,8 @@ class LessonRecapModel extends HiveObject implements LegacyType30 {
         correctCount: json['correctCount'] as int? ?? 0,
         confidenceRating: json['confidenceRating'] as int? ?? 0,
         participationMessages: json['participationMessages'] as int? ?? 0,
-        generatedAt: json['generatedAt'] != null
-            ? DateTime.parse(json['generatedAt'] as String)
-            : DateTime.now(),
+        generatedAt: generatedAt ?? DateTimeCodec.unknown,
         providerName: json['providerName'] as String?,
       );
+  }
 }

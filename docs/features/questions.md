@@ -13,7 +13,7 @@ The Questions feature manages a local question bank with support for multiple qu
 | Adapters | `QuestionEvaluationAdapter`, `EvaluationStepAdapter`, `MarkschemeAdapter`, `MarkSchemeStepAdapter` |
 | Providers | `questionRepositoryProvider`, `sourceRepositoryProvider` |
 | Screens | `QuestionBankScreen` |
-| Widgets | `QuestionCardWidget`, `SingleAnswerWidget`, `CanvasDrawingWidget`, `GraphDrawingWidget`, `AudioRecordingWidget`, `FileUploadWidget`, `MathExpressionWidget`, `MathInputToolbar` |
+| Widgets | `SingleAnswerWidget`, `CanvasDrawingWidget`, `GraphDrawingWidget`, `AudioRecordingWidget`, `FileUploadWidget`, `MathExpressionWidget`, `MathInputToolbar` |
 | Painters | `DrawingPainter`, `GridPainter` |
 
 ## Core Services
@@ -56,7 +56,6 @@ Utility classes (from core) for CSV and JSON export/import of questions with sha
 | `FileUploadWidget` | File picker for uploading answer documents |
 | `MathExpressionWidget` | Renders formatted math expressions with symbols |
 | `MathInputToolbar` | Toolbar with math symbol buttons (Greek letters, integrals, fractions, operators) |
-| `QuestionCardWidget` | Composite card that renders the appropriate input widget based on question type |
 
 ## Key UI Features
 

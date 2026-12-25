@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/widgets/status_icon.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -132,10 +133,10 @@ class _ReviewRow extends StatelessWidget {
           if (isLowRated)
             const Padding(
               padding: EdgeInsets.only(top: 2),
-              child: Icon(
+              child: StatusIcon(
                 Icons.star_rounded,
                 size: AppIconSize.small,
-                color: Colors.amber,
+                tone: StatusTone.warning,
               ),
             ),
           if (isLowRated) const SizedBox(width: 8),

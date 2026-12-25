@@ -195,7 +195,6 @@ void main() {
       expect(l10n.iUnderstand, 'I Understand');
       expect(l10n.moreOptions, 'More options');
       expect(l10n.next, 'Next');
-      expect(l10n.nextQuestion, 'Next Question');
       expect(l10n.nextStep, 'Next Step');
       expect(l10n.nextUp, 'Next Up');
       expect(l10n.previous, 'Previous');
@@ -664,7 +663,6 @@ void main() {
       expect(l10n.questionDeleted, 'Question deleted');
       expect(l10n.questionText, 'Question text');
       expect(l10n.questionTextHint, 'Enter the question text');
-      expect(l10n.questionTypeDefault, 'Question');
       expect(l10n.questionTypeNotSupported, 'This question type is not yet supported in this view.');
       expect(l10n.questions, 'Questions');
       expect(l10n.questionsAnswered, 'Questions Answered');
@@ -757,7 +755,6 @@ void main() {
       expect(l10n.essay, 'Essay');
       expect(l10n.externalResourceLabel, 'External Resource');
       expect(l10n.graphLabel, 'Graph');
-      expect(l10n.graphQuestion, 'Graph');
       expect(l10n.imageCaptured, 'Image captured. You can add notes in the content field above.');
       expect(l10n.imageLabel, 'Image');
       expect(l10n.inputLabel, 'Input');
@@ -928,7 +925,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Version unavailable'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'The student is doing well. Accelerate pace.'));
     test('accuracy', () => expect(l10n.accuracy, 'Accuracy'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Accuracy Trend'));
@@ -939,7 +936,6 @@ void main() {
     test('activeRoadmaps', () => expect(l10n.activeRoadmaps, 'Active Roadmaps'));
     test('activeStudyPlan', () => expect(l10n.activeStudyPlan, 'Active study plan'));
     test('actual', () => expect(l10n.actual, 'Actual'));
-    test('addAnswerBeforeSubmitting', () => expect(l10n.addAnswerBeforeSubmitting, 'Add an answer before submitting.'));
     test('addCourseSubject', () => expect(l10n.addCourseSubject, 'Add Course/Subject'));
     test('addFirstSubject', () => expect(l10n.addFirstSubject, 'Add your first subject to begin studying'));
     test('addStudyMaterials', () => expect(l10n.addStudyMaterials, 'Add study materials to your library'));
@@ -947,7 +943,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Create your first subject to organize your study material'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Add a subject first to start practicing'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Add subjects and questions to start practicing'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add subjects in Settings to track focus by subject.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add a subject to track focus by subject.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Add subjects from the Subjects tab'));
     test('addTopic', () => expect(l10n.addTopic, 'Add Topic'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Add Topic'));
@@ -1018,7 +1014,6 @@ void main() {
     test('colorOrange', () => expect(l10n.colorOrange, 'Orange'));
     test('colorPink', () => expect(l10n.colorPink, 'Pink'));
     test('colorPurple', () => expect(l10n.colorPurple, 'Purple'));
-    test('comingSoon', () => expect(l10n.comingSoon, 'Coming soon'));
     test('completed', () => expect(l10n.completed, 'Completed'));
     test('completedRoadmaps', () => expect(l10n.completedRoadmaps, 'Completed Roadmaps'));
     test('comprehensiveCsv', () => expect(l10n.comprehensiveCsv, 'Full Progress CSV'));
@@ -1122,10 +1117,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra Large'));
     test('extractedText', () => expect(l10n.extractedText, 'Extracted Text'));
     test('extracting', () => expect(l10n.extracting, 'Extracting'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, 'Sure! I can help explain concepts. What topic would you like me to explain?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, 'That\'s an interesting question! Let me help you understand it better.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, 'I\'d be happy to help with math! What specific problem or topic would you like to work on?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, 'I can help with questions! Ask away and I\'ll do my best.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestion'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Add a comment (optional)'));
@@ -1420,7 +1412,6 @@ void main() {
     test('toolCreatePlanFail', () => expect(l10n.toolCreatePlanFail, 'Failed to create plan'));
     test('toolEraser', () => expect(l10n.toolEraser, 'Eraser'));
     test('toolFreehand', () => expect(l10n.toolFreehand, 'Freehand'));
-    test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Failed to generate lesson blocks'));
     test('toolLine', () => expect(l10n.toolLine, 'Line'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Failed to modify the plan. Please try again.'));
     test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.'));
@@ -1462,11 +1453,10 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'Could not read the image. Please try again or type your answer.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'Image interpretation is unavailable. Configure an AI model to enable it.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Weak Areas'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Weak'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, 'What is an API key?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'An API key lets StudyKing use AI services like generating questions and tutoring. You can get one for free from providers like OpenRouter or OpenAI, or run a local model with Ollama.'));
-    test('writeYourEssayAnswer', () => expect(l10n.writeYourEssayAnswer, 'Write your essay answer...'));
     test('yesterday', () => expect(l10n.yesterday, 'Yesterday'));
     test('yourAnswer', () => expect(l10n.yourAnswer, 'Your Answer'));
     test('yourStudySchedule', () => expect(l10n.yourStudySchedule, 'Your Study Schedule'));
@@ -1962,7 +1952,6 @@ void main() {
       expect(l10n.iUnderstand, 'Entiendo');
       expect(l10n.moreOptions, 'Más opciones');
       expect(l10n.next, 'Siguiente');
-      expect(l10n.nextQuestion, 'Siguiente pregunta');
       expect(l10n.nextStep, 'Siguiente paso');
       expect(l10n.nextUp, 'Próximo');
       expect(l10n.previous, 'Anterior');
@@ -2431,7 +2420,6 @@ void main() {
       expect(l10n.questionDeleted, 'Pregunta eliminada');
       expect(l10n.questionText, 'Texto de la pregunta');
       expect(l10n.questionTextHint, 'Ingrese el texto de la pregunta');
-      expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.questionTypeNotSupported, 'Este tipo de pregunta aún no es compatible en esta vista.');
       expect(l10n.questions, 'Preguntas');
       expect(l10n.questionsAnswered, 'Preguntas respondidas');
@@ -2524,7 +2512,6 @@ void main() {
       expect(l10n.essay, 'Ensayo');
       expect(l10n.externalResourceLabel, 'Recurso externo');
       expect(l10n.graphLabel, 'Gráfico');
-      expect(l10n.graphQuestion, 'Gráfico');
       expect(l10n.imageCaptured, 'Imagen capturada. Puede agregar notas en el campo de contenido arriba.');
       expect(l10n.imageLabel, 'Imagen');
       expect(l10n.inputLabel, 'Entrada');
@@ -2695,7 +2682,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Versión no disponible'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
     test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
@@ -2706,7 +2693,6 @@ void main() {
     test('activeRoadmaps', () => expect(l10n.activeRoadmaps, 'Rutas de aprendizaje activas'));
     test('activeStudyPlan', () => expect(l10n.activeStudyPlan, 'Plan de estudio activo'));
     test('actual', () => expect(l10n.actual, 'Real'));
-    test('addAnswerBeforeSubmitting', () => expect(l10n.addAnswerBeforeSubmitting, 'Agregue una respuesta antes de enviar.'));
     test('addCourseSubject', () => expect(l10n.addCourseSubject, 'Agregar curso/materia'));
     test('addFirstSubject', () => expect(l10n.addFirstSubject, 'Agregue su primera materia para comenzar a estudiar'));
     test('addStudyMaterials', () => expect(l10n.addStudyMaterials, 'Agregue materiales de estudio a su biblioteca'));
@@ -2714,7 +2700,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Cree su primera materia para organizar su material de estudio'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Agregue una materia primero para empezar a practicar'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Agregue materias y preguntas para comenzar a practicar'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue una materia para realizar un seguimiento del enfoque por materia.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Agregue materias desde la pestaña Materias'));
     test('addTopic', () => expect(l10n.addTopic, 'Agregar tema'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Agregar tema'));
@@ -2785,7 +2771,6 @@ void main() {
     test('colorOrange', () => expect(l10n.colorOrange, 'Naranja'));
     test('colorPink', () => expect(l10n.colorPink, 'Rosa'));
     test('colorPurple', () => expect(l10n.colorPurple, 'Morado'));
-    test('comingSoon', () => expect(l10n.comingSoon, 'Próximamente'));
     test('completed', () => expect(l10n.completed, 'Completado'));
     test('completedRoadmaps', () => expect(l10n.completedRoadmaps, 'Rutas de aprendizaje completadas'));
     test('comprehensiveCsv', () => expect(l10n.comprehensiveCsv, 'CSV completo'));
@@ -2889,10 +2874,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra grande'));
     test('extractedText', () => expect(l10n.extractedText, 'Texto extraído'));
     test('extracting', () => expect(l10n.extracting, 'Extrayendo'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestión'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Agregue un comentario (opcional)'));
@@ -3187,7 +3169,6 @@ void main() {
     test('toolCreatePlanFail', () => expect(l10n.toolCreatePlanFail, 'Error al crear el plan'));
     test('toolEraser', () => expect(l10n.toolEraser, 'Borrador'));
     test('toolFreehand', () => expect(l10n.toolFreehand, 'Mano alzada'));
-    test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Error al generar bloques de lección'));
     test('toolLine', () => expect(l10n.toolLine, 'Línea'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Error al modificar el plan. Por favor, intente de nuevo.'));
     test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets.'));
@@ -3229,11 +3210,10 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'No se pudo leer la imagen. Inténtalo de nuevo o escribe tu respuesta.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'La interpretación de imágenes no está disponible. Configura un modelo de IA para activarla.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Áreas por mejorar'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Por mejorar'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, '¿Qué es una clave API?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'Una clave API permite a StudyKing usar servicios de IA como generar preguntas y tutoría. Puede obtener una gratis de proveedores como OpenRouter u OpenAI, o ejecutar un modelo local con Ollama.'));
-    test('writeYourEssayAnswer', () => expect(l10n.writeYourEssayAnswer, 'Escriba su respuesta de ensayo...'));
     test('yesterday', () => expect(l10n.yesterday, 'Ayer'));
     test('yourAnswer', () => expect(l10n.yourAnswer, 'Su respuesta'));
     test('yourStudySchedule', () => expect(l10n.yourStudySchedule, 'Su horario de estudio'));

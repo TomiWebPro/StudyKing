@@ -127,10 +127,7 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = TaskModel(id: id, title: title, description: description);
-        expect(a.hashCode, a.hashCode);
-      });
+
     });
 
     group('serialization', () {

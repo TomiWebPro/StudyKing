@@ -109,15 +109,12 @@ void main() {
     });
 
     test('fallback AI responses', () {
-      expect(l10n.fallbackExplainResponse, 'Sure! I can help explain concepts. What topic would you like me to explain?');
-      expect(l10n.fallbackQuizResponse, 'I can help with questions! Ask away and I\'ll do my best.');
-      expect(l10n.fallbackMathResponse, 'I\'d be happy to help with math! What specific problem or topic would you like to work on?');
       expect(l10n.fallbackGeneralResponse, 'That\'s an interesting question! Let me help you understand it better.');
     });
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Version unavailable');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 
@@ -126,7 +123,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Unknown');
       expect(l10n.examDateOptionalLabel, 'Exam Date (Optional):');
       expect(l10n.lessonFallbackTitle, 'Lesson');
-      expect(l10n.questionTypeDefault, 'Question');
       expect(l10n.durationSeparator, ' ');
     });
 
@@ -354,15 +350,12 @@ void main() {
     });
 
     test('fallback AI responses', () {
-      expect(l10n.fallbackExplainResponse, '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?');
-      expect(l10n.fallbackQuizResponse, '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.');
-      expect(l10n.fallbackMathResponse, '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?');
       expect(l10n.fallbackGeneralResponse, '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.');
     });
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Versión no disponible');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 
@@ -371,7 +364,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Desconocido');
       expect(l10n.examDateOptionalLabel, 'Fecha de examen (opcional):');
       expect(l10n.lessonFallbackTitle, 'Lección');
-      expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.durationSeparator, ' ');
     });
 
@@ -684,12 +676,6 @@ void main() {
     test('localizationsDelegates is const and contains expected count', () {
       const delegates = AppLocalizations.localizationsDelegates;
       expect(delegates.length, 4);
-    });
-
-    test('delegate hashcode is stable across calls', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, equals(d2.hashCode));
     });
 
     test('delegate toString returns something', () {

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 
 class StatTile extends StatelessWidget {
   const StatTile({
@@ -14,6 +16,7 @@ class StatTile extends StatelessWidget {
     this.startAligned = false,
     this.valueColor,
     this.minLabelHeight = 0,
+    this.valueScale,
   });
 
   final IconData icon;
@@ -28,6 +31,10 @@ class StatTile extends StatelessWidget {
   final bool startAligned;
   final Color? valueColor;
   final double minLabelHeight;
+
+  /// Shared scale for the value text so sibling tiles keep one effective KPI
+  /// size. Null keeps the per-value [FittedBox] behaviour.
+  final double? valueScale;
 
   /// Keep the three figures aligned when they fit. In narrow layouts give
   /// each label a full row so scaled words never collide with their neighbors.
@@ -75,9 +82,13 @@ class StatTile extends StatelessWidget {
   TextSpan _valueSpan(BuildContext context) {
     final theme = Theme.of(context);
     final unitText = unit;
+    final valueStyle = AppTheme.kpiStyle(context, color: valueColor);
+    final scale = valueScale;
     return TextSpan(
       text: value,
-      style: AppTheme.kpiStyle(context, color: valueColor),
+      style: scale == null
+          ? valueStyle
+          : valueStyle?.apply(fontSizeFactor: scale),
       children: [
         if (unitText != null)
           TextSpan(
@@ -98,6 +109,18 @@ class StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99Figure(
+        style: archive,
+        value: value,
+        unit: unit,
+        label: label,
+        color: valueColor,
+        scale: valueScale ?? 1,
+        minLabelHeight: minLabelHeight,
+        ruled: false,
+      );
+    }
     final theme = Theme.of(context);
     final alignment = startAligned ? TextAlign.start : TextAlign.center;
     return Column(

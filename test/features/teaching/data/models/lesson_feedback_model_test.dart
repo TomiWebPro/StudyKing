@@ -118,6 +118,15 @@ void main() {
       expect(restored.createdAt, isA<DateTime>());
     });
 
+    test('fromJson without createdAt uses epoch sentinel, not now', () {
+      final restored = LessonFeedbackModel.fromJson({
+        'id': 'fb-missing-ts',
+        'studentId': 'student-3',
+        'targetType': 'content',
+      });
+      expect(restored.createdAt, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
     test('copyWith overrides selected fields and preserves others', () {
       final updated = base.copyWith(
         sentiment: 'negative',

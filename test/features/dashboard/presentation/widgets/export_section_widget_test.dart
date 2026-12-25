@@ -42,6 +42,15 @@ class _FakeInstrumentation extends InstrumentationService {
       });
 }
 
+class _FailingInstrumentation extends InstrumentationService {
+  _FailingInstrumentation() : super(repository: null);
+
+  @override
+  Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(
+          String studentId) async =>
+      Result.failure('snapshot store unavailable');
+}
+
 class _FakeProgressTracker extends StudyProgressTracker {
   _FakeProgressTracker()
       : super(
@@ -122,10 +131,14 @@ class _FailingExportService extends ProgressExportService {
 
 /// Records the box set the backup widget decided to export (#1597).
 class _FakeBackupService extends DataBackupService {
+  _FakeBackupService({this.unreadableRecords = const {}});
+
+  final Map<String, List<String>> unreadableRecords;
   final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(
           boxData: {
             HiveBoxNames.settings: [
@@ -143,6 +156,7 @@ class _FakeBackupService extends DataBackupService {
             ],
           },
           skippedBoxes: const [],
+          unreadableRecords: unreadableRecords,
         ),
       );
 
@@ -165,6 +179,7 @@ Widget _buildTestApp(
   StudyProgressTracker? tracker,
   ProgressExportService? exportService,
   DataBackupService? backupService,
+  InstrumentationService? instrumentation,
 }) {
   return ProviderScope(
     overrides: [
@@ -172,7 +187,7 @@ Widget _buildTestApp(
         tracker ?? _FakeProgressTracker(),
       ),
       dashboardInstrumentationServiceProvider.overrideWithValue(
-        _FakeInstrumentation(),
+        instrumentation ?? _FakeInstrumentation(),
       ),
       dashboardExportServiceProvider.overrideWithValue(
         exportService ?? _FakeExportService(),
@@ -395,7 +410,92 @@ void main() {
       });
     }
 
+    testWidgets(
+        'instrumentation export failure shows error SnackBar and does not share',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final shareCalls = <MethodCall>[];
+      const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        shareChannel,
+        (call) async {
+          shareCalls.add(call);
+          return 'dev.fluttercommunity.plus/share/success';
+        },
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(shareChannel, null));
+
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        instrumentation: _FailingInstrumentation(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Progress Analytics'));
+      await tester.pumpAndSettle();
+
+      // Confirm the export in the confirmation dialog.
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+      await tester.pumpAndSettle();
+
+      // A failed mastery snapshot must surface as an error, never as a
+      // silently shared dashboard with zero topics (#1494).
+      expect(shareCalls, isEmpty);
+      expect(
+        find.text('Export failed: Something went wrong'),
+        findsOneWidget,
+      );
+    });
+
     // #1597: the dialog copy must match the box set actually exported.
+    testWidgets(
+        'backup warns about unreadable records and proceeds when confirmed',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService(
+        unreadableRecords: {
+          HiveBoxNames.sessions: ['bad-key'],
+        },
+      );
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      // Default choice excludes sensitive data, so the export starts right
+      // away and must stop at the unreadable-record warning.
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'These records could not be read and will be missing from this '
+          'backup: sessions: bad-key. Export anyway?',
+        ),
+        findsOneWidget,
+      );
+      expect(backupService.exportedBoxData, isEmpty);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+    });
+
     testWidgets('backup dialog excludes settings box when exclusion is kept',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
@@ -483,6 +583,34 @@ void main() {
       expect(
         backupService.exportedBoxData.single.keys,
         contains(HiveBoxNames.settings),
+      );
+    });
+
+    testWidgets('backup export failure shows the failure in an error SnackBar',
+        (tester) async {
+      // Regression (#980): a Result.failure from exportAllData fell through
+      // silently after the confirmation dialog closed.
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        find.text('Failed to export backup: stopped by fake'),
+        findsOneWidget,
       );
     });
   });

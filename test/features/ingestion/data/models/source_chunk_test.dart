@@ -368,12 +368,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final chunk = SourceChunk(chunkIndex: 5, text: 'hash test');
-        expect(chunk.hashCode, chunk.hashCode);
-        expect(chunk.hashCode, isNotNull);
-      });
-
       test('different instances have different hashCodes', () {
         final a = SourceChunk(chunkIndex: 1, text: 'a');
         final b = SourceChunk(chunkIndex: 2, text: 'b');
@@ -497,6 +491,19 @@ void main() {
 
         expect(parsed.chunks.single.text, 'ok');
         expect(parsed.corruptCount, 1);
+      });
+
+      test('keeps valid chunks when one map has a malformed field (#1637)',
+          () {
+        final json = '[{"chunkIndex":0,"text":"valid"},'
+            '{"chunkIndex":"not-an-int","text":"bad"},'
+            '{"chunkIndex":2,"text":"also valid"}]';
+        final parsed = SourceChunk.parse(json);
+
+        // The bad map no longer discards its valid siblings.
+        expect(parsed.chunks.length, 2);
+        expect(parsed.chunks[0].text, 'valid');
+        expect(parsed.chunks[1].text, 'also valid');
       });
 
       test('handles chunks with empty text', () {

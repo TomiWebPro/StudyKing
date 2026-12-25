@@ -88,7 +88,8 @@ class MentorScheduleHandler {
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
     final result = await Result.capture(() => _confirmScheduleInner(proposal),
         context: 'confirmSchedule');
-    if (result.isSuccess) return result.data!;
+    final confirmData = result.data;
+    if (result.isSuccess && confirmData != null) return confirmData;
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorScheduleFail;
     await _memory.addAssistantMessage(msg);
@@ -100,9 +101,9 @@ class MentorScheduleHandler {
   ///
   /// The topic is resolved ONCE, by the LLM tool call, before the dialog
   /// shows it (#2836). This method only validates that structured result:
-  /// a proposal without a [ScheduleProposal.topicId] is refused, and the
-  /// subject id is filled from the topic repository by id when the proposal
-  /// lacks it. Title matching is deliberately NOT done here: re-resolving
+  /// a proposal without a [ScheduleProposal.topicId] is refused, the topic
+  /// must still exist, and a proposal subject id must match the topic's
+  /// subject. Title matching is deliberately NOT done here: re-resolving
   /// "algebra" against topic titles at confirm time would book the wrong
   /// topic (or an orphan) after the student already saw something else.
   /// Returns null when unresolved — the caller must then book nothing.
@@ -119,10 +120,10 @@ class MentorScheduleHandler {
       );
       return null;
     }
-    if (proposalSubjectId.isNotEmpty) {
-      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
-    }
 
+    // The proposal may be stale: the student can delete the topic between the
+    // dialog and the confirm. Always re-check existence (and subject) instead
+    // of trusting a carried subjectId, mirroring ScheduleLessonTool (#3755).
     await _database.topicRepository.init();
     final allTopicsResult = await _database.topicRepository.getAll();
     if (allTopicsResult.isFailure) {
@@ -138,11 +139,19 @@ class MentorScheduleHandler {
       _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
       return null;
     }
-    if (byId.subjectId.isEmpty) {
+    final topicSubjectId = byId.subjectId.trim();
+    if (topicSubjectId.isEmpty) {
       _logger.w('confirmSchedule: topic "$proposalTopicId" has no subjectId');
       return null;
     }
-    return (topicId: proposalTopicId, subjectId: byId.subjectId);
+    if (proposalSubjectId.isNotEmpty && proposalSubjectId != topicSubjectId) {
+      _logger.w(
+        'confirmSchedule: proposal subjectId "$proposalSubjectId" does not '
+        'match topic "$proposalTopicId" (subject "$topicSubjectId")',
+      );
+      return null;
+    }
+    return (topicId: proposalTopicId, subjectId: topicSubjectId);
   }
 
   Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
@@ -283,7 +292,10 @@ class MentorScheduleHandler {
     final result = await Result.capture(
         () => _suggestRescheduleInner(sessionId),
         context: 'suggestReschedule');
-    if (result.isSuccess) return result.data!;
+    final rescheduleData = result.data;
+    if (result.isSuccess && rescheduleData != null) {
+      return rescheduleData;
+    }
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorRescheduleNoFreeSlot(sessionId);
     await _memory.addSystemMessage(msg);
@@ -430,6 +442,7 @@ class MentorScheduleHandler {
       topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
+        'sessionId': sessionId,
         'topicId': topicId,
         'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),

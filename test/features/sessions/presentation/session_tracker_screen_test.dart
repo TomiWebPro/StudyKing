@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart' show Box;
@@ -15,6 +16,7 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show engagementAdherenceRepoProvider, settingsProvider, SettingsController;
@@ -215,14 +217,22 @@ class _ChangingAccuracyMasteryRepository extends MasteryGraphRepository {
 }
 
 /// Mastery service exposing one weak topic, so the end-of-session path has
-/// something to instrument.
+/// something to instrument. Optional errors let a test force the failure
+/// Results the completion path must log instead of dropping (#1662).
 class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService({this.initError, this.weakTopicsError});
+
+  final String? initError;
+  final String? weakTopicsError;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
       {String? subjectId}) async {
+    if (weakTopicsError != null) return Result.failure(weakTopicsError!);
     return Result.success([
       MasteryState.initial(studentId: studentId, topicId: 'topic1'),
     ]);
@@ -230,14 +240,21 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 /// In-memory plan storage: the tracker's end-of-session adherence block
-/// reads it, so a widget test never opens the real Hive box.
+/// reads it, so a widget test never opens the real Hive box. Optional
+/// errors force the failure Results the completion path must log (#1662).
 class _FakePlanRepository extends PlanRepository {
+  _FakePlanRepository({this.initError, this.loadError});
+
+  final String? initError;
+  final String? loadError;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
 
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
-      Result.success(null);
+      loadError == null ? Result.success(null) : Result.failure(loadError!);
 }
 
 /// Plan storage that reports a plan with one daily plan for today, so the
@@ -309,6 +326,37 @@ class _RecordingMasteryGraphService extends MasteryGraphService {
   }
 }
 
+/// Instrumentation fake for the post-session tracking (#1662): records the
+/// adherence/mastery writes without touching Hive.
+class _FakeInstrumentationService extends InstrumentationService {
+  final List<String> adherenceRecords = [];
+  final List<String> trackedMastery = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> recordPlanAdherence({
+    required String studentId,
+    required int plannedQuestions,
+    required int actualQuestions,
+    required int plannedMinutes,
+    required int actualMinutes,
+    DateTime? date,
+  }) async {
+    adherenceRecords.add(
+        '$studentId:$plannedQuestions:$actualQuestions:$plannedMinutes:$actualMinutes');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> trackMasteryImprovement(
+      String studentId, String topicId) async {
+    trackedMastery.add('$studentId/$topicId');
+    return Result.success(null);
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
@@ -347,6 +395,25 @@ Widget _buildTestApp(
       },
     ),
   );
+}
+
+/// Drives a background/return cycle through the binding so the tracker's
+/// [WidgetsBindingObserver] receives [didChangeAppLifecycleState]. The full
+/// valid transition sequence is dispatched directly (rather than via a
+/// platform message) so the timers it creates stay inside the fake-async
+/// zone and a leaked one fails the test at teardown.
+void _backgroundAndReturn(WidgetTester tester) {
+  for (final state in const [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    // ignore: invalid_use_of_protected_member
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
 }
 
 void main() {
@@ -429,19 +496,48 @@ void main() {
       expect(find.text('Math'), findsOneWidget);
     });
 
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown value assertion (#209)',
+      (tester) async {
+        final repo = _FakeSessionRepository();
+        final subjectRepo = _FakeSubjectRepository(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(repo, subjectRepository: subjectRepo),
+        );
+        await tester.pumpAndSettle();
+
+        // The screen auto-selects the first subject id. With two subjects
+        // sharing that id the raw items list had two entries matching the
+        // selected value, which trips DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(dropdown.items, hasLength(1));
+      },
+    );
+
     testWidgets('loads sessions and shows recent entries', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
           id: 'a',
-          studentId: 'u1',
+          studentId: 'test-student',
           subjectId: 'math',
           startTime: now.subtract(const Duration(hours: 2)),
           actualDurationMs: 1800000,
         ),
         Session(
           id: 'b',
-          studentId: 'u1',
+          studentId: 'test-student',
           subjectId: 'science',
           startTime: now.subtract(const Duration(hours: 1)),
           actualDurationMs: 3600000,
@@ -480,6 +576,49 @@ void main() {
 
       expect(find.text('Current Session'), findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
+    });
+
+    testWidgets('tracked elapsed label is readable but not a live region (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+
+      final initialLive = liveLabels();
+      final elapsedFinder = find.bySemanticsLabel(RegExp('Current Session: '));
+      expect(elapsedFinder, findsOneWidget);
+      expect(tester.getSemantics(elapsedFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(elapsedFinder).label;
+
+      // Real time has to pass: the elapsed seconds come from DateTime.now(),
+      // not from the fake tick count.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+      await tester.pump(const Duration(seconds: 1));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Current Session: ')));
+      expect(after.label, isNot(before), reason: 'the visible elapsed value still updates');
+      expect(after.label, isNot(contains('\n')), reason: 'the elapsed value is read once, not duplicated');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels(), initialLive, reason: 'no per-tick live-region announcement');
+
+      handle.dispose();
     });
 
     testWidgets('end button shows session complete dialog', (tester) async {
@@ -662,12 +801,12 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now.subtract(const Duration(hours: 2)),
           actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(hours: 1)),
           actualDurationMs: 600000,
         ),
@@ -710,15 +849,15 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(days: 1)), actualDurationMs: 600000,
         ),
         Session(
-          id: 'c', studentId: 'u1', subjectId: 'math',
+          id: 'c', studentId: 'test-student', subjectId: 'math',
           startTime: now.subtract(const Duration(days: 2)), actualDurationMs: 600000,
         ),
       ]);
@@ -733,7 +872,7 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
       ]);
@@ -757,11 +896,11 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(days: 2)), actualDurationMs: 600000,
         ),
       ]);
@@ -778,19 +917,19 @@ void main() {
       final today = DateTime(now.year, now.month, now.day, 10);
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'today', studentId: 'u1', subjectId: 'math',
+          id: 'today', studentId: 'test-student', subjectId: 'math',
           startTime: today, actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
         ),
         // Planned/booked lesson: not completed, zero duration.
         Session(
-          id: 'yesterday-planned', studentId: 'u1', subjectId: 'math',
+          id: 'yesterday-planned', studentId: 'test-student', subjectId: 'math',
           startTime: DateTime(today.year, today.month, today.day - 1, 10),
           actualDurationMs: 0, completed: false,
           status: SessionStatus.planned,
         ),
         Session(
-          id: 'two-days-ago', studentId: 'u1', subjectId: 'science',
+          id: 'two-days-ago', studentId: 'test-student', subjectId: 'science',
           startTime: DateTime(today.year, today.month, today.day - 2, 10),
           actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
@@ -810,12 +949,12 @@ void main() {
       final today = DateTime(now.year, now.month, now.day, 10);
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'today-planned', studentId: 'u1', subjectId: 'math',
+          id: 'today-planned', studentId: 'test-student', subjectId: 'math',
           startTime: today, actualDurationMs: 0, completed: false,
           status: SessionStatus.planned,
         ),
         Session(
-          id: 'yesterday', studentId: 'u1', subjectId: 'science',
+          id: 'yesterday', studentId: 'test-student', subjectId: 'science',
           startTime: DateTime(today.year, today.month, today.day - 1, 10),
           actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
@@ -842,17 +981,17 @@ void main() {
         clock: _FixedClock(DateTime(2026, 3, 30, 0, 30)),
         seed: [
           Session(
-            id: 'd-2', studentId: 'u1', subjectId: 'math',
+            id: 'd-2', studentId: 'test-student', subjectId: 'math',
             startTime: DateTime(2026, 3, 28, 10), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
           Session(
-            id: 'transition', studentId: 'u1', subjectId: 'math',
+            id: 'transition', studentId: 'test-student', subjectId: 'math',
             startTime: DateTime(2026, 3, 29, 10), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
           Session(
-            id: 'today', studentId: 'u1', subjectId: 'science',
+            id: 'today', studentId: 'test-student', subjectId: 'science',
             startTime: DateTime(2026, 3, 30, 0, 15), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
@@ -1438,6 +1577,7 @@ void main() {
       PlanAdherenceRepository? adherenceRepository,
       MasteryGraphService? masteryGraphService,
       MasteryImprovementTracker? improvementTracker,
+      InstrumentationService? instrumentationService,
       String? fixedStudentId = 'test-student',
     }) {
       return ProviderScope(
@@ -1457,6 +1597,8 @@ void main() {
                   improvementTracker: ref.watch(masteryImprovementTrackerProvider),
                 )),
           ],
+          if (instrumentationService != null)
+            instrumentationServiceProvider.overrideWithValue(instrumentationService),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1601,6 +1743,97 @@ void main() {
       expect(find.text('Current Session'), findsOneWidget);
       expect(repo.sessions, isEmpty);
       expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets('resumed timer is cancelled after saving (#1663)',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          planRepository: _FakePlanRepository(),
+          masteryGraphService: _FakeMasteryGraphService(),
+          instrumentationService: _FakeInstrumentationService(),
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Backgrounding and returning while the End dialog is open restarts
+      // the periodic timer in didChangeAppLifecycleState.
+      _backgroundAndReturn(tester);
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(repo.sessions, hasLength(1));
+      expect(find.text('Current Session'), findsNothing);
+
+      // If the resumed timer survived the save, this Start overwrites the
+      // only reference to it and the test fails at teardown with
+      // "A Timer is still pending even after the widget tree was disposed."
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      expect(find.text('Current Session'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('logs tracking init and read failures instead of dropping them (#1662)',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final repo = _FakeSessionRepository();
+        await openAndStart(
+          tester,
+          pushedApp(
+            repo,
+            planRepository: _FakePlanRepository(
+              initError: 'plan box unavailable',
+              loadError: 'plan read failed',
+            ),
+            masteryGraphService: _FakeMasteryGraphService(
+              initError: 'mastery box unavailable',
+              weakTopicsError: 'mastery read failed',
+            ),
+            instrumentationService: _FakeInstrumentationService(),
+          ),
+        );
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        expect(repo.sessions, hasLength(1));
+        bool logged(String text) =>
+            logs.any((l) => l.contains('[W]') && l.contains(text));
+        expect(logged('Failed to initialize plan repository'), isTrue);
+        expect(
+          logged(
+            'Failed to load plan for ${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
+        expect(logged('Failed to initialize mastery service'), isTrue);
+        expect(
+          logged(
+            'Failed to load weak topics for '
+            '${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
+      } finally {
+        debugPrint = original;
+      }
     });
   });
 }

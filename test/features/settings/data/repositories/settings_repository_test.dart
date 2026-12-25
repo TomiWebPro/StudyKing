@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -23,8 +22,6 @@ abstract class FakeSettingsRepository {
   Future<Result<UserProfile?>> getProfileData();
   Future<Result<void>> clearSettings();
   Future<Result<void>> clearProfile();
-  Future<Result<void>> saveProvider(LlmProvider provider);
-  Future<Result<LlmProvider>> getProvider();
 }
 
 class InMemorySettingsRepository implements FakeSettingsRepository {
@@ -158,7 +155,7 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
     for (final key in _profile.keys) {
       final value = _profile[key];
       if (value is UserProfile) {
-        _profile['current_profile'] = value.id;
+        // #1130: reads never persist an adopted pointer.
         return Result.success(value);
       }
     }
@@ -178,24 +175,6 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
     _ensureInitialized();
     _profile.clear();
     return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    _ensureInitialized();
-    _settings['llmProvider'] = provider.name;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<LlmProvider>> getProvider() async {
-    _ensureInitialized();
-    final stored = _settings['llmProvider'] as String? ?? 'openRouter';
-    final provider = LlmProvider.values.firstWhere(
-      (p) => p.name == stored,
-      orElse: () => LlmProvider.openRouter,
-    );
-    return Result.success(provider);
   }
 }
 
@@ -438,24 +417,6 @@ void main() {
         expect(settings.totalSessionCount, equals(10));
         expect(settings.totalStudyTimeMs, equals(5000));
         expect(settings.totalQuestions, equals(50));
-      });
-    });
-
-    group('saveProvider / getProvider edge cases', () {
-      test('falls back to openRouter for unknown stored provider name', () async {
-        final repo = InMemorySettingsRepository();
-        await repo.init();
-        repo._settings['llmProvider'] = 'non_existent_provider';
-        final providerResult = await repo.getProvider();
-        expect(providerResult.data, LlmProvider.openRouter);
-      });
-
-      test('persists provider across multiple getProvider calls', () async {
-        final repo = InMemorySettingsRepository();
-        await repo.init();
-        await repo.saveProvider(LlmProvider.ollama);
-        expect((await repo.getProvider()).data, LlmProvider.ollama);
-        expect((await repo.getProvider()).data, LlmProvider.ollama);
       });
     });
 

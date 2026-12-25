@@ -6,7 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 
@@ -59,12 +61,21 @@ class OcrExtractor {
   final OcrEngine _mlKitEngine;
   final OcrEngine _llmEngine;
   final double _lowConfidenceThreshold;
-  final http.Client _httpClient;
+
+  /// Injected HTTP client (tests / callers that own one). Production leaves
+  /// this `null` so downloads go through [SsrfGuard.guardedGet], which pins
+  /// each connection to the address that passed validation.
+  final http.Client? _httpClient;
   final OcrHostResolver _hostResolver;
 
-  /// Whether [_httpClient] was created internally (and must be closed by
-  /// [dispose]) rather than injected by the caller.
-  final bool _ownsClient;
+  /// Idle gap bound for the image request send and body read; a stalled
+  /// server fails the download instead of holding it open.
+  final Duration _downloadChunkTimeout;
+
+  /// Total wall-clock deadline for the image body read. The per-chunk
+  /// timeout restarts on every chunk, so a slow-drip server needs this
+  /// deadline to be bounded (#3478).
+  final Duration _downloadDeadline;
 
   OcrExtractor({
     this.mode = OcrMode.hybrid,
@@ -76,7 +87,11 @@ class OcrExtractor {
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
     OcrHostResolver? hostResolver,
+    Duration? downloadTimeout,
+    Duration? downloadDeadline,
   }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
+       _downloadChunkTimeout = downloadTimeout ?? Timeouts.apiCall,
+       _downloadDeadline = downloadDeadline ?? Timeouts.fiveMinutes,
        _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
        _llmEngine =
            llmEngine ??
@@ -86,8 +101,7 @@ class OcrExtractor {
              localeName: localeName,
            ),
        _lowConfidenceThreshold = lowConfidenceThreshold,
-       _httpClient = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null {
+       _httpClient = httpClient {
     if (modelId.isEmpty && mode != OcrMode.fast) {
       _logger.w(
         'OcrExtractor created with empty modelId - '
@@ -96,11 +110,10 @@ class OcrExtractor {
     }
   }
 
-  /// Closes the internally created HTTP client, if any. Injected clients
-  /// remain owned (and closed) by their caller.
-  void dispose() {
-    if (_ownsClient) _httpClient.close();
-  }
+  /// Guarded downloads create (and close) their HTTP client per request and
+  /// injected clients stay owned by their caller, so there is nothing to
+  /// release here. Kept so callers can dispose the extractor uniformly.
+  void dispose() {}
 
   List<OcrEngine> get _orderedEngines {
     switch (mode) {
@@ -413,40 +426,64 @@ class OcrExtractor {
   /// of handing the same oversized payload to the LLM, and throws
   /// [_BlockedDownload] when the URL (or any redirect hop) fails the SSRF
   /// host guard. Redirects are followed manually (`followRedirects = false`)
-  /// so every hop is re-validated before a request is sent to it. Mirrors
-  /// the bounded pattern in `WebScraper.fetchPageContent`.
+  /// so every hop is re-validated before a request is sent to it. The request
+  /// itself goes through [SsrfGuard.guardedGet], which pins the connection to
+  /// the validated address instead of re-resolving the host. Mirrors the
+  /// bounded pattern in `WebScraper.fetchPageContent`.
   Future<Uint8List?> _downloadBounded(Uri uri) async {
-    // Shared with WebScraper and the audio download: the guard validates the
-    // URL and every redirect hop before a request is sent to it.
-    final guarded = await SsrfGuard.fetchFollowingRedirects(
-      uri: uri,
-      client: _httpClient,
-      allowedSchemes: const {'https'},
-      hostResolver: _hostResolver,
-    );
-    if (guarded.isFailure) {
-      if (guarded.error?.startsWith(SsrfGuard.blockedHostFailure) ?? false) {
+    var current = uri;
+    for (var hop = 0; hop <= 5; hop++) {
+      final http.StreamedResponse response;
+      try {
+        response = await SsrfGuard.guardedGet(
+          current,
+          allowedSchemes: const {'https'},
+          hostResolver: _hostResolver,
+          client: _httpClient,
+        ).timeout(_downloadChunkTimeout);
+      } on SsrfBlockedException {
         throw _BlockedDownload();
       }
-      return null;
-    }
-    final response = guarded.data!.response;
-    if (response.statusCode != 200) {
-      await response.stream.listen(null).cancel();
-      return null;
-    }
-    if ((response.contentLength ?? 0) > maxImageBytes) {
-      await response.stream.listen(null).cancel();
-      throw _OversizeDownload();
-    }
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
-      if (bytes.length + chunk.length > maxImageBytes) {
+      // Note: `response.isRedirect` reports whether the client already
+      // followed redirects, which is false here because followRedirects is
+      // disabled — detect the redirect from the status code instead.
+      final isRedirectStatus =
+          response.statusCode == 301 ||
+          response.statusCode == 302 ||
+          response.statusCode == 303 ||
+          response.statusCode == 307 ||
+          response.statusCode == 308;
+      if (isRedirectStatus) {
+        final location = response.headers['location'];
+        await response.stream.listen(null).cancel();
+        if (location == null || location.isEmpty || hop == 5) {
+          return null;
+        }
+        current = current.resolve(location);
+        continue;
+      }
+      if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
+        return null;
+      }
+      if ((response.contentLength ?? 0) > maxImageBytes) {
+        await response.stream.listen(null).cancel();
         throw _OversizeDownload();
       }
-      bytes.add(chunk);
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in boundedBodyStream(
+        response.stream,
+        chunkTimeout: _downloadChunkTimeout,
+        deadline: _downloadDeadline,
+      )) {
+        if (bytes.length + chunk.length > maxImageBytes) {
+          throw _OversizeDownload();
+        }
+        bytes.add(chunk);
+      }
+      return bytes.takeBytes();
     }
-    return bytes.takeBytes();
+    return null;
   }
 
 }

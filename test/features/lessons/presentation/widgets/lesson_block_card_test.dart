@@ -1,3 +1,11 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import '../../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -6,13 +14,41 @@ import 'package:studyking/core/widgets/mermaid_diagram.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_block_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Grader whose evaluation stays pending until the test lets it complete, so
+/// the in-between "grading" state can be observed.
+class _PendingGrader extends WidgetTestGrader {
+  final Completer<Result<EvaluationResult>> pending =
+      Completer<Result<EvaluationResult>>();
+
+  @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) => pending.future;
+}
+
 void main() {
-  Widget buildApp(Widget widget) {
+  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), double textScale = 1.0, LlmAnswerEvaluator? grader}) {
     return MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      home: Scaffold(body: widget),
+      locale: locale,
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: ProviderScope(
+            overrides: [
+              llmAnswerEvaluatorProvider.overrideWithValue(
+                grader ?? WidgetTestGrader(),
+              ),
+            ],
+            child: Scaffold(body: widget),
+          ),
+        ),
+      ),
     );
   }
 
@@ -21,6 +57,7 @@ void main() {
     String content = 'Sample lesson content',
     String answerKey = '',
     List<String>? options,
+    SlideType? slideType,
   }) {
     return LessonBlock(
       id: 'block-1',
@@ -30,6 +67,7 @@ void main() {
       content: content,
       answerKey: answerKey,
       options: options,
+      slideType: slideType,
     );
   }
 
@@ -70,6 +108,26 @@ void main() {
       expect(find.byIcon(Icons.slideshow), findsWidgets);
       expect(find.text('Slide'), findsOneWidget);
     });
+
+    testWidgets(
+      'localizes the slide type label instead of an English fallback',
+      (tester) async {
+        await tester.pumpWidget(
+          buildApp(
+            LessonBlockCard(
+              block: block(
+                type: LessonBlockType.slide,
+                slideType: SlideType.example,
+              ),
+            ),
+            locale: const Locale('es'),
+          ),
+        );
+
+        expect(find.text('Ejemplo'), findsOneWidget);
+        expect(find.text('Example'), findsNothing);
+      },
+    );
 
     testWidgets('renders quiz block type', (tester) async {
       await tester.pumpWidget(buildApp(
@@ -402,6 +460,56 @@ void main() {
       expect(find.text('Correct'), findsNothing);
       expect(find.text('Answer submitted for review'), findsOneWidget);
     });
+
+    testWidgets('verdict is announced and focused after submitting a quiz (#3673)', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?',
+          answerKey: '4',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      final verdict = tester.getSemantics(find.byKey(const Key('lesson-block-verdict')));
+      expect(verdict.flagsCollection.isLiveRegion, isTrue);
+      expect(verdict.label, contains('Correct'));
+
+      final focus = tester.widget<Focus>(find.byKey(const Key('lesson-block-verdict-focus')));
+      expect(focus.focusNode?.hasFocus, isTrue);
+    });
+
+    testWidgets('grading state is announced while the answer is evaluated (#3673)', (tester) async {
+      final grader = _PendingGrader();
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?',
+          answerKey: '4',
+        )),
+        grader: grader,
+      ));
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      final grading = tester.getSemantics(find.text('Grading your answer…'));
+      expect(grading.flagsCollection.isLiveRegion, isTrue);
+      expect(grading.label, contains('Grading your answer…'));
+
+      grader.pending.complete(
+        Result.success(EvaluationResult(isCorrect: true, score: 1, feedback: 'ok')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+    });
   });
 
   group('LessonBlockCard - Quiz Multi-Choice', () {
@@ -693,6 +801,18 @@ void main() {
   });
 
   group('LessonBlockCard - Exercise', () {
+    testWidgets('the answer field keeps its name once filled (#3950)',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(type: LessonBlockType.exercise)),
+      ));
+      await tester.enterText(find.byType(TextField), 'my answer');
+      await tester.pump();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.decoration!.labelText, 'Your Answer');
+    });
+
     testWidgets('submit button is disabled when answer is empty', (tester) async {
       await tester.pumpWidget(buildApp(
         LessonBlockCard(block: block(type: LessonBlockType.exercise)),
@@ -718,7 +838,7 @@ void main() {
       expect(find.text('Your Answer'), findsOneWidget);
     });
 
-    testWidgets('shows AI tutor button with onStartTutor', (tester) async {
+    testWidgets('AI tutor button appears only after submission', (tester) async {
       bool tutorTapped = false;
       await tester.pumpWidget(buildApp(
         LessonBlockCard(
@@ -727,10 +847,68 @@ void main() {
         ),
       ));
 
+      expect(find.text('AI Tutor'), findsNothing);
       await tester.enterText(find.byType(TextField), 'My answer');
       await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('AI Tutor'));
       expect(tutorTapped, isTrue);
+    });
+
+    testWidgets('wrong exercise answer shows the verdict and the answer key', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'What is 6 x 7?',
+          answerKey: '42',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), '41');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incorrect answer'), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsOneWidget);
+      expect(find.text('The correct answer is: 42'), findsOneWidget);
+    });
+
+    testWidgets('correct exercise answer shows the correct verdict', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'What is 6 x 7?',
+          answerKey: '42',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), '42');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('keyless exercise shows the manual-review state without a key line', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'Explain your reasoning.',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'Because it follows.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Answer submitted for review'), findsOneWidget);
+      expect(find.text('Incorrect answer'), findsNothing);
+      expect(find.textContaining('The correct answer is'), findsNothing);
     });
 
     testWidgets('submit without AI tutor still shows submitted answer', (tester) async {
@@ -747,6 +925,28 @@ void main() {
       expect(find.text('Your Answer'), findsOneWidget);
       expect(find.byIcon(Icons.smart_toy), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Submit Answer'), findsNothing);
+    });
+
+    testWidgets('action row wraps without overflow at 375x800, 2.0x text scale, es', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(type: LessonBlockType.exercise, content: 'Resuelve la ecuacion', answerKey: 'x=2'),
+          onStartTutor: () {},
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+
+      await tester.enterText(find.byType(TextField), 'x=2');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(LessonBlockCard)))!;
+      expect(find.text(l10n.submitAnswer).hitTestable(), findsOneWidget);
     });
   });
 
@@ -995,6 +1195,143 @@ void main() {
     });
   });
 
+  group('LessonBlockCard - parent-held answer state survives scroll-out', () {
+    // Mirrors LessonDetailScreen: the parent owns one
+    // LessonBlockAnswerState per block id and passes it down, so the
+    // answer must survive the card State being disposed while the
+    // ListView scrolls it off-screen (#951).
+    Widget buildScrollHarness(
+      LessonBlock first,
+      Map<String, LessonBlockAnswerState> states,
+    ) {
+      return buildApp(
+        ListView.builder(
+          itemCount: 20,
+          // Keep-alives would preserve the card State across the scroll, so
+          // the tests below would pass even if the card ignored the
+          // parent-owned state. Disabling them forces the off-screen card
+          // to be disposed, which is the #951 scenario.
+          addAutomaticKeepAlives: false,
+          itemBuilder: (context, i) {
+            if (i == 0) {
+              return LessonBlockCard(
+                key: ValueKey(first.id),
+                block: first,
+                answerState: states.putIfAbsent(
+                  first.id,
+                  LessonBlockAnswerState.new,
+                ),
+              );
+            }
+            return SizedBox(height: 300, child: Text('Filler $i'));
+          },
+        ),
+      );
+    }
+
+    testWidgets('submitted quiz answer survives scrolling away and back',
+        (tester) async {
+      final states = <String, LessonBlockAnswerState>{};
+      await tester.pumpWidget(buildScrollHarness(
+        LessonBlock(
+          id: 'scroll-quiz',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?',
+          answerKey: '4',
+        ),
+        states,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsOneWidget);
+
+      // Scroll the quiz well out of view so its State is disposed.
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsNothing);
+      expect(find.text('What is 2+2?'), findsNothing);
+
+      // Scroll back: the submitted feedback must be restored, not reset
+      // to an unanswered TextField.
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Submit Answer'), findsNothing);
+    });
+
+    testWidgets('submitted exercise answer survives scrolling away and back',
+        (tester) async {
+      final states = <String, LessonBlockAnswerState>{};
+      await tester.pumpWidget(buildScrollHarness(
+        LessonBlock(
+          id: 'scroll-exercise',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.exercise,
+          content: 'Write about gravity',
+        ),
+        states,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Gravity pulls');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsNothing);
+
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsOneWidget);
+      expect(find.text('Your Answer'), findsOneWidget);
+    });
+
+    testWidgets('switching answerState re-seeds the text controllers',
+        (tester) async {
+      // The parent can hand the same card a different state object (e.g.
+      // a new student's per-block map); didUpdateWidget must re-seed the
+      // controllers from the incoming state instead of keeping stale text.
+      final quizBlock = LessonBlock(
+        id: 'swap-quiz',
+        subjectId: 's1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'What is 2+2?',
+        answerKey: '4',
+      );
+      Widget buildWith(LessonBlockAnswerState state) => buildApp(
+            LessonBlockCard(
+              key: const ValueKey('swap-card'),
+              block: quizBlock,
+              answerState: state,
+            ),
+          );
+
+      final firstState = LessonBlockAnswerState()..quizAnswer = 'first draft';
+      final secondState = LessonBlockAnswerState()..quizAnswer = 'second draft';
+
+      await tester.pumpWidget(buildWith(firstState));
+      await tester.pumpAndSettle();
+      expect(find.text('first draft'), findsOneWidget);
+
+      await tester.pumpWidget(buildWith(secondState));
+      await tester.pumpAndSettle();
+      expect(find.text('second draft'), findsOneWidget);
+      expect(find.text('first draft'), findsNothing);
+    });
+  });
+
   group('LessonBlockCard - Visual / Analogy', () {
     testWidgets('renders visual block with insights icon and Visual label',
         (tester) async {
@@ -1063,8 +1400,9 @@ void main() {
   // #2475: submitted answers must be reported to the parent so lesson study
   // can reach the shared session/mastery recorder.
   group('answer reporting', () {
-    testWidgets('quiz submit reports the graded correctness', (tester) async {
-      final reported = <bool?>[];
+    testWidgets('quiz submit reports the graded correctness and answer',
+        (tester) async {
+      final reported = <(bool?, String)>[];
       await tester.pumpWidget(buildApp(
         LessonBlockCard(
           block: block(
@@ -1072,7 +1410,8 @@ void main() {
             content: 'Capital of France?\n- Paris\n- Rome',
             answerKey: 'Paris',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, answer) =>
+              reported.add((isCorrect, answer)),
         ),
       ));
 
@@ -1081,7 +1420,9 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
       await tester.pump();
 
-      expect(reported, [true]);
+      // The answer text travels with the verdict so a recorder can persist
+      // the attempt itself (#3775).
+      expect(reported, [(true, 'Paris')]);
     });
 
     testWidgets('wrong quiz answer reports false', (tester) async {
@@ -1093,7 +1434,7 @@ void main() {
             content: 'Capital of France?\n- Paris\n- Rome',
             answerKey: 'Paris',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1115,7 +1456,7 @@ void main() {
             content: 'What is 6 x 7?',
             answerKey: '42',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1127,6 +1468,27 @@ void main() {
       expect(reported, [true]);
     });
 
+    testWidgets('wrong exercise answer reports false', (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.exercise,
+            content: 'What is 6 x 7?',
+            answerKey: '42',
+          ),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '41');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [false]);
+    });
+
     testWidgets('ungraded exercise reports a null correctness', (tester) async {
       final reported = <bool?>[];
       await tester.pumpWidget(buildApp(
@@ -1135,7 +1497,7 @@ void main() {
             type: LessonBlockType.exercise,
             content: 'Explain your reasoning.',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1145,6 +1507,27 @@ void main() {
       await tester.pump();
 
       expect(reported, [null]);
+    });
+
+    testWidgets('verdict is announced and focused after submitting an exercise (#3673)', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'Explain your reasoning.',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'Because it follows.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      final verdict = tester.getSemantics(find.byKey(const Key('lesson-block-verdict')));
+      expect(verdict.flagsCollection.isLiveRegion, isTrue);
+      expect(verdict.label, contains('Answer submitted for review'));
+
+      final focus = tester.widget<Focus>(find.byKey(const Key('lesson-block-verdict-focus')));
+      expect(focus.focusNode?.hasFocus, isTrue);
     });
   });
 }
