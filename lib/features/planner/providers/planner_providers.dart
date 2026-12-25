@@ -6,20 +6,25 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show localeProvider, l10nProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show localeProvider, l10nProvider, settingsProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import '../../../core/services/plan_adherence_orchestrator.dart';
+import '../../../core/services/missed_minutes_calculator.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
-import 'plan_providers.dart' show planProgressProvider;
+import 'plan_providers.dart' show planProgressProvider, planRevisionProvider;
+import 'adherence_providers.dart' show adherenceSummaryProvider, todayAdherenceProvider;
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
-export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider;
+export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider, planRevisionProvider;
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
 export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData, adherenceSummaryProvider, todayAdherenceProvider;
+
+final _logger = const Logger('PlannerProviders');
 
 final plannerServiceProvider = Provider<PlannerService>((ref) {
   final locale = ref.watch(localeProvider);
@@ -31,6 +36,7 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
     notificationService: ref.watch(notificationServiceProvider),
+    dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
   );
 });
 
@@ -46,10 +52,22 @@ final activePlanIdProvider = StateProvider<String?>((ref) => null);
 
 /// All persisted plans for the current student. Recomputes whenever the active
 /// plan id changes (plan created, switched, or deleted).
+///
+/// A failed read surfaces as an [AsyncError], never as an empty list:
+/// `[]` means "this student has no plans", so collapsing a failure into
+/// it would silently hide the plan switcher exactly like a genuine
+/// empty account (architect direction on #2370
+/// `failure-as-empty-provider-reads`). The switcher renders a retry
+/// affordance from the error state.
 final plansProvider = FutureProvider<List<PersonalLearningPlan>>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final result = await service.getPlans();
+  if (result.isFailure) {
+    final error = result.error ?? 'Failed to load plans';
+    _logger.w('Failed to load plans: $error');
+    throw Exception(error);
+  }
   return result.data ?? [];
 });
 
@@ -147,6 +165,7 @@ class PlannerState {
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
       activeTab: activeTab,
+      acceptingActionIds: acceptingActionIds,
     );
   }
 
@@ -163,11 +182,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   static final Logger _logger = const Logger('PlannerNotifier');
   final PlannerService _service;
   final Ref? _ref;
+  final Clock _clock;
 
-  PlannerNotifier(this._service, [this._ref]) : super(const PlannerState());
+  PlannerNotifier(this._service, [this._ref, Clock? clock])
+      : _clock = clock ?? SystemClock(),
+        super(const PlannerState());
 
   PlannerState get currentState => state;
   set currentState(PlannerState newState) => state = newState;
+
+  /// Marks the persisted plan as changed so plan-scoped providers
+  /// (`planProgressProvider`) drop their cached value and recompute. Every
+  /// successful plan mutation must go through this (#2122).
+  void _markPlanChanged() {
+    final notifier = _ref?.read(planRevisionProvider.notifier);
+    if (notifier != null) notifier.state++;
+  }
 
   void setActiveTab(int index) {
     state = state.copyWith(activeTab: index);
@@ -175,6 +205,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   void clearMessages() {
     state = state.clearMessages();
+  }
+
+  /// Drops only the error, keeping an unshown success message (#3675).
+  void clearError() {
+    state = state.clearError();
   }
 
   Future<void> loadInitialData() async {
@@ -209,10 +244,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
       final notifier = _ref?.read(activePlanIdProvider.notifier);
       notifier?.state = planId;
+      // #3759: these fields are scoped to the previously active plan. Clear
+      // them before reloading so a failed read leaves empty state instead of
+      // the old plan's adherence minutes (the banner's Redistribute action
+      // forwards them to the newly active plan). Done before the reloads so
+      // the old deviation cannot be acted on while they run.
+      state = state.clearDeviation().copyWith(
+            pendingActions: const [],
+            scheduledLessons: const [],
+            missedLessons: const [],
+            missedLessonsFailed: false,
+          );
       await loadExistingPlan();
+      await loadAdditionalData();
       _ref?.invalidate(planProgressProvider);
       _ref?.invalidate(plansProvider);
-      _ref?.invalidate(syllabusProgressProvider(_service.studentId));
+      _ref?.invalidate(syllabusProgressProvider);
       _ref?.invalidate(syllabusProgressForCardsProvider(_service.studentId));
     } catch (e) {
       _logger.w('Failed to switch active plan', e);
@@ -248,6 +295,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  /// Drops a stale banner after a successful load (#3675), keeping a failure
+  /// of the other planner load: a roadmaps success says nothing about the
+  /// plan, so only that load's own retry may clear its error.
+  PlannerState _stateAfterSuccessfulLoad({required String otherLoadError}) {
+    final error = state.error;
+    if (error == null || error == otherLoadError) return state;
+    return state.clearError();
+  }
+
   Future<void> loadExistingPlan() async {
     try {
       final planResult = await _service.loadExistingPlan();
@@ -260,7 +316,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (plan == null) {
         // No plan exists (deleted or switched away): drop the stale one
         // instead of leaving the previous plan on screen (#2052).
-        state = state.clearPlan();
+        state = _stateAfterSuccessfulLoad(
+          otherLoadError: 'failedToLoadRoadmaps',
+        ).clearPlan();
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
@@ -270,7 +328,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         final isCompleted = record != null && record.adherenceScore >= 0.5;
         return day.copyWith(isCompleted: isCompleted);
       }).toList();
-      state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      // Re-read state after the last await so a concurrent update is not
+      // clobbered by a snapshot taken before it.
+      state = _stateAfterSuccessfulLoad(
+        otherLoadError: 'failedToLoadRoadmaps',
+      ).copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');
@@ -282,7 +344,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
     try {
       final roadmapsResult = await _service.loadRoadmaps();
-      state = state.copyWith(
+      // Only a successful read dismisses a stale banner (#3675).
+      final loaded = roadmapsResult.isSuccess
+          ? _stateAfterSuccessfulLoad(otherLoadError: 'failedToLoadPlan')
+          : state;
+      state = loaded.copyWith(
         roadmaps: roadmapsResult.data ?? [],
         isLoadingRoadmaps: false,
       );
@@ -350,6 +416,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);
       if (deviationResult.isFailure) {
         _logger.w('Failed to check adherence', deviationResult.error);
+        // #3759: never keep a stale deviation on a failed read - it may
+        // belong to another plan and drives the Redistribute action.
+        state = state.clearDeviation();
         return;
       }
       final deviation = deviationResult.data;
@@ -358,6 +427,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           : state.copyWith(adherenceDeviation: deviation);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
+      state = state.clearDeviation();
     }
   }
 
@@ -576,6 +646,20 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  /// Reloads every piece of state a pending action can change once it has
+  /// been accepted or dismissed. The executor may book/reschedule lessons,
+  /// regenerate the plan or move adherence, so reloading only the pending
+  /// list left a cancelled lesson visible as active and the plan stale.
+  Future<void> _reloadAfterPendingActionChange() async {
+    await loadPendingActions();
+    await loadScheduledLessons();
+    await loadMissedLessons();
+    await loadExistingPlan();
+    _ref?.invalidate(planProgressProvider);
+    _ref?.invalidate(adherenceSummaryProvider);
+    _ref?.invalidate(todayAdherenceProvider);
+  }
+
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
     // Drop double-taps while an accept is in flight so one action can never
     // execute twice; the service adds its own claim for the same reason.
@@ -585,7 +669,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
-      await loadPendingActions();
+      await _reloadAfterPendingActionChange();
       if (successResult.isFailure) {
         // Surface why the confirmation was refused (e.g. the active plan
         // changed since the proposal) instead of a generic failure.
@@ -598,6 +682,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
+      await _reloadAfterPendingActionChange();
       state = state.copyWith(error: l10n.failedToAcceptAction);
     } finally {
       // copyWith clears messages when they are not passed; preserve them.
@@ -621,7 +706,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // message fields now, so the reload no longer resets them - clear
       // explicitly and then surface the real outcome instead of silently
       // re-rendering the still-pending card.
-      await loadPendingActions();
+      await _reloadAfterPendingActionChange();
       state = state.clearMessages();
       if (result.isFailure) {
         _logger.w('Failed to dismiss pending action', result.error);
@@ -661,6 +746,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         // instead of silently reporting nothing happened.
         _logger.w('Failed to schedule lesson', successResult.error);
         state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to schedule lesson: service returned false');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -681,6 +769,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
         );
+        _markPlanChanged();
       } else {
         state = state.copyWith(isGenerating: false, error: l10n.failedToRegeneratePlan);
       }
@@ -739,6 +828,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.sessionDeleted);
+      } else if (successResult.isFailure) {
+        // A failed cancel changes nothing, so it must be surfaced instead
+        // of silently doing nothing (#2053).
+        _logger.w('Failed to cancel lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -767,6 +861,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       } else if (successResult.isFailure) {
         _logger.w('Failed to reschedule lesson', successResult.error);
         state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to reschedule lesson: service returned false');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -774,6 +871,61 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       state = state.copyWith(error: l10n.failedToScheduleLesson);
       return false;
     }
+  }
+
+  /// Minutes missed on past plan days: for every day before today, the
+  /// shortfall `max(0, day target - actual minutes)` using that day's OWN
+  /// target and the recorded adherence actuals (a day without records counts
+  /// as fully missed; rest days count as 0). Never derived from the plan's
+  /// global daily target, so several missed days add up and nothing is
+  /// reported when nothing was missed (#2132).
+  Future<Result<int>> computeMissedMinutes() async {
+    final plan = state.plan;
+    if (plan == null) return Result.success(0);
+    final today = _clock.now().dateOnly;
+    final recordsResult = await _service.getAdherenceRecords();
+    if (recordsResult.isFailure) {
+      _logger.w(
+        'Failed to load adherence records while computing missed minutes',
+        recordsResult.error,
+      );
+      return Result.failure(recordsResult.error);
+    }
+    final records = recordsResult.data;
+    if (records == null) return Result.success(0);
+
+    // Window: every past plan day - today never counts as missed yet, future
+    // days never count, rest days are neutral. The shared calculator owns the
+    // per-day shortfall formula (same one the adherence orchestrator uses).
+    final inputs = MissedMinutesCalculator.collapse(records);
+    // A Set: several DailyPlan rows can share one calendar day (e.g. two
+    // sessions planned on the same date) and the day's shortfall must be
+    // counted once per day, not once per row (#2132).
+    final pastDays = <DateTime>{
+      for (final day in plan.dailyPlans)
+        if (day.date.dateOnly.isBefore(today) && !day.isRestDay)
+          day.date.dateOnly,
+    };
+    // loadExistingPlan derives isCompleted from a >= 0.5 adherence score, so
+    // the flag only adds information for a day with NO adherence record
+    // (a completion carried by _mergeDailyPlanState): such a day was marked
+    // done and has no measured shortfall. Days with a record keep their real
+    // shortfall even when marked completed (#2132).
+    final completedWithoutRecord = <DateTime>{
+      for (final day in plan.dailyPlans)
+        if (day.isCompleted &&
+            !day.isRestDay &&
+            !inputs.actualByDay.containsKey(day.date.dateOnly))
+          day.date.dateOnly,
+    };
+    return MissedMinutesCalculator.sum(
+      pastDays.difference(completedWithoutRecord),
+      inputs: inputs,
+      planTargetByDay: {
+        for (final day in plan.dailyPlans)
+          day.date.dateOnly: day.targetMinutes,
+      },
+    );
   }
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
@@ -785,6 +937,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       await loadExistingPlan();
+      _markPlanChanged();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,
       );
@@ -802,6 +955,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       return;
     }
     await loadExistingPlan();
+    _markPlanChanged();
     state = state.copyWith(successMessage: l10n.planExtended(extraDays));
   }
 
@@ -832,6 +986,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       return;
     }
     await loadExistingPlan();
+    _markPlanChanged();
   }
 
   Future<void> adjustPace(double newTargetMinutesPerDay, AppLocalizations l10n) async {
@@ -845,6 +1000,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       await loadExistingPlan();
+      _markPlanChanged();
       state = state.copyWith(successMessage: l10n.planAdjusted);
     } catch (e) {
       _logger.w('Failed to adjust plan pace', e);
@@ -866,6 +1022,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       await loadExistingPlan();
+      _markPlanChanged();
       state = state.copyWith(successMessage: l10n.planAdjusted);
     } catch (e) {
       _logger.w('Failed to update syllabus goal hours', e);
@@ -902,7 +1059,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           successMessage: l10n.subjectAddedToPlan,
         );
         _ref?.invalidate(plansProvider);
-        _ref?.invalidate(planProgressProvider);
+        _markPlanChanged();
       } else {
         state = state.copyWith(
           isGenerating: false,
@@ -920,5 +1077,5 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 final plannerProvider =
     StateNotifierProvider<PlannerNotifier, PlannerState>((ref) {
   final service = ref.watch(plannerServiceProvider);
-  return PlannerNotifier(service, ref);
+  return PlannerNotifier(service, ref, ref.read(clockProvider));
 });

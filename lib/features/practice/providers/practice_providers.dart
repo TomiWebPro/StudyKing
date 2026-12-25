@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
@@ -18,6 +19,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider;
 
 export 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 
@@ -54,6 +56,9 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
+    dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -77,6 +82,8 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     attemptRepo: ref.watch(attemptRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -94,6 +101,7 @@ final examSessionServiceProvider = Provider<ExamSessionService>((ref) {
     sessionRepo: ref.watch(sessionRepositoryProvider),
     studentIdService: ref.watch(studentIdServiceProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    planOrchestrator: ref.watch(planOrchestratorProvider),
   );
 });
 

@@ -7,6 +7,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 class QuestionRepository extends Repository<Question>
     implements QuestionLookup {
@@ -18,8 +19,72 @@ class QuestionRepository extends Repository<Question>
   /// (screen, mentor tools, planner services) (#2892).
   static final SerializedWriteQueue _variantWrites = SerializedWriteQueue();
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.questions);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.questions);
+    }, context: 'QuestionRepository.init');
+  }
+
+  /// Every write goes through here, so a verification can never outlive the
+  /// content it attested to: when a write changes the question or its answer
+  /// key without also updating [Question.answerVerification]/
+  /// [Question.verificationSource], the stale verification is reset (#3309).
+  /// An explicit verification update in the same write (e.g. a human
+  /// approving the key) is kept as given.
+  @override
+  Future<Result<void>> put(String key, Question item) async {
+    var toStore = item;
+    try {
+      if (isOpen) {
+        final stored = box.get(key);
+        if (stored != null &&
+            !_verificationChanged(stored, item) &&
+            _gradingContentChanged(stored, item)) {
+          _logger.i(
+            'Invalidating answer verification for $key: question content changed',
+          );
+          toStore = item.copyWith(
+            answerVerification: AnswerVerification.unverified,
+            verificationSource: VerificationSource.none,
+          );
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to compare stored question $key before write', e);
+    }
+    return super.put(key, toStore);
+  }
+
+  static bool _verificationChanged(Question stored, Question incoming) =>
+      stored.answerVerification != incoming.answerVerification ||
+      stored.verificationSource != incoming.verificationSource;
+
+  /// Whether [incoming] grades answers differently from [stored]: the text
+  /// the student answers, the question type, the options, the accepted answer
+  /// types or the answer key itself.
+  static bool _gradingContentChanged(Question stored, Question incoming) {
+    if (stored.text != incoming.text) return true;
+    if (stored.type != incoming.type) return true;
+    if (stored.allowedAnswerTypes != incoming.allowedAnswerTypes) return true;
+    if (!_sameIds(stored.options, incoming.options)) return true;
+    final a = stored.markscheme;
+    final b = incoming.markscheme;
+    if (a == null || b == null) return a != b;
+    if (a.correctAnswer != b.correctAnswer) return true;
+    if (!_sameIds(a.acceptableAnswers, b.acceptableAnswers)) return true;
+    if (a.markschemePoints != b.markschemePoints) return true;
+    if (a.steps.length != b.steps.length) return true;
+    for (var i = 0; i < a.steps.length; i++) {
+      final sa = a.steps[i];
+      final sb = b.steps[i];
+      if (sa.stepNumber != sb.stepNumber ||
+          sa.requiredAnswer != sb.requiredAnswer ||
+          sa.points != sb.points ||
+          sa.description != sb.description) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<Result<void>> create(Question question) async {
@@ -33,15 +98,57 @@ class QuestionRepository extends Repository<Question>
     }
   }
 
+  /// Normalized texts with a create in progress anywhere in this isolate.
+  ///
+  /// Shared across instances on purpose: overlapping imports may hold
+  /// different repositories, and the reservation must be visible to all of
+  /// them before the first await.
+  static final Set<String> _pendingTextCreates = <String>{};
+
+  /// Creates [question] only when no stored question has the same normalized
+  /// text.
+  ///
+  /// Returns `Result.success(true)` when the question was created and
+  /// `Result.success(false)` when an equivalent question already exists or is
+  /// being created concurrently. The normalized text is reserved before the
+  /// first await, so two overlapping imports cannot both pass the check and
+  /// persist the same pasted question twice.
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    final text = question.text.normalized;
+    if (_pendingTextCreates.contains(text)) return Result.success(false);
+    _pendingTextCreates.add(text);
+    try {
+      if (!isOpen) {
+        return Result.failure('Question_box_not_open');
+      }
+      final exists = box.values.any((q) => q.text.normalized == text);
+      if (exists) return Result.success(false);
+      final saveResult = await save(question.id, question);
+      if (saveResult.isFailure) return Result.failure(saveResult.error);
+      return Result.success(true);
+    } catch (e) {
+      _logger.w('Error creating text-unique question', e);
+      return Result.failure(e.toString());
+    } finally {
+      _pendingTextCreates.remove(text);
+    }
+  }
+
   /// Marks an AI-generated question as reviewed ([ValidationStatus.approved])
   /// or returns it to the review queue ([ValidationStatus.pending]).
   ///
   /// Vision Next-Term §4.3: generated artefacts stay flagged until a
   /// human/validator approves them. This is the only transition path.
+  ///
+  /// [answerVerification]/[verificationSource] update the answer-key
+  /// verification state in the same write (#3309), so a status and its
+  /// verification can never disagree. Omitted values keep the stored ones.
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_box_not_open');
@@ -52,6 +159,8 @@ class QuestionRepository extends Repository<Question>
       }
       final updated = question.copyWith(
         validationStatus: status,
+        answerVerification: answerVerification,
+        verificationSource: verificationSource,
         updatedAt: DateTime.now(),
       );
       return await save(questionId, updated);
@@ -382,8 +491,9 @@ class QuestionRepository extends Repository<Question>
         markscheme: markscheme,
         updatedAt: DateTime.now(),
       );
-      await box.put(questionId, updated);
-      return Result.success(null);
+      // put() invalidates the old verification: it attested to the replaced
+      // key, not this one (#3309).
+      return await put(questionId, updated);
     } catch (e) {
       _logger.w('Error updating markscheme', e);
       return Result.failure(e.toString());

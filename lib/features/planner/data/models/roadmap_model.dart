@@ -99,8 +99,19 @@ class RoadmapModel extends HiveObject {
     completionPercentage: (json['completionPercentage'] ?? 0.0).toDouble(),
     status: json['status'] ?? 'active',
     subjectId: json['subjectId'],
-    plannedVsActual: json['plannedVsActual'] != null
-        ? Map<String, double>.from(json['plannedVsActual'])
+    // JSON integral values decode as int; Map<String, double>.from would
+    // throw a TypeError and abort the whole backup restore. Coerce via num.
+    plannedVsActual: json['plannedVsActual'] is Map
+        ? Map<String, double>.fromEntries(
+            (json['plannedVsActual'] as Map).entries
+                .where((e) => e.key is String && e.value is num)
+                .map(
+                  (e) => MapEntry(
+                    e.key as String,
+                    (e.value as num).toDouble(),
+                  ),
+                ),
+          )
         : null,
   );
 }
@@ -134,6 +145,13 @@ class MilestoneModel extends HiveObject {
   @HiveField(8)
   final int order;
 
+  /// Covered topics with recorded study evidence. Progress is computed
+  /// from this set so a milestone spanning several study days keeps
+  /// accumulating instead of only reflecting the latest day (#1251).
+  /// Empty on legacy records written before this field existed.
+  @HiveField(9)
+  final List<String> completedTopicIds;
+
   MilestoneModel({
     required this.id,
     required this.title,
@@ -144,6 +162,7 @@ class MilestoneModel extends HiveObject {
     this.isCompleted = false,
     this.progress = 0.0,
     this.order = 0,
+    this.completedTopicIds = const [],
   });
 
   MilestoneModel copyWith({
@@ -156,6 +175,7 @@ class MilestoneModel extends HiveObject {
     bool? isCompleted,
     double? progress,
     int? order,
+    List<String>? completedTopicIds,
   }) {
     return MilestoneModel(
       id: id ?? this.id,
@@ -167,6 +187,7 @@ class MilestoneModel extends HiveObject {
       isCompleted: isCompleted ?? this.isCompleted,
       progress: progress ?? this.progress,
       order: order ?? this.order,
+      completedTopicIds: completedTopicIds ?? this.completedTopicIds,
     );
   }
 
@@ -180,6 +201,7 @@ class MilestoneModel extends HiveObject {
     'isCompleted': isCompleted,
     'progress': progress,
     'order': order,
+    'completedTopicIds': completedTopicIds,
   };
 
   factory MilestoneModel.fromJson(Map<String, dynamic> json) => MilestoneModel(
@@ -192,5 +214,6 @@ class MilestoneModel extends HiveObject {
     isCompleted: json['isCompleted'] ?? false,
     progress: (json['progress'] ?? 0.0).toDouble(),
     order: json['order'] ?? 0,
+    completedTopicIds: List<String>.from(json['completedTopicIds'] ?? []),
   );
 }

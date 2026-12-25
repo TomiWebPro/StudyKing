@@ -104,16 +104,20 @@ void main() {
     });
 
     group('validateQuestion (persisted-question rules)', () {
-      test('valid persisted question passes and maps to approved', () {
+      test('valid persisted question passes and stays pending, never approved',
+          () {
         final reasons = validator.validateQuestion(_question());
         expect(reasons, isEmpty);
-        expect(validator.statusForReasons(reasons), ValidationStatus.approved);
+        // #3309: structural validity says nothing about the answer key.
+        expect(
+          validator.statusForReasons(reasons),
+          ValidationStatus.pending,
+        );
       });
 
       test('empty key on a persisted question maps to needsReview', () {
-        final reasons = validator.validateQuestion(
-          _question(correctAnswer: ''),
-        );
+        final reasons =
+            validator.validateQuestion(_question(correctAnswer: ''));
         expect(reasons, contains('empty correct answer'));
         expect(
           validator.statusForReasons(reasons),
@@ -122,9 +126,26 @@ void main() {
       });
 
       test('key not in options maps to needsReview', () {
-        final reasons = validator.validateQuestion(
-          _question(correctAnswer: '5'),
-        );
+        final reasons =
+            validator.validateQuestion(_question(correctAnswer: '5'));
+        expect(reasons, contains('correct answer not in options'));
+      });
+
+      test('multi-choice comma key resolving every option passes', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta', 'Gamma'],
+          correctAnswer: 'Alpha,Gamma',
+        ));
+        expect(reasons, isEmpty);
+      });
+
+      test('multi-choice key with a label outside options is flagged', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta'],
+          correctAnswer: 'Alpha,Delta',
+        ));
         expect(reasons, contains('correct answer not in options'));
       });
 
@@ -149,7 +170,10 @@ void main() {
           correctAnswer: '',
         );
         // acceptableAnswers empty too -> flagged; key present -> passes.
-        expect(validator.validateQuestion(q), contains('empty correct answer'));
+        expect(
+          validator.validateQuestion(q),
+          contains('empty correct answer'),
+        );
         final withKey = _question(
           type: QuestionType.typedAnswer,
           options: const [],

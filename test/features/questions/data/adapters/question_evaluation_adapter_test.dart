@@ -4,6 +4,7 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('QuestionEvaluationAdapter', () {
@@ -63,6 +64,61 @@ void main() {
       expect(restored.explanation, isNull);
       expect(restored.steps, isNull);
       expect(restored.version, 1);
+    });
+
+    test('keeps valid steps when one persisted step is malformed (#1637)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(QuestionEvaluationAdapter())
+        ..registerAdapter(EvaluationStepAdapter());
+      final writer = BinaryWriterImpl(registry);
+      writer
+        ..writeByte(9)
+        ..writeByte(0)
+        ..write('q1')
+        ..writeByte(1)
+        ..write('42')
+        ..writeByte(2)
+        ..write(<String>[])
+        ..writeByte(3)
+        ..write(0)
+        ..writeByte(4)
+        ..write(null)
+        ..writeByte(5)
+        // A legacy step stored as a non-EvaluationStep used to make the lazy
+        // `.cast<EvaluationStep>()` throw away the whole evaluation.
+        ..write(<dynamic>[
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 1.0),
+          42,
+        ])
+        ..writeByte(6)
+        ..write(null)
+        ..writeByte(7)
+        ..write(null)
+        ..writeByte(8)
+        ..write(1);
+
+      final restored = QuestionEvaluationAdapter()
+          .read(BinaryReaderImpl(writer.toBytes(), registry));
+
+      expect(restored.steps, hasLength(1));
+      expect(restored.steps!.single.stepNumber, '1');
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(3); // number of fields
+      writer.writeByte(0);
+      writer.write('q1');
+      writer.writeByte(1);
+      writer.write('42');
+      writer.writeByte(3);
+      writer.write(-1); // negative EvaluationType index
+
+      final restored = QuestionEvaluationAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.questionId, 'q1');
+      expect(restored.evaluationType, EvaluationType.exactMatch);
     });
   });
 

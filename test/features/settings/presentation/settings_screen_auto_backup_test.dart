@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -52,8 +53,20 @@ void main() {
   );
 
   testWidgets(
-    'sharing a missing backup file shows an error instead of throwing',
+    'a missing backup file offers no share instead of throwing (#1116, #1488)',
     (tester) async {
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+        if (call.method == 'getApplicationDocumentsDirectory') {
+          return hiveDir.path;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
       await tester.runAsync(() async {
         await box.putAll({
           AutoBackupSettings.lastBackupDateKey:
@@ -65,15 +78,62 @@ void main() {
 
       await openAutoBackupSheet(tester);
 
-      await tester.tap(find.text('Share last backup'));
-      // Let the real file-existence check fail before pumping the snackbar.
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pumpAndSettle();
-
+      // The stored absolute path is never trusted: only a file that exists
+      // inside the app documents directory is offered for sharing, so a
+      // missing file hides the action instead of failing on tap.
+      expect(find.textContaining('Last backup'), findsOneWidget);
+      expect(find.text('Share last backup'), findsNothing);
       expect(tester.takeException(), isNull);
-      expect(find.text('Something went wrong'), findsOneWidget);
     },
   );
+
+  testWidgets('a successful backup persists its date and path', (tester) async {
+    fakeRepo.auxiliaryValues.clear();
+    final backupService = FakeDataBackupService();
+    await pumpWithSettings(tester, backupService: backupService);
+    await scrollToWidget(tester, find.text('Automatic Backup'));
+    await tester.tap(find.text('Automatic Backup'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Back Up Now'));
+    await tester.pumpAndSettle();
+
+    expect(backupService.exportAllDataCalled, isTrue);
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupPath'], '/tmp/test_backup.skbak');
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupDate'], isNotNull);
+  });
+
+  testWidgets('a failing metadata write does not fail the backup itself',
+      (tester) async {
+    fakeRepo.auxiliaryValues.clear();
+    fakeRepo.failAuxiliaryWrite = true;
+    addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+    final backupService = FakeDataBackupService();
+    await pumpWithSettings(tester, backupService: backupService);
+    await scrollToWidget(tester, find.text('Automatic Backup'));
+    await tester.tap(find.text('Automatic Backup'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Back Up Now'));
+    await tester.pumpAndSettle();
+
+    expect(backupService.exportAllDataCalled, isTrue);
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupPath'], isNull);
+  });
+
+  testWidgets('a failing interval write keeps the sheet open and reports it',
+      (tester) async {
+    fakeRepo.failUpdateSettings = true;
+    addTearDown(() => fakeRepo.failUpdateSettings = false);
+
+    await openAutoBackupSheet(tester);
+
+    await tester.tap(find.text('Weekly'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Something went wrong'), findsOneWidget);
+    // Sheet stayed open instead of pretending the interval was saved.
+    expect(find.text('Weekly'), findsOneWidget);
+  });
 }

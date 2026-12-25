@@ -16,7 +16,13 @@ class SettingsService {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get('dailyCapMinutes');
+      // The typed settings record is the single source of truth; the raw
+      // top-level key is only a fallback for boxes written by older builds
+      // (SettingsRepository migrates it on the next settings read).
+      final stored = box.get('settings');
+      final raw = stored is Map && stored.containsKey('dailyCapMinutes')
+          ? stored['dailyCapMinutes']
+          : box.get('dailyCapMinutes');
       if (raw == null) return 0;
       final int? minutes;
       if (raw is num) {
@@ -138,10 +144,13 @@ class SettingsService {
   static int getTeachingDurationMinutes() =>
       _readSessionDurationMinutes(defaultSessionDurationMinutes);
 
-  /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
+  /// Wellbeing reminder keys stored in the settings box as a list of maps.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`
   /// (HH:MM), `enabled` (bool), and optional `note` (String).
-  static const String _wellbeingRemindersKey = 'wellbeing_reminders';
+  ///
+  /// Public so the backup restore contract validates the same storage key
+  /// this service writes and reads, instead of duplicating the literal.
+  static const String wellbeingRemindersKey = 'wellbeing_reminders';
 
   /// Reads all persisted wellbeing reminders from the settings box.
   /// Returns an empty list when the box is closed or the key is absent.
@@ -157,7 +166,7 @@ class SettingsService {
     }
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get(_wellbeingRemindersKey);
+      final raw = box.get(wellbeingRemindersKey);
       if (raw == null) return [];
       if (raw is! List) {
         _logger.w(
@@ -237,7 +246,7 @@ class SettingsService {
       } else {
         existing.add(reminder);
       }
-      await box.put(_wellbeingRemindersKey, existing);
+      await box.put(wellbeingRemindersKey, existing);
       return true;
     } catch (e) {
       _logger.w('saveWellbeingReminder failed to persist reminder', e);

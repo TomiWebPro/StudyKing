@@ -1,15 +1,14 @@
 import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
@@ -29,6 +28,10 @@ import 'package:studyking/core/providers/service_providers.dart'
 // records created in the init window, and an init failure is caught
 // and logged by the service (never an unhandled async error, never a
 // silent save skip). Await `ready` where an async boundary exists.
+//
+// #1156: the async boundary is `llmCoreServicesReadyProvider` below -
+// startup awaits it before the shell flips ready, so a failed box-backed
+// init stops the app instead of running with services that cannot persist.
 
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
@@ -86,6 +89,47 @@ final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   // deferred by the cache until the box is ready.
   unawaited(cache.init());
   return cache;
+});
+
+/// Message naming every box-backed LLM service whose init failed, or null
+/// when all of them initialized (#1156).
+///
+/// [InitGate.ready] completes normally even after a failed init (the gate
+/// logs instead of throwing), so readiness alone is not enough: callers must
+/// check [InitGate.initFailed] after awaiting. Exposed for tests.
+String? llmCoreInitFailureMessage(Iterable<InitGate> services) {
+  final failed = <String>[
+    for (final service in services)
+      if (service.initFailed) service.initLabel,
+  ];
+  if (failed.isEmpty) return null;
+  return 'LLM core services failed to initialize: ${failed.join(', ')}. '
+      'Their data cannot be persisted this run; restart the app to retry.';
+}
+
+/// Startup boundary for the box-backed LLM core services (#1156).
+///
+/// The providers above stay synchronous because many consumers watch them,
+/// and each service's [InitGate] keeps pre-init use safe (#2282). This is
+/// the single place that awaits those inits and surfaces a failure: startup
+/// awaits it before flipping the shell ready, and retry invalidates it.
+/// Init is idempotent, so this shares the future the synchronous providers
+/// already started instead of opening a box twice.
+final llmCoreServicesReadyProvider = FutureProvider<void>((ref) async {
+  final taskManager = ref.watch(llmTaskManagerProvider);
+  final usageMeter = ref.watch(llmUsageMeterProvider);
+  final responseCache = ref.watch(llmResponseCacheProvider);
+  await Future.wait<void>([
+    taskManager.init(),
+    usageMeter.init(),
+    responseCache.init(),
+  ]);
+  final failure = llmCoreInitFailureMessage([
+    taskManager,
+    usageMeter,
+    responseCache,
+  ]);
+  if (failure != null) throw StateError(failure);
 });
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
@@ -198,31 +242,32 @@ final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
 });
 
 
-final _ingestionProvidersLogger = const Logger('IngestionProviders');
-
+/// ASR engine for audio/video transcription.
+///
+/// The Whisper endpoint is OpenAI-compatible, so it reuses the credential
+/// and base URL configured for the active LLM provider (Settings → API
+/// configuration) instead of the never-populated build-time `ApiSecrets`
+/// (#829). Only providers that can expose such an endpoint enable it;
+/// otherwise the no-op engine keeps transcription on the text-LLM fallback.
 final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
-  final String? whisperApiKey;
-  try {
-    whisperApiKey = AppConstants.instance.secrets.whisperApiKey;
-  } catch (e) {
-    // Config is not initialized (e.g. providers exercised in
-    // isolation by tests). Degrade to the no-op engine — the same
-    // behavior as a missing API key — instead of breaking every
-    // provider that transitively depends on this one.
-    _ingestionProvidersLogger.w(
-      'AppConstants not initialized; ASR engine disabled',
-      e,
-    );
+  final provider = ref.watch(llmProviderProvider);
+  final apiKey = ref.watch(apiKeyProvider);
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  final hasOpenAiCompatibleEndpoint =
+      provider == LlmProvider.openAI ||
+      (provider == LlmProvider.custom && baseUrl.isNotEmpty);
+  if (!hasOpenAiCompatibleEndpoint || apiKey.isEmpty) {
     return NoopAsrEngine();
   }
-  if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
-    // The engine is shared by the pipeline, the standalone extractor and the
-    // document extractor; this provider is its single owner.
-    ref.onDispose(engine.dispose);
-    return engine;
-  }
-  return NoopAsrEngine();
+  final engine = WhisperApiAsrEngine(
+    apiKey: apiKey.reveal(),
+    baseUrl: baseUrl,
+    allowLocalHttp: provider == LlmProvider.custom,
+  );
+  // The engine is shared by the pipeline, the standalone extractor and the
+  // document extractor; this provider is its single owner.
+  ref.onDispose(engine.dispose);
+  return engine;
 });
 
 final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {

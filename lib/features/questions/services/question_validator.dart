@@ -1,21 +1,24 @@
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Extra caller-supplied check over raw generated question data (#2746).
 /// The shared [QuestionValidator] always applies its structural rules;
 /// this hook only adds to them.
-typedef QuestionDataValidator =
-    bool Function(Map<String, dynamic> questionData);
+typedef QuestionDataValidator = bool Function(Map<String, dynamic> questionData);
 
 /// The one structural validator for generated questions (#2746).
 ///
 /// Used at generation time (raw LLM question data, before persistence) and
 /// again by the ingestion pipeline's validating stage (persisted
 /// [Question]s, re-read from the repository) so both paths enforce exactly
-/// the same rules and drive the same `pending -> approved/needsReview`
-/// [ValidationStatus] lifecycle. Rich-answer evaluation (#2420) validates
-/// student *answers*, not question structure, and stays fail-closed there.
+/// the same rules and drive the same `pending -> pending/needsReview`
+/// [ValidationStatus] lifecycle: passing the structural rules never approves
+/// a question (#3309), because structure says nothing about whether the
+/// stored answer key is correct. Only a human/validator review approves.
+/// Rich-answer evaluation (#2420) validates student *answers*, not question
+/// structure, and stays fail-closed there.
 class QuestionValidator {
   /// Question type names accepted by default at generation time.
   static const List<String> defaultAllowedTypes = [
@@ -109,11 +112,12 @@ class QuestionValidator {
     Map<String, dynamic> qData, {
     List<String> allowedTypes = defaultAllowedTypes,
     QuestionDataValidator? extraValidator,
-  }) => validateData(
-    qData,
-    allowedTypes: allowedTypes,
-    extraValidator: extraValidator,
-  ).isEmpty;
+  }) =>
+      validateData(
+        qData,
+        allowedTypes: allowedTypes,
+        extraValidator: extraValidator,
+      ).isEmpty;
 
   /// Structural reasons a persisted [question] is invalid (empty = valid).
   ///
@@ -136,14 +140,12 @@ class QuestionValidator {
     }
 
     final markscheme = question.markscheme;
-    reasons.addAll(
-      _answerKeyReasons(
-        type: question.type,
-        correctAnswer: markscheme?.correctAnswer ?? '',
-        acceptableAnswers: markscheme?.acceptableAnswers ?? const [],
-        options: question.options,
-      ),
-    );
+    reasons.addAll(_answerKeyReasons(
+      type: question.type,
+      correctAnswer: markscheme?.correctAnswer ?? '',
+      acceptableAnswers: markscheme?.acceptableAnswers ?? const [],
+      options: question.options,
+    ));
 
     final explanation =
         (markscheme?.explanation ?? question.explanation ?? '').normalized;
@@ -152,11 +154,12 @@ class QuestionValidator {
     return reasons;
   }
 
-  /// The [ValidationStatus] a validated question should transition to:
-  /// `approved` when [reasons] is empty, otherwise `needsReview`.
-  ValidationStatus statusForReasons(List<String> reasons) => reasons.isEmpty
-      ? ValidationStatus.approved
-      : ValidationStatus.needsReview;
+  /// The [ValidationStatus] structural validation alone can justify:
+  /// `pending` when [reasons] is empty (well-formed, key still unchecked),
+  /// otherwise `needsReview`. It never returns `approved` (#3309): approval
+  /// requires independent key verification, which this validator cannot do.
+  ValidationStatus statusForReasons(List<String> reasons) =>
+      reasons.isEmpty ? ValidationStatus.pending : ValidationStatus.needsReview;
 
   List<String> _answerKeyReasons({
     required QuestionType type,
@@ -171,7 +174,7 @@ class QuestionValidator {
         if (options.length < 2) reasons.add('fewer than 2 options');
         if (correctAnswer.normalized.isEmpty) {
           reasons.add('empty correct answer');
-        } else if (!options.contains(correctAnswer)) {
+        } else if (!_matchesOptions(type, correctAnswer, options)) {
           reasons.add('correct answer not in options');
         }
         break;
@@ -191,5 +194,23 @@ class QuestionValidator {
         break;
     }
     return reasons;
+  }
+
+  /// Whether the stored key points at real options: a single choice is one
+  /// option text; a multi-choice key is the shared multi-answer encoding
+  /// (',', legacy '||') whose every label must resolve to an option.
+  bool _matchesOptions(
+    QuestionType type,
+    String correctAnswer,
+    List<String> options,
+  ) {
+    if (type != QuestionType.multiChoice) {
+      return options.contains(correctAnswer);
+    }
+    final labels = MultiAnswerCodec.answerSet(correctAnswer);
+    return labels.isNotEmpty &&
+        labels.every(
+          (label) => options.any((option) => option.normalized == label),
+        );
   }
 }

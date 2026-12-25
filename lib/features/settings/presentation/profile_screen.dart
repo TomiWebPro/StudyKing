@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'llm_config_reset.dart';
@@ -247,22 +249,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _loadedProfile = profile;
       _persistedLanguage = _language;
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.profileSavedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-          ),
-        );
-        Navigator.pop(context);
-      }
+      // A save that outlives its route must not pop the screen below
+      // (#1880): `mounted` stays true during the pop animation, so also
+      // require this route to still be the current one.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.profileSavedSuccessfully),
+          backgroundColor: Theme.of(context).colorScheme.primary,
+        ),
+      );
+      Navigator.pop(context);
     } catch (e) {
-      if (mounted) {
-        _logger.w('Error saving profile', e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
-        );
-      }
+      _logger.w('Error saving profile', e);
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -406,6 +409,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     ref.watch(localeProvider);
     final l10n = AppLocalizations.of(context)!;
+    final languageDropdown = safeDropdown<String>(
+      items: AppLocale.values.map(
+        (appLocale) => DropdownMenuItem(
+          value: appLocale.locale.languageCode,
+          child: Text(appLocale.localizedLabel(l10n)),
+        ),
+      ),
+      current: _language,
+      fallback: AppLocale.values.first.locale.languageCode,
+    );
 
     if (_isLoading) {
       return const Scaffold(body: LoadingScreen());
@@ -564,13 +577,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
-                          value: _language,
-                          items: AppLocale.values.map((appLocale) {
-                            return DropdownMenuItem(
-                              value: appLocale.locale.languageCode,
-                              child: Text(appLocale.localizedLabel(l10n)),
-                            );
-                          }).toList(),
+                          value: languageDropdown.value,
+                          items: languageDropdown.items,
                           onChanged: (value) {
                             if (value != null) {
                               setState(() => _language = value);
@@ -652,6 +660,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // The student id must not survive deletion (#1481): keeping it
+                // makes a restored pre-deletion backup look like the current
+                // account and get silently merged.
+                'student identity': () => ref.read(studentIdServiceProvider).reset(),
                 // Last: this closes Hive and deletes its key, so every
                 // box-backed step above must finish first (#1184).
                 'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
@@ -668,25 +680,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   return;
                 }
               }
+              // Drop the cached id so every reader sees the freshly minted one.
+              ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
-              // Drop the in-memory LLM configuration too: the purge above
-              // deleted the keys from storage, and llmServiceProvider would
-              // otherwise keep serving them until restart (#1375).
-              resetLlmConfig(ref);
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
+              final navigator = Navigator.of(context);
+              final messenger = ScaffoldMessenger.of(context);
+              // The purge only cleared storage: in-memory providers still hold
+              // the deleted account's key/model/settings (LlmService would keep
+              // using the removed key). One shared account reset drops the
+              // credentials (#1375) and rebuilds the data-backed providers
+              // (#2639) instead of a hand-maintained list per screen.
+              resetAccountScopedState(
+                ref,
+                currentStudentId:
+                    ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+              );
+              navigator.pop();
+              messenger.showSnackBar(
                 SnackBar(content: Text(l10n.profileDeleted)),
               );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
+              // No profile/settings left to show: leave Settings behind and
+              // return to the dashboard (onboarding gate handles a fresh start).
+              navigator.pushNamedAndRemoveUntil(
+                '/dashboard',
+                (route) => false,
+              );
             },
             style: AppTheme.destructiveButtonStyle(context),
             child: Text(l10n.delete),

@@ -1,9 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'day_boundary_providers.dart' show dayBoundaryProvider;
 
-final _logger = const Logger('PlanProviders');
+abstract final class _PlanProviders {
+  static final Logger _logger = const Logger('PlanProviders');
+}
 
 /// Thrown when [planProgressProvider] cannot compute real progress because a
 /// required read failed. The provider surfaces it as an `AsyncError` so the UI
@@ -53,15 +57,32 @@ class DailyProgress {
   });
 }
 
+/// Monotonic counter bumped after every successful plan mutation (notifier
+/// actions and agent-tool writes). `planProgressProvider` watches it so the
+/// progress card recomputes instead of serving a stale cached future until
+/// the app restarts or the active plan changes (#2122).
+final planRevisionProvider = StateProvider<int>((ref) => 0);
+
 final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
+  ref.watch(planRevisionProvider);
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
+  if (planResult.isFailure) {
+    // A failed plan read must surface as AsyncError (the section's
+    // retry branch) instead of masquerading as "no plan".
+    _PlanProviders._logger.w(
+      'Failed to load plan for progress: '
+      '${planResult.error ?? 'unknown error'}',
+    );
+    throw StateError(planResult.error ?? 'Failed to load plan');
+  }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
 
-  final now = ref.watch(clockProvider).now();
-  final todayStart = now.dateOnly;
+  // Watching the day boundary (not sampling the clock once) recomputes
+  // "today" after midnight while the process keeps running (#1945).
+  final todayStart = ref.watch(dayBoundaryProvider);
 
   int plannedMinutesToday = 0;
   int plannedQuestionsToday = 0;
@@ -79,7 +100,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
     // Never default a failed metrics read to zero (#1342): that would show a
     // healthy "nothing done" ring and never trigger a retry. Surface the
     // failure as an explicit provider error instead.
-    _logger.w(
+    _PlanProviders._logger.w(
       'Failed to load adherence metrics for plan progress',
       metricsResult.error,
     );
@@ -89,7 +110,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   final actualMinutesToday = metrics['actualMinutesToday'];
   final actualQuestionsToday = metrics['actualQuestionsToday'];
   if (actualMinutesToday == null || actualQuestionsToday == null) {
-    _logger.w('Adherence metrics missing required entries: $metrics');
+    _PlanProviders._logger.w('Adherence metrics missing required entries: $metrics');
     throw const PlanProgressException(
       'Adherence metrics missing required entries',
     );
@@ -100,6 +121,17 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
       : 0.0;
 
   final adherenceRecordsResult = await service.getAdherenceRecords();
+  if (adherenceRecordsResult.isFailure) {
+    // Same rule as the metrics read (#1342): a failed records read must not
+    // render as an empty week. Log and surface it as a provider error.
+    _PlanProviders._logger.w(
+      'Failed to load adherence records for plan progress',
+      adherenceRecordsResult.error,
+    );
+    throw PlanProgressException(
+      adherenceRecordsResult.error ?? 'Unknown error',
+    );
+  }
   final adherenceRecords = adherenceRecordsResult.data ?? [];
 
   final weeklyProgress = <DailyProgress>[];
@@ -133,21 +165,14 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
 
   // Adherence records are written per finished session, so a day can
   // hold several records: aggregate to one mean score per calendar day
-  // (as in adherence_providers.dart) before deciding completion, so a
-  // single good record cannot mask several bad ones on the same day.
-  final scoresByDay = <DateTime, double>{};
-  final recordsByDay = <DateTime, List<double>>{};
-  for (final r in adherenceRecords) {
-    recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
-  }
-  for (final entry in recordsByDay.entries) {
-    scoresByDay[entry.key] =
-        entry.value.fold<double>(0, (sum, s) => sum + s) / entry.value.length;
-  }
+  // (the shared rule PlanAdherenceRepository.meanAdherenceByDay) before
+  // deciding completion, so a single good record cannot mask several bad
+  // ones on the same day.
+  final scoresByDay =
+      PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
   final completedDays = plan.dailyPlans.where((d) {
     if (d.isRestDay) return true;
-    final dayScore = scoresByDay[d.date.dateOnly];
-    return dayScore != null && dayScore >= 0.5;
+    return PlanAdherenceRepository.isDayCompleted(scoresByDay[d.date.dateOnly]);
   }).length;
 
   final totalPlanDays = plan.dailyPlans.length;

@@ -2,7 +2,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,8 +51,10 @@ class QuestionBankScreen extends ConsumerStatefulWidget {
   ConsumerState<QuestionBankScreen> createState() => _QuestionBankScreenState();
 }
 
-class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
+class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
+    with InFlightStateMixin<QuestionBankScreen> {
   static final Logger _logger = const Logger('QuestionBankScreen');
+  static const String _textImportKey = 'import:text';
   late final QuestionRepository _questionRepo;
   late final SubjectRepository _subjectRepo;
   late final TopicRepository _topicRepo;
@@ -77,9 +81,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   /// Shared re-entrancy guard for variant generation. A second run for the
   /// same question would split the variant family and double the LLM cost
-  /// (#1359), so re-entry is blocked while the key is held.
-  final InFlightGuard _variantGenerationGuard = InFlightGuard();
-
+  /// (#1359), so re-entry is blocked while the key is held. The keyed guard
+  /// comes from [InFlightStateMixin] and is shared with the text import.
   /// One generation run per question.
   String _variantKey(String questionId) => 'variants:$questionId';
 
@@ -179,7 +182,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     }
   }
 
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _subjectFilter = '';
+      _typeFilter = '';
+      _sourceFilter = '';
+      _modelFilter = null;
+    });
+  }
+
   List<Question> get _filteredQuestions {
+    final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
       if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter)
         return false;
@@ -189,10 +204,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         return false;
       if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
         return false;
-      if (_searchQuery.isNotEmpty) {
-        final query = _searchQuery.normalized;
-        if (!q.text.normalized.contains(query)) return false;
-      }
+      if (query.isNotEmpty && !q.text.searchFold.contains(query)) return false;
       return true;
     }).toList();
   }
@@ -388,6 +400,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final result = await _questionRepo.setValidationStatus(
       question.id,
       ValidationStatus.approved,
+      // A human approving the question is what verifies its key (#3309).
+      answerVerification: AnswerVerification.verified,
+      verificationSource: VerificationSource.humanReview,
     );
     if (result.isFailure) {
       _logger.w('Failed to approve question ${question.id}', result.error);
@@ -404,6 +419,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       if (idx != -1) {
         _allQuestions[idx] = _allQuestions[idx].copyWith(
           validationStatus: ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
           updatedAt: DateTime.now(),
         );
       }
@@ -416,7 +433,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   Future<void> _generateVariants(Question question) async {
     if (!mounted) return;
     final key = _variantKey(question.id);
-    if (!_variantGenerationGuard.tryEnter(key)) return;
+    if (!inFlight.tryEnter(key)) return;
     final l10n = AppLocalizations.of(context)!;
 
     setState(() {});
@@ -448,7 +465,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         );
       }
     } finally {
-      _variantGenerationGuard.leave(key);
+      inFlight.leave(key);
       if (mounted) setState(() {});
     }
   }
@@ -583,7 +600,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return null;
   }
 
-  Future<void> _batchImportQuestions() async {
+  Future<void> _batchImportQuestions() =>
+      runInFlight<void>(_textImportKey, _batchImportQuestionsOnce);
+
+  Future<void> _batchImportQuestionsOnce() async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController();
     try {
@@ -621,6 +641,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       if (result != true || !mounted) return;
       final text = textController.text.trim();
       if (text.isEmpty) return;
+      // A pasted JSON backup starts with '[' (exported list) or '{' (a single
+      // question object). Route it through the JSON importer instead of
+      // turning every line into a junk typed-answer question (#2396).
+      if (text.startsWith('[') || text.startsWith('{')) {
+        await _importFromPastedJson(text);
+        return;
+      }
       final importResult = await QuestionImportUtils.importFromText(
         text,
         existingIds: _allQuestions.map((q) => q.id).toSet(),
@@ -646,35 +673,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else if (importResult.isSuccess &&
           importResult.data != null &&
           mounted) {
-        // Local instead of force-unwrap: null-safe loop over imported data.
-        final imported = importResult.data ?? const <Question>[];
-        var saved = 0;
-        var failed = 0;
-        for (final q in imported) {
-          final saveResult = await _questionRepo.create(q);
-          if (saveResult.isSuccess) {
-            saved++;
-            _allQuestions.add(q);
-          } else {
-            failed++;
-            _logger.w(
-              'Failed to save imported question ${q.id}',
-              saveResult.error,
-            );
-          }
-        }
-        // Defer to next frame: see the import-failure branch above.
+        final outcome = await _saveImportedQuestions(importResult.data!);        // Defer to next frame: see the import-failure branch above.
         await Future<void>.delayed(Duration.zero);
         if (mounted) {
           setState(() {});
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                failed > 0
-                    ? l10n.questionsSavedFailedCount(saved, failed)
-                    : l10n.questionsCount(saved),
+                outcome.failed > 0
+                    ? l10n.questionsSavedFailedCount(
+                        outcome.saved,
+                        outcome.failed,
+                      )
+                    : l10n.questionsCount(outcome.saved),
               ),
-              backgroundColor: failed > 0
+              backgroundColor: outcome.failed > 0
                   ? Theme.of(context).colorScheme.error
                   : null,
             ),
@@ -686,19 +699,66 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     }
   }
 
-  Future<void> _pickAndImportCsv() async {
+  /// Imports a pasted JSON backup payload (#2396).
+  ///
+  /// Shares the conflict handling of the file importers (existing ids are
+  /// skipped by default) and reports the same partial-save outcome.
+  Future<void> _importFromPastedJson(String jsonStr) async {
+    final l10n = AppLocalizations.of(context)!;
+    final importResult = await QuestionImportUtils.importFromJsonString(
+      jsonStr,
+      existingIds: _allQuestions.map((q) => q.id).toSet(),
+    );
+    if (!mounted) return;
+    if (importResult.isFailure) {
+      _logger.w('Failed to import questions from pasted JSON', importResult.error);
+      // Defer to next frame: the dialog route is still deactivating and
+      // building/snackbars in the same frame trip the focus-scope guard.
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.importFailedWithError(
+            importResult.error ?? l10n.somethingWentWrong,
+          )),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+      return;
+    }
+    final outcome = await _saveImportedQuestions(importResult.data!);
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.failed > 0
+              ? l10n.questionsSavedFailedCount(outcome.saved, outcome.failed)
+              : l10n.questionsCount(outcome.saved),
+        ),
+        backgroundColor: outcome.failed > 0
+            ? Theme.of(context).colorScheme.error
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _pickAndImportFile({
+    required List<String> allowedExtensions,
+    required Future<void> Function(String filePath) importFile,
+  }) async {
     try {
       final picked = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv'],
+        allowedExtensions: allowedExtensions,
         withData: false,
       );
       if (picked == null || picked.files.single.path == null) return;
-      final csvPath = picked.files.single.path;
-      if (csvPath == null || csvPath.isEmpty) return;
-      await _importFromCsvFile(csvPath);
-    } catch (e) {
-      _logger.w('Failed to pick CSV file', e);
+      final filePath = picked.files.single.path;
+      if (filePath == null || filePath.isEmpty) return;
+      await importFile(filePath);    } catch (e) {
+      _logger.w('Failed to pick import file', e);
       if (!mounted) return;
       final l10n = AppLocalizations.of(context) ??
           lookupAppLocalizations(const Locale('en'));
@@ -706,6 +766,64 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         SnackBar(content: Text(l10n.somethingWentWrong)),
       );
     }
+  }
+
+  /// Saves imported questions one by one, counting successes and failures.
+  /// Failing writes do not abort the batch: the rest of the import still lands
+  /// and the caller reports the partial outcome.
+  Future<({int saved, int failed})> _saveImportedQuestions(
+    List<Question> questions,
+  ) async {
+    var saved = 0;
+    var failed = 0;
+    // Start from the current bank and extend it per saved item: the
+    // pre-loop snapshot goes stale as soon as the first create awaits.
+    final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
+    for (final q in questions) {
+      if (seenTexts.contains(q.text.normalized)) continue;
+      // createIfTextUnique also dedupes against a concurrently running
+      // import at the data layer, where the check-and-write is atomic.
+      final saveResult = await _questionRepo.createIfTextUnique(q);
+      if (saveResult.isSuccess) {
+        if (saveResult.data == true) {
+          saved++;
+          _allQuestions.add(q);
+          seenTexts.add(q.text.normalized);
+        }
+      } else {
+        failed++;
+        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
+      }
+    }
+    return (saved: saved, failed: failed);
+  }
+
+  Future<void> _importFromJsonFile(String filePath) async {
+    final l10n = AppLocalizations.of(context)!;
+    final importResult = await QuestionImportUtils.importFromJson(
+      filePath,
+      existingIds: _allQuestions.map((q) => q.id).toSet(),
+    );
+    if (!mounted) return;
+    if (importResult.isFailure) {
+      _logger.w('Failed to import questions from JSON', importResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(importResult.error ?? l10n.somethingWentWrong)),
+      );
+      return;
+    }
+    final outcome = await _saveImportedQuestions(importResult.data!);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.failed > 0
+              ? l10n.questionsSavedFailedCount(outcome.saved, outcome.failed)
+              : l10n.questionsCount(outcome.saved),
+        ),
+      ),
+    );
   }
 
   // ignore: unused_element
@@ -731,19 +849,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       return;
     }
-    var saved = 0;
-    var failed = 0;
-    for (final q in csvResult.questions) {
-      final saveResult = await _questionRepo.create(q);
-      if (saveResult.isSuccess) {
-        saved++;
-        _allQuestions.add(q);
-      } else {
-        failed++;
-        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
-      }
-    }
-    if (!mounted) return;
+    final outcome = await _saveImportedQuestions(csvResult.questions);
+    final saved = outcome.saved;
+    final failed = outcome.failed;    if (!mounted) return;
     setState(() {});
     final malformed = csvResult.skippedRows.length;
     final skippedConflict = csvResult.skippedDueToConflict;
@@ -791,6 +899,50 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         context,
       ).showSnackBar(SnackBar(content: Text(l10n.questionsCount(saved))));
     }
+  }
+
+  SafeDropdown<String> _subjectDropdown(
+    String selected,
+    AppLocalizations l10n,
+  ) {
+    return safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.none)),
+        ..._subjects.map(
+          (s) => DropdownMenuItem(value: s.id, child: Text(s.name)),
+        ),
+      ],
+      current: selected.isEmpty ? null : selected,
+    );
+  }
+
+  SafeDropdown<String> _typeDropdown(
+    String selected,
+    AppLocalizations l10n,
+  ) {
+    return safeDropdown<String>(
+      items: QuestionType.values.map(
+        (t) => DropdownMenuItem(
+          value: t.name,
+          child: Text(questionTypeLabel(t, l10n)),
+        ),
+      ),
+      current: selected,
+      fallback: QuestionType.singleChoice.name,
+    );
+  }
+
+  SafeDropdown<String> _difficultyDropdown(String selected) {
+    return safeDropdown<String>(
+      items: ['easy', 'medium', 'hard'].map(
+        (d) => DropdownMenuItem(
+          value: d,
+          child: Text(d[0].toUpperCase() + d.substring(1)),
+        ),
+      ),
+      current: selected,
+      fallback: 'easy',
+    );
   }
 
   Future<void> _editQuestion(Question question) async {
@@ -854,7 +1006,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final result = await showDialog<Map<String, dynamic>>(
         context: context,
         builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setInnerState) => AlertDialog(
+          builder: (ctx, setInnerState) {
+            final subjectDropdown = _subjectDropdown(selectedSubjectId, l10n);
+            final typeDropdown = _typeDropdown(selectedType, l10n);
+            final difficultyDropdown = _difficultyDropdown(selectedDifficulty);
+            return AlertDialog(
             title: Text(l10n.editQuestion),
             content: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -877,23 +1033,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedSubjectId.isEmpty
-                        ? null
-                        : selectedSubjectId,
+                    initialValue: subjectDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.subject,
                       border: const OutlineInputBorder(),
                     ),
-                    items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ..._subjects.map(
-                        (s) =>
-                            DropdownMenuItem(value: s.id, child: Text(s.name)),
-                      ),
-                    ],
+                    items: subjectDropdown.items,
                     onChanged: (v) {
                       selectedSubjectId = v ?? '';
                       selectedTopicId = '';
+                      // Source ids belong to the previous subject: keep them
+                      // out of the saved question (matches the create dialog).
+                      selectedSourceIds.clear();
                       setInnerState(() {});
                     },
                   ),
@@ -907,39 +1058,31 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedType,
+                    initialValue: typeDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.type,
                       border: const OutlineInputBorder(),
                     ),
-                    items: QuestionType.values
-                        .map(
-                          (t) => DropdownMenuItem(
-                            value: t.name,
-                            child: Text(questionTypeLabel(t, l10n)),
-                          ),
-                        )
-                        .toList(),
+                    items: typeDropdown.items,
                     onChanged: (v) {
-                      selectedType = v ?? QuestionType.singleChoice.name;
-                      setInnerState(() {});
+                      setInnerState(() {
+                        selectedType = v ?? QuestionType.singleChoice.name;
+                        // Correct-option state belongs to the previous type:
+                        // a stale radio index or checked box can otherwise
+                        // override the answer the user actually sees (#2449).
+                        selectedCorrectOption = null;
+                        selectedCorrectOptions.clear();
+                      });
                     },
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedDifficulty,
+                    initialValue: difficultyDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.difficulty,
                       border: const OutlineInputBorder(),
                     ),
-                    items: ['easy', 'medium', 'hard']
-                        .map(
-                          (d) => DropdownMenuItem(
-                            value: d,
-                            child: Text(d[0].toUpperCase() + d.substring(1)),
-                          ),
-                        )
-                        .toList(),
+                    items: difficultyDropdown.items,
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),
                   if (_allSources
@@ -1030,7 +1173,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -1099,6 +1245,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
@@ -1237,6 +1384,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               ),
               FilledButton(
                 onPressed: () {
+                  final isSingle =
+                      selectedType == QuestionType.singleChoice.name;
                   final isMulti = selectedType == QuestionType.multiChoice.name;
                   final validation = QuestionDraftValidator.validate(
                     text: textController.text,
@@ -1291,13 +1440,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   FocusScope.of(ctx).unfocus();
                   // Remap correct indices onto the filtered option list so
                   // clearing a field before the correct one cannot shift the
-                  // saved answer onto a different option (#1004).
+                  // saved answer onto a different option (#1004). Each set is
+                  // gated on the current type so a stale radio/checkbox from
+                  // the previous type cannot override the visible answer
+                  // (#2449).
                   final remapped = _remapFilteredOptions(
                     rawOptions: optionControllers
                         .map((c) => c.text.trim())
                         .toList(),
-                    correctOption: isMulti ? null : selectedCorrectOption,
-                    correctOptions: isMulti ? selectedCorrectOptions : const [],
+                    correctOption: isMulti ? null : selectedCorrectOption,                    correctOptions: isMulti ? selectedCorrectOptions : const [],
                   );
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
@@ -1311,7 +1462,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     'difficulty': selectedDifficulty,
                     'explanation': explanationController.text.trim(),
                     'options': remapped.options,
-                    'correctOption': isMulti ? null : remapped.correctOption,
+                    'correctOption': isSingle ? remapped.correctOption : null,
                     'correctOptions': isMulti ? remapped.correctOptions : null,
                     'correctAnswerText': _isChoiceType(selectedType)
                         ? null
@@ -1325,7 +1476,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 child: Text(l10n.save),
               ),
             ],
-          ),
+          );
+          },
         ),
       );
 
@@ -1511,11 +1663,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       }
 
       // Same filtered-list remap as the edit dialog (#1004): indices must
-      // address the filtered options, not the raw option fields.
+      // address the filtered options, not the raw option fields. Each set is
+      // gated on the current type so a stale radio/checkbox from the previous
+      // type cannot override the visible answer (#2449).
+      final isSingle = selectedType == QuestionType.singleChoice.name;
+      final isMulti = selectedType == QuestionType.multiChoice.name;
       final remapped = _remapFilteredOptions(
         rawOptions: optionControllers.map((c) => c.text.trim()).toList(),
-        correctOption: selectedCorrectOption,
-        correctOptions: selectedCorrectOptions,
+        correctOption: isSingle ? selectedCorrectOption : null,
+        correctOptions: isMulti ? selectedCorrectOptions : const [],
       );
       final options = remapped.options;
 
@@ -1603,6 +1759,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         updatedAt: DateTime.now(),
         // Manually created by the student — trusted immediately.
         validationStatus: ValidationStatus.approved,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
       );
 
       final saveResult = await _questionRepo.create(question);
@@ -1634,7 +1792,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         final result = await showDialog<Map<String, dynamic>>(
           context: context,
           builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setInnerState) => AlertDialog(
+            builder: (ctx, setInnerState) {
+              final subjectDropdown =
+                  _subjectDropdown(selectedSubjectId, l10n);
+              final typeDropdown = _typeDropdown(selectedType, l10n);
+              final difficultyDropdown =
+                  _difficultyDropdown(selectedDifficulty);
+              return AlertDialog(
               title: Text(l10n.createQuestion),
               content: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -1658,22 +1822,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedSubjectId.isEmpty
-                          ? null
-                          : selectedSubjectId,
+                      initialValue: subjectDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.subject,
                         border: const OutlineInputBorder(),
                       ),
-                      items: [
-                        DropdownMenuItem(value: '', child: Text(l10n.none)),
-                        ..._subjects.map(
-                          (s) => DropdownMenuItem(
-                            value: s.id,
-                            child: Text(s.name),
-                          ),
-                        ),
-                      ],
+                      items: subjectDropdown.items,
                       onChanged: (v) {
                         selectedSubjectId = v ?? '';
                         selectedTopicId = '';
@@ -1691,39 +1845,31 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedType,
+                      initialValue: typeDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.type,
                         border: const OutlineInputBorder(),
                       ),
-                      items: QuestionType.values
-                          .map(
-                            (t) => DropdownMenuItem(
-                              value: t.name,
-                              child: Text(questionTypeLabel(t, l10n)),
-                            ),
-                          )
-                          .toList(),
+                      items: typeDropdown.items,
                       onChanged: (v) {
-                        selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() => answerKeyError = false);
-                      },
+                        setInnerState(() {
+                          selectedType = v ?? QuestionType.singleChoice.name;
+                          // Correct-option state belongs to the previous type:
+                          // a stale radio index or checked box can otherwise
+                          // override the answer the user actually sees (#2449).
+                          selectedCorrectOption = null;
+                          selectedCorrectOptions.clear();
+                          answerKeyError = false;
+                        });                      },
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedDifficulty,
+                      initialValue: difficultyDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.difficulty,
                         border: const OutlineInputBorder(),
                       ),
-                      items: ['easy', 'medium', 'hard']
-                          .map(
-                            (d) => DropdownMenuItem(
-                              value: d,
-                              child: Text(d[0].toUpperCase() + d.substring(1)),
-                            ),
-                          )
-                          .toList(),
+                      items: difficultyDropdown.items,
                       onChanged: (v) => selectedDifficulty = v ?? 'easy',
                     ),
                     if (sourcesForSubject().isNotEmpty) ...[
@@ -1801,7 +1947,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -1870,6 +2019,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
@@ -2075,7 +2225,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   child: Text(l10n.save),
                 ),
               ],
-            ),
+            );
+            },
           ),
         );
 
@@ -2158,14 +2309,33 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               onSelected: (v) {
                 if (v == 'export') _exportQuestions();
                 if (v == 'import') _batchImportQuestions();
-                if (v == 'importCsv') _pickAndImportCsv();
+                if (v == 'importCsv') {
+                  _pickAndImportFile(
+                    allowedExtensions: ['csv'],
+                    importFile: _importFromCsvFile,
+                  );
+                }
+                if (v == 'importJson') {
+                  unawaited(_pickAndImportFile(
+                    allowedExtensions: ['json'],
+                    importFile: _importFromJsonFile,
+                  ));
+                }
               },
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'export', child: Text(l10n.exportCsv)),
-                PopupMenuItem(value: 'import', child: Text(l10n.importBackup)),
+                PopupMenuItem(
+                  value: 'import',
+                  enabled: !isInFlight(_textImportKey),
+                  child: Text(l10n.importBackup),
+                ),
                 PopupMenuItem(
                   value: 'importCsv',
                   child: Text('${l10n.importBackup} (CSV)'),
+                ),
+                PopupMenuItem(
+                  value: 'importJson',
+                  child: Text('${l10n.importBackup} (${l10n.labelJson})'),
                 ),
               ],
             ),
@@ -2214,9 +2384,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                               ),
                               const SizedBox(height: 16),
                               Text(
-                                l10n.noQuestionsAvailable,
+                                _allQuestions.isEmpty
+                                    ? l10n.noQuestionsAvailable
+                                    : l10n.noQuestionsMatchFilters,
                                 style: theme.textTheme.bodyLarge,
+                                textAlign: TextAlign.center,
                               ),
+                              if (_allQuestions.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                TextButton(
+                                  onPressed: _clearFilters,
+                                  child: Text(l10n.clearFilters),
+                                ),
+                              ],
                             ],
                           ),
                         )
@@ -2377,7 +2557,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                 PopupMenuItem(
                                                   value: 'variants',
                                                   enabled:
-                                                      !_variantGenerationGuard
+                                                      !inFlight
                                                           .isInFlight(
                                                             _variantKey(q.id),
                                                           ),
@@ -2434,7 +2614,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: AppRadius.circularXs,
       ),
       child: Text(
         label,
@@ -2460,7 +2640,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               prefixIcon: const Icon(Icons.search, size: 20),
               isDense: true,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
@@ -2549,64 +2729,69 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     );
   }
 
-  void _showSubjectFilter(AppLocalizations l10n) {
+  /// Shows a filter bottom sheet whose option list scrolls when it does not
+  /// fit the sheet's capped height (long type/subject/source lists overflowed
+  /// a plain Column, #2517).
+  void _showFilterSheet({
+    required List<Widget> Function(BuildContext sheetContext) tiles,
+  }) {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSubjects),
-            trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _subjectFilter = '');
-            },
-          ),
-          ..._subjects.map(
-            (s) => ListTile(
-              title: Text(s.name),
-              trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _subjectFilter = s.id);
-              },
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: tiles(ctx),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  void _showTypeFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allTypes),
-            trailing: _typeFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _typeFilter = '');
-            },
-          ),
-          ...QuestionType.values.map(
-            (t) => ListTile(
-              title: Text(questionTypeLabel(t, l10n)),
-              trailing: _typeFilter == t.index.toString()
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _typeFilter = t.index.toString());
-              },
-            ),
-          ),
-        ],
+  void _showSubjectFilter(AppLocalizations l10n) {
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allSubjects),
+        selected: _subjectFilter.isEmpty,
+        trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _subjectFilter = '');
+        },
       ),
-    );
+      ..._subjects.map((s) => ListTile(
+        title: Text(s.name),
+        selected: _subjectFilter == s.id,
+        trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _subjectFilter = s.id); },
+      )),
+    ]);
+  }
+
+  void _showTypeFilter(AppLocalizations l10n) {
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allTypes),
+        selected: _typeFilter.isEmpty,
+        trailing: _typeFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _typeFilter = '');
+        },
+      ),
+      ...QuestionType.values.map((t) => ListTile(
+        title: Text(questionTypeLabel(t, l10n)),
+        selected: _typeFilter == t.index.toString(),
+        trailing: _typeFilter == t.index.toString() ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _typeFilter = t.index.toString()); },
+      )),
+    ]);
   }
 
   void _showModelFilter(AppLocalizations l10n) {
@@ -2617,6 +2802,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         children: [
           ListTile(
             title: Text(l10n.allModels),
+            selected: _modelFilter == null,
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2625,6 +2811,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           ),
           ListTile(
             title: Text(l10n.manual),
+            selected: _modelFilter == true,
             trailing: _modelFilter == true ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2633,6 +2820,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           ),
           ListTile(
             title: Text(l10n.aiGenerated),
+            selected: _modelFilter == false,
             trailing: _modelFilter == false ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2645,31 +2833,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   void _showSourceFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSources),
-            trailing: _sourceFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _sourceFilter = '');
-            },
-          ),
-          ..._allSources.map(
-            (s) => ListTile(
-              title: Text(s.title),
-              trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _sourceFilter = s.id);
-              },
-            ),
-          ),
-        ],
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allSources),
+        selected: _sourceFilter.isEmpty,
+        trailing: _sourceFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _sourceFilter = '');
+        },
       ),
-    );
+      ..._allSources.map((s) => ListTile(
+        title: Text(s.title),
+        selected: _sourceFilter == s.id,
+        trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _sourceFilter = s.id); },
+      )),
+    ]);
   }
 }
