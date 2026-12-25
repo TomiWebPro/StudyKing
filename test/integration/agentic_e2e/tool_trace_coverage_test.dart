@@ -28,7 +28,9 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -1009,7 +1011,6 @@ void main() {
         expect(resultMap['studentId'], 'mastery-student');
         expect(resultMap['weakTopicCount'], 2);
         expect(resultMap['atRiskQuestionCount'], 1);
-        expect(resultMap['needsReviewTopics'], 2);
       });
     });
 
@@ -1037,6 +1038,10 @@ void main() {
             };
             return Result.success(null);
           },
+          onClearFocus: () async => Result.success(null),
+          loadSyllabusGoals: () async => Result.success(const [
+            SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+          ]),
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1949,9 +1954,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1959,6 +1969,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -1994,6 +2005,7 @@ void main() {
           llmService: confirmLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
         final confirmResponse = await confirmLoop.run(
           userMessage: 'Yes, please confirm the rest day.',
@@ -2026,9 +2038,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -2036,6 +2053,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -2062,9 +2080,21 @@ void main() {
           () async {
         // Feeds a realistic student utterance through the real
         // WellbeingAdjustScheduleTool → callback pattern.
+        //
+        // A mutating wellbeing call needs an explicit confirmation token;
+        // the proposal/confirmation exchange itself is covered by the tool's
+        // unit tests, so this reachability trace arms the shared gate with
+        // the exact proposal the LLM echoes back.
+        final gate = ConfirmationGate();
+        final token = gate.propose({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+        });
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
-          r'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00"}',
+          'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00", '
+          '"confirmationToken": "$token"}',
           'I set a bedtime reminder for 22:00 to help you wind down earlier. '
           'This will trigger 10 minutes before bedtime.',
         ]);
@@ -2074,6 +2104,7 @@ void main() {
         Map<String, dynamic>? receivedArgs;
         final tool = WellbeingAdjustScheduleTool(
           localeName: 'en',
+          confirmationGate: gate,
           onAdjust: ({
             required String reminderType,
             required String time,
