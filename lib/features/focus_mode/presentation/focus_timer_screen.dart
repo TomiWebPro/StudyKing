@@ -624,9 +624,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       );
       return _confirmViaDailyCapReached();
     }
-    final remaining = remainingResult.data ?? -1;
-    if (remaining < 0 || _selectedMinutes <= remaining) return true;
-    return _showDailyCapWarning(remaining);
+    final remaining = remainingResult.data;
+    // `null` means no cap is configured; a negative remaining means the
+    // student is already over the cap and must still be warned (#1457).
+    if (remaining == null || _selectedMinutes <= remaining) return true;
+    // Negative remaining is "already over": show it as 0 minutes left
+    // instead of a confusing negative number in the dialog.
+    return _showDailyCapWarning(remaining < 0 ? 0 : remaining);
   }
 
   Future<bool> _confirmViaDailyCapReached() async {
