@@ -30,6 +30,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/settings/presentation/backup_box_labels.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -1784,49 +1785,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  String _boxDisplayName(String boxName) {
-    final l10n = AppLocalizations.of(context)!;
-    switch (boxName) {
-      case HiveBoxNames.subjects: return l10n.backupBoxSubjects;
-      case HiveBoxNames.topics: return l10n.backupBoxTopics;
-      case HiveBoxNames.questions: return l10n.backupBoxQuestions;
-      case HiveBoxNames.sources: return l10n.backupBoxSources;
-      case HiveBoxNames.lessons: return l10n.backupBoxLessons;
-      case HiveBoxNames.lessonBlocks: return l10n.backupBoxLessonBlocks;
-      case HiveBoxNames.sessionsTyped: return l10n.backupBoxSessionsTyped;
-      case HiveBoxNames.sessions: return l10n.backupBoxSessions;
-      case HiveBoxNames.masteryStates: return l10n.backupBoxMasteryStates;
-      case HiveBoxNames.questionMasteryStates: return l10n.backupBoxQuestionMasteryStates;
-      case HiveBoxNames.questionEvaluations: return l10n.backupBoxQuestionEvaluations;
-      case HiveBoxNames.learningPlans: return l10n.backupBoxLearningPlans;
-      case HiveBoxNames.planAdherence: return l10n.backupBoxPlanAdherence;
-      case HiveBoxNames.planAdherenceMetrics: return l10n.backupBoxPlanAdherenceMetrics;
-      case HiveBoxNames.masteryImprovementMetrics: return l10n.backupBoxMasteryImprovementMetrics;
-      case HiveBoxNames.conversations: return l10n.backupBoxConversations;
-      case HiveBoxNames.tutorSessions: return l10n.backupBoxTutorSessions;
-      case HiveBoxNames.topicDependencies: return l10n.backupBoxTopicDependencies;
-      case HiveBoxNames.settings: return l10n.backupBoxSettings;
-      case HiveBoxNames.profile: return l10n.backupBoxProfile;
-      case HiveBoxNames.answers: return l10n.backupBoxAnswers;
-      case HiveBoxNames.attempts: return l10n.backupBoxAttempts;
-      case HiveBoxNames.badges: return l10n.backupBoxBadges;
-      case HiveBoxNames.engagementNudges: return l10n.backupBoxEngagementNudges;
-      case HiveBoxNames.focusSessions: return l10n.backupBoxFocusSessions;
-      case HiveBoxNames.pendingActions: return l10n.backupBoxPendingActions;
-      case HiveBoxNames.progress: return l10n.backupBoxProgress;
-      case HiveBoxNames.tasks: return l10n.backupBoxTasks;
-      case HiveBoxNames.studentAvailability: return l10n.backupBoxStudentAvailability;
-      case HiveBoxNames.roadmaps: return l10n.backupBoxRoadmaps;
-      case HiveBoxNames.llmTasks: return l10n.backupBoxLlmTasks;
-      case HiveBoxNames.llmUsageRecords: return l10n.backupBoxLlmUsageRecords;
-      case HiveBoxNames.agentMemory: return l10n.backupBoxAgentMemory;
-      case HiveBoxNames.examResults: return l10n.backupBoxExamResults;
-      case HiveBoxNames.studentId: return l10n.backupBoxStudentId;
-      case HiveBoxNames.dashboardLayoutPrefs: return l10n.backupBoxDashboardLayout;
-      case HiveBoxNames.dbVersion: return l10n.backupBoxDbVersion;
-      default: return boxName;
-    }
-  }
+  String _boxDisplayName(String boxName) =>
+      backupBoxDisplayName(AppLocalizations.of(context)!, boxName);
 
   Future<void> _importBackup() async {
     if (_importInProgress) return;

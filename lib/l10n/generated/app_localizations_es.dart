@@ -5284,6 +5284,37 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxDbVersion => 'Versión de la BD';
 
   @override
+  String get backupBoxBulkIngestionJobs => 'Ingesta masiva';
+
+  @override
+  String get backupBoxConceptMaps => 'Mapas conceptuales';
+
+  @override
+  String get backupBoxFlashcards => 'Tarjetas de repaso';
+
+  @override
+  String get backupBoxIdleTasks => 'Tareas en segundo plano';
+
+  @override
+  String get backupBoxLearningPreferences => 'Preferencias de aprendizaje';
+
+  @override
+  String get backupBoxLessonFeedback => 'Comentarios de lecciones';
+
+  @override
+  String get backupBoxLessonRecaps => 'Resúmenes de clases';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions =>
+      'Sugerencias del asesor de planes';
+
+  @override
+  String get backupBoxPlanContext => 'Contexto del plan';
+
+  @override
+  String get backupBoxStudyGuides => 'Guías de estudio';
+
+  @override
   String get apiKeyPlaintextWarning =>
       'Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.';
 

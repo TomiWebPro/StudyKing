@@ -6635,6 +6635,16 @@
   "@backupBoxDbVersion": {
     "description": "Backup box display name for database version"
   },
+  "backupBoxBulkIngestionJobs": "Ingesta masiva",
+  "backupBoxConceptMaps": "Mapas conceptuales",
+  "backupBoxFlashcards": "Tarjetas de repaso",
+  "backupBoxIdleTasks": "Tareas en segundo plano",
+  "backupBoxLearningPreferences": "Preferencias de aprendizaje",
+  "backupBoxLessonFeedback": "Comentarios de lecciones",
+  "backupBoxLessonRecaps": "Resúmenes de clases",
+  "backupBoxPlanAdvisorSuggestions": "Sugerencias del asesor de planes",
+  "backupBoxPlanContext": "Contexto del plan",
+  "backupBoxStudyGuides": "Guías de estudio",
   "apiKeyPlaintextWarning": "Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.",
   "@apiKeyPlaintextWarning": {
     "description": "Warning when exporting backup with sensitive data included"
