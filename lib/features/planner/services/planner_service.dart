@@ -36,6 +36,15 @@ import 'planner_advisor_strategy.dart';
 class PlannerService {
   static final Logger _logger = const Logger('PlannerService');
 
+  /// The daily pace range the pace UI can represent (0.5-8 h/day).
+  ///
+  /// This is the single declaration of the pace bound: the `modify_plan`
+  /// tool's JSON schema and boundary validation, [adjustPace]'s defensive
+  /// guard, [updateSyllabusGoalHours] and the pace slider all consume these
+  /// constants. Never re-declare the bound as a literal elsewhere (#2850).
+  static const int minPaceMinutesPerDay = 30;
+  static const int maxPaceMinutesPerDay = 480;
+
   /// Computes the plan duration (longest goal's `targetDays`) and total
   /// daily hours (sum of per-subject `targetHoursPerDay`) from a list of
   /// `SyllabusGoal`s.
@@ -1622,11 +1631,25 @@ class PlannerService {
     }
   }
 
+  /// Cancels the planned lesson [sessionId].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053): it must never be
+  /// reported as `success(false)`, which is reserved for the genuine
+  /// not-found no-op documented here.
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for cancellation',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: there is nothing to cancel, so this is a
+      // business no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
@@ -1647,13 +1670,24 @@ class PlannerService {
         }
       }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist cancellation of lesson ${cancelled.id}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Moves the lesson [sessionId] to [newStartTime].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053); `success(false)`
+  /// is reserved for the genuine not-found no-op.
   Future<Result<bool>> rescheduleLesson({
     required String sessionId,
     required DateTime newStartTime,
@@ -1663,7 +1697,16 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for reschedule',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: nothing to move, so this is a business
+      // no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Stale-original guard (#363): the confirmation may be accepted long
       // after it was proposed. Refuse to move a session that was completed,
       // cancelled or already moved elsewhere, so the student never loses
@@ -1761,8 +1804,12 @@ class PlannerService {
         reminderScheduled: false,
       );
       final saveResult = await sessionRepo.save(rescheduled.id, rescheduled);
-      if (!saveResult.isSuccess) {
-        return Result.success(false);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist rescheduled lesson ${rescheduled.id}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
       }
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
@@ -1789,7 +1836,7 @@ class PlannerService {
           'the new one was not armed; the stale alarm may still fire',
         );
       }
-      return Result.success(saveResult.isSuccess);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
       return Result.failure(e.toString());
@@ -2334,9 +2381,21 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
-      if (newTargetMinutesPerDay <= 0) {
-        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
-        return Result.failure('newTargetMinutesPerDay must be positive');
+      // Single defensive guard against the shared pace bound (#2850): the
+      // tool schema and its requireRange already reject out-of-range values,
+      // but every caller funnels through here, so the bound is enforced once
+      // against the same constants instead of per-surface literals.
+      if (newTargetMinutesPerDay < minPaceMinutesPerDay ||
+          newTargetMinutesPerDay > maxPaceMinutesPerDay) {
+        _logger.w(
+          'adjustPace rejected out-of-range target: $newTargetMinutesPerDay '
+          '(allowed $minPaceMinutesPerDay-$maxPaceMinutesPerDay min/day)',
+        );
+        return Result.failure(
+          'newTargetMinutesPerDay must be between $minPaceMinutesPerDay and '
+          '$maxPaceMinutesPerDay minutes per day '
+          '(got ${newTargetMinutesPerDay.round()})',
+        );
       }
       // Daily-cap gate (#814): pacing the plan above the student's
       // configured daily cap is blocked before anything is written.
@@ -2524,6 +2583,29 @@ class PlannerService {
     }
   }
 
+  /// Restores [plan] as the persisted active plan (#2844).
+  ///
+  /// Used to roll back a multi-write change whose later write failed, so the
+  /// student is never left with half a change while being told it failed.
+  /// The caller decides what to report when this rollback itself fails.
+  Future<Result<void>> restorePlan(PersonalLearningPlan plan) async {
+    try {
+      await planRepo.init();
+      final saveResult = await planRepo.savePlan(plan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'restorePlan failed to save plan ${plan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('restorePlan failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Updates a single [SyllabusGoal.targetHoursPerDay] for [subjectId] and
   /// recomputes the plan's global daily target as the sum of all per-subject
   /// goals (the same convention used at plan creation), rescaling daily plans
@@ -2568,6 +2650,25 @@ class PlannerService {
         0,
         (sum, goal) => sum + goal.targetHoursPerDay * 60,
       );
+
+      // Shared pace bound (#2850): the summed per-subject target is the
+      // plan-wide pace [adjustPace] will receive below, so validate it here
+      // BEFORE persisting the goals. Otherwise adjustPace would reject the
+      // total after the goals were already written, leaving the stored goals
+      // and the pace out of sync.
+      if (totalMinutes < minPaceMinutesPerDay ||
+          totalMinutes > maxPaceMinutesPerDay) {
+        _logger.w(
+          'updateSyllabusGoalHours blocked by the pace range: summed target '
+          '${totalMinutes.round()}min/day is outside '
+          '$minPaceMinutesPerDay-${maxPaceMinutesPerDay}min/day',
+        );
+        return Result.failure(
+          'Syllabus goals totalling ${totalMinutes.round()} minutes per day '
+          'are outside the supported pace range of $minPaceMinutesPerDay to '
+          '$maxPaceMinutesPerDay minutes per day',
+        );
+      }
 
       // Daily-cap gate (#814): the summed per-subject target must not exceed
       // the cap. Checked before any write so a blocked change leaves both

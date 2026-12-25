@@ -820,6 +820,80 @@ void main() {
         expect(job.isPending, isFalse);
       });
 
+      test('a job runs on the resolved pipeline, not the captured one '
+          '(#4066)', () async {
+        final livePipeline = FakeContentPipeline();
+        var resolutions = 0;
+        final resolvingService = BulkIngestionService(
+          pipeline: pipeline,
+          pipelineResolver: () {
+            resolutions++;
+            return livePipeline;
+          },
+          idleExecutor: executor,
+        );
+
+        await resolvingService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/live.pdf',
+              fileName: 'live.pdf',
+              title: 'Live',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(resolutions, 1);
+        expect(livePipeline.callCount, 1,
+            reason: 'the job must run on the resolved live pipeline');
+        expect(pipeline.callCount, 0,
+            reason: 'the captured pipeline may hold disposed clients (#4066)');
+      });
+
+      test('cancelling a running job signals the pipeline that owns the run '
+          '(#4066)', () async {
+        final livePipeline = FakeContentPipeline();
+        livePipeline.processGate = Completer<void>();
+        final resolvingService = BulkIngestionService(
+          pipeline: pipeline,
+          pipelineResolver: () => livePipeline,
+          idleExecutor: executor,
+        );
+
+        final enqueueFuture = resolvingService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/live_cancel.pdf',
+              fileName: 'live_cancel.pdf',
+              title: 'Live Cancel',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        await Future.delayed(Duration.zero);
+        final job = resolvingService.jobs.single;
+        expect(job.isRunning, isTrue);
+
+        resolvingService.cancelJob(job.id);
+
+        expect(livePipeline.cancelCallCount, 1,
+            reason: 'the pipeline that owns the run must be signalled');
+        expect(pipeline.cancelCallCount, 0,
+            reason: 'the captured pipeline no longer owns the run');
+
+        livePipeline.processGate!.complete();
+        await enqueueFuture;
+      });
+
       test('a run that finishes after dispose still ends cleanly', () async {
         final disposable = BulkIngestionService(
           pipeline: pipeline,
@@ -1243,6 +1317,28 @@ void main() {
           printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
+    });
+
+    test(
+        're-init replaces its reconstructor and dispose releases it '
+        '(#2214)', () async {
+      final executor = IdleExecutor();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1));
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'repeated init/provider builds must not grow the registry');
+
+      service.dispose();
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'a disposed owner must never be consulted again');
+
+      executor.dispose();
     });
 
     test(

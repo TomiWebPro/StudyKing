@@ -476,6 +476,12 @@ class SourceChunkIndex {
   /// ellipsis so chunk excerpts stay digestible for the agent prompt.
   static String _boundedExcerpt(String text, int maxLength) {
     if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength).trimRight()}…';
+    if (maxLength <= 0) return '…';
+    var end = maxLength;
+    // Back off a trailing high surrogate so the cut never splits an
+    // astral (non-BMP) character into an unpaired surrogate (#2824).
+    final lastUnit = text.codeUnitAt(end - 1);
+    if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) end--;
+    return '${text.substring(0, end).trimRight()}…';
   }
 }

@@ -16,7 +16,13 @@ class SettingsService {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get('dailyCapMinutes');
+      // The typed settings record is the single source of truth; the raw
+      // top-level key is only a fallback for boxes written by older builds
+      // (SettingsRepository migrates it on the next settings read).
+      final stored = box.get('settings');
+      final raw = stored is Map && stored.containsKey('dailyCapMinutes')
+          ? stored['dailyCapMinutes']
+          : box.get('dailyCapMinutes');
       if (raw == null) return 0;
       final int? minutes;
       if (raw is num) {

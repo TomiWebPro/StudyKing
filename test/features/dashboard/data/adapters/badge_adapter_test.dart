@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:hive/src/binary/binary_reader_impl.dart';
+import 'package:hive/src/binary/binary_writer_impl.dart';
+import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import '../../../../helpers/hive_test_utils.dart';
@@ -65,6 +68,37 @@ void main() {
       await box.close();
     });
 
+    test('keeps valid criteria when one persisted key is not a string (#1637)',
+        () {
+      final registry = TypeRegistryImpl()..registerAdapter(BadgeModelAdapter());
+      final writer = BinaryWriterImpl(registry);
+      writer
+        ..writeByte(8)
+        ..writeByte(0)
+        ..write('b1')
+        ..writeByte(1)
+        ..write('stu1')
+        ..writeByte(2)
+        ..write('First Step')
+        ..writeByte(3)
+        ..write('desc')
+        ..writeByte(4)
+        ..write('emoji_events')
+        ..writeByte(5)
+        ..write('milestone')
+        ..writeByte(6)
+        ..write(null)
+        ..writeByte(7)
+        // A legacy entry with a non-string key used to make the whole map
+        // decode throw on restore.
+        ..write(<dynamic, dynamic>{'totalAttempts': 1, 42: 'bad key'});
+
+      final restored = BadgeModelAdapter()
+          .read(BinaryReaderImpl(writer.toBytes(), registry));
+
+      expect(restored.criteria, {'totalAttempts': 1});
+    });
+
     test('malformed legacy frame decodes to a usable BadgeModel (#2740)', () {
       final cache = <int, dynamic>{};
       final writer = TestBinaryWriter(cache);
@@ -85,6 +119,31 @@ void main() {
       expect(restored.iconName, 'emoji_events');
       expect(restored.category, 'general');
       expect(restored.criteria, isNull);
+    });
+
+    test('non-Map persisted criteria degrades to null instead of throwing',
+        () {
+      // #2740/#2821: a legacy or corrupt frame may hold any value in field 7.
+      // A raw cast threw TypeError and discarded the whole badge.
+      for (final corrupt in <dynamic>[42, 'corrupt']) {
+        final cache = <int, dynamic>{};
+        final writer = TestBinaryWriter(cache);
+        writer.writeByte(3); // number of fields
+        writer.writeByte(0);
+        writer.write('b1');
+        writer.writeByte(2);
+        writer.write('First Step');
+        writer.writeByte(7);
+        writer.write(corrupt);
+
+        final restored = BadgeModelAdapter().read(TestBinaryReader(cache));
+
+        expect(restored.id, 'b1',
+            reason: 'corrupt criteria must not discard the badge: $corrupt');
+        expect(restored.name, 'First Step');
+        expect(restored.criteria, isNull,
+            reason: 'non-Map criteria must degrade to null: $corrupt');
+      }
     });
   });
 }

@@ -964,6 +964,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get retry => 'Reintentar';
 
   @override
+  String get retryNotAllowed =>
+      'No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas';
+
+  @override
   String get signOutConfirmation => '¿Está seguro de que desea cerrar sesión?';
 
   @override
@@ -1074,6 +1078,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Sin tocar porque se omitieron registros: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -2499,7 +2508,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Versión no disponible';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -5015,6 +5024,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get defaultLessonGoal => 'Comprender el tema';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.';
+
+  @override
   String get sectionIntroduction => 'Introducción';
 
   @override
@@ -5096,6 +5109,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Copia de seguridad guardada, pero no se pudo compartir. Archivo: $path';
   }
 
   @override

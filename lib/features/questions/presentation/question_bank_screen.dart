@@ -639,6 +639,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       if (result != true || !mounted) return;
       final text = textController.text.trim();
       if (text.isEmpty) return;
+      // A pasted JSON backup starts with '[' (exported list) or '{' (a single
+      // question object). Route it through the JSON importer instead of
+      // turning every line into a junk typed-answer question (#2396).
+      if (text.startsWith('[') || text.startsWith('{')) {
+        await _importFromPastedJson(text);
+        return;
+      }
       final importResult = await QuestionImportUtils.importFromText(
         text,
         existingIds: _allQuestions.map((q) => q.id).toSet(),
@@ -664,46 +671,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       } else if (importResult.isSuccess &&
           importResult.data != null &&
           mounted) {
-        // Local instead of force-unwrap: null-safe loop over imported data.
-        final imported = importResult.data ?? const <Question>[];
-        var saved = 0;
-        var failed = 0;
-        // Start from the current bank and extend it per saved item: the
-        // pre-loop snapshot goes stale as soon as the first create awaits.
-        final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
-        for (final q in imported) {
-          if (seenTexts.contains(q.text.normalized)) {
-            continue;
-          }
-          // createIfTextUnique also dedupes against a concurrently running
-          // import at the data layer, where the check-and-write is atomic.
-          final saveResult = await _questionRepo.createIfTextUnique(q);
-          if (saveResult.isSuccess) {
-            if (saveResult.data == true) {
-              saved++;
-              _allQuestions.add(q);
-              seenTexts.add(q.text.normalized);
-            }
-          } else {
-            failed++;
-            _logger.w(
-              'Failed to save imported question ${q.id}',
-              saveResult.error,
-            );
-          }
-        }
-        // Defer to next frame: see the import-failure branch above.
+        final outcome = await _saveImportedQuestions(importResult.data!);        // Defer to next frame: see the import-failure branch above.
         await Future<void>.delayed(Duration.zero);
         if (mounted) {
           setState(() {});
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                failed > 0
-                    ? l10n.questionsSavedFailedCount(saved, failed)
-                    : l10n.questionsCount(saved),
+                outcome.failed > 0
+                    ? l10n.questionsSavedFailedCount(
+                        outcome.saved,
+                        outcome.failed,
+                      )
+                    : l10n.questionsCount(outcome.saved),
               ),
-              backgroundColor: failed > 0
+              backgroundColor: outcome.failed > 0
                   ? Theme.of(context).colorScheme.error
                   : null,
             ),
@@ -715,19 +697,66 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     }
   }
 
-  Future<void> _pickAndImportCsv() async {
+  /// Imports a pasted JSON backup payload (#2396).
+  ///
+  /// Shares the conflict handling of the file importers (existing ids are
+  /// skipped by default) and reports the same partial-save outcome.
+  Future<void> _importFromPastedJson(String jsonStr) async {
+    final l10n = AppLocalizations.of(context)!;
+    final importResult = await QuestionImportUtils.importFromJsonString(
+      jsonStr,
+      existingIds: _allQuestions.map((q) => q.id).toSet(),
+    );
+    if (!mounted) return;
+    if (importResult.isFailure) {
+      _logger.w('Failed to import questions from pasted JSON', importResult.error);
+      // Defer to next frame: the dialog route is still deactivating and
+      // building/snackbars in the same frame trip the focus-scope guard.
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.importFailedWithError(
+            importResult.error ?? l10n.somethingWentWrong,
+          )),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+      return;
+    }
+    final outcome = await _saveImportedQuestions(importResult.data!);
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.failed > 0
+              ? l10n.questionsSavedFailedCount(outcome.saved, outcome.failed)
+              : l10n.questionsCount(outcome.saved),
+        ),
+        backgroundColor: outcome.failed > 0
+            ? Theme.of(context).colorScheme.error
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _pickAndImportFile({
+    required List<String> allowedExtensions,
+    required Future<void> Function(String filePath) importFile,
+  }) async {
     try {
       final picked = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv'],
+        allowedExtensions: allowedExtensions,
         withData: false,
       );
       if (picked == null || picked.files.single.path == null) return;
-      final csvPath = picked.files.single.path;
-      if (csvPath == null || csvPath.isEmpty) return;
-      await _importFromCsvFile(csvPath);
-    } catch (e) {
-      _logger.w('Failed to pick CSV file', e);
+      final filePath = picked.files.single.path;
+      if (filePath == null || filePath.isEmpty) return;
+      await importFile(filePath);    } catch (e) {
+      _logger.w('Failed to pick import file', e);
       if (!mounted) return;
       final l10n = AppLocalizations.of(context) ??
           lookupAppLocalizations(const Locale('en'));
@@ -735,6 +764,64 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         SnackBar(content: Text(l10n.somethingWentWrong)),
       );
     }
+  }
+
+  /// Saves imported questions one by one, counting successes and failures.
+  /// Failing writes do not abort the batch: the rest of the import still lands
+  /// and the caller reports the partial outcome.
+  Future<({int saved, int failed})> _saveImportedQuestions(
+    List<Question> questions,
+  ) async {
+    var saved = 0;
+    var failed = 0;
+    // Start from the current bank and extend it per saved item: the
+    // pre-loop snapshot goes stale as soon as the first create awaits.
+    final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
+    for (final q in questions) {
+      if (seenTexts.contains(q.text.normalized)) continue;
+      // createIfTextUnique also dedupes against a concurrently running
+      // import at the data layer, where the check-and-write is atomic.
+      final saveResult = await _questionRepo.createIfTextUnique(q);
+      if (saveResult.isSuccess) {
+        if (saveResult.data == true) {
+          saved++;
+          _allQuestions.add(q);
+          seenTexts.add(q.text.normalized);
+        }
+      } else {
+        failed++;
+        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
+      }
+    }
+    return (saved: saved, failed: failed);
+  }
+
+  Future<void> _importFromJsonFile(String filePath) async {
+    final l10n = AppLocalizations.of(context)!;
+    final importResult = await QuestionImportUtils.importFromJson(
+      filePath,
+      existingIds: _allQuestions.map((q) => q.id).toSet(),
+    );
+    if (!mounted) return;
+    if (importResult.isFailure) {
+      _logger.w('Failed to import questions from JSON', importResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(importResult.error ?? l10n.somethingWentWrong)),
+      );
+      return;
+    }
+    final outcome = await _saveImportedQuestions(importResult.data!);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.failed > 0
+              ? l10n.questionsSavedFailedCount(outcome.saved, outcome.failed)
+              : l10n.questionsCount(outcome.saved),
+        ),
+      ),
+    );
   }
 
   // ignore: unused_element
@@ -760,19 +847,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       );
       return;
     }
-    var saved = 0;
-    var failed = 0;
-    for (final q in csvResult.questions) {
-      final saveResult = await _questionRepo.create(q);
-      if (saveResult.isSuccess) {
-        saved++;
-        _allQuestions.add(q);
-      } else {
-        failed++;
-        _logger.w('Failed to save imported question ${q.id}', saveResult.error);
-      }
-    }
-    if (!mounted) return;
+    final outcome = await _saveImportedQuestions(csvResult.questions);
+    final saved = outcome.saved;
+    final failed = outcome.failed;    if (!mounted) return;
     setState(() {});
     final malformed = csvResult.skippedRows.length;
     final skippedConflict = csvResult.skippedDueToConflict;
@@ -986,8 +1063,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                     ),
                     items: typeDropdown.items,
                     onChanged: (v) {
-                      selectedType = v ?? QuestionType.singleChoice.name;
-                      setInnerState(() {});
+                      setInnerState(() {
+                        selectedType = v ?? QuestionType.singleChoice.name;
+                        // Correct-option state belongs to the previous type:
+                        // a stale radio index or checked box can otherwise
+                        // override the answer the user actually sees (#2449).
+                        selectedCorrectOption = null;
+                        selectedCorrectOptions.clear();
+                      });
                     },
                   ),
                   const SizedBox(height: 12),
@@ -1295,6 +1378,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               ),
               FilledButton(
                 onPressed: () {
+                  final isSingle =
+                      selectedType == QuestionType.singleChoice.name;
                   final isMulti = selectedType == QuestionType.multiChoice.name;
                   final validation = QuestionDraftValidator.validate(
                     text: textController.text,
@@ -1349,13 +1434,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                   FocusScope.of(ctx).unfocus();
                   // Remap correct indices onto the filtered option list so
                   // clearing a field before the correct one cannot shift the
-                  // saved answer onto a different option (#1004).
+                  // saved answer onto a different option (#1004). Each set is
+                  // gated on the current type so a stale radio/checkbox from
+                  // the previous type cannot override the visible answer
+                  // (#2449).
                   final remapped = _remapFilteredOptions(
                     rawOptions: optionControllers
                         .map((c) => c.text.trim())
                         .toList(),
-                    correctOption: isMulti ? null : selectedCorrectOption,
-                    correctOptions: isMulti ? selectedCorrectOptions : const [],
+                    correctOption: isMulti ? null : selectedCorrectOption,                    correctOptions: isMulti ? selectedCorrectOptions : const [],
                   );
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
@@ -1369,7 +1456,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                     'difficulty': selectedDifficulty,
                     'explanation': explanationController.text.trim(),
                     'options': remapped.options,
-                    'correctOption': isMulti ? null : remapped.correctOption,
+                    'correctOption': isSingle ? remapped.correctOption : null,
                     'correctOptions': isMulti ? remapped.correctOptions : null,
                     'correctAnswerText': _isChoiceType(selectedType)
                         ? null
@@ -1570,11 +1657,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       }
 
       // Same filtered-list remap as the edit dialog (#1004): indices must
-      // address the filtered options, not the raw option fields.
+      // address the filtered options, not the raw option fields. Each set is
+      // gated on the current type so a stale radio/checkbox from the previous
+      // type cannot override the visible answer (#2449).
+      final isSingle = selectedType == QuestionType.singleChoice.name;
+      final isMulti = selectedType == QuestionType.multiChoice.name;
       final remapped = _remapFilteredOptions(
         rawOptions: optionControllers.map((c) => c.text.trim()).toList(),
-        correctOption: selectedCorrectOption,
-        correctOptions: selectedCorrectOptions,
+        correctOption: isSingle ? selectedCorrectOption : null,
+        correctOptions: isMulti ? selectedCorrectOptions : const [],
       );
       final options = remapped.options;
 
@@ -1753,9 +1844,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       ),
                       items: typeDropdown.items,
                       onChanged: (v) {
-                        selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() => answerKeyError = false);
-                      },
+                        setInnerState(() {
+                          selectedType = v ?? QuestionType.singleChoice.name;
+                          // Correct-option state belongs to the previous type:
+                          // a stale radio index or checked box can otherwise
+                          // override the answer the user actually sees (#2449).
+                          selectedCorrectOption = null;
+                          selectedCorrectOptions.clear();
+                          answerKeyError = false;
+                        });                      },
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
@@ -2200,7 +2297,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               onSelected: (v) {
                 if (v == 'export') _exportQuestions();
                 if (v == 'import') _batchImportQuestions();
-                if (v == 'importCsv') _pickAndImportCsv();
+                if (v == 'importCsv') {
+                  _pickAndImportFile(
+                    allowedExtensions: ['csv'],
+                    importFile: _importFromCsvFile,
+                  );
+                }
+                if (v == 'importJson') {
+                  unawaited(_pickAndImportFile(
+                    allowedExtensions: ['json'],
+                    importFile: _importFromJsonFile,
+                  ));
+                }
               },
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'export', child: Text(l10n.exportCsv)),
@@ -2212,6 +2320,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 PopupMenuItem(
                   value: 'importCsv',
                   child: Text('${l10n.importBackup} (CSV)'),
+                ),
+                PopupMenuItem(
+                  value: 'importJson',
+                  child: Text('${l10n.importBackup} (${l10n.labelJson})'),
                 ),
               ],
             ),

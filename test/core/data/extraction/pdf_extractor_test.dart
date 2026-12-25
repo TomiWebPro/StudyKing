@@ -473,6 +473,28 @@ void main() {
       });
     });
 
+    group('malformed numeric arrays (#1769)', () {
+      // A bare sign token consumed no characters in _parsePdfValue, so
+      // the array loop re-parsed it forever. Extraction must terminate
+      // (and still recover the page text) for each variant.
+      for (final mediaBox in [
+        '[ - 612 792 ]',
+        '[ + 612 792 ]',
+        '[ -612 792 ]',
+      ]) {
+        test('terminates for /MediaBox $mediaBox', () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithMediaBox(mediaBox),
+          );
+
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data, isNotNull);
+          expect(data!.text, contains('MediaBoxText'));
+        });
+      }
+    });
+
     group('quote text-showing operators (#1295)', () {
       test("extracts literal text shown with the ' operator", () async {
         const content = "BT /F1 12 Tf (HelloSingleQuote) ' ET";
@@ -1831,6 +1853,19 @@ Uint8List _buildPdfWithIndirectContentsArray({bool cyclic = false}) {
     cyclic ? '[4 0 R]' : '[5 0 R 6 0 R]',
     _streamBody('', 'BT /F1 12 Tf (FirstPart) Tj ET'.codeUnits),
     _streamBody('', 'BT /F1 12 Tf (SecondPart) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF whose page dict carries the given `/MediaBox` array
+/// (#1769), e.g. a bare sign token such as `[ - 612 792 ]`.
+Uint8List _buildPdfWithMediaBox(String mediaBox) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox $mediaBox /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (MediaBoxText) Tj ET'.codeUnits),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }

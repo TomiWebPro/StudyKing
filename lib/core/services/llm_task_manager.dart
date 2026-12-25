@@ -670,10 +670,16 @@ class LlmTaskManager with InitGate {
   /// app-wide [IdleExecutor] re-enqueues the prep job named by
   /// [LlmTask.sourceId]).
   ///
-  /// Never creates a task itself: a fresh `queued` [LlmTask] with no owner to
-  /// start it is a dead record that accumulates as phantom "active" work
-  /// while the original failure stays (#2127). When no handler is
-  /// registered, the retry is refused and `''` is returned.
+  /// Only failed tasks can be retried: the manager is a ledger with no
+  /// handle on the original operation, so re-running anything else would
+  /// duplicate live work. Never creates a task itself: a fresh `queued`
+  /// [LlmTask] with no owner to start it is a dead record that accumulates
+  /// as phantom "active" work while the original failure stays (#2127).
+  /// When no handler is registered, the retry is refused.
+  ///
+  /// Returns the retried task's id when the handler accepted it, `''` when
+  /// the task does not exist, is not failed or has no handler (the portal
+  /// keeps its Retry affordance hidden or shows the refusal snackbar).
   String retryTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) {
@@ -681,6 +687,13 @@ class LlmTaskManager with InitGate {
       return '';
     }
     final oldTask = _tasks[idx];
+    if (oldTask.status != LlmTaskStatus.failed) {
+      _logger.w(
+        'Cannot retry task ${oldTask.id} with status '
+        '${oldTask.status.name}; only failed tasks can be retried',
+      );
+      return '';
+    }
     final handler = onRetry;
     if (handler == null) {
       _logger.w(
@@ -690,7 +703,7 @@ class LlmTaskManager with InitGate {
       return '';
     }
     handler(oldTask);
-    return '';
+    return oldTask.id;
   }
 
   /// Optional handler registered by the service that produced the work,

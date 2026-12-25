@@ -777,13 +777,29 @@ class ContentPipeline {
         );
       }
 
+      // #2147: partial extraction failures (e.g. some ASR chunks failed but a
+      // transcript was produced) are warnings, not errors: keep the text and
+      // record the failed chunks on the persisted source instead of reporting
+      // a clean success.
+      final warningNotes = extractionResult.warnings;
+      if (warningNotes.isNotEmpty) {
+        _logger.w(
+          'Extraction produced warnings for source ${source.id}: '
+          '${warningNotes.join(' | ')}',
+        );
+      }
+      final noteText = [
+        if (truncationNote != null) truncationNote,
+        ...warningNotes,
+      ].join(' ');
+
       updated = updated.copyWith(
         extractedText: extractionResult.text,
         extractionMethod: extractionResult.extractionMethod,
-        errorMessage: truncationNote != null
+        errorMessage: noteText.isNotEmpty
             ? (updated.errorMessage.isEmpty
-                ? truncationNote
-                : '${updated.errorMessage} $truncationNote')
+                ? noteText
+                : '${updated.errorMessage} $noteText')
             : updated.errorMessage,
         chunks: _chunksToJson(chunks),
         // #1898: keep stored figures when this extraction found none;
@@ -1034,6 +1050,25 @@ class ContentPipeline {
             validator: validator,
             allowedTypes: allowedQuestionTypes,
           );
+        }
+
+        // Cancelled during generation (#1770): check before the
+        // save/stale-delete phase so a partial bank never replaces the
+        // old one. Keep the existing bank linked and mark the source
+        // failed instead of leaving it in a non-terminal status.
+        if (runToken.isCancelled || _chunkedProcessor.isCancelled) {
+          final cancelled = updated.copyWith(
+            generatedQuestionIds: oldQuestionIds.isNotEmpty
+                ? List<String>.from(oldQuestionIds)
+                : updated.generatedQuestionIds,
+          );
+          _logger.w(
+            'Pipeline cancelled while generating questions for source '
+            '$sourceId; keeping ${oldQuestionIds.length} existing '
+            'question(s), discarding ${questionIds.length} partial '
+            'question(s)',
+          );
+          return await _cancelledRunResult(cancelled);
         }
 
         // Surface failed question persists (#826): a discarded create
@@ -2460,24 +2495,8 @@ class ContentPipeline {
         extraValidator: validator,
       );
 
-  List<Map<String, dynamic>> _parseQuestionResponse(String response) {
-    try {
-      final cleaned = response
-          .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-          .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-          .trim();
-      final decoded = jsonDecode(cleaned);
-      if (decoded is List) {
-        return decoded.cast<Map<String, dynamic>>();
-      }
-      if (decoded is Map && decoded['questions'] is List) {
-        return List<Map<String, dynamic>>.from(decoded['questions']);
-      }
-    } catch (e) {
-      _logger.w('Failed to parse question response', e);
-    }
-    return [];
-  }
+  List<Map<String, dynamic>> _parseQuestionResponse(String response) =>
+      QuestionParser().parse(response);
 
   void dispose() {
     _webScraper.dispose();

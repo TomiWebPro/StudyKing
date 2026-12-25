@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -19,6 +20,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -34,6 +36,7 @@ import 'package:studyking/features/planner/data/models/student_availability_mode
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 
@@ -146,6 +149,33 @@ class _FailingClearService extends DataBackupService {
   }
 }
 
+/// Wraps a real [RestoreTarget] whose writes wait for [gate], so a test can
+/// start a second restore while the first one is still running.
+class _GatedRestoreTarget implements RestoreTarget {
+  _GatedRestoreTarget(this.inner, this.gate);
+
+  final RestoreTarget inner;
+  final Future<void> gate;
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    await gate;
+    await inner.writeAll(records);
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
 /// Wraps a real [RestoreTarget] but throws on read, simulating a failure
 /// while snapshotting boxes before any clear runs.
 class _ThrowingReadTarget implements RestoreTarget {
@@ -169,6 +199,16 @@ class _ThrowingReadTarget implements RestoreTarget {
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+class _GatedRestoreService extends DataBackupService {
+  _GatedRestoreService(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) =>
+      _GatedRestoreTarget(super.openRestoreTarget(name), gate);
 }
 
 /// Throws on snapshot read for one box, before any clear has run.
@@ -1060,6 +1100,87 @@ void main() {
         );
       });
 
+      test(
+        'restores the usage meter aggregates beside its records',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+          final lifetimeCost = meter.getTotalCost();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          expect(
+            data[HiveBoxNames.llmUsageRecords]!.map((r) => r['_backupKey']),
+            containsAll([
+              'usage-1',
+              LlmUsageMeter.lifetimeAggregatesKey,
+              LlmUsageMeter.windowAggregatesKey,
+            ]),
+          );
+
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: false,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+          expect(
+            usageBox.get(LlmUsageMeter.lifetimeAggregatesKey),
+            isA<Map>(),
+          );
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+          expect(reloaded.getTotalCost(), closeTo(lifetimeCost, 1e-12));
+        },
+      );
+
+      test(
+        'merge restore keeps the usage meter aggregates from the backup',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          // New device: the box is empty, so every backup entry is a
+          // candidate write and none may be skipped as invalid.
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: true,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+        },
+      );
+
       test('rejects a multi-byte String key over 255 bytes (#2389)', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put('existing', 'keep-me');
@@ -1102,6 +1223,67 @@ void main() {
 
         expect(applied.isSuccess, isTrue);
         expect(sessions.get(asciiKey), 'ok');
+      });
+
+      test('skips legacy identity boxes instead of aborting (#2358)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final identity = await Hive.openBox(HiveBoxNames.studentId);
+        await identity.put('id', 'device-student');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.studentId: [
+            {'_backupKey': 'id', '_backupValue': 'backup-student'},
+          ],
+          HiveBoxNames.dbVersion: [
+            {'_backupKey': 'version', '_backupValue': 99},
+          ],
+          HiveBoxNames.sessions: [
+            {'_backupKey': 's1', '_backupValue': 'restored'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isSuccess, isTrue);
+        expect(identity.get('id'), 'device-student',
+            reason: 'the device student id stays authoritative');
+        expect(sessions.get('s1'), 'restored');
+        expect(result.data!.skippedRecords, 2,
+            reason: 'legacy identity records are reported as skipped');
+      });
+
+      test('rejects a second restore while one is running (#2391)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final gate = Completer<void>();
+        final gated = _GatedRestoreService(gate.future);
+
+        final first = gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'first', '_backupValue': 'v1'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        // The first restore holds the guard while its write is blocked.
+        final second = await gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'second', '_backupValue': 'v2'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(second.isFailure, isTrue);
+        expect(second.error, contains('already in progress'));
+
+        gate.complete();
+        expect((await first).isSuccess, isTrue);
+        expect(sessions.get('first'), 'v1');
+        expect(sessions.get('second'), isNull);
+
+        // The guard is released once the first restore finishes.
+        final third = await gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'third', '_backupValue': 'v3'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(third.isSuccess, isTrue);
+        expect(sessions.get('third'), 'v3');
       });
 
       test('uses the reconciled student key for restored learning preferences', () async {
@@ -1552,6 +1734,70 @@ void main() {
         expect(result.data!.appliedRecords, 2);
         expect(result.data!.skippedRecords, 0);
         expect(sessions.toMap(), {'a': 'va', 'b': 'vb'});
+      });
+
+      test(
+        'overwrite restore keeps a box whose only record was skipped '
+        '(#4053)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              // Legacy record without a key or identity field: skipped.
+              {'_backupValue': 'keyless'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 0);
+          expect(result.data!.skippedRecords, 1);
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          // An empty write used to make overwrite mode delete every key.
+          expect(sessions.toMap(), {'keep': 'old'});
+        },
+      );
+
+      test(
+        'overwrite restore does not delete stale keys of a box with skipped '
+        'records (#4053)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+          await sessions.put('other', 'also-old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'fresh', '_backupValue': 'new'},
+              // Could have replaced either existing key: unknown.
+              {'_backupValue': 'keyless'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(result.data!.skippedRecords, 1);
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          expect(sessions.get('fresh'), 'new');
+          expect(sessions.get('keep'), 'old');
+          expect(sessions.get('other'), 'also-old');
+        },
+      );
+
+      test('overwrite restore still clears a genuinely empty backup box',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('stale', 'old');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.sessions: <Map<String, dynamic>>[],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.error, isNull);
+        expect(result.data!.skippedRecords, 0);
+        expect(result.data!.skippedBoxes, isEmpty);
+        expect(sessions.isEmpty, isTrue);
       });
 
       test('restore re-runs the session migration for legacy rows', () async {
@@ -2249,9 +2495,11 @@ void main() {
           expect(result.error, isNull);
           expect(result.data!.appliedRecords, 1);
           expect(result.data!.skippedRecords, 1);
-          // Overwrite replaces the box; the keyless record is dropped but
-          // reported instead of aborting the restore.
-          expect(sessions.toMap(), {'a': 'va'});
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          // Overwrite writes the keyed record and keeps the current keys: the
+          // keyless record is dropped but reported, and the entry it could
+          // not replace must not be deleted (#3901, #4053).
+          expect(sessions.toMap(), {'keep': 'old', 'a': 'va'});
         });
 
         test('legacy mastery metric rows restore under a composite key',
@@ -2964,6 +3212,95 @@ void main() {
         expect(decoded.containsKey('apiKey'), isFalse);
         expect(decoded.containsKey('backupApiKey'), isFalse);
         expect(decoded['apiBaseUrl'], 'https://openrouter.ai/api/v1');
+      });
+    });
+
+    group('settings credential restore contract (#4107)', () {
+      Object? decodeSettings(String boxName, Map<String, dynamic> record) =>
+          boxName == HiveBoxNames.settings
+              ? DataBackupService.decodeSettingsRecord(record)
+              : record;
+
+      test(
+          'rejects non-String credential records and leaves the box intact',
+          () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('themeMode', 1);
+
+        // A tampered backup: `_backupValue` scalars for the exact legacy
+        // names, and a raw Map record (the shape a Map-valued box entry is
+        // exported as) for a per-service prefix key.
+        final tampered = <Map<String, dynamic>>[
+          {'_backupKey': 'apiKey', '_backupValue': 42},
+          {'_backupKey': 'backupApiKey', '_backupValue': true},
+          {'_backupKey': 'apiKey_openai', 'x': 1},
+        ];
+        for (final record in tampered) {
+          final applied = await service.applyRestore(
+            {
+              HiveBoxNames.settings: [record],
+            },
+            merge: false,
+            deserialize: decodeSettings,
+          );
+          expect(
+            applied.isFailure,
+            isTrue,
+            reason: 'record $record must be rejected',
+          );
+          expect(settings.get(record['_backupKey'] as String), isNull);
+          expect(settings.get('themeMode'), 1);
+        }
+
+        // Nothing invalid reached the box, so the next startup's credential
+        // migration still succeeds (the reported bug was a TypeError there).
+        final repository = SettingsRepository();
+        final init = await repository.init();
+        expect(init.isSuccess, isTrue, reason: init.error);
+      });
+
+      test('still accepts String credential records (legacy restore)',
+          () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'apiKey', '_backupValue': 'sk-legacy'},
+            ],
+          },
+          merge: false,
+          deserialize: decodeSettings,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('apiKey'), 'sk-legacy');
+      });
+
+      test('restores an int-valued fontSize and the reader returns a double',
+          () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'fontSize', '_backupValue': 16},
+            ],
+          },
+          merge: false,
+          deserialize: decodeSettings,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('fontSize'), 16);
+
+        // The reader is num-safe (as num? -> toDouble), so an integer in a
+        // backup must not brick startup either.
+        final repository = SettingsRepository();
+        final init = await repository.init();
+        expect(init.isSuccess, isTrue, reason: init.error);
+        final settingsResult = await repository.getSettings();
+        expect(settingsResult.data!.fontSize, 16.0);
       });
     });
 
