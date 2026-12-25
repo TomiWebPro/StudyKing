@@ -119,6 +119,16 @@ class FakePendingRecordPlatform extends RecordPlatform {
   Future<void> dispose(String recorderId) async {}
 }
 
+/// Always denies the microphone permission; every other platform call stays
+/// the inherited no-op.
+class FakeDeniedPermissionRecordPlatform extends FakePendingRecordPlatform {
+  @override
+  Future<bool> hasPermission(String recorderId, {bool request = true}) async {
+    hasPermissionCalls++;
+    return false;
+  }
+}
+
 void main() {
   setUp(() {
     // The record plugin guards every platform call with a single global
@@ -415,6 +425,14 @@ void main() {
           // The stop completes with a path after the widget is gone.
           fakeRecord.completeStop('/tmp/recording_after_dispose.m4a');
           await tester.pump();
+          // Drain the recorder dispose issued by the widget teardown: it
+          // waits on a real async close that fake-async never advances, and
+          // leaving it queued would hold the record plugin's global call
+          // semaphore for every later test in this file (see setUp).
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
 
           expect(changedAnswer, isNull);
           expect(
@@ -426,6 +444,46 @@ void main() {
         } finally {
           RecordPlatform.instance = previousPlatform;
           debugPrint = previousDebugPrint;
+        }
+      });
+    });
+
+    group('permission denied (#4116)', () {
+      testWidgets('tapping record without microphone permission explains why',
+          (tester) async {
+        final previousPlatform = RecordPlatform.instance;
+        final fakeRecord = FakeDeniedPermissionRecordPlatform();
+        RecordPlatform.instance = fakeRecord;
+        try {
+          await tester.pumpWidget(
+            buildApp(
+              AudioRecordingWidget(
+                currentAnswer: null,
+                isSubmitted: false,
+                onAnswerChanged: (_) {},
+              ),
+            ),
+          );
+
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.pumpAndSettle();
+
+          expect(fakeRecord.hasPermissionCalls, 1);
+          expect(find.text('Microphone Permission Required'), findsOneWidget);
+          expect(
+            find.text(
+              'Microphone access denied. Please enable it in Settings to use voice input.',
+            ),
+            findsOneWidget,
+          );
+
+          // Dismiss the dialog, then unmount so the recorder drains.
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpAndSettle();
+        } finally {
+          RecordPlatform.instance = previousPlatform;
         }
       });
     });

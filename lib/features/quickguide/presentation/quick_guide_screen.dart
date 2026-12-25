@@ -9,9 +9,12 @@ import 'package:uuid/uuid.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
-import 'package:studyking/core/constants/app_constants.dart' show defaultModelForProvider, Timeouts;
-import 'package:studyking/core/providers/app_providers.dart' show llmProviderProvider, selectedModelProvider, settingsProvider;
+import 'package:studyking/core/providers/llm_providers.dart'
+    show llmServiceProvider;
+import 'package:studyking/core/constants/app_constants.dart'
+    show defaultModelForProvider, Timeouts;
+import 'package:studyking/core/providers/app_providers.dart'
+    show llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -72,6 +75,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   bool _isStreaming = false;
   bool _hasInteracted = false;
   bool _showSuggestions = true;
+  bool _userScrolledUp = false;
+  bool _autoScrollInFlight = false;
+  int _autoScrollGeneration = 0;
 
   @override
   void didChangeDependencies() {
@@ -121,7 +127,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final savedModel = ref.read(selectedModelProvider);
     if (savedModel.isNotEmpty) return savedModel;
     if (widget.defaultModelId.isNotEmpty) return widget.defaultModelId;
-    final providerDefault = defaultModelForProvider(ref.read(llmProviderProvider));
+    final providerDefault = defaultModelForProvider(
+      ref.read(llmProviderProvider),
+    );
     return providerDefault.isNotEmpty ? providerDefault : llm.config.model;
   }
 
@@ -156,7 +164,12 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _isStreaming = true;
     });
 
-    _scrollToBottom();
+    // The user turn is persisted to memory only after the stream
+    // completes (see below): LlmService._buildMessages appends the
+    // `message` argument after the full memory history, so adding it
+    // before the call would send the same user turn twice (#2760).
+    if (!mounted) return;
+    _scrollToBottom(force: true);
 
     final tutorMessageId = _uuid.v4();
     final placeholder = ConversationMessage(
@@ -191,7 +204,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         return;
       }
 
-      final effectiveSystem = widget.systemPrompt ?? '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
+      final effectiveSystem =
+          widget.systemPrompt ??
+          '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
       final effectiveModelId = _effectiveModelId(llm);
 
       // The current user turn is only passed as `message` (and added to
@@ -199,14 +214,16 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       // contains it twice (#421). The iterator is kept on the State so
       // dispose() and the stop action can cancel the in-flight stream
       // (#613).
-      final iterator = StreamIterator<LlmStreamEvent>(llm.chatStreamEvents(
-        message: text,
-        modelId: effectiveModelId,
-        memory: _getMemory(),
-        systemPrompt: effectiveSystem,
-        feature: 'tutor_quick_guide',
-        localeName: l10n.localeName,
-      ));
+      final iterator = StreamIterator<LlmStreamEvent>(
+        llm.chatStreamEvents(
+          message: text,
+          modelId: effectiveModelId,
+          memory: _getMemory(),
+          systemPrompt: effectiveSystem,
+          feature: 'tutor_quick_guide',
+          localeName: l10n.localeName,
+        ),
+      );
       _streamIterator = iterator;
       LlmProviderSetupIssue? setupIssue;
       try {
@@ -227,7 +244,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
             // The tutor placeholder is gone (e.g. the conversation was
             // cleared): never write by last-index onto the welcome
             // message, and never persist this stale streamed answer.
-            _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
+            _logger.w(
+              'QuickGuide tutor message cleared during stream; dropping chunk',
+            );
             break;
           }
           setState(() {
@@ -282,7 +301,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       } else {
         // Cleared mid-stream: do not resurrect the answer in the UI
         // or prime the freshly cleared memory with it.
-        _logger.w('QuickGuide tutor message cleared during stream; not persisting streamed answer');
+        _logger.w(
+          'QuickGuide tutor message cleared during stream; not persisting streamed answer',
+        );
         setState(() => _isStreaming = false);
       }
     }
@@ -296,6 +317,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       final answer = interruptedAnswer ?? buffer.toString();
       if (answer.isNotEmpty) await _getMemory().addAssistantMessage(answer);
     }
+
     _scrollToBottom();
   }
 
@@ -326,11 +348,13 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         .join('\n');
 
     final result = await llmService.chat(
-      message: 'Summarise the key points from this conversation. '
+      message:
+          'Summarise the key points from this conversation. '
           'Be concise: list topics, questions, and decisions made.\n\n'
           '$messagesStr',
       modelId: modelId,
-      systemPrompt: 'You compress conversation history into a short summary '
+      systemPrompt:
+          'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
     );
@@ -370,28 +394,76 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       timestamp: DateTime.now(),
     );
     setState(() => _messages.add(configureMsg));
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
-  void _scrollToBottom() {
+  /// How close to the bottom (in logical pixels) the transcript must be
+  /// for streaming updates to keep auto-scrolling (#2685).
+  static const double _autoScrollNearBottomThreshold = 48;
+
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) return true;
+    final position = _scrollController.position;
+    return position.maxScrollExtent - position.pixels <
+        _autoScrollNearBottomThreshold;
+  }
+
+  /// Tracks whether the reader has scrolled away from the bottom.
+  /// User drags always update the flag; other scroll updates (wheel,
+  /// fling settling) update it too, except while one of our own
+  /// auto-scroll animations is in flight — those updates merely lag
+  /// behind the growing extent and must not trip the gate (#2685).
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollUpdateNotification) {
+      final metrics = notification.metrics;
+      final distanceToBottom = metrics.maxScrollExtent - metrics.pixels;
+      if (notification.dragDetails != null || !_autoScrollInFlight) {
+        _userScrolledUp = distanceToBottom >= _autoScrollNearBottomThreshold;
+      }
+    }
+    return false;
+  }
+
+  /// Scrolls the transcript to the bottom unless the reader has
+  /// scrolled up to re-read earlier messages. A chunk arriving while
+  /// the previous auto-scroll animation is still in flight counts as
+  /// "at the bottom": the pixels legitimately lag the extent then.
+  /// [force] is used for the reader's own send, whose new exchange
+  /// should always scroll into view (and clears the scrolled-up flag).
+  void _scrollToBottom({bool force = false}) {
+    if (force) _userScrolledUp = false;
+    if (!force &&
+        (_userScrolledUp || !(_isNearBottom || _autoScrollInFlight))) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // The callback can outlive the State (stream finalisation after a
       // pop); never touch the disposed controller/ref in that case (#613).
       if (!mounted) return;
-      if (_scrollController.hasClients) {
-        final reduceMotion = ref.read(settingsProvider).reduceMotion;
-        if (reduceMotion) {
-          _scrollController.jumpTo(
-            _scrollController.position.maxScrollExtent,
-          );
-        } else {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: Timeouts.ms100,
-            curve: Curves.easeOut,
-          );
-        }
+      if (!_scrollController.hasClients) return;
+      if (!force && _userScrolledUp) return;
+      final reduceMotion = ref.read(settingsProvider).reduceMotion;
+      final target = _scrollController.position.maxScrollExtent;
+      final Future<void> scrollFuture;
+      if (reduceMotion) {
+        _scrollController.jumpTo(target);
+        scrollFuture = Future<void>.value();
+      } else {
+        scrollFuture = _scrollController.animateTo(
+          target,
+          duration: Timeouts.ms100,
+          curve: Curves.easeOut,
+        );
       }
+      _autoScrollInFlight = true;
+      final generation = ++_autoScrollGeneration;
+      unawaited(
+        scrollFuture.whenComplete(() {
+          if (generation == _autoScrollGeneration) {
+            _autoScrollInFlight = false;
+          }
+        }),
+      );
     });
   }
 
@@ -405,9 +477,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   /// connection drop); nobody is listening any more, so it is logged
   /// here instead of becoming an unhandled async error (#613).
   void _cancelStreamIterator(StreamIterator<LlmStreamEvent> iterator) {
-    unawaited(iterator.cancel().catchError((Object error) {
-      _logger.w('QuickGuide stream error after cancellation', error);
-    }));
+    unawaited(
+      iterator.cancel().catchError((Object error) {
+        _logger.w('QuickGuide stream error after cancellation', error);
+      }),
+    );
   }
 
   /// Cancel the visible stream; the send loop finalises the partial
@@ -487,46 +561,57 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         ],
       ),
       body: SafeArea(
-        child: Center(child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
-          child: Column(
-          children: [
-            // Everything above the input scrolls with the message list:
-            // on short viewports (landscape phone, 2x text scale) the
-            // fixed children used to overflow the Column (#1613).
-            Expanded(
-              child: MessageListWidget(
-                messages: _messages,
-                scrollController: _scrollController,
-                reduceMotion: reduceMotion,
-                header: _buildScrollableHeader(l10n, theme),
-                footer: _showSuggestions && !_hasInteracted
-                    ? Padding(
-                        padding: EdgeInsets.only(
-                          bottom: MediaQuery.paddingOf(context).bottom + 8,
-                        ),
-                        child: SuggestedPromptsWidget(
-                          prompts: _suggestedPrompts,
-                          onSelectPrompt: _selectPrompt,
-                        ),
-                      )
-                    : null,
-              ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth:
+                  ResponsiveUtils.formMaxWidth +
+                  ResponsiveUtils.screenPadding(context).horizontal,
             ),
-            ConversationInput(
-              controller: _textController,
-              focusNode: _inputFocusNode,
-              isEnabled: true,
-              isLoading: _isStreaming,
-              hintText: l10n.askAnything,
-              sendTooltip: l10n.sendMessage,
-              onSend: _sendMessage,
-              onStop: _isStreaming ? _stopStreaming : null,
-              semanticsLabel: l10n.semanticsMessageInput,
-              semanticsHint: l10n.messageInputHint,
+            child: Column(
+              children: [
+                // Everything above the input scrolls with the message list:
+                // on short viewports (landscape phone, 2x text scale) the
+                // fixed children used to overflow the Column (#1613).
+                Expanded(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _handleScrollNotification,
+                    child: MessageListWidget(
+                      messages: _messages,
+                      scrollController: _scrollController,
+                      reduceMotion: reduceMotion,
+                      header: _buildScrollableHeader(l10n, theme),
+                      footer: _showSuggestions && !_hasInteracted
+                          ? Padding(
+                              padding: EdgeInsets.only(
+                                bottom:
+                                    MediaQuery.paddingOf(context).bottom + 8,
+                              ),
+                              child: SuggestedPromptsWidget(
+                                prompts: _suggestedPrompts,
+                                onSelectPrompt: _selectPrompt,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                ConversationInput(
+                  controller: _textController,
+                  focusNode: _inputFocusNode,
+                  isEnabled: true,
+                  isLoading: _isStreaming,
+                  hintText: l10n.askAnything,
+                  sendTooltip: l10n.sendMessage,
+                  onSend: _sendMessage,
+                  onStop: _isStreaming ? _stopStreaming : null,
+                  semanticsLabel: l10n.semanticsMessageInput,
+                  semanticsHint: l10n.messageInputHint,
+                ),
+              ],
             ),
-          ],
-        ))),
+          ),
+        ),
       ),
     );
   }
@@ -573,7 +658,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             onPressed: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
-            child: Text(l10n.configureNow, style: const TextStyle(fontSize: 12)),
+            child: Text(
+              l10n.configureNow,
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
         ],
       ),

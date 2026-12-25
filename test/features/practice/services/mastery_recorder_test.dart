@@ -55,6 +55,8 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
   int scheduleReviewCallCount = 0;
   String? lastQuestionId;
+  Duration? lastMinInterval;
+  Duration? lastMaxInterval;
 
   @override
   SM2Result scheduleReview({
@@ -62,9 +64,13 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     scheduleReviewCallCount++;
     lastQuestionId = questionId;
+    lastMinInterval = minInterval;
+    lastMaxInterval = maxInterval;
     return SM2Result(
       nextReview: DateTime.now().add(const Duration(days: 1)),
       updatedData: QuestionSRData(
@@ -257,6 +263,45 @@ void main() {
       expect(updatedQuestion.data?.nextReview, isNotNull);
     });
 
+    test('recordAttempt passes the injected SR interval bounds to the engine',
+        () async {
+      // Bounds come from the typed settings state via callbacks, not a Hive read.
+      recorder = MasteryRecorder(
+        masteryGraphService: fakeMasteryGraph,
+        srEngine: fakeEngine,
+        attemptRepo: fakeAttemptRepo,
+        questionRepo: fakeQuestionRepo,
+        minIntervalDays: () => 2,
+        maxIntervalDays: () => 90,
+      );
+      final question = Question(
+        id: 'q1',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: 't1',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q1', question);
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'correct answer',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+      expect(fakeEngine.lastMinInterval, const Duration(days: 2));
+      expect(fakeEngine.lastMaxInterval, const Duration(days: 90));
+    });
+
     test('recordAttempt saves incorrect attempt correctly', () async {
       final question = Question(
         id: 'q2',
@@ -412,7 +457,7 @@ void main() {
       );
     });
 
-    test('recordAttempt compensates when mastery graph returns failure',
+    test('recordAttempt leaves nothing persisted when mastery graph returns failure',
         () async {
       final question = Question(
         id: 'q1',
@@ -437,9 +482,11 @@ void main() {
         userAnswer: 'correct',
       );
 
-      // Failure is safe to retry: the attempt was deleted and the
-      // question restored, so no partial state remains.
+      // The mastery write is the commit point and runs before the attempt /
+      // SM-2 writes, so its failure leaves nothing to restore and the answer
+      // is safe to retry.
       expect(result.isFailure, isTrue);
+      expect(result.masteryOutcome, MasteryRecordOutcome.retryableFailure);
       expect(fakeAttemptRepo.attempts, isEmpty);
       final saved = await fakeQuestionRepo.get('q1');
       expect(saved.data?.nextReview, isNull);
@@ -832,14 +879,17 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Attempt write failed'));
+      // The mastery write committed first, so the failure is partial and
+      // must not be offered as retryable.
+      expect(result.masteryOutcome, MasteryRecordOutcome.partialNonRetryable);
       expect(fakeAttemptRepo.attempts, isEmpty);
-      expect(fakeMasteryGraph.lastIsCorrect, isNull);
+      expect(fakeMasteryGraph.lastIsCorrect, isTrue);
       final saved = await fakeQuestionRepo.get('q1');
       expect(saved.data?.nextReview, isNull);
     });
 
     test(
-        'recordAttempt returns failure when question save fails and leaves no partial state',
+        'recordAttempt reports a non-retryable partial write when question save fails after the mastery commit',
         () async {
       await fakeQuestionRepo.save('q1', buildQuestion());
       fakeQuestionRepo.shouldFailSave = true;
@@ -857,10 +907,17 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Question save failed'));
-      // Compensated: the attempt was deleted and the mastery graph was
-      // never called, so a retry cannot double-store or double-advance.
-      expect(fakeAttemptRepo.attempts, isEmpty);
-      expect(fakeMasteryGraph.lastIsCorrect, isNull);
+      // The mastery write committed before the SM-2 save, so this must not be
+      // advertised as a clean retryable failure.
+      expect(result.masteryOutcome, MasteryRecordOutcome.partialNonRetryable);
+      expect(
+        MasteryRecordErrorCode.tryParse(result.error),
+        MasteryRecordErrorCode.partialWriteNonRetryable,
+      );
+      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      final saved = await fakeQuestionRepo.get('q1');
+      expect(saved.data?.nextReview, isNull);
     });
 
     test(
@@ -1014,7 +1071,7 @@ void main() {
       expect(qms.totalTimeMs, 5000);
     });
 
-    test('question save failure leaves no partial state and retry is safe',
+    test('question save failure after the mastery commit is non-retryable',
         () async {
       await questionRepo.save('q1', buildQuestion());
       questionRepo.shouldFailSave = true;
@@ -1022,23 +1079,13 @@ void main() {
       final first = await record();
 
       expect(first.isFailure, isTrue);
-      expect(attemptRepo.attempts, isEmpty);
-      expect(sharedQmsRepo.store['s1_q1']?.correctCount ?? 0, 0);
-      expect(sharedTopicRepo.store['s1_t1']?.totalAttempts ?? 0, 0);
+      // The mastery write committed before the SM-2 save, so the caller must
+      // not retry: that would advance mastery and SM-2 a second time.
+      expect(first.masteryOutcome, MasteryRecordOutcome.partialNonRetryable);
+      expect(attemptRepo.attempts, hasLength(1));
+      expect(sharedQmsRepo.store['s1_q1']!.correctCount, 1);
       final afterFailure = await questionRepo.get('q1');
       expect(afterFailure.data?.nextReview, isNull);
-
-      questionRepo.shouldFailSave = false;
-      final retry = await record();
-
-      expect(retry.isSuccess, isTrue, reason: retry.error);
-      expect(attemptRepo.attempts, hasLength(1));
-      final qms = sharedQmsRepo.store['s1_q1']!;
-      expect(qms.correctCount, 1);
-      expect(qms.confidenceHistory, [4]);
-      // SM-2 advanced exactly once: first correct interval is 1 day.
-      expect(qms.nextReview, now.add(const Duration(days: 1)));
-      expect(sharedTopicRepo.store['s1_t1']!.totalAttempts, 1);
     });
 
     test('mastery update failure leaves no partial state and retry is safe',
@@ -1067,6 +1114,112 @@ void main() {
       expect(qms.confidenceHistory, [4]);
       expect(qms.nextReview, now.add(const Duration(days: 1)));
       expect(sharedTopicRepo.store['s1_t1']!.totalAttempts, 1);
+    });
+  });
+
+  group('MasteryRecorder - commit ordering and truthful outcomes (#2443)',
+      () {
+    late _FakeMasteryGraphSvc masteryGraph;
+    late _FakeAttemptRepo2 attemptRepo;
+    late _FakeQuestionRepo2 questionRepo;
+    late MasteryRecorder recorder;
+    final now = DateTime(2026, 1, 1, 12, 0);
+
+    Question buildQuestion() => Question(
+          id: 'q1',
+          text: 'Test?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+
+    Future<Result<void>> record() => recorder.recordAttempt(
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          topicId: 't1',
+          isCorrect: true,
+          timeSpentMs: 5000,
+          confidence: 4,
+          userAnswer: 'answer',
+          timestamp: now,
+        );
+
+    setUp(() {
+      masteryGraph = _FakeMasteryGraphSvc();
+      attemptRepo = _FakeAttemptRepo2();
+      questionRepo = _FakeQuestionRepo2();
+      recorder = MasteryRecorder(
+        masteryGraphService: masteryGraph,
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+    });
+
+    test(
+        'a throwing mastery write leaves SM-2 unchanged and a retry advances it exactly once',
+        () async {
+      await questionRepo.save('q1', buildQuestion());
+      masteryGraph.shouldThrow = true;
+
+      final first = await record();
+
+      expect(first.isFailure, isTrue);
+      expect(first.masteryOutcome, MasteryRecordOutcome.retryableFailure);
+      expect(attemptRepo.attempts, isEmpty);
+      final afterThrow = await questionRepo.get('q1');
+      expect(afterThrow.data?.nextReview, isNull);
+      expect(afterThrow.data?.srDataJson, isNull);
+
+      masteryGraph.shouldThrow = false;
+      final retry = await record();
+
+      expect(retry.isSuccess, isTrue, reason: retry.error);
+      expect(attemptRepo.attempts, hasLength(1));
+      final saved = await questionRepo.get('q1');
+      // Exactly one SM-2 step: the first correct interval is one day. A
+      // second advance would already be the 6-day repetition.
+      expect(saved.data?.nextReview, now.add(const Duration(days: 1)));
+      final srData = QuestionSRData.fromJson(
+        jsonDecode(saved.data!.srDataJson!) as Map<String, dynamic>,
+      );
+      expect(srData.reviewLog, hasLength(1));
+    });
+
+    test('a failed mastery write is reported as retryable, not partial',
+        () async {
+      await questionRepo.save('q1', buildQuestion());
+      masteryGraph.shouldFail = true;
+
+      final result = await record();
+
+      expect(result.isFailure, isTrue);
+      expect(result.masteryOutcome, MasteryRecordOutcome.retryableFailure);
+      expect(MasteryRecordErrorCode.tryParse(result.error), isNull);
+      expect(attemptRepo.attempts, isEmpty);
+      expect((await questionRepo.get('q1')).data?.nextReview, isNull);
+    });
+
+    test(
+        'an attempt write failure after the mastery commit is partial and never success',
+        () async {
+      await questionRepo.save('q1', buildQuestion());
+      attemptRepo.shouldFailCreate = true;
+
+      final result = await record();
+
+      expect(result.isSuccess, isFalse);
+      expect(result.masteryOutcome, MasteryRecordOutcome.partialNonRetryable);
+      expect(
+        MasteryRecordErrorCode.tryParse(result.error),
+        MasteryRecordErrorCode.partialWriteNonRetryable,
+      );
+      expect(masteryGraph.recordAttemptCallCount, 1);
+      expect(attemptRepo.attempts, isEmpty);
+      expect((await questionRepo.get('q1')).data?.nextReview, isNull);
     });
   });
 
@@ -1357,6 +1510,8 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
+  bool shouldThrow = false;
+  int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
   String? lastQuestionId;
   DateTime? lastSm2NextReview;
@@ -1377,10 +1532,12 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? sm2NextReview,
     DateTime? now,
   }) async {
+    recordAttemptCallCount++;
     lastIsCorrect = isCorrect;
     lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
+    if (shouldThrow) throw StateError('mastery write exploded');
     if (shouldFail) return Result.failure('Mastery graph failure');
     return Result.success(null);
   }
@@ -1413,6 +1570,8 @@ class _FakeSrEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     scheduleReviewCallCount++;
     final reviewTime = now ?? DateTime.now();

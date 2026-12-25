@@ -380,6 +380,21 @@ class ActionExecutor {
         _logger.w('Failed to suggest regeneration: ${result.error}');
         return Result.failure(result.error);
       }
+      final plan = result.data;
+      // The regenerated plan is only useful once it is persisted and made
+      // active (#2374): reporting success while discarding it would tell
+      // the student the adjustment was applied when nothing changed.
+      if (plan == null) {
+        _logger.w('Regeneration produced no plan; adjustment was not applied');
+        return Result.failure('Plan regeneration produced no plan');
+      }
+      final activateResult = await _plannerService.setActivePlanId(plan.planId);
+      if (activateResult.isFailure) {
+        _logger.w(
+            'Failed to activate regenerated plan ${plan.planId}: ${activateResult.error}');
+        return Result.failure(activateResult.error ??
+            'Failed to activate regenerated plan ${plan.planId}');
+      }
       return Result.success(ActionExecutionOutcome.executed);
     } catch (e) {
       _logger.w('Failed to suggest regeneration', e);

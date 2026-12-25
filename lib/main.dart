@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
@@ -8,10 +9,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/log_file_sink.dart';
 import 'core/errors/result.dart';
 import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
@@ -29,6 +32,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
+import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
@@ -324,6 +328,19 @@ void main() async {
     return true;
   };
 
+  // Persist warn/error logs for release builds (#2285) before anything
+  // else runs, so startup failures leave a trail too. A missing sink is
+  // not fatal: the app keeps running with console-only logging.
+  try {
+    final supportDir =
+        await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+    Logger.configurePersistentSink(
+      LogFileSink(directory: Directory('${supportDir.path}/logs')),
+    );
+  } catch (e, stackTrace) {
+    _mainLogger.w('Persistent log sink unavailable', e, stackTrace);
+  }
+
   // Guard the pre-runApp setup (#2268): a failure here must still reach
   // runApp so the user sees the startup error state instead of a blank
   // window. The timeout keeps a hung storage init from blocking launch.
@@ -395,6 +412,15 @@ Future<Result<void>> _runAppInitialization({
       );
     }
     initSettingsRepository(initSettingsRepo);
+
+    // Restore the model prices learned from catalogs in earlier runs: the
+    // pricing table is process-local, so without this every launch forgot
+    // them and non-built-in models fell back to the meter's default price
+    // (#393). Best-effort: a missing or unreadable entry keeps the defaults.
+    final restoredModelPrices = ModelPricingStore.restore();
+    if (restoredModelPrices > 0) {
+      _mainLogger.d('Restored $restoredModelPrices learned model prices');
+    }
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
@@ -1113,7 +1139,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // running re-arms the daily reminder in the new zone (#1576). The
       // applied-spec dedupe keeps this a no-op when nothing changed.
       final settings = ref.read(settingsProvider);
-      unawaited(_scheduler?.updateSettings(settings));
+      final scheduler = _scheduler;
+      if (scheduler != null) {
+        unawaited(scheduler.updateSettings(settings).then((result) {
+          if (result.isFailure) {
+            _mainLogger.w(
+              'Failed to sync engagement reminder settings: ${result.error}',
+            );
+          }
+        }));
+      }
     }
   }
 
@@ -1219,7 +1254,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // apply settings before init() (init delivers the weekly digest and
       // runs the first lesson check, #474), then init once per instance.
       final scheduler = ref.read(engagementSchedulerProvider);
-      await scheduler.updateSettings(settings);
+      final settingsResult = await scheduler.updateSettings(settings);
+      if (settingsResult.isFailure) {
+        _mainLogger.w(
+          'Failed to sync engagement reminder settings: ${settingsResult.error}',
+        );
+      }
       if (!identical(_scheduler, scheduler)) {
         final initResult = await scheduler.init();
         if (initResult.isFailure) {
@@ -1488,6 +1528,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     super.initState();
     _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
       // after a reset has no profile); the restore prompt must come after
       // it, or its snackbar would expire behind the modal barrier.
@@ -1495,6 +1536,27 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (!mounted || !widget.restoreBackupPrompt) return;
       _showRestoreBackupPrompt();
       widget.onRestorePromptShown?.call();
+    });
+  }
+
+  /// Locale last seeded into [l10nProvider]. The seed is deferred to a
+  /// post-frame and only runs when the locale actually changed (#2201),
+  /// instead of registering a new callback on every build.
+  String? _seededLocaleName;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    final localeName = l10n.localeName;
+    if (_seededLocaleName == localeName) return;
+    _seededLocaleName = localeName;
+    // The engagement scheduler already listens to l10nProvider
+    // (app_providers.dart), so seeding the provider is enough.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(l10nProvider.notifier).state = l10n;
     });
   }
 
@@ -1525,6 +1587,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   Future<void> _handleFirstLaunch() async {
+    if (!mounted) return;
     try {
       final result = await ref
           .read(onboardingServiceProvider)
@@ -1697,11 +1760,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final db = ref.read(databaseProvider);
       // Honor the fixed-id seam instead of always resolving the singleton:
       // tests pass fixedStudentId precisely so no Hive-backed service is
-      // touched (#1566).
-      final fixedStudentId = widget.fixedStudentId;
-      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
-          ? fixedStudentId
-          : await ref.read(studentIdProvider.future);
+      // touched (#1566). Use the shell's student-id seam like the
+      // neighbouring checks: reading studentIdProvider here aborted the
+      // check on a closed settings box (#2272) and ignored
+      // MainScreen.fixedStudentId in widget tests (#2647).
+      final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
@@ -1868,9 +1931,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
@@ -1887,12 +1947,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       credential: apiKey,
       baseUrl: ref.watch(apiBaseUrlProvider),
     );
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // engagementSchedulerProvider keeps its scheduler's localization in
-      // sync (it watches l10nProvider), so publishing the locale is enough.
-      ref.read(l10nProvider.notifier).state = l10n;
-    });
 
     // Keep every tab's Navigator mounted (#2635): replacing the child (the
     // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
@@ -2139,23 +2193,25 @@ class StudyKingShell extends StatelessWidget {
                 // Labels are capped, so they can all stay (#266).
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.35,
-                  child: NavigationBar(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onSelected,
-                    labelBehavior:
-                        NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      for (final (index, d) in destinations.indexed)
-                        NavigationDestination(
-                          icon: _withRemaining(index, Icon(d.icon)),
-                          selectedIcon: _withRemaining(
-                            index,
-                            Icon(d.selectedIcon),
+                  child: R99Touch(
+                    child: NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onSelected,
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (final (index, d) in destinations.indexed)
+                          NavigationDestination(
+                            icon: _withRemaining(index, Icon(d.icon)),
+                            selectedIcon: _withRemaining(
+                              index,
+                              Icon(d.selectedIcon),
+                            ),
+                            tooltip: d.tooltip,
+                            label: d.label,
                           ),
-                          tooltip: d.tooltip,
-                          label: d.label,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

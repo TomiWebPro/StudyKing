@@ -958,6 +958,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
+  String get retryNotAllowed =>
+      'Cannot retry this task — only failed tasks can be retried';
+
+  @override
   String get signOutConfirmation => 'Are you sure you want to sign out?';
 
   @override
@@ -1068,6 +1072,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Left untouched because records were skipped: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -2479,7 +2488,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Version unavailable';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -4962,6 +4971,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get defaultLessonGoal => 'Understand the topic';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.';
+
+  @override
   String get sectionIntroduction => 'Introduction';
 
   @override
@@ -5043,6 +5056,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'These records could not be read and will be missing from this backup: $records. Export anyway?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Backup saved, but it could not be shared. File: $path';
   }
 
   @override

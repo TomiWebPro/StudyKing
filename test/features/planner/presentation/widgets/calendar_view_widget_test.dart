@@ -18,6 +18,24 @@ Widget buildApp(Widget widget, {TestNavigatorObserver? navigatorObserver}) {
   );
 }
 
+/// Two-page [TabBarView] so a test can switch a page offscreen and back,
+/// which disposes it unless its State opts into keep-alive.
+Widget buildTabbedApp(Widget first) {
+  return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
+    home: DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        body: TabBarView(
+          children: [first, const Center(child: Text('Other tab'))],
+        ),
+      ),
+    ),
+  );
+}
+
 void _setLargeViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 1920);
   tester.view.devicePixelRatio = 1.0;
@@ -348,6 +366,33 @@ void main() {
       await tester.tap(find.byIcon(Icons.chevron_right));
       await tester.pumpAndSettle();
       expect(find.text(nextExpected), findsOneWidget);
+    });
+
+    testWidgets('browsed month survives a tab round-trip (keep-alive)',
+        (tester) async {
+      _setLargeViewport(tester);
+      final now = DateTime.now();
+      final nextMonth = DateTime(now.year, now.month + 1);
+      await tester.pumpWidget(buildTabbedApp(
+        CalendarViewWidget(plan: createPlan()),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      expect(find.text(DateFormat.yMMM().format(nextMonth)), findsOneWidget);
+
+      final controller = DefaultTabController.of(
+        tester.element(find.byType(TabBarView)),
+      );
+      controller.animateTo(1);
+      await tester.pumpAndSettle();
+      controller.animateTo(0);
+      await tester.pumpAndSettle();
+
+      // Without AutomaticKeepAliveClientMixin the offscreen page is
+      // disposed and `_currentMonth` is re-seeded to the current month.
+      expect(find.text(DateFormat.yMMM().format(nextMonth)), findsOneWidget);
     });
 
     testWidgets('renders day headers', (tester) async {

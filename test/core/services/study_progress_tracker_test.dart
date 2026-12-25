@@ -924,12 +924,20 @@ void main() {
         expect(counts.reduce((a, b) => a + b), 0);
       });
 
-      test('returns empty list when no attempts', () async {
+      test('returns one zeroed week per requested week when no attempts', () async {
         mockRepo.setAttempts([]);
 
         final trend = await tracker.getWeeklyTrend(4);
 
-        expect(trend.data!.isNotEmpty, isTrue);
+        expect(trend.isSuccess, isTrue);
+        expect(trend.data, hasLength(4));
+        for (final week in trend.data!) {
+          expect(week['attempts'], 0);
+          expect(week['accuracy'], 0);
+          expect(week['improvement'], 0.0);
+          expect(week['isGap'], isFalse,
+              reason: 'no prior data means empty weeks are not gaps');
+        }
       });
 
       test('keeps strict most-recent-first order for large windows (no year-only re-sort)',

@@ -94,6 +94,9 @@ void main() {
         'lib/features/teaching/services/lesson_plan_context_builder.dart',
         'lib/features/mentor/services/tools/add_subject_to_plan_tool.dart',
         'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart',
+        // At-risk question scoping (#2062) needs the question bank to resolve
+        // each at-risk item's subject; wired in llm_agent_providers.
+        'lib/features/mentor/services/tools/get_weak_topics_tool.dart',
         'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart',
         'lib/features/mentor/services/tools/pre_generate_lesson_tool.dart',
         'lib/features/mentor/services/tools/read_source_content_tool.dart',
@@ -101,6 +104,9 @@ void main() {
         'lib/features/mentor/services/tools/revisit_sources_tool.dart',
         'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
         'lib/features/mentor/services/tools/search_sources_tool.dart',
+        // Validates LLM-supplied subject ids against the student's plan
+        // before persisting a syllabus focus (#2506).
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -569,6 +575,11 @@ void main() {
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
         'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
         'lib/features/practice/services/exam_session_service.dart': 0,
+        // Private element decoder for QuestionParser.parseWithOutcome: its
+        // only caller, decodeListElementWise, catches the FormatException and
+        // records it as a dropped-element error (#1637) - it never escapes as
+        // an unhandled throw.
+        'lib/features/ingestion/services/chunked_content_processor.dart': 1,
         // Private helpers whose every caller in this file converts the error
         // to Result.failure: _applyRestoreWrites throws _AtomicBatchException
         // (1) and _openBackupBox rethrows HiveError (1) into restore/collect
@@ -603,8 +614,6 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
-        // Rethrow / Future.error after rolling back a failed lesson start.
-        'lib/features/teaching/services/tutor_service.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {

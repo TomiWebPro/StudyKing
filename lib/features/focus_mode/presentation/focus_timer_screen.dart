@@ -266,13 +266,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      // Await the resolved repository instead of a one-shot
-      // `valueOrNull` read: on the first Focus visit the provider is
-      // still `AsyncLoading` while `SubjectRepository.init()` runs, and
-      // giving up then left the (keep-alive) hub stuck on the empty
-      // state for the whole session (#853). An initialization failure
-      // throws here and is surfaced via `_subjectsError` below so the
-      // retry card shows instead of "No subjects yet".
+      // The subjects notifier awaits SubjectRepository.init() in build(),
+      // so the first read is AsyncLoading. A one-shot `valueOrNull` read
+      // would silently give up and never reload once it resolves
+      // (#1701/#853), leaving the keep-alive hub on the empty state for
+      // the whole session: await the provider future so a pending build
+      // is waited on and an AsyncError surfaces as the error state
+      // instead of "no subjects" (retry card via `_subjectsError`).
       if (ref.read(subjectsRepositoryProvider).hasError) {
         // Retrying an errored provider rethrows its cached error;
         // invalidate so build (and repository init) runs again.
@@ -628,9 +628,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       );
       return _confirmViaDailyCapReached();
     }
-    final remaining = remainingResult.data ?? -1;
-    if (remaining < 0 || _selectedMinutes <= remaining) return true;
-    return _showDailyCapWarning(remaining);
+    final remaining = remainingResult.data;
+    // `null` means no cap is configured; a negative remaining means the
+    // student is already over the cap and must still be warned (#1457).
+    if (remaining == null || _selectedMinutes <= remaining) return true;
+    // Negative remaining is "already over": show it as 0 minutes left
+    // instead of a confusing negative number in the dialog.
+    return _showDailyCapWarning(remaining < 0 ? 0 : remaining);
   }
 
   Future<bool> _confirmViaDailyCapReached() async {

@@ -336,6 +336,58 @@ void main() {
       expect(fake.recordedAddSubjectGoals, isEmpty);
     });
 
+    test('rejects targetDays above the planner maximum of 365', () async {
+      final tool = buildTool();
+
+      final result =
+          await tool.execute({'subjectId': 'bio', 'targetDays': 366});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('365'));
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('rejects targetHoursPerDay above a full day', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'subjectId': 'bio',
+        'targetHoursPerDay': 25,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('24'));
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('proposal equals the applied config at the supported boundaries',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'bio',
+        'targetDays': 365,
+        'targetHoursPerDay': 24,
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['proposal']['targetDays'], 365);
+      expect(proposal['proposal']['targetHoursPerDay'], 24);
+
+      final result = await tool.execute({
+        'subjectId': 'bio',
+        'targetDays': 365,
+        'targetHoursPerDay': 24,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue);
+      // The planner clamps planDurationDays to 365, so a confirmed 365 is
+      // applied unchanged; the proposal can no longer promise something the
+      // planner would clamp or ignore.
+      expect(fake.recordedAddSubjectGoals.first.targetDays, 365);
+      expect(fake.recordedAddSubjectGoals.first.targetHoursPerDay, 24);
+    });
+
     test('reports failure when planner returns Result.success(null)', () async {
       final tool = buildTool();
       fake.addSubjectToPlanReturnNull = true;
