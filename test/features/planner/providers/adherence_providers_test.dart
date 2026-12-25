@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -644,6 +645,69 @@ void main() {
       expect(data.bestStreak, 2);
     });
 
+    test('average equals the canonical day aggregator (#521)', () async {
+      // Same fixture through the summary provider and the core aggregator:
+      // one single-session day, one three-session day and a record on a
+      // plan rest day. Both must yield the day-weighted 0.55 (raw rows
+      // would give 0.45) and the rest day must change neither average nor
+      // streak inputs.
+      final today = DateTime(2026, 3, 12, 12);
+      final restDay = DateTime(2026, 3, 11);
+      final plan = _planWithRestDay(restDay);
+      final records = [
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 10, 10),
+            adherenceScore: 0.9),
+        for (var i = 0; i < 3; i++)
+          PlanAdherenceModel(
+              id: 'b$i',
+              studentId: 'test-student',
+              date: DateTime(2026, 3, 12, 9 + i),
+              adherenceScore: 0.2),
+        PlanAdherenceModel(
+            id: 'r1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 11, 10),
+            adherenceScore: 1.0),
+      ];
+      final service = _FakePlannerService();
+      service.setPlan(plan);
+      service.setAdherenceRecords(records);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(today)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+
+      final aggregator = AdherenceDayAggregator(clock: _FixedClock(today));
+      final canonical = aggregator.averageScore(aggregator.aggregate(
+        sessions: [
+          for (final record in records)
+            AdherenceSession(date: record.date, score: record.adherenceScore),
+        ],
+        planDays: [
+          for (final day in plan.dailyPlans)
+            AdherencePlanDay(
+              date: day.date,
+              targetQuestions: day.targetQuestions,
+              targetMinutes: day.targetMinutes,
+              isRestDay: day.isRestDay,
+            ),
+        ],
+      ));
+
+      expect(data.averageAdherence, closeTo(0.55, 0.0001));
+      expect(data.averageAdherence, closeTo(canonical, 0.0001));
+      expect(data.totalDays, 2);
+    });
+
     test('surfaces a failed plan Result instead of recomputing without rest days',
         () async {
       // A failed read must not become "no rest days": the streak would
@@ -878,6 +942,58 @@ void main() {
           (e) => e.toString().contains('plan storage failed'),
         )),
       );
+    });
+
+    test('uses clockProvider for the today lookup across a DST boundary',
+        () async {
+      // Europe/Berlin spring-forward day (23h): the plan day lookup and
+      // the summary anchor must both come from the injected clock, not
+      // the wall clock.
+      final pinned = DateTime(2026, 3, 29, 12);
+      final service = _FakePlannerService();
+      service.setMetrics({'actualMinutesToday': 30, 'actualQuestionsToday': 5});
+      service.setAdherenceRecords([
+        PlanAdherenceModel(
+            id: 'a1', studentId: 'test-student',
+            date: pinned, adherenceScore: 0.6),
+      ]);
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: pinned,
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 3, 29), dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [], stretchGoalQuestionIds: [],
+            targetQuestions: 20, targetMinutes: 90, focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+            totalQuestions: 20, totalMinutes: 90, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+        recommendations: [],
+      ));
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(pinned)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final today =
+          await container.read(todayAdherenceProvider('test-student').future);
+      final summary =
+          await container.read(adherenceSummaryProvider('test-student').future);
+
+      // The pinned day's plan is resolved (the wall clock would find none).
+      expect(today.plannedMinutes, 90);
+      expect(today.plannedQuestions, 20);
+      expect(today.progress, closeTo(30 / 90, 0.0001));
+      // Both providers agree on the same 'today' anchor.
+      expect(summary.totalDays, 1);
+      expect(summary.currentStreak, 1);
     });
   });
 }

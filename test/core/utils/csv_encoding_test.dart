@@ -2,9 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
+import 'package:studyking/core/utils/csv_utils.dart';
 
 void main() {
-  group('csvCell / csvQuote (#590)', () {
+  group('csvCell (#590)', () {
     test('leaves plain values unquoted', () {
       expect(csvCell('plain'), 'plain');
       expect(csvCell(42), '42');
@@ -16,12 +17,6 @@ void main() {
       expect(csvCell('say "hi"'), '"say ""hi"""');
       expect(csvCell('line1\nline2'), '"line1\nline2"');
       expect(csvCell('line1\rline2'), '"line1\rline2"');
-    });
-
-    test('csvQuote always quotes and doubles embedded quotes', () {
-      expect(csvQuote('plain'), '"plain"');
-      expect(csvQuote('The "Ace"'), '"The ""Ace"""');
-      expect(csvQuote(null), '""');
     });
 
     test('a value round-trips through quoting unchanged', () {

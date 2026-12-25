@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
 
@@ -36,6 +37,29 @@ class _NoPersistQuestionsPlannerService extends FakePlannerService {
   Future<Result<void>> updateTargetQuestionsPerDay(
           int newTargetQuestionsPerDay) async =>
       Result.success(null);
+}
+
+/// Applies the minutes half, then fails the question half (and optionally the
+/// rollback), proving a combined change never leaves half applied silently
+/// (#2844).
+class _SecondWriteFailsPlannerService extends FakePlannerService {
+  _SecondWriteFailsPlannerService(super.plan, {this.rollbackSucceeds = true});
+
+  final bool rollbackSucceeds;
+  int restoreCalls = 0;
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+          int newTargetQuestionsPerDay) async =>
+      Result.failure('forced questions write failure');
+
+  @override
+  Future<Result<void>> restorePlan(PersonalLearningPlan planToRestore) async {
+    restoreCalls++;
+    if (!rollbackSucceeds) return Result.failure('forced rollback failure');
+    plan = planToRestore;
+    return Result.success(null);
+  }
 }
 
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
@@ -145,6 +169,30 @@ void main() {
       expect(result['newTargetMinutesPerDay'], equals(40));
       expect(result['planId'], equals('student-1'));
       expect(result['totalDays'], equals(2));
+    });
+
+    test('notifies plan listeners only after a confirmed mutation', () async {
+      var changes = 0;
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+        onPlanChanged: () => changes++,
+      );
+
+      // The proposal phase must not be reported as a plan change.
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      expect(changes, 0);
+
+      final result = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+      expect(result['success'], isTrue);
+      expect(changes, 1);
     });
 
     test('extend returns previous and new totals after confirmation', () async {
@@ -606,6 +654,243 @@ void main() {
       expect(proposal['requiresConfirmation'], isTrue);
       expect(proposal['planId'], equals('plan-uuid-42'));
       expect(proposal['proposal']['planId'], equals('plan-uuid-42'));
+    });
+
+    group('shared pace range (#2850)', () {
+      test('JSON schema advertises the shared pace range for both minute params',
+          () {
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+        final properties =
+            tool.parameters['properties'] as Map<String, dynamic>;
+
+        for (final key in ['newTargetMinutesPerDay', 'newDailyMinutes']) {
+          final spec = properties[key] as Map<String, dynamic>;
+          expect(spec['minimum'], PlannerService.minPaceMinutesPerDay,
+              reason: '$key must advertise the shared minimum');
+          expect(spec['maximum'], PlannerService.maxPaceMinutesPerDay,
+              reason: '$key must advertise the shared maximum');
+        }
+      });
+
+      for (final bad in [
+        PlannerService.minPaceMinutesPerDay - 1,
+        PlannerService.maxPaceMinutesPerDay + 1,
+      ]) {
+        test('adjust_pace rejects out-of-range pace $bad without proposing',
+            () async {
+          final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+          final tool = ModifyPlanTool(
+            plannerService: tripwire,
+            localeName: 'en',
+          );
+
+          final result = await tool.execute({
+            'action': 'adjust_pace',
+            'newTargetMinutesPerDay': bad,
+          });
+
+          expect(result['success'], isFalse);
+          expect(result['requiresConfirmation'], isNot(isTrue));
+          expect(result['message'],
+              contains('${PlannerService.minPaceMinutesPerDay}'));
+          expect(result['message'],
+              contains('${PlannerService.maxPaceMinutesPerDay}'));
+          expect(tripwire.mutatingCalls, 0);
+        });
+      }
+
+      for (final good in [
+        PlannerService.minPaceMinutesPerDay,
+        PlannerService.maxPaceMinutesPerDay,
+      ]) {
+        test('adjust_pace accepts boundary pace $good', () async {
+          final tool =
+              ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+          final result = await _proposeAndConfirm(tool, {
+            'action': 'adjust_pace',
+            'newTargetMinutesPerDay': good,
+          });
+
+          expect(result['success'], isTrue);
+          expect(result['newTargetMinutesPerDay'], good);
+        });
+      }
+
+      for (final bad in [
+        PlannerService.minPaceMinutesPerDay - 1,
+        PlannerService.maxPaceMinutesPerDay + 1,
+      ]) {
+        test('change_targets rejects out-of-range newDailyMinutes=$bad',
+            () async {
+          final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+          final tool = ModifyPlanTool(
+            plannerService: tripwire,
+            localeName: 'en',
+          );
+
+          final result = await tool.execute({
+            'action': 'change_targets',
+            'newDailyMinutes': bad,
+          });
+
+          expect(result['success'], isFalse);
+          expect(result['requiresConfirmation'], isNot(isTrue));
+          expect(tripwire.mutatingCalls, 0);
+        });
+      }
+
+      test('change_targets accepts the boundary newDailyMinutes=480', () async {
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_targets',
+          'newDailyMinutes': PlannerService.maxPaceMinutesPerDay,
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['newDailyMinutes'], PlannerService.maxPaceMinutesPerDay);
+      });
+    });
+
+    group('atomic combined target change (#2844)', () {
+      test('rolls the minutes half back when the question write fails',
+          () async {
+        final faulty = _SecondWriteFailsPlannerService(sampleLearningPlan());
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_targets',
+          'newDailyMinutes': 45,
+          'newDailyQuestions': 8,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['rolledBack'], isTrue);
+        expect(faulty.restoreCalls, 1);
+        expect(faulty.plan!.targetMinutesPerDay, 60,
+            reason: 'the persisted minutes half must be undone');
+        expect(faulty.plan!.targetQuestionsPerDay, 10);
+      });
+
+      test('reports the persisted minutes when the rollback also fails',
+          () async {
+        final faulty = _SecondWriteFailsPlannerService(
+          sampleLearningPlan(),
+          rollbackSucceeds: false,
+        );
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_targets',
+          'newDailyMinutes': 45,
+          'newDailyQuestions': 8,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['partialSuccess'], isTrue);
+        expect(result['persisted'], {'newDailyMinutes': 45});
+        expect(result['message'], contains('45'));
+        expect(result['message'], contains('could not be rolled back'));
+        expect(faulty.plan!.targetMinutesPerDay, 45);
+      });
+
+      test('does not attempt a rollback for a questions-only failure',
+          () async {
+        final faulty = _SecondWriteFailsPlannerService(sampleLearningPlan());
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_targets',
+          'newDailyQuestions': 8,
+        });
+
+        expect(result['success'], isFalse);
+        expect(faulty.restoreCalls, 0);
+        expect(faulty.plan!.targetQuestionsPerDay, 10);
+      });
+
+      test('applies both targets when both writes succeed', () async {
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_targets',
+          'newDailyMinutes': 45,
+          'newDailyQuestions': 8,
+        });
+
+        expect(result['success'], isTrue);
+        expect(planner.plan!.targetMinutesPerDay, 45);
+        expect(planner.plan!.targetQuestionsPerDay, 8);
+      });
+    });
+
+    test('switching the active plan between proposal and confirm cannot apply '
+        'the change (#2120)', () async {
+      final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
+      final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
+      final planner = FakePlannerService(planA);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      // Proposals created while plan-a is active, one without planId and one
+      // that echoes it back.
+      final proposalNoId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final proposalWithId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+      });
+      expect(proposalWithId['planId'], equals('plan-a'));
+
+      // The student activates a different plan before confirming.
+      planner.plan = planB;
+
+      final noIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposalNoId['confirmationToken'],
+      });
+      final withIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+        'planId': proposalWithId['planId'],
+        'confirmationToken': proposalWithId['confirmationToken'],
+      });
+
+      expect(noIdResult['success'], isFalse,
+          reason: 'the token was bound to plan-a; plan-b must not match it');
+      expect(noIdResult['requiresConfirmation'], isTrue);
+      expect(withIdResult['success'], isFalse,
+          reason: 'plan-a is no longer the active plan');
+      expect(planner.plan!.planId, equals('plan-b'));
+      expect(planner.plan!.targetMinutesPerDay,
+          equals(planB.targetMinutesPerDay),
+          reason: 'the confirmed change must never land on a different plan');
+    });
+
+    test('re-sending the displayed proposal (including planId) still '
+        'confirms (#2120)', () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final planner = FakePlannerService(plan);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final displayedProposal =
+          Map<String, dynamic>.from(proposal['proposal'] as Map);
+
+      final result = await tool.execute({
+        ...displayedProposal,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue,
+          reason: 'echoing the displayed proposal must confirm it');
+      expect(planner.plan!.targetMinutesPerDay, equals(40));
     });
 
     test('logs warning and preserves user-facing message on exception', () async {

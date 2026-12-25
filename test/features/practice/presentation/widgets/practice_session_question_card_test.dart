@@ -15,6 +15,7 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show visionInterpretationServiceProvider;
 import 'package:studyking/core/services/vision_interpretation_service.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
@@ -91,6 +92,7 @@ void main() {
     String correctAnswer = '4',
     List<String> options = const ['3', '4', '5', '6'],
     ValidationStatus validationStatus = ValidationStatus.pending,
+    AnswerVerification answerVerification = AnswerVerification.unverified,
   }) {
     return Question(
       id: id,
@@ -101,6 +103,7 @@ void main() {
       markscheme: Markscheme(questionId: id, correctAnswer: correctAnswer),
       options: options,
       validationStatus: validationStatus,
+      answerVerification: answerVerification,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -136,10 +139,30 @@ void main() {
       expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
     });
 
-    testWidgets('does not mark an approved question', (tester) async {
+    testWidgets('still marks an approved but unverified question (#3309)',
+        (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
           question: question(validationStatus: ValidationStatus.approved),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      // Approval alone says nothing about the answer key.
+      expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
+    });
+
+    testWidgets('does not mark a key-verified question (#3309)',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            validationStatus: ValidationStatus.approved,
+            answerVerification: AnswerVerification.verified,
+          ),
           currentAnswer: null,
           isSubmitted: false,
           isFeedbackVisible: false,
@@ -183,6 +206,117 @@ void main() {
 
       await tester.tap(find.text('Option B'));
       expect(captured, 'Option B');
+    });
+
+    testWidgets(
+        'multi choice selection round-trips an answer containing a separator',
+        (tester) async {
+      String? captured;
+      Widget build() => buildApp(
+            PracticeSessionQuestionCard(
+              question: question(
+                type: QuestionType.multiChoice,
+                options: ['A, B', 'C'],
+                correctAnswer: MultiAnswerCodec.encode(['A, B', 'C']),
+              ),
+              currentAnswer: captured,
+              isSubmitted: false,
+              isFeedbackVisible: false,
+              onAnswerSelected: (v) => captured = v,
+            ),
+          );
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A, B'));
+      await tester.pump();
+      await tester.pumpWidget(build());
+      await tester.tap(find.text('C'));
+      expect(MultiAnswerCodec.decode(captured!), ['A, B', 'C']);
+    });
+
+    testWidgets('restores multi choice selections from a structured answer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['A, B', 'C', 'D'],
+            correctAnswer: MultiAnswerCodec.encode(['A, B']),
+          ),
+          currentAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      CheckboxListTile tileFor(String option) =>
+          tester.widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, option));
+      expect(tileFor('A, B').value, isTrue);
+      expect(tileFor('C').value, isFalse);
+      expect(tileFor('D').value, isTrue);
+    });
+
+    testWidgets(
+        'joins two multi-choice selections with the canonical comma separator',
+        (tester) async {
+      // #1887: the widget must emit the shared codec's encoding, not the
+      // legacy '||' join, so grading decodes the same selection.
+      String? captured;
+      Widget card(String? currentAnswer) => PracticeSessionQuestionCard(
+            question: question(
+              type: QuestionType.multiChoice,
+              options: ['Alpha', 'Beta', 'Gamma'],
+              correctAnswer: 'Alpha,Beta',
+            ),
+            currentAnswer: currentAnswer,
+            isSubmitted: false,
+            isFeedbackVisible: false,
+            onAnswerSelected: (v) => captured = v,
+          );
+
+      await tester.pumpWidget(buildApp(card(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha'));
+      expect(captured, 'Alpha');
+
+      // Rebuild as the controlled parent would, with the new answer.
+      await tester.pumpWidget(buildApp(card(captured)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha,Beta');
+    });
+
+    testWidgets('restores a legacy ||-joined draft and heals option case',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta', 'Gamma'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          // Stored by an older widget: legacy separator + case drift.
+          currentAnswer: 'alpha||BETA',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tester.tap(find.text('Gamma'));
+      expect(captured, 'Alpha,Beta,Gamma');
     });
 
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
@@ -327,6 +461,46 @@ void main() {
       expect(captured, 'my answer');
     });
 
+    // #1727: clearing a typed answer must emit null, not ''. Emitting ''
+    // enabled Submit (and hid Skip) and recorded an empty wrong attempt.
+    testWidgets('clearing a typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'my answer');
+      await tester.pump();
+      expect(calls.last, 'my answer');
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      expect(calls.last, isNull);
+    });
+
+    testWidgets('whitespace-only typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(calls.last, isNull);
+    });
+
     testWidgets('shows selected answer for single choice', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
@@ -418,6 +592,33 @@ void main() {
       await tester.pump();
 
       expect(captured, 'x^');
+    });
+
+    // #2454: after submit the toolbar must not edit the graded math answer.
+    testWidgets('toolbar cannot edit a submitted math answer', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: 'x^2',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final toolbar =
+          tester.widget<MathInputToolbar>(find.byType(MathInputToolbar));
+      expect(toolbar.enabled, isFalse);
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      expect(textField.enabled, isFalse);
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, isNull);
+      expect(textField.controller!.text, 'x^2');
     });
 
     testWidgets('shows no options available for single choice without options', (tester) async {
@@ -559,6 +760,47 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
     });
 
     testWidgets('renders step by step input', (tester) async {
@@ -860,6 +1102,91 @@ void main() {
         }
       },
     );
+  });
+
+  group('PracticeSessionQuestionCard - #3678 vision outcome live region',
+      () {
+    Future<void> pumpCanvasAndTapUpload(
+      WidgetTester tester,
+      Completer<Result<String>> interpretation,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+        overrides: [
+          visionInterpretationServiceProvider.overrideWithValue(
+            FakeVisionInterpretationService(interpretation.future),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Upload a photo of your work'));
+      await tester.pump();
+    }
+
+    Finder liveRegionAncestorOf(Finder child) => find.ancestor(
+          of: child,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.liveRegion == true,
+          ),
+        );
+
+    testWidgets('announces a successful recognition in a live region',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeImageFilePickerPlatform();
+      final interpretation = Completer<Result<String>>();
+      try {
+        await pumpCanvasAndTapUpload(tester, interpretation);
+        interpretation.complete(Result.success('4'));
+        await tester.pumpAndSettle();
+
+        final preview = find.text('Recognized from image: 4');
+        expect(preview, findsOneWidget);
+        expect(liveRegionAncestorOf(preview), findsOneWidget);
+        expect(
+          tester.getSemantics(preview),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+        handle.dispose();
+      }
+    });
+
+    testWidgets('announces a failed interpretation in a live region',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeImageFilePickerPlatform();
+      final interpretation = Completer<Result<String>>();
+      try {
+        await pumpCanvasAndTapUpload(tester, interpretation);
+        interpretation.complete(Result.failure('vision unavailable'));
+        await tester.pumpAndSettle();
+
+        final failure = find.text(
+          'Could not read the image. Please try again or type your answer.',
+        );
+        expect(failure, findsOneWidget);
+        expect(liveRegionAncestorOf(failure), findsOneWidget);
+        expect(
+          tester.getSemantics(failure),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+        handle.dispose();
+      }
+    });
   });
 
   group('PracticeSessionQuestionCard - locale switch', () {

@@ -96,38 +96,44 @@ class ConversationMemory {
   }
 
   Future<Result<void>> _addMessage(String role, String content) async {
-    return Result.capture(() async {
-      final messageRole = switch (role) {
-        'assistant' => MessageRole.tutor,
-        'system' => MessageRole.system,
-        _ => MessageRole.student,
-      };
-      final msg = ConversationMessage(
-        // Counter suffix keeps ids unique for messages created within
-        // the same millisecond; Hive `put` would otherwise silently
-        // overwrite the earlier message under the same key.
-        id: '${sessionId ?? 'mem'}_${DateTime.now().millisecondsSinceEpoch}_${_idCounter++}',
-        sessionId: sessionId ?? '',
-        role: messageRole,
-        type: MessageType.text,
-        content: content,
-        timestamp: DateTime.now(),
-      );
-      messages.add(msg);
+    final messageRole = switch (role) {
+      'assistant' => MessageRole.tutor,
+      'system' => MessageRole.system,
+      _ => MessageRole.student,
+    };
+    final msg = ConversationMessage(
+      // Counter suffix keeps ids unique for messages created within
+      // the same millisecond; Hive `put` would otherwise silently
+      // overwrite the earlier message under the same key.
+      id: '${sessionId ?? 'mem'}_${DateTime.now().millisecondsSinceEpoch}_${_idCounter++}',
+      sessionId: sessionId ?? '',
+      role: messageRole,
+      type: MessageType.text,
+      content: content,
+      timestamp: DateTime.now(),
+    );
+    messages.add(msg);
 
+    final reduceResult = await Result.capture(() async {
       final threshold = (maxTurns * 2 * _compressionThreshold).toInt();
-      if (messages.length >= threshold) {
-        await _compressOldMessages();
-      }
+      // Exactly one reduce step per added message: once the hard cap is
+      // exceeded the drop path owns the summarisation, so a compression that
+      // just failed is never retried on an overlapping prefix (#1424).
       if (messages.length > maxTurns * 2) {
         await _dropOldestMessages();
+      } else if (messages.length >= threshold) {
+        await _compressOldMessages();
       }
-
-      await _persistMessage(msg);
-      // Awaited so the queued deletes are not lost when the app exits
-      // (issue #1677).
-      await _trimRepository();
     }, context: 'addMessage');
+
+    // The in-memory message may stay, but a failed Hive write must reach the
+    // caller instead of being masked as success (#1417).
+    final persistResult = await _persistMessage(msg);
+    // Awaited so the queued deletes are not lost when the app exits
+    // (issue #1677).
+    await _trimRepository();
+
+    return persistResult.isFailure ? persistResult : reduceResult;
   }
 
   Future<void> _compressOldMessages() async {
@@ -164,7 +170,7 @@ class ConversationMemory {
       messages.removeRange(0, countToSummarise);
       messages.insert(0, summaryMsg);
       final persisted = await _persistMessage(summaryMsg);
-      if (persisted) {
+      if (persisted.isSuccess) {
         // The summary now covers them: drop the originals from storage so a
         // reload cannot send both the summary and its source messages
         // (issue #1897).
@@ -178,10 +184,16 @@ class ConversationMemory {
   }
 
   Future<void> _dropOldestMessages() async {
-    final kept = messages.length - maxTurns * 2;
-    if (kept <= 0) return;
+    final cap = maxTurns * 2;
+    if (messages.length <= cap) return;
 
-    final toDrop = messages.sublist(0, kept);
+    // Keep one slot free for the summary (or truncation notice) inserted
+    // below, so the hard cap is enforced instead of exceeded by one on every
+    // drop (#1423).
+    final keepCount = cap > 1 ? cap - 1 : 0;
+    final dropCount = messages.length - keepCount;
+
+    final toDrop = messages.sublist(0, dropCount);
 
     final summary = await _summarizeBatch(toDrop);
     if (!_stillCoversPrefix(toDrop)) {
@@ -199,15 +211,15 @@ class ConversationMemory {
         content: '[Earlier conversation summary]\n$summary',
         timestamp: toDrop.last.timestamp,
       );
-      messages.removeRange(0, kept);
+      messages.removeRange(0, dropCount);
       messages.insert(0, summaryMsg);
       final persisted = await _persistMessage(summaryMsg);
-      if (persisted) {
+      if (persisted.isSuccess) {
         await _deleteStoredMessages(toDrop);
       }
       _logger.i('Summarised ${toDrop.length} dropped messages into summary');
     } else {
-      messages.removeRange(0, kept);
+      messages.removeRange(0, dropCount);
       // They are no longer visible to the AI, so do not reload them into the
       // next session either (issue #1897).
       await _deleteStoredMessages(toDrop);
@@ -238,18 +250,22 @@ class ConversationMemory {
     }
   }
 
-  Future<bool> _persistMessage(ConversationMessage msg) async {
+  Future<Result<void>> _persistMessage(ConversationMessage msg) async {
     final repo = _repository;
-    if (repo == null) return true;
-    final result = await repo.saveMessage(msg);
-    if (result.isFailure) {
-      _logger.w(
-        'Failed to persist conversation message ${msg.id}',
-        result.error,
-      );
-      return false;
+    if (repo == null) return Result.success(null);
+    try {
+      final result = await repo.saveMessage(msg);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to persist conversation message ${msg.id}',
+          result.error,
+        );
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to persist conversation message ${msg.id}: $e');
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
-    return true;
   }
 
   Future<Result<void>> addUserMessage(String content) => addMessage('user', content);

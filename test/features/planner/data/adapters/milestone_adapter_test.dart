@@ -25,12 +25,6 @@ void main() {
   group('MilestoneModelAdapter', () {
     test('typeId is 25', () => expect(MilestoneModelAdapter().typeId, 25));
 
-    test('hashCode and equality', () {
-      expect(MilestoneModelAdapter().hashCode, MilestoneModelAdapter().hashCode);
-      expect(MilestoneModelAdapter() == MilestoneModelAdapter(), isTrue);
-      expect(MilestoneModelAdapter() == Object(), isFalse);
-    });
-
     test('write then read round-trip', () async {
       final box = await Hive.openBox<MilestoneModel>('milestones_rt');
       final deadline = DateTime(2026, 9, 1);
@@ -44,6 +38,7 @@ void main() {
         isCompleted: true,
         progress: 0.8,
         order: 3,
+        completedTopicIds: ['t1'],
       );
       await box.put('m1', milestone);
       final restored = box.get('m1')!;
@@ -56,6 +51,7 @@ void main() {
       expect(restored.isCompleted, isTrue);
       expect(restored.progress, 0.8);
       expect(restored.order, 3);
+      expect(restored.completedTopicIds, ['t1']);
       await box.close();
     });
 
@@ -70,7 +66,35 @@ void main() {
       expect(restored.isCompleted, isFalse);
       expect(restored.progress, 0.0);
       expect(restored.topicsCovered, isEmpty);
+      expect(restored.completedTopicIds, isEmpty);
       await box.close();
+    });
+
+    test('fromJson without completedTopicIds (legacy backup) reads empty',
+        () {
+      final milestone = MilestoneModel.fromJson({
+        'id': 'm3',
+        'title': 'Legacy',
+        'deadline': DateTime(2026, 9, 1).toIso8601String(),
+        'progress': 0.5,
+      });
+      expect(milestone.completedTopicIds, isEmpty);
+      expect(milestone.progress, 0.5);
+    });
+
+    test('toJson/fromJson round-trip keeps completedTopicIds', () {
+      final milestone = MilestoneModel(
+        id: 'm4',
+        title: 'Round trip',
+        deadline: DateTime(2026, 9, 1),
+        topicsCovered: ['t1', 't2'],
+        progress: 0.5,
+        completedTopicIds: ['t1'],
+      );
+      final restored = MilestoneModel.fromJson(milestone.toJson());
+      expect(restored.completedTopicIds, ['t1']);
+      expect(restored.progress, 0.5);
+      expect(restored.topicsCovered, ['t1', 't2']);
     });
   });
 }

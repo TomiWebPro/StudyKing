@@ -9,10 +9,12 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path_provider/path_provider.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/data/models/session_model.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/csv_utils.dart';
 import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
@@ -43,8 +45,8 @@ class SessionExportService {
         'Duration (min),Planned Duration (min),Questions Answered,Correct,Accuracy (%)');
 
     for (final s in sessions) {
-      final startStr = s.startTime.toUtc().toIso8601String();
-      final endStr = s.endTime?.toUtc().toIso8601String() ?? '';
+      final startStr = formatExportTimestamp(s.startTime);
+      final endStr = s.endTime == null ? '' : formatExportTimestamp(s.endTime!);
       final durationMin = (s.actualDurationMs / msPerMinute).toStringAsFixed(1);
       // Undefined, not zero: a session with no answered questions must not
       // read as "everything wrong" in spreadsheets. Matches the PDF's '-'

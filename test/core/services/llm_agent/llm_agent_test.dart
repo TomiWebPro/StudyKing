@@ -56,6 +56,37 @@ class _FakeLlmService extends LlmService {
         );
 }
 
+/// Fake LLM service that records a per-call task on [taskManager], mirroring
+/// the real service's task bookkeeping so wiring can be asserted behaviorally.
+class _TaskRegisteringLlmService extends _FakeLlmService {
+  _TaskRegisteringLlmService(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    final callTaskId = taskManager.createTask(
+      feature: feature,
+      modelId: modelId,
+      taskType: taskType ?? 'tutor',
+    );
+    taskManager.startTask(callTaskId);
+    taskManager.completeTask(callTaskId, tokensUsed: 10, estimatedCost: 0.001);
+    return Result.success('Direct answer.');
+  }
+}
+
 class FakeToolRegistry extends ToolRegistry {}
 
 class FakeAgentMemoryStore extends AgentMemoryStore {
@@ -88,7 +119,7 @@ class FakeIdleExecutor extends IdleExecutor {
   int? prepEnqueuedEstimatedOutputTokens;
 
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -98,10 +129,11 @@ class FakeIdleExecutor extends IdleExecutor {
     enqueuedDescription = description;
     enqueuedTask = task;
     enqueuedRequiresHeavy = requiresHeavy;
+    return Result.success(null);
   }
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -121,6 +153,7 @@ class FakeIdleExecutor extends IdleExecutor {
     prepEnqueuedSubjectId = subjectId;
     prepEnqueuedEstimatedInputTokens = estimatedInputTokens;
     prepEnqueuedEstimatedOutputTokens = estimatedOutputTokens;
+    return Result.success(null);
   }
 
   @override
@@ -313,6 +346,11 @@ void main() {
       Hive.init(hivePath);
       await Hive.openBox(HiveBoxNames.idleTasks);
       await Hive.box(HiveBoxNames.idleTasks).clear();
+      // AgentFactory.create now also opens agent memory in production
+      // wiring (issue #1038); pre-open it plaintext like idleTasks so the
+      // factory init is clean in construction tests.
+      await Hive.openBox(HiveBoxNames.agentMemory);
+      await Hive.box(HiveBoxNames.agentMemory).clear();
     });
 
     tearDown(() async {
@@ -356,30 +394,73 @@ void main() {
       expect(agent.toolRegistry.toolNames, contains('test_tool'));
     });
 
-    test('create with taskManager wires it to loop and idleExecutor', () {
-      final llmService = _FakeLlmService();
+    test('create with taskManager wires it to loop and idleExecutor', () async {
+      final taskManager = LlmTaskManager();
       final agent = AgentFactory.create(
-        llmService: llmService,
+        llmService: _TaskRegisteringLlmService(taskManager),
         modelId: 'gpt-4',
         studentId: 'student1',
+        taskManager: taskManager,
       );
+      addTearDown(agent.dispose);
 
-      expect(agent.idleExecutor.hasPendingTasks, isFalse);
+      final response = await agent.chat(
+        message: 'Hi',
+        systemPrompt: 'You are a tutor.',
+        feature: 'tutor',
+      );
+      expect(response.content, 'Direct answer.');
+
+      // The parent agent-turn task lives on the manager the loop received,
+      // and aggregates the per-call task's usage.
+      final parent =
+          taskManager.tasks.singleWhere((t) => t.isAggregatedParent);
+      expect(parent.feature, 'tutor');
+      expect(parent.taskType, 'tutor');
+      expect(parent.endTime, isNotNull);
+      expect(parent.tokensUsed, 10);
+
+      // The LLM service's per-call task was recorded on the same manager.
+      final calls = taskManager.tasks.where((t) => !t.isAggregatedParent);
+      expect(calls, hasLength(1));
+      expect(calls.single.tokensUsed, 10);
+
+      // IdleExecutor got the same manager: prep work enqueued through the
+      // agent registers its LlmTask there too.
+      final prepRan = Completer<void>();
+      await agent.enqueuePrepTask(
+        'Next topic lesson prep',
+        () async {
+          prepRan.complete();
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await prepRan.future;
+      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero);
+      expect(taskManager.tasks.any((t) => t.feature == 'lesson_prep'), isTrue);
     });
 
-    test('initMemory opens the store so writes persist (issue #384)', () async {
-      await Hive.openBox(HiveBoxNames.agentMemory);
+    test(
+        'create initializes agent memory in production wiring so facts '
+        'persist without an explicit initMemory call (issue #1038)',
+        () async {
       final agent = AgentFactory.create(
         llmService: _FakeLlmService(),
         modelId: 'gpt-4',
         studentId: 'student1',
       );
 
-      // Before init, writes fail loudly instead of vanishing.
-      expect((await agent.rememberFact('color', 'red')).isFailure, isTrue);
+      // No test-side initMemory(): the factory must have started the open.
+      // Awaiting memoryInitComplete joins that production init; if create()
+      // stopped initializing memory, the store stays uninitialized and the
+      // remember/recall assertions below fail (fix-proving).
+      await agent.memoryInitComplete;
 
-      await agent.initMemory();
-
+      expect(agent.memory.isInitialized, isTrue);
       final result = await agent.rememberFact('color', 'red');
       expect(result.isSuccess, isTrue);
       expect(agent.recallFact('color'), 'red');

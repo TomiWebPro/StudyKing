@@ -11,6 +11,8 @@ import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
+import '../../../core/utils/csv_utils_test.dart' show parseFirstCsvRecord;
+
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
@@ -278,7 +280,10 @@ void main() {
           ),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains(''));
+        final dataRow = csv.trimRight().split('\n').last.split(',');
+        expect(dataRow, hasLength(greaterThanOrEqualTo(11)));
+        expect(dataRow.first, isEmpty, reason: 'empty id stays an empty field');
+        expect(dataRow[1], 'student-1');
       });
 
       test('CSV-escapes quotes in fields', () {
@@ -295,6 +300,27 @@ void main() {
         );
         final csv = SessionExportService.sessionsToCSV([session]);
         expect(csv, contains('"Line1\nLine2"'));
+      });
+
+      test('neutralizes formula injection in id/student/subject cells', () {
+        final sessions = [
+          _createExportSession(
+            id: '=HYPERLINK("http://evil","x")',
+            studentId: '+cmd|\'/C calc\'!A0',
+            subjectId: '@malicious\nwith "quotes", and comma',
+          ),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        // The subject cell embeds a newline, so parse the first record
+        // from the raw tail rather than splitting physical lines.
+        final tail = csv.split('\n').sublist(1).join('\n');
+        final cells = parseFirstCsvRecord(tail).cells;
+        expect(cells[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(cells[1], "'+cmd|'/C calc'!A0");
+        expect(cells[2], "'@malicious\nwith \"quotes\", and comma");
+        for (final c in cells.sublist(0, 3)) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
       });
 
       test('rounds duration to 1 decimal place', () {
@@ -508,7 +534,8 @@ void main() {
         expect(file.isFailure, isTrue);
       });
 
-      test('returns failure when filename is empty', () async {
+      test('writes a hidden .csv file when filename is empty (no validation)',
+          () async {
         final dir = await Directory.systemTemp.createTemp('csv_empty_name_');
         try {
           final sessions = [
@@ -518,7 +545,13 @@ void main() {
             sessions, '',
             directory: dir,
           );
-          expect(file.data, isNotNull);
+          // writeCSVFile does not validate the filename: an empty name maps
+          // to a hidden "<dir>/.csv". Assert that concrete behavior instead
+          // of the old vacuous `file.data != null`.
+          expect(file.isSuccess, isTrue);
+          expect(file.data!.path, '${dir.path}/.csv');
+          expect(file.data!.existsSync(), isTrue);
+          expect(await file.data!.readAsString(), contains('Session ID'));
         } finally {
           await dir.delete(recursive: true);
         }

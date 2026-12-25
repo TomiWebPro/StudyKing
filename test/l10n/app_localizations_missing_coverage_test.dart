@@ -928,7 +928,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Version unavailable'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'The student is doing well. Accelerate pace.'));
     test('accuracy', () => expect(l10n.accuracy, 'Accuracy'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Accuracy Trend'));
@@ -947,7 +947,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Create your first subject to organize your study material'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Add a subject first to start practicing'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Add subjects and questions to start practicing'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add subjects in Settings to track focus by subject.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add a subject to track focus by subject.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Add subjects from the Subjects tab'));
     test('addTopic', () => expect(l10n.addTopic, 'Add Topic'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Add Topic'));
@@ -1122,10 +1122,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra Large'));
     test('extractedText', () => expect(l10n.extractedText, 'Extracted Text'));
     test('extracting', () => expect(l10n.extracting, 'Extracting'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, 'Sure! I can help explain concepts. What topic would you like me to explain?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, 'That\'s an interesting question! Let me help you understand it better.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, 'I\'d be happy to help with math! What specific problem or topic would you like to work on?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, 'I can help with questions! Ask away and I\'ll do my best.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestion'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Add a comment (optional)'));
@@ -1187,7 +1184,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrect'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrect'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Increase duration'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — timer keeps running'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — no timer during practice'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Interactive conversational lessons'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpreting image…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, 'Keep practicing to improve your score!'));
@@ -1270,7 +1267,7 @@ void main() {
     test('preparingTutorLesson', () => expect(l10n.preparingTutorLesson, 'Preparing your lesson...'));
     test('processing', () => expect(l10n.processing, 'Processing'));
     test('processingFailed', () => expect(l10n.processingFailed, 'Processing failed'));
-    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Changing the provider will clear the selected model. You\'ll need to select a new model.'));
+    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Provider Changed'));
     test('quickPlan', () => expect(l10n.quickPlan, 'Quick Plan'));
     test('quickPractice', () => expect(l10n.quickPractice, 'Quick Practice'));
@@ -2252,7 +2249,7 @@ void main() {
 
     test('Mentor Other', () {
       expect(l10n.mentor, 'Mentor');
-      expect(l10n.mentorAccuracy, 'Exactitud');
+      expect(l10n.mentorAccuracy, 'Precisión');
       expect(l10n.mentorActivityCheckError, 'Tuve problemas al verificar su actividad. ¿Cómo puedo ayudarle hoy?');
       expect(l10n.mentorApiKeyMissing, 'Servicio de IA no configurado.');
       expect(l10n.mentorAreasNeedingAttention, '\nÁreas que necesitan atención:');
@@ -2695,9 +2692,9 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Versión no disponible'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
-    test('accuracy', () => expect(l10n.accuracy, 'Exactitud'));
+    test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
     test('achievements', () => expect(l10n.achievements, 'Logros'));
     test('actionAccepted', () => expect(l10n.actionAccepted, 'Acción aceptada'));
@@ -2714,7 +2711,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Cree su primera materia para organizar su material de estudio'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Agregue una materia primero para empezar a practicar'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Agregue materias y preguntas para comenzar a practicar'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue una materia para realizar un seguimiento del enfoque por materia.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Agregue materias desde la pestaña Materias'));
     test('addTopic', () => expect(l10n.addTopic, 'Agregar tema'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Agregar tema'));
@@ -2889,10 +2886,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra grande'));
     test('extractedText', () => expect(l10n.extractedText, 'Texto extraído'));
     test('extracting', () => expect(l10n.extracting, 'Extrayendo'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestión'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Agregue un comentario (opcional)'));
@@ -2954,7 +2948,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrecto'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrectas'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Aumentar duración'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador sigue corriendo'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Lecciones conversacionales interactivas'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpretando imagen…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, '¡Siga practicando para mejorar su puntuación!'));
@@ -3037,7 +3031,7 @@ void main() {
     test('preparingTutorLesson', () => expect(l10n.preparingTutorLesson, 'Preparando tu lección...'));
     test('processing', () => expect(l10n.processing, 'Procesando'));
     test('processingFailed', () => expect(l10n.processingFailed, 'Procesamiento fallido'));
-    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.'));
+    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Proveedor cambiado'));
     test('quickPlan', () => expect(l10n.quickPlan, 'Plan rápido'));
     test('quickPractice', () => expect(l10n.quickPractice, 'Práctica rápida'));

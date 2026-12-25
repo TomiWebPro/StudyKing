@@ -40,10 +40,16 @@ class ModifyPlanTool extends AgentTool {
   final String _localeName;
   final ConfirmationGate _gate;
 
+  /// Invoked after this tool successfully mutates the active plan, so plan-
+  /// scoped UI providers (the planner progress card, #2122) can recompute
+  /// instead of serving stale data.
+  final void Function()? onPlanChanged;
+
   ModifyPlanTool({
     required PlannerService plannerService,
     required String localeName,
     ConfirmationGate? confirmationGate,
+    this.onPlanChanged,
   })  : _plannerService = plannerService,
         _localeName = localeName,
         _gate = confirmationGate ?? ConfirmationGate();
@@ -83,7 +89,11 @@ class ModifyPlanTool extends AgentTool {
           },
           'newTargetMinutesPerDay': {
             'type': 'integer',
-            'description': 'For adjust_pace: new daily target in minutes',
+            'description': 'For adjust_pace: new daily target in minutes '
+                '(${PlannerService.minPaceMinutesPerDay}-'
+                '${PlannerService.maxPaceMinutesPerDay})',
+            'minimum': PlannerService.minPaceMinutesPerDay,
+            'maximum': PlannerService.maxPaceMinutesPerDay,
           },
           'extendDays': {
             'type': 'integer',
@@ -108,7 +118,11 @@ class ModifyPlanTool extends AgentTool {
           },
           'newDailyMinutes': {
             'type': 'integer',
-            'description': 'For change_targets: new daily minute target',
+            'description': 'For change_targets: new daily minute target '
+                '(${PlannerService.minPaceMinutesPerDay}-'
+                '${PlannerService.maxPaceMinutesPerDay})',
+            'minimum': PlannerService.minPaceMinutesPerDay,
+            'maximum': PlannerService.maxPaceMinutesPerDay,
           },
           'confirmationToken': {
             'type': 'string',
@@ -149,16 +163,25 @@ class ModifyPlanTool extends AgentTool {
     final activePlan = resolved.plan!;
 
     final token = args['confirmationToken']?.toString().trim() ?? '';
+    // Bind the confirmation to the plan the student was shown (#2120): the
+    // token fingerprint includes the planId, so a token proposed for one plan
+    // can never be matched while another plan is active. Args without a
+    // planId are normalised to the active one; the displayed proposal carries
+    // it too, so echoing the proposal back still confirms.
+    final boundArgs = Map<String, dynamic>.from(args)
+      ..remove('confirmationToken');
+    final requestedPlanId = boundArgs['planId']?.toString().trim() ?? '';
+    if (requestedPlanId.isEmpty) {
+      boundArgs['planId'] = activePlan.planId;
+    }
     if (token.isEmpty) {
-      final newToken = _gate.propose(args);
+      final newToken = _gate.propose(boundArgs);
       return {
         'success': false,
         'requiresConfirmation': true,
         'confirmationToken': newToken,
         'planId': activePlan.planId,
-        'proposal': Map<String, dynamic>.from(args)
-          ..remove('confirmationToken')
-          ..['planId'] = activePlan.planId,
+        'proposal': Map<String, dynamic>.from(boundArgs),
         // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
         // stay in `en`); the model paraphrases this for the student.
         'message':
@@ -171,7 +194,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
-    if (!_gate.consume(token, args)) {
+    if (!_gate.consume(token, boundArgs)) {
       return {
         'success': false,
         'requiresConfirmation': true,
@@ -188,6 +211,22 @@ class ModifyPlanTool extends AgentTool {
     final resolvedAfterConfirm = await _resolveActivePlan(args, l10n);
     if (resolvedAfterConfirm.failure != null) {
       return resolvedAfterConfirm.failure!;
+    }
+    final confirmedPlanId = boundArgs['planId'].toString();
+    final activePlanAfter = resolvedAfterConfirm.plan!;
+    if (activePlanAfter.planId != confirmedPlanId) {
+      final message =
+          'The active plan changed since this proposal was shown (proposed '
+          'for "$confirmedPlanId", now "$activePlanAfter.planId"). Nothing '
+          'was changed. Present the proposal again for the current plan and '
+          'ask the student to confirm.';
+      _logger.w(message);
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'planId': activePlanAfter.planId,
+        'message': message,
+      };
     }
 
     try {
@@ -319,7 +358,11 @@ class ModifyPlanTool extends AgentTool {
 
     switch (action) {
       case 'adjust_pace':
-        return requirePositive('newTargetMinutesPerDay');
+        return requireRange(
+          'newTargetMinutesPerDay',
+          PlannerService.minPaceMinutesPerDay,
+          PlannerService.maxPaceMinutesPerDay,
+        );
       case 'extend':
         return requireRange('extendDays', minExtendDays, maxExtendDays);
       case 'redistribute':
@@ -335,6 +378,13 @@ class ModifyPlanTool extends AgentTool {
               'newDailyMinutes or newDailyQuestions',
             ),
           };
+        }
+        if (minutes != null && minutes > 0) {
+          return requireRange(
+            'newDailyMinutes',
+            PlannerService.minPaceMinutesPerDay,
+            PlannerService.maxPaceMinutesPerDay,
+          );
         }
         return null;
       default:
@@ -426,6 +476,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -490,6 +541,7 @@ class ModifyPlanTool extends AgentTool {
 
     final newTotalDays = plan.dailyPlans.length + extendDays;
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -540,6 +592,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -577,6 +630,11 @@ class ModifyPlanTool extends AgentTool {
         'error': beforeResult.error ?? l10n.toolModifyPlanNoPlan,
       };
     }
+
+    // Snapshot of the plan as persisted before this combined change. The
+    // minutes half is written first, so a failed questions half must restore
+    // this snapshot instead of leaving half the change applied (#2844).
+    final snapshot = plan;
 
     if (newDailyMinutes != null && newDailyMinutes > 0) {
       if (plan.targetMinutesPerDay <= 0) {
@@ -643,21 +701,28 @@ class ModifyPlanTool extends AgentTool {
           'modify_plan change_targets updateTargetQuestionsPerDay failed: '
           '${result.error}',
         );
-        return {
-          'success': false,
-          'message': l10n.toolModifyPlanError,
-          'error': result.error ?? l10n.toolModifyPlanError,
-          'planId': plan.planId,
-        };
+        return _rollBackMinutesHalf(
+          snapshot: snapshot,
+          newDailyMinutes: newDailyMinutes,
+          failureMessage: l10n.toolModifyPlanError,
+          failureReason: result.error ?? l10n.toolModifyPlanError,
+        );
       }
       final afterResult = await _plannerService.loadExistingPlan();
       final after = afterResult.data;
       if (afterResult.isFailure || after == null) {
+        // Both writes already reported success, so a rollback could undo a
+        // change that actually landed. Report the unverifiable state
+        // truthfully instead of claiming nothing changed.
+        final message =
+            'Both target writes reported success but the updated plan could '
+            'not be reloaded to verify them; the change may already be '
+            'applied. ${afterResult.error ?? l10n.toolModifyPlanNoPlan}';
+        _logger.w(message);
         return {
           'success': false,
-          'message': afterResult.isFailure
-              ? l10n.toolModifyPlanError
-              : l10n.toolModifyPlanNoPlan,
+          'unverified': true,
+          'message': message,
           'error': afterResult.error ?? l10n.toolModifyPlanNoPlan,
           'planId': plan.planId,
         };
@@ -669,21 +734,77 @@ class ModifyPlanTool extends AgentTool {
             '"${plan.planId}" still targets '
             '${plan.targetQuestionsPerDay} questions per day.';
         _logger.w(message);
-        return {
-          'success': false,
-          'message': message,
-          'error': message,
-          'planId': plan.planId,
-        };
+        return _rollBackMinutesHalf(
+          snapshot: snapshot,
+          newDailyMinutes: newDailyMinutes,
+          failureMessage: message,
+          failureReason: message,
+        );
       }
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
       'newDailyMinutes': newDailyMinutes ?? plan.targetMinutesPerDay.round(),
       'newDailyQuestions': newDailyQuestions ?? plan.targetQuestionsPerDay,
       'message': l10n.toolModifyPlanTargetsChanged,
+    };
+  }
+
+  /// Undoes the already-persisted minutes half of a combined change whose
+  /// questions half failed (#2844). With no minutes requested there is
+  /// nothing to undo. If the rollback itself fails, the result names the half
+  /// that stayed persisted instead of reporting a clean failure.
+  Future<Map<String, dynamic>> _rollBackMinutesHalf({
+    required PersonalLearningPlan snapshot,
+    required int? newDailyMinutes,
+    required String failureMessage,
+    required String failureReason,
+  }) async {
+    if (newDailyMinutes == null) {
+      return {
+        'success': false,
+        'message': failureMessage,
+        'error': failureReason,
+        'planId': snapshot.planId,
+      };
+    }
+
+    final rollback = await _plannerService.restorePlan(snapshot);
+    if (!rollback.isSuccess) {
+      _logger.w(
+        'modify_plan change_targets could not roll back the persisted '
+        'minutes target $newDailyMinutes for plan ${snapshot.planId}',
+        rollback.error,
+      );
+      final message =
+          'The daily minute target was changed to $newDailyMinutes but the '
+          'rest of the change failed and could not be rolled back '
+          '(${rollback.error ?? 'rollback failed'}). The plan keeps the new '
+          'minute target.';
+      return {
+        'success': false,
+        'partialSuccess': true,
+        'persisted': {'newDailyMinutes': newDailyMinutes},
+        'message': message,
+        'error': failureReason,
+        'planId': snapshot.planId,
+      };
+    }
+
+    _logger.w(
+      'modify_plan change_targets rolled back the minutes target to '
+      '${snapshot.targetMinutesPerDay.round()} after the rest of the change '
+      'failed',
+    );
+    return {
+      'success': false,
+      'rolledBack': true,
+      'message': failureMessage,
+      'error': failureReason,
+      'planId': snapshot.planId,
     };
   }
 }

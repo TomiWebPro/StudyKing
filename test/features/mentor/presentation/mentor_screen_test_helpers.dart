@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -78,6 +79,10 @@ class FakePlannerService extends PlannerService {
   final List<Session> lessons;
   FakePlannerService({this.lessons = const []}) : super(planOrchestrator: _FakeAdherenceOrchestrator());
 
+  /// Last duration booked through [scheduleLesson], so schedule tests can
+  /// assert what the confirmation dialog actually passed on (#3565).
+  int? lastScheduledDurationMinutes;
+
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async => Result.success(null);
   @override
@@ -91,7 +96,10 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<bool>> hasSchedulingConflict({required DateTime startTime, required int durationMinutes, String? excludeSessionId}) async => Result.success(false);
   @override
-  Future<Result<bool>> scheduleLesson({required String topicId, required String topicTitle, required String subjectId, required DateTime scheduledTime, int durationMinutes = 30}) async => Result.success(true);
+  Future<Result<bool>> scheduleLesson({required String topicId, required String topicTitle, required String subjectId, required DateTime scheduledTime, int durationMinutes = 30}) async {
+    lastScheduledDurationMinutes = durationMinutes;
+    return Result.success(true);
+  }
   @override
   Future<Result<RoadmapModel?>> createRoadmap({required String goal, required int days, required AppLocalizations l10n, String? subjectId}) async => Result.success(null);
 }
@@ -182,6 +190,7 @@ const scheduleAlgebra240IntentResponse = '{"intent":"schedule","topicTitle":"alg
 const scheduleAlgebra37IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":37}';
 const scheduleAlgebraResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":30}';
 const scheduleAlgebra240ResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":240}';
+const scheduleAlgebra1ResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":1}';
 const planCalculus30IntentResponse = '{"intent":"plan","days":30,"goal":"learning calculus"}';
 
 class FakeLlmService extends LlmService {
@@ -218,6 +227,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
@@ -236,6 +246,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(planningIntentResponse);
   }
@@ -404,7 +415,7 @@ class FakeMentorSourceRepository extends SourceRepository {
 
 class FakeLongTermMemory extends LongTermMemory {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<String> buildMemoryContext(String studentId) async => '';
@@ -470,6 +481,7 @@ Widget buildMentorTestApp({
   TopicRepository? topicRepository,
   PlannerService? plannerService,
   MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -510,7 +522,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
@@ -570,6 +582,12 @@ class FakeControllableVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionStream.stream;
+
+  @override
+  void dispose() {
+    unawaited(_transcriptionStream.close());
+    super.dispose();
+  }
 }
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {
@@ -629,4 +647,24 @@ class FakeMentorAnalytics extends LearningMethodAnalyticsService {
 
   @override
   Future<Result<Map<String,dynamic>>> getLearningInsights(String studentId) async => Result.success({});
+}
+
+/// Pumps in bounded steps until [finder] matches, then asserts it did.
+///
+/// Bounded instead of `pumpAndSettle`: the mentor screens can keep an
+/// animation running, which makes settling time out or advance fake time
+/// too far. The final [expect] is unconditional, so a timeout fails the
+/// test instead of silently continuing.
+Future<void> pumpUntilFound(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 80,
+  Duration step = const Duration(milliseconds: 100),
+}) async {
+  var remaining = maxPumps;
+  while (remaining > 0 && finder.evaluate().isEmpty) {
+    remaining--;
+    await tester.pump(step);
+  }
+  expect(finder, findsWidgets, reason: 'never appeared after $maxPumps pumps');
 }

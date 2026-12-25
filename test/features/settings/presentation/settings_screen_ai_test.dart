@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -9,6 +9,7 @@ import 'settings_screen_test_helpers.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -20,11 +21,12 @@ void main() {
 
   group('SettingsScreen - Model Parsing & Selection', () {
     testWidgets('AI model selection parses provider correctly', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: '{"data": [{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}}]}',
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: '{"data": [{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}}]}',
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -38,12 +40,101 @@ void main() {
       expect(find.text('Claude 3'), findsOneWidget);
     });
 
-    testWidgets('empty model list handled gracefully', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: '{"data": []}',
+    testWidgets('picking a model in the sheet prices models differently (#393)',
+        (tester) async {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {
+                'id': 'vendor/cheap',
+                'name': 'Cheap Model',
+                'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+              },
+              {
+                'id': 'vendor/flagship',
+                'name': 'Flagship Model',
+                'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+              },
+            ],
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
+      final meter = FakeLlmUsageMeter();
+
+      await pumpWithSettings(
+        tester,
+        apiKey: 'sk-test-key',
+        usageMeter: meter,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ListTile, 'Cheap Model'));
+      await tester.pumpAndSettle();
+
+      // The listing picked here taught the pricing table, so equal token
+      // counts no longer cost the same for a cheap and a flagship model.
+      final cheapCost = meter
+          .recordUsage(
+            id: 'cheap',
+            feature: 'chat',
+            modelId: 'vendor/cheap',
+            inputTokens: 1000,
+            outputTokens: 500,
+          )
+          .cost;
+      final flagshipCost = meter
+          .recordUsage(
+            id: 'flagship',
+            feature: 'chat',
+            modelId: 'vendor/flagship',
+            inputTokens: 1000,
+            outputTokens: 500,
+          )
+          .cost;
+      expect(flagshipCost, greaterThan(cheapCost));
+    });
+
+    testWidgets('non-chat models are not offered in the AI model picker (#2580)',
+        (tester) async {
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: '{"data": ['
+              '{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}},'
+              '{"id": "openai/text-embedding-3-small", "name": "Embedding Small", "providers": {"openrouter": {"id": "openrouter"}}}'
+              ']}',
+        ),
+      );
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Embedding Small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
+    });
+
+    testWidgets('empty model list handled gracefully', (tester) async {
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: '{"data": []}',
+        ),
+      );
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -71,11 +162,12 @@ void main() {
 
     testWidgets('tapping AI model with keyless Ollama and empty key opens the sheet',
         (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: '{"data": []}',
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: '{"data": []}',
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(
         tester,
@@ -94,12 +186,13 @@ void main() {
 
   group('SettingsScreen - Network Error Handling', () {
     testWidgets('shows error when model selection API returns non-200', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 500,
-        responseBody: '',
-        throwsError: true,
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 500,
+          responseBody: '',
+          throwsError: true,
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -115,11 +208,12 @@ void main() {
     });
 
     testWidgets('401 from the models endpoint shows an error with Retry', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 401,
-        responseBody: 'Unauthorized',
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 401,
+          responseBody: 'Unauthorized',
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -135,18 +229,19 @@ void main() {
     });
 
     testWidgets('Retry after a failed model load recovers the list', (tester) async {
-      HttpOverrides.global = SequenceSettingsHttpOverride([
-        const MapEntry(401, 'Unauthorized'),
-        MapEntry(
-          200,
-          jsonEncode({
-            'data': [
-              {'id': 'recovered/model', 'name': 'Recovered Model'},
-            ],
-          }),
-        ),
-      ]);
-      addTearDown(() => HttpOverrides.global = null);
+      useHttpOverrides(
+        SequenceSettingsHttpOverride([
+          const MapEntry(401, 'Unauthorized'),
+          MapEntry(
+            200,
+            jsonEncode({
+              'data': [
+                {'id': 'recovered/model', 'name': 'Recovered Model'},
+              ],
+            }),
+          ),
+        ]),
+      );
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -170,8 +265,7 @@ void main() {
     });
 
     testWidgets('shows timeout error message after network timeout', (tester) async {
-      HttpOverrides.global = TimeoutSettingsHttpOverride();
-      addTearDown(() => HttpOverrides.global = null);
+      useHttpOverrides(TimeoutSettingsHttpOverride());
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -186,11 +280,12 @@ void main() {
     });
 
     testWidgets('shows generic error on malformed response', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: 'not valid json {{{',
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: 'not valid json {{{',
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -220,17 +315,18 @@ void main() {
 
   group('SettingsScreen - Model Search Filtering', () {
     testWidgets('search filter narrows model list', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
-            {'id': 'google/gemini-pro', 'name': 'Gemini Pro', 'providers': {'google': {'id': 'google'}}},
-          ]
-        }),
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+              {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+              {'id': 'google/gemini-pro', 'name': 'Gemini Pro', 'providers': {'google': {'id': 'google'}}},
+            ]
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -254,17 +350,18 @@ void main() {
       expect(find.text('Gemini Pro'), findsNothing);
     });
 
-    testWidgets('search is case-insensitive', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
-          ]
-        }),
+    testWidgets('search is case- and accent-insensitive', (tester) async {
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+              {'id': 'anthropic/claude-3', 'name': 'Cláude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+            ]
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -279,25 +376,26 @@ void main() {
       await tester.enterText(searchField, 'CLAUDE');
       await tester.pumpAndSettle();
 
-      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Cláude 3'), findsOneWidget);
       expect(find.text('GPT-4'), findsNothing);
     });
 
     testWidgets('search finds models beyond the first 100 and selecting passes its id (#1067)', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            for (var i = 1; i <= 150; i++)
-              {
-                'id': 'provider/model-$i',
-                'name': 'Model $i',
-                'providers': {'provider': {'id': 'provider'}},
-              },
-          ],
-        }),
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              for (var i = 1; i <= 150; i++)
+                {
+                  'id': 'provider/model-$i',
+                  'name': 'Model $i',
+                  'providers': {'provider': {'id': 'provider'}},
+                },
+            ],
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -322,15 +420,16 @@ void main() {
     });
 
     testWidgets('selecting model calls onModelSelected and closes sheet', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
-          ]
-        }),
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+            ]
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -349,16 +448,17 @@ void main() {
 
     testWidgets('reopening the sheet starts from an empty search (#2388)',
         (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
-          ]
-        }),
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+              {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+            ]
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 
@@ -394,15 +494,16 @@ void main() {
     });
 
     testWidgets('no-match search shows an empty state (#2388)', (tester) async {
-      HttpOverrides.global = FakeSettingsHttpOverride(
-        responseStatusCode: 200,
-        responseBody: jsonEncode({
-          'data': [
-            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-          ]
-        }),
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: jsonEncode({
+            'data': [
+              {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+            ]
+          }),
+        ),
       );
-      addTearDown(() => HttpOverrides.global = null);
 
       await pumpWithSettings(tester, apiKey: 'sk-test-key');
 

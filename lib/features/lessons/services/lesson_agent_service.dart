@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:uuid/uuid.dart';
@@ -17,6 +18,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class LessonAgentService {
   static final Logger _logger = const Logger('LessonAgentService');
+
+  /// Per-call ceiling for source text interpolated into a lesson prompt (#939),
+  /// mirroring the slide-deck (8000) and flashcard (8000) generators so a
+  /// 250k-char textbook cannot overflow a small-context model in one call.
+  static const int maxSourceCharsPerLessonPrompt = 8000;
 
   final LlmService _llmService;
   final String _modelId;
@@ -57,20 +63,23 @@ class LessonAgentService {
         '';
     _taskManager?.startTask(taskId);
 
-    // Snapshot task IDs before the call so we can aggregate tokens from
-    // the LLM service's per-call task after it completes.
-    final preRunIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
+    // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
+    // zone value, exactly like IdleExecutor #575) as the default sessionId on
+    // every per-call LlmTask created during this run, so the aggregation below
+    // can never sweep in a concurrent tutor/prep task (#2242).
+    final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
 
     try {
-      final blocksResult = await _generateLessonBlocks(
-        subjectId,
-        topicId,
-        topicTitle,
-        localeName,
-        feature,
-        taskType,
+      final blocksResult = await runZoned(
+        () => _generateLessonBlocks(
+          subjectId,
+          topicId,
+          topicTitle,
+          localeName,
+          feature,
+          taskType,
+        ),
+        zoneValues: {prepAttributionKey: attributionId},
       );
       if (blocksResult.isFailure) {
         _taskManager?.failTask(
@@ -96,17 +105,20 @@ class LessonAgentService {
       }
       final lesson = saveResult.data!;
 
-      // Aggregate tokens from the LLM-service task created during this run.
+      // Aggregate tokens from LLM-service tasks attributed to THIS run only
+      // (matched by the attribution id above), then finish the parent with
+      // [LlmTaskManager.completeAggregatedTask] so portal totals count the
+      // per-call children once instead of parent + children (#889, #2242).
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (preRunIds.contains(t.id) || t.id == taskId) continue;
+          if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
         }
       }
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
@@ -203,6 +215,21 @@ class LessonAgentService {
       context: 'LessonAgentService',
     );
     if (itemsResult.isFailure) {
+      // Only prose that is not JSON at all may use the text fallback: a valid
+      // JSON payload of the wrong shape (scalar, object without the items
+      // key) must never be persisted as one raw-text block (#947). The
+      // shared decoder is the single judge of "is this JSON".
+      final decoded = LlmJson.decode(
+        llmResponse,
+        context: 'LessonAgentService',
+      );
+      if (decoded.isSuccess) {
+        _logger.w(
+          'LLM lesson JSON has an unexpected shape, not using it as text: '
+          '${itemsResult.error}',
+        );
+        return const <LessonBlock>[];
+      }
       _logger.w(
         'Failed to parse LLM lesson blocks, trying text fallback: '
         '${itemsResult.error}',
@@ -263,21 +290,29 @@ class LessonAgentService {
     LessonBlockType? currentType;
 
     void flush() {
-      if (currentType != null && buffer.isNotEmpty) {
-        blocks.add(LessonBlock(
-          id: const Uuid().v4(),
-          subjectId: subjectId,
-          lessonId: '',
-          type: currentType,
-          content: buffer.toString().trim(),
-          order: order++,
-        ));
-        buffer.clear();
-      }
+      // An empty buffer must not become an empty block (#948), and the
+      // content is trimmed before the emptiness check so whitespace-only
+      // segments are dropped too.
+      final content = buffer.toString().trim();
+      buffer.clear();
+      if (currentType == null || content.isEmpty) return;
+      blocks.add(LessonBlock(
+        id: const Uuid().v4(),
+        subjectId: subjectId,
+        lessonId: '',
+        type: currentType,
+        content: content,
+        order: order++,
+      ));
     }
+
+    // Fence-only lines are markdown delimiters, not content: gluing them to
+    // the first/last block contaminates it (#948).
+    final fencePattern = RegExp(r'^```[\w-]*\s*$');
 
     for (final line in lines) {
       final leftTrimmed = line.trimLeft();
+      if (fencePattern.hasMatch(leftTrimmed)) continue;
       final marker = _blockMarkerPattern.firstMatch(leftTrimmed);
       final markerType = marker == null
           ? null
@@ -294,17 +329,7 @@ class LessonAgentService {
       }
     }
 
-    if (buffer.isNotEmpty && currentType != null) {
-      blocks.add(LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: currentType,
-        content: buffer.toString().trim(),
-        order: order,
-      ));
-    }
-
+    flush();
     return blocks;
   }
 
@@ -395,8 +420,20 @@ class LessonAgentService {
     String? taskType,
   }) async {
     try {
+      // Bound the prompt like the sibling generators (#939): truncate oversized
+      // source text instead of interpolating up to 250k chars into one call.
+      var boundedSourceContent = sourceContent;
+      if (sourceContent.length > maxSourceCharsPerLessonPrompt) {
+        _logger.w(
+          'Truncating lesson source from ${sourceContent.length} to '
+          '$maxSourceCharsPerLessonPrompt chars for topic $topicId',
+        );
+        boundedSourceContent =
+            '${sourceContent.substring(0, maxSourceCharsPerLessonPrompt)}\n...[truncated]';
+      }
       final prompt = lookupAppLocalizations(Locale(localeName))
-          .lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+          .lessonBuildPromptFromSource(
+              boundedSourceContent, topicTitle, localeName);
 
       final result = await _llmService.chat(
         message: prompt,

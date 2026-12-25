@@ -42,6 +42,14 @@ class SecureApiKeyService {
     context: 'getBackupApiKey',
   );
 
+  /// Saves the key for one provider [service].
+  ///
+  /// The primary `sk_api_key` (used by the active/default provider) is only
+  /// written for the `default` service. A provider-scoped save writes
+  /// `sk_provider_<service>` and leaves the default key untouched, so
+  /// configuring one provider can never clobber another's key (#1429).
+  /// Each service's own key is authoritative for that service: [getForService]
+  /// reads `sk_api_key` for `default` and `sk_provider_<service>` otherwise.
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
         // Each service owns its own slot: saving a per-service credential
@@ -93,6 +101,19 @@ class SecureApiKeyService {
 final class ApiCredential {
   final String _secret;
   const ApiCredential(this._secret);
+
+  /// Resolves a credential [read] against the [previous] credential.
+  ///
+  /// A failed read keeps [previous]: the credential may exist but be
+  /// unreadable (a locked keyring, a migration error), so a failure must never
+  /// be masked as an empty key. A successful read is authoritative, including
+  /// an intentionally empty one - absent is not unreadable.
+  static ApiCredential resolve(Result<String?> read, ApiCredential previous) =>
+      read.when(
+        success: (value) => ApiCredential(value ?? ''),
+        failure: (_) => previous,
+      );
+
   String reveal()=>_secret;
   bool get isEmpty=>_secret.isEmpty;
   bool get isNotEmpty=>_secret.isNotEmpty;

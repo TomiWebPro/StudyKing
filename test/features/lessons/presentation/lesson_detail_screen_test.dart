@@ -1,3 +1,5 @@
+import '../../../helpers/model_grader.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,6 +49,7 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('{}');
 
@@ -62,6 +65,7 @@ class _StubLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {}
 }
 
@@ -104,7 +108,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
@@ -165,6 +169,7 @@ Widget _buildTestApp({
   lessonRepo.shouldThrow = shouldThrow;
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       lessonRepositoryProvider.overrideWithValue(lessonRepo),
       lessonRecapServiceProvider
           .overrideWithValue(recapService ?? _FakeLessonRecapService(recap)),
@@ -328,7 +333,7 @@ void main() {
       expect(find.text('Slide'), findsOneWidget);
     });
 
-    testWidgets('displays timer starting at 00 00', (tester) async {
+    testWidgets('displays timer starting at 00:00', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
           lessonId: 'l1',
@@ -341,7 +346,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
     });
 
     testWidgets('timer updates after one second', (tester) async {
@@ -358,7 +363,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
     });
 
     testWidgets('timer continues incrementing', (tester) async {
@@ -375,7 +380,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 5));
 
-      expect(find.text('00 05'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
     });
 
     testWidgets('dispose cancels the timer', (tester) async {
@@ -391,12 +396,12 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(seconds: 3));
-      expect(find.text('00 03'), findsOneWidget);
+      expect(find.text('00:03'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 3));
 
-      expect(find.text('00 03'), findsNothing);
+      expect(find.text('00:03'), findsNothing);
     });
 
     // #2475: lesson study must reach the shared recorder (session minutes,
@@ -615,6 +620,27 @@ void main() {
       expect(find.text('80.0%'), findsOneWidget);
     });
 
+    testWidgets('formats the recap participation count with grouping digits', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [_createLesson()],
+          recap: _recap().copyWith(participationMessages: 1234),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1234 must render as the locale-grouped "1,234", not the raw "1234".
+      expect(find.text('1,234'), findsOneWidget);
+      expect(find.text('1234'), findsNothing);
+    });
+
     testWidgets('does not render recap card when none exists', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
@@ -682,6 +708,51 @@ void main() {
       await tester.pump();
     });
 
+    // #3669: the practice route records its own session, so the lesson timer
+    // must not keep counting the same minutes while it is on top.
+    testWidgets('lesson timer pauses while recap practice route is open',
+        (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recap: _recap(),
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // 3 seconds of foreground lesson time.
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('00:03'), findsOneWidget);
+
+      // Open practice and stay there for 10 seconds.
+      final cta = find.text('Practise this topic');
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+      expect(find.text('Practice'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+
+      // Back in the lesson the timer resumes from 3 seconds, not 13.
+      Navigator.of(tester.element(find.text('Practice'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('00:03'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('00:05'), findsOneWidget);
+
+      // The recorded lesson session excludes the practice interval.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(recorder.recorded, hasLength(1));
+      expect(recorder.recorded.single['elapsed'], const Duration(seconds: 5));
+    });
+
     testWidgets('shows teaching mode icon button in app bar', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
@@ -713,6 +784,28 @@ void main() {
 
       expect(find.byType(BottomAppBar), findsOneWidget);
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
+    });
+
+    testWidgets('the tutor button in the bottom bar keeps its full height', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      for (final size in const [Size(375, 800), Size(800, 900), Size(1440, 900)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(_buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [_createLesson()],
+        ));
+        await tester.pumpAndSettle();
+        final button = find.descendant(
+          of: find.byType(BottomAppBar),
+          matching: find.byType(FilledButton),
+        );
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48), reason: '$size');
+      }
     });
 
     testWidgets('shows error snackbar with retry when load fails', (tester) async {
@@ -850,7 +943,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
@@ -1041,10 +1134,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       // Directly invoke PopScope's onPop to avoid Navigator.push harness hang
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
@@ -1065,10 +1158,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
       final target = popScopes.firstWhere((p) => p.canPop == false, orElse: () => popScopes.first);
@@ -1090,10 +1183,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
       final target = popScopes.firstWhere((p) => p.canPop == false, orElse: () => popScopes.first);
@@ -1160,6 +1253,14 @@ void main() {
       expect(capturedArgs, isNotNull);
       expect(capturedArgs!.subjectId, 'lesson-subject');
       // #1853: the opened lesson id rides along so the tutor reuses it.
+      expect(capturedArgs!.lessonId, 'l1');
+      expect(capturedArgs!.byCall, isFalse);
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Tutor'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Lesson by call'));
+      await tester.pumpAndSettle();
+      expect(capturedArgs!.byCall, isTrue);
       expect(capturedArgs!.lessonId, 'l1');
     });
     testWidgets('shows unreviewed marker and approve action for AI-generated lesson', (tester) async {

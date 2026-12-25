@@ -21,14 +21,30 @@ const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];
 
+typedef GoldenTheme = ThemeData Function(
+  ThemeMode mode, {
+  bool largeTouchTargets,
+});
+
+ThemeData regularGoldenTheme(
+  ThemeMode mode, {
+  bool largeTouchTargets = false,
+}) => mode == ThemeMode.dark
+    ? AppTheme.darkTheme(largeTouchTargets: largeTouchTargets)
+    : AppTheme.lightTheme(largeTouchTargets: largeTouchTargets);
+
+/// The theme every golden builder uses. A test of another interface style may
+/// replace it for its own run and must put it back.
+GoldenTheme goldenTheme = regularGoldenTheme;
+
 Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    theme: AppTheme.lightTheme(),
-    darkTheme: AppTheme.darkTheme(),
+    theme: goldenTheme(ThemeMode.light),
+    darkTheme: goldenTheme(ThemeMode.dark),
     themeMode: mode,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(
@@ -40,6 +56,64 @@ Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   );
 }
 
+/// The app-like [MaterialApp] used by screen golden builders.
+///
+/// [pushed] mounts [screen] as a pushed route, the shape production uses for
+/// non-tab screens, so chrome derived from [ModalRoute.impliesAppBarDismissal]
+/// (the `ScreenAppBar` leading back/close control, its hit target and the
+/// title gutter) is part of the golden. The default mounts [screen] as the
+/// root route, matching tab roots.
+///
+/// [themeData] overrides the theme derived from [theme] for variants such as
+/// high contrast or large touch targets; [boldText] mirrors the accessibility
+/// media query. [routes] and [initialRoute] allow a shallow extra route (for
+/// example a settings page pushed over the screen).
+Widget screenGoldenApp(
+  Widget screen, {
+  required Locale locale,
+  required ThemeMode theme,
+  double textScale = 1,
+  bool pushed = false,
+  bool fullscreenDialog = false,
+  ThemeData? themeData,
+  bool boldText = false,
+  Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
+  String? initialRoute,
+}) {
+  final resolvedTheme = themeData ?? goldenTheme(theme);
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: resolvedTheme,
+    darkTheme: resolvedTheme,
+    themeMode: theme,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        boldText: boldText,
+      ),
+      child: child!,
+    ),
+    initialRoute: initialRoute ?? (pushed ? '/screen' : null),
+    onGenerateRoute: pushed
+        ? (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            fullscreenDialog: fullscreenDialog && settings.name == '/screen',
+            builder: (_) =>
+                settings.name == '/screen' ? screen : const SizedBox.shrink(),
+          )
+        : null,
+    routes: routes,
+    home: pushed ? null : screen,
+  );
+}
+
+/// Renders [sizes] x both theme modes, and additionally sweeps [scales] on
+/// the sizes listed in [sweep] (the explicit opt-in list; every sweep entry
+/// must be part of [sizes]). For `scale != 1` the render must differ from the
+/// 1x render unless [assertTextScaleDiffers] is disabled for a textless widget.
 void visualMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build, {
@@ -52,9 +126,16 @@ void visualMatrix(
   ],
   List<Size> sweep = const [phone, desktop],
   List<double> scales = const [1, 1.5, 2],
+  bool assertTextScaleDiffers = true,
   bool checkPhoneAccessibility = false,
   AccessibilityGuideline contrastGuideline = textContrastGuideline,
 }) {
+  // A sweep entry that is not part of sizes would be silently dropped:
+  // fail loudly instead of rendering nothing for it.
+  assert(
+    sweep.every(sizes.contains),
+    'sweep $sweep must be a subset of sizes $sizes',
+  );
   if (const {
     'app_shell',
     'dashboard_screen',
@@ -98,35 +179,111 @@ void visualMatrix(
   for (final locale in visualLocales) {
     for (final size in sizes) {
       testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
-        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-          final png = await renderWidgetToPng(
-            build(locale, mode, 1),
-            size: size,
-            pixelRatio: 2,
-          );
-
-          await expectVisualGolden(
-            png,
-            buildGoldenPath(name, locale, size, mode),
-          );
-          if (!sweep.contains(size)) continue;
-          for (final scale in scales) {
-            final scaled = await renderWidgetToPng(
-              build(locale, mode, scale),
-              size: size,
-              pixelRatio: 2,
-            );
-
-            if (scale == 1) expect(scaled, orderedEquals(png));
-            await expectVisualGolden(
-              scaled,
-              buildGoldenPathWithTextScale(name, locale, size, scale, mode),
-            );
-          }
-        }
+        await runVisualMatrixCell(
+          name,
+          build,
+          locale: locale,
+          size: size,
+          swept: sweep.contains(size),
+          scales: scales,
+          assertTextScaleDiffers: assertTextScaleDiffers,
+        );
       });
     }
   }
+}
+
+/// Renders and exports one [visualMatrix] cell.
+///
+/// The 1.0x text scale is the baseline: it is exported once through
+/// [buildGoldenPath] and only re-rendered to assert it stays byte-identical
+/// ([orderedEquals]) - exporting it again under the `_x1.0_` sweep name would
+/// write a duplicate PNG with zero extra coverage (see issue #271). Every
+/// other scale is exported through [buildGoldenPathWithTextScale].
+///
+/// [exportGolden] is injectable so the sweep's export set can be asserted
+/// without writing golden files.
+@visibleForTesting
+Future<void> runVisualMatrixCell(
+  String name,
+  Widget Function(Locale, ThemeMode, double) build, {
+  required Locale locale,
+  required Size size,
+  required bool swept,
+  required List<double> scales,
+  bool assertTextScaleDiffers = true,
+  Future<void> Function(Uint8List png, String path) exportGolden =
+      expectVisualGolden,
+}) async {
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final png = await renderWidgetToPng(
+      build(locale, mode, 1),
+      size: size,
+      pixelRatio: 2,
+    );
+
+    await exportGolden(png, buildGoldenPath(name, locale, size, mode));
+    if (!swept) continue;
+    for (final scale in scales) {
+      final scaled = await renderWidgetToPng(
+        build(locale, mode, scale),
+        size: size,
+        pixelRatio: 2,
+      );
+
+      if (scale == 1) {
+        expect(scaled, orderedEquals(png));
+        continue;
+      }
+      if (assertTextScaleDiffers) {
+        // A build callback that ignores its scale argument produces
+        // byte-identical "scaled" renders that still match their own
+        // goldens - the sweep would pass while text scaling is broken.
+        // Textless widgets may opt out explicitly.
+        expect(
+          listEquals(scaled, png),
+          isFalse,
+          reason: '$name ${locale.languageCode} ${size.width} '
+              '${mode.name} ${scale}x must differ from the 1x render',
+        );
+      }
+      await exportGolden(
+        scaled,
+        buildGoldenPathWithTextScale(name, locale, size, scale, mode),
+      );
+    }
+  }
+}
+
+/// The contrast guideline takes the most common dark and light pixels around a
+/// text as its two colours. The Windows rasteriser leaves so many partly
+/// covered pixels on small text that an edge blend can outnumber the real text
+/// colour, failing text that passes comfortably. Painting larger makes the
+/// solid colour dominate again.
+final double _contrastSupersampling = Platform.isWindows ? 3 : 1;
+
+/// Lays [app] out at [size] but paints it [_contrastSupersampling] times
+/// larger. Font sizes, and so the guideline's thresholds, stay the same.
+Future<void> _pumpSupersampled(
+  WidgetTester tester,
+  Widget app,
+  Size size,
+) async {
+  tester.view.physicalSize = size * _contrastSupersampling;
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pumpWidget(
+    FittedBox(
+      alignment: Alignment.topLeft,
+      child: SizedBox.fromSize(
+        size: size,
+        child: MediaQuery(
+          data: MediaQueryData.fromView(tester.view).copyWith(size: size),
+          child: app,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 void _accessibilityMatrix(
@@ -152,10 +309,15 @@ void _accessibilityMatrix(
             androidTapTargetGuideline,
             iOSTapTargetGuideline,
             labeledTapTargetGuideline,
-            if (checkContrast) contrastGuideline,
           ]) {
             await expectLater(tester, meetsGuideline(guideline));
           }
+          if (!checkContrast) return;
+          if (_contrastSupersampling > 1) {
+            // Only for contrast: tap targets must be measured unscaled.
+            await _pumpSupersampled(tester, build(locale, mode, scale), size);
+          }
+          await expectLater(tester, meetsGuideline(contrastGuideline));
         });
       }
     }
@@ -163,14 +325,20 @@ void _accessibilityMatrix(
 }
 
 /// Capture a real screen after interactions, using the same output paths
-/// and pixel ratio as visualMatrix. Phone text-scale variants use light mode.
+/// and pixel ratio as visualMatrix.
+///
+/// Every [ThemeMode] x scale variant is rendered at both phone and desktop
+/// width: [modes] and [scales] are honoured at every size instead of being
+/// silently dropped at desktop. [desktopModes], when given, replaces
+/// [modes] at desktop width. Every variant must differ from the 1x light
+/// baseline, so a build callback that ignores its scale argument fails.
 void interactiveGoldens(
   String name,
   Widget Function(Locale, ThemeMode, double) build,
   Future<void> Function(WidgetTester, Locale) interact, {
   List<ThemeMode> modes = const [ThemeMode.light],
   List<double> scales = const [1],
-  List<ThemeMode> desktopModes = const [ThemeMode.light],
+  List<ThemeMode>? desktopModes,
 }) {
   for (final locale in visualLocales) {
     for (final size in [phone, desktop]) {
@@ -178,12 +346,11 @@ void interactiveGoldens(
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
-        final variants = {
+        final sizeModes = size == desktop ? desktopModes ?? modes : modes;
+        final variants = <(ThemeMode, double)>{
           (ThemeMode.light, 1.0),
-          for (final mode in size == desktop ? desktopModes : modes)
-            (mode, 1.0),
-          if (size == phone)
-            for (final scale in scales) (ThemeMode.light, scale),
+          for (final mode in sizeModes)
+            for (final scale in scales) (mode, scale),
         };
         late final Uint8List baseline;
         for (final (mode, scale) in variants) {

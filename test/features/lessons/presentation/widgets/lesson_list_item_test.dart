@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_list_item.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -99,6 +100,91 @@ void main() {
         heights.add(tester.getSize(find.byType(ListTile)).height);
       }
       expect(heights, hasLength(1));
+    }
+  });
+
+  testWidgets('meta line and every badge share the title left edge', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    final cases = <(Lesson, LessonStatusDisplay?, String Function(AppLocalizations))>[
+      (
+        createLesson(blockCount: 12, generatedBy: GeneratedBy.ai),
+        LessonStatusDisplay.completed,
+        (l10n) => l10n.completed,
+      ),
+      (createLesson(blockCount: 0), null, (l10n) => l10n.lessonUnavailable),
+    ];
+    for (final (lesson, status, badgeLabel) in cases) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          for (final locale in visualLocales) {
+            await tester.pumpWidget(
+              visualApp(
+                LessonListItem(
+                  lesson: lesson,
+                  topicTitle: 'Math',
+                  status: status,
+                ),
+                locale,
+                mode,
+                scale,
+              ),
+            );
+            await tester.pumpAndSettle();
+            final l10n = lookupAppLocalizations(locale);
+            final reason =
+                '${lesson.blocks.length} blocks, $locale, $mode, $scale';
+            final titleLeft = tester
+                .getTopLeft(find.text('Algebra Basics'))
+                .dx;
+            expect(
+              tester.getTopLeft(find.text(l10n.blocksCount(lesson.blocks.length))).dx,
+              titleLeft,
+              reason: 'block count indent: $reason',
+            );
+            final blockText = find.text(
+              l10n.blocksCount(lesson.blocks.length),
+            );
+            final blockLeft = tester.getTopLeft(blockText);
+            expect(
+              blockLeft.dx,
+              titleLeft,
+              reason: 'block count indent: $reason',
+            );
+            final badge = find.widgetWithText(
+              StatusBadge,
+              badgeLabel(l10n),
+            );
+            expect(badge, findsOneWidget);
+            final badgeRect = tester.getRect(badge);
+            final badgeLeft = badgeRect.topLeft;
+            expect(
+              badgeLeft.dx,
+              greaterThanOrEqualTo(titleLeft),
+              reason: 'badge starts left of the meta line: $reason',
+            );
+            final sameRun =
+                (badgeRect.center.dy - tester.getRect(blockText).center.dy)
+                    .abs() <
+                1;
+            if (!sameRun) {
+              expect(
+                badgeLeft.dx,
+                titleLeft,
+                reason: 'wrapped badge run indent: $reason',
+              );
+            }
+            expect(
+              tester.getSize(find.text(badgeLabel(l10n))).height,
+              lessThan(16 * scale),
+              reason: 'badge label wraps inside its pill: $reason',
+            );
+          }
+        }
+      }
     }
   });
 
@@ -251,6 +337,52 @@ void main() {
       ));
 
       expect(find.text('1 block'), findsOneWidget);
+    });
+
+    testWidgets('block count meta renders as a caption below the title', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        visualApp(
+          LessonListItem(lesson: createLesson(), topicTitle: 'Topic 1'),
+          const Locale('en'),
+          ThemeMode.light,
+          1,
+        ),
+      );
+
+      final title = tester.widget<Text>(find.text('Algebra Basics'));
+      final meta = tester.widget<Text>(find.text('3 blocks'));
+      final theme = Theme.of(tester.element(find.byType(LessonListItem)));
+      // Caption role (#226): labelMedium, not a bold label.
+      expect(meta.style?.fontSize, theme.textTheme.labelMedium?.fontSize);
+      expect(meta.style?.fontWeight, theme.textTheme.labelMedium?.fontWeight);
+      // Hierarchy title > meta: smaller and lighter than the lesson title.
+      expect(meta.style!.fontSize, lessThan(title.style!.fontSize!));
+      expect(
+        meta.style!.fontWeight!.value,
+        lessThan(title.style!.fontWeight!.value),
+      );
+      // Muted ink, distinct from the title's onSurface.
+      expect(meta.style?.color, theme.colorScheme.onSurfaceVariant);
+      expect(meta.style?.color, isNot(title.style?.color));
+    });
+
+    testWidgets('unavailable row keeps muted meta and title ink', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        LessonListItem(lesson: createLesson(blockCount: 0), topicTitle: 'Topic 1'),
+      ));
+
+      final theme = Theme.of(tester.element(find.byType(LessonListItem)));
+      final meta = tester.widget<Text>(find.text('0 blocks'));
+      final title = tester.widget<Text>(find.text('Algebra Basics'));
+      expect(meta.style?.color, theme.colorScheme.onSurfaceVariant);
+      expect(title.style?.color, theme.colorScheme.onSurfaceVariant);
     });
 
     testWidgets('renders zero block count correctly', (tester) async {

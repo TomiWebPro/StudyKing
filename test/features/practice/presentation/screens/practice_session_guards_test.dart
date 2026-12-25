@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -58,6 +59,25 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
   }) async {
     attempts++;
     if (shouldFail) return Result.failure('mastery write failed');
+    return Result.success(null);
+  }
+}
+
+/// Records what a completed practice session reports to the plan so a test
+/// can assert skipped questions are never credited to the daily target.
+class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  int? lastActualQuestions;
+  int? lastActualMinutes;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    lastActualMinutes = actualMinutes;
+    lastActualQuestions = actualQuestions;
     return Result.success(null);
   }
 }
@@ -179,6 +199,54 @@ void main() {
     );
 
     testWidgets(
+      'skipped questions are not persisted or credited as answered',
+      (tester) async {
+        final sessionRepo = FakeSessionRepository();
+        final orchestrator = _RecordingPlanOrchestrator();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+          question(
+            id: 'q2',
+            text: 'Second question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+        ];
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1', 'q2'],
+          sessionRepo: sessionRepo,
+          planOrchestrator: orchestrator,
+        ));
+        await _openSession(tester);
+
+        // Answer only the first question, then skip the second one.
+        await _answerTyped(tester, 'a');
+        await _tapNext(tester);
+        expect(find.text('Second question'), findsOneWidget);
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+
+        expect(sessionRepo.sessions, hasLength(1));
+        expect(
+          sessionRepo.sessions.first.questionsAnswered,
+          1,
+          reason: 'the skipped question was never answered',
+        );
+        expect(orchestrator.lastActualQuestions, 1,
+            reason: 'adherence must credit only answered questions');
+      },
+    );
+
+    testWidgets(
       'concurrent double-tap on Next persists exactly one session',
       (tester) async {
         final sessionRepo = _GatedSessionRepository();
@@ -232,6 +300,114 @@ void main() {
         expect(find.text('Open Session'), findsOneWidget);
         expect(sessionRepo.saveAttempts, 1);
         expect(sessionRepo.sessions, hasLength(1));
+      },
+    );
+
+    // #1728: two Next taps dispatched before the rebuild (same frame)
+    // must advance exactly once. Invoke the button callback twice
+    // synchronously — no pump between the taps.
+    testWidgets(
+      'double-tap Next on the penultimate question does not skip the last question',
+      (tester) async {
+        final sessionRepo = FakeSessionRepository();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+          question(
+            id: 'q2',
+            text: 'Second question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+          question(
+            id: 'q3',
+            text: 'Third question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'c',
+          ),
+        ];
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1', 'q2', 'q3'],
+          sessionRepo: sessionRepo,
+        ));
+        await _openSession(tester);
+
+        await _answerTyped(tester, 'a');
+        await _tapNext(tester);
+        expect(find.text('Second question'), findsOneWidget);
+
+        await _answerTyped(tester, 'b');
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+
+        // Two taps in the same frame: the second must be ignored by the
+        // synchronous re-entry guard, leaving q3 on screen (not completing
+        // the session before the last question is shown).
+        final nextButton =
+            tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, _l10n.next));
+        nextButton.onPressed!();
+        nextButton.onPressed!();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        // Finish the outgoing card's 100ms transition before typing:
+        // during it the previous (disabled) answer field is still mounted.
+        await tester.pumpAndSettle();
+
+        expect(find.text('Third question'), findsOneWidget);
+        expect(find.text(_l10n.practiceComplete), findsNothing);
+        expect(sessionRepo.sessions, isEmpty);
+
+        // Single-tap navigation still completes the session afterwards.
+        await _answerTyped(tester, 'c');
+        await _tapNext(tester);
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(sessionRepo.sessions, hasLength(1));
+      },
+    );
+
+    // #1727: clearing a typed answer emits null, so Submit disables and
+    // Skip reappears instead of recording an empty wrong attempt.
+    testWidgets(
+      'clearing a typed answer disables Submit and re-shows Skip',
+      (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Only question',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            ),
+          ]),
+          orderedQuestionIds: const ['q1'],
+        ));
+        await _openSession(tester);
+
+        FilledButton submitButton() => tester.widget<FilledButton>(
+              find.widgetWithText(FilledButton, _l10n.submitAnswer),
+            );
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+        expect(submitButton().onPressed, isNotNull);
+        expect(find.text(_l10n.skip), findsNothing);
+
+        await tester.enterText(find.byType(TextField).first, '');
+        await tester.pump();
+        expect(submitButton().onPressed, isNull);
+        expect(find.text(_l10n.skip), findsOneWidget);
+
+        // A whitespace-only answer cannot be submitted either.
+        await tester.enterText(find.byType(TextField).first, '   ');
+        await tester.pump();
+        expect(submitButton().onPressed, isNull);
+        expect(find.text(_l10n.skip), findsOneWidget);
       },
     );
 

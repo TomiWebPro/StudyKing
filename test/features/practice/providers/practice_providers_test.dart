@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -23,7 +21,6 @@ import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -509,10 +506,6 @@ void main() {
     });
 
     test('examSessionServiceProvider finishExam saves session to repository', () async {
-      final tempDir = Directory.systemTemp.createTempSync('provider_exam_test_');
-      try {
-        Hive.init(tempDir.path);
-      } catch (_) {}
       final fakeSessionRepo = FakeSessionRepository();
       final fakeStudentId = FakeStudentIdService();
       fakeStudentId.setStudentId('test-student');
@@ -547,10 +540,6 @@ void main() {
       expect(allSessionsResult.data!.length, 1);
       expect(allSessionsResult.data!.first.subjectId, 'sub-1');
       expect(allSessionsResult.data!.first.completed, isTrue);
-      await Hive.deleteFromDisk();
-      try {
-        tempDir.deleteSync(recursive: true);
-      } catch (_) {}
     });
 
     test('readinessScorerProvider scoreQuestions uses seeded mastery data', () async {
@@ -577,7 +566,7 @@ void main() {
       final scorer = container.read(readinessScorerProvider);
       final question = Question(id: 'q1', subjectId: 'sub-1', topicId: 't-1', text: 'q1', type: QuestionType.typedAnswer, difficulty: 2, markscheme: Markscheme(correctAnswer: 'yes'), createdAt: now, updatedAt: now);
 
-      final scored = await scorer.scoreQuestions([question]);
+      final scored = (await scorer.scoreQuestions([question])).data!;
 
       expect(scored.length, 1);
       expect(scored.first.question.id, 'q1');
@@ -626,10 +615,10 @@ void main() {
             createdAt: now,
             updatedAt: now,
           );
-      final scored = await scorer.scoreQuestions([
+      final scored = (await scorer.scoreQuestions([
         familyQuestion('base', 'variant'),
         familyQuestion('variant', 'base'),
-      ]);
+      ])).data!;
 
       // The provider-built scorer runs the production mastery-rules path:
       // the family is deduplicated and reported concept-mastered.
@@ -720,7 +709,8 @@ void main() {
       expect(result.data!.feedback, 'Slope and intercept are correct');
     });
 
-    test('llmAnswerEvaluatorProvider transcribes audio answers through the configured ASR engine', () async {
+    test('llmAnswerEvaluatorProvider requires a model verdict even for exact Whisper matches', () async {
+      final client = _FakeChatHttpClient(responseBody: '{}');
       final asrEngine = _FakeAsrEngine(
         result: const TranscriptionResult(
           text: ' photosynthesis ',
@@ -734,7 +724,7 @@ void main() {
               provider: LlmProvider.openRouter,
               apiKey: 'unused',
             ),
-            httpClient: _FakeChatHttpClient(responseBody: '{}'),
+            httpClient: client,
           )),
           whisperAsrEngineProvider.overrideWithValue(asrEngine),
         ],
@@ -748,8 +738,9 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      expect(result.data!.isCorrect, isTrue);
-      expect(result.data!.needsManualReview, isFalse);
+      expect(client.calls, 1);
+      expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.needsManualReview, isTrue);
       expect(asrEngine.lastFilePath, '/tmp/recording.m4a');
     });
 
@@ -1023,11 +1014,13 @@ class FakeAttemptRepositoryWithSeed extends AttemptRepository {
 
 class _FakeChatHttpClient extends http.BaseClient {
   final String responseBody;
+  int calls = 0;
 
   _FakeChatHttpClient({required this.responseBody});
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    calls++;
     return http.StreamedResponse(
       Stream.value(utf8.encode(responseBody)),
       200,

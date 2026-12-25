@@ -72,10 +72,19 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<List<Session>>> getByStudent(String studentId) async {
-    return Result.capture(() async {
-      final all = box.values.toList();
-      return all.where((s) => s.studentId == studentId).toList();
-    }, context: 'getByStudent');
+    // Implemented on top of the virtual [getAll] (sorted newest-first)
+    // so hand-written fakes that only override `getAll` keep serving
+    // student-scoped reads honestly instead of hitting an unopened box.
+    // The real [getAll] captures box errors into a failure Result, and
+    // a throwing override propagates to the caller's catch — matching
+    // the previous direct-`getAll` callers' failure semantics.
+    final allResult = await getAll();
+    if (allResult.isFailure) return allResult;
+    return Result.success(
+      (allResult.data ?? const <Session>[])
+          .where((s) => s.studentId == studentId)
+          .toList(),
+    );
   }
 
   /// Subject-scoped: a subject id belongs to exactly one profile's subject,
@@ -150,7 +159,7 @@ class SessionRepository extends Repository<Session> {
     var totalMs = 0;
     for (final s in allResult.data!) {
       if (s.studentId != studentId) continue;
-      totalMs += _durationMsOnDay(s, dayStart, dayEnd, now);
+      totalMs += creditedStudyMsInWindow(s, dayStart, dayEnd, now);
     }
     return Result.success(totalMs);
   }
@@ -163,80 +172,22 @@ class SessionRepository extends Repository<Session> {
   /// This is the canonical "session happened" predicate for the whole app:
   /// study-time folds, late-night/wellbeing checks and mentor prompt context
   /// must all use it instead of re-deriving their own filter, so a booked or
-  /// cancelled lesson is never counted as studied anywhere (#2839).
-  static bool sessionActuallyHappened(Session s) {
-    return s.completed ||
-        s.status == SessionStatus.completed ||
-        s.status == SessionStatus.inProgress ||
-        s.actualDurationMs > 0 ||
-        (s.endTime != null &&
-            s.status != SessionStatus.planned &&
-            s.status != SessionStatus.cancelled);
-  }
+  /// cancelled lesson is never counted as studied anywhere (#2839). The
+  /// definition lives in `study_time.dart` ([sessionWasStudied]) next to the
+  /// window-credit rules so there is exactly one.
+  static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
-  /// Milliseconds of [s] falling inside `[dayStart, dayEnd)`.
-  static int _durationMsOnDay(
-    Session s,
-    DateTime dayStart,
-    DateTime dayEnd,
-    DateTime now,
-  ) {
-    if (!sessionActuallyHappened(s)) return 0;
-    final start = s.startTime;
-    final end = s.endTime;
-    if (end != null) {
-      final intervalMs = end.difference(start).inMilliseconds;
-      if (intervalMs <= 0) {
-        final startInDay =
-            !start.isBefore(dayStart) && start.isBefore(dayEnd);
-        return startInDay ? s.actualDurationMs : 0;
-      }
-      final overlapStart = start.isAfter(dayStart) ? start : dayStart;
-      final overlapEnd = end.isBefore(dayEnd) ? end : dayEnd;
-      if (!overlapEnd.isAfter(overlapStart)) return 0;
-      final overlapMs = overlapEnd.difference(overlapStart).inMilliseconds;
-      final effectiveMs = s.actualDurationMs > 0
-          ? (s.actualDurationMs < intervalMs ? s.actualDurationMs : intervalMs)
-          : intervalMs;
-      return (effectiveMs * overlapMs) ~/ intervalMs;
-    }
-    if (s.status == SessionStatus.inProgress) {
-      // Running session: count [startTime, now] ∩ day. A persisted
-      // actualDurationMs ahead of the wall clock (clock skew only) wins.
-      var effectiveEnd = now;
-      if (s.actualDurationMs > 0) {
-        final actualEnd = start.add(Duration(milliseconds: s.actualDurationMs));
-        if (actualEnd.isAfter(effectiveEnd)) effectiveEnd = actualEnd;
-      }
-      return _overlapMs(start, effectiveEnd, dayStart, dayEnd);
-    }
-    // Legacy record that happened (actualDurationMs > 0) but never stored
-    // an endTime: its interval is [startTime, startTime + actualDurationMs].
-    if (s.actualDurationMs > 0) {
-      final effectiveEnd = start.add(Duration(milliseconds: s.actualDurationMs));
-      return _overlapMs(start, effectiveEnd, dayStart, dayEnd);
-    }
-    return 0;
-  }
-
-  static int _overlapMs(
-    DateTime start,
-    DateTime end,
-    DateTime dayStart,
-    DateTime dayEnd,
-  ) {
-    final overlapStart = start.isAfter(dayStart) ? start : dayStart;
-    final overlapEnd = end.isBefore(dayEnd) ? end : dayEnd;
-    if (!overlapEnd.isAfter(overlapStart)) return 0;
-    return overlapEnd.difference(overlapStart).inMilliseconds;
-  }
+  /// Lesson identity is independent of whether the session has started.
+  /// A non-tutoring session can still carry explicit lesson links (#1518).
+  static bool isLessonSession(Session s) =>
+      s.type == SessionType.tutoring || s.lessonIds.isNotEmpty;
 
   /// Returns per-subject study time (in milliseconds) for today, keyed by
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
   /// context (Vision Next-Term §3.1, `scenario_multisubject_juggling.md`).
   ///
-  /// Uses the same day bounds and [SessionRepository._durationMsOnDay] split as
+  /// Uses the same day bounds and [creditedStudyMsInWindow] split as
   /// [getTodayDurationMs], so the map is a true partition of the day's total:
   /// a running session contributes its elapsed time and a midnight-spanning
   /// session only the share inside today.
@@ -253,12 +204,13 @@ class SessionRepository extends Repository<Session> {
       final subjectId = s.subjectId;
       if (subjectId == null || subjectId.isEmpty) continue;
       bySubject[subjectId] = (bySubject[subjectId] ?? 0) +
-          _durationMsOnDay(s, dayStart, dayEnd, now);
+          creditedStudyMsInWindow(s, dayStart, dayEnd, now);
     }
     return Result.success(bySubject);
   }
 
   Future<Result<bool>> hasSchedulingConflict({
+    required String studentId,
     required DateTime startTime,
     required int durationMinutes,
     String? excludeSessionId,
@@ -267,6 +219,7 @@ class SessionRepository extends Repository<Session> {
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       final all = box.values.toList();
       for (final s in all) {
+        if (s.studentId != studentId) continue;
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
         final sEnd = s.endTime ??
             (s.plannedDurationMinutes != null
@@ -407,6 +360,17 @@ class SessionRepository extends Repository<Session> {
     }, context: 'clearAll');
   }
 
+  /// [getConsecutiveStudyDays] for one student's sessions only.
+  Future<Result<int>> getStudentStudyStreak(
+    String studentId, {
+    Set<DateTime> restDays = const {},
+  }) async =>
+      currentStreakLengthFromSessionsResult(
+        await getByStudent(studentId),
+        _clock.now(),
+        restDays: restDays,
+      );
+
   /// The student's current study streak in days.
   ///
   /// A failed session read is propagated as [Result.failure], never
@@ -414,19 +378,25 @@ class SessionRepository extends Repository<Session> {
   /// (architect-marker: failure-as-empty): consumers must show an
   /// error/unknown state instead of telling the student their streak
   /// is zero.
-  Future<Result<int>> getConsecutiveStudyDays() async {
-    final allResult = await getAll();
-    if (allResult.isFailure) {
-      return Result.failure(allResult.error ?? 'Session read failed');
-    }
-    // Canonical streak semantics (#351): today-or-yesterday anchor
-    // and real-study qualifying days live in study_streak.dart;
-    // cancelled / zero-duration sessions do not qualify.
-    return Result.success(
-      currentStreakLength(
-        qualifyingStudyDays(allResult.data!),
-        _clock.now(),
-      ),
+  ///
+  /// [restDays] are the active plan's planned rest days (see
+  /// [PersonalLearningPlan.restDays]): they are neutral in the walk, so
+  /// a rest day without study neither breaks nor extends the run
+  /// (#3958). Callers that cannot read the plan keep the default empty
+  /// set - a failed plan read must fall back to today's behaviour, never
+  /// to a zeroed streak.
+  Future<Result<int>> getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
+    // Canonical streak semantics (#351/#979): today-or-yesterday
+    // anchor and real-study qualifying days live in study_streak.dart,
+    // and a failed session read propagates as Result.failure via
+    // currentStreakLengthFromSessionsResult — never a successful 0.
+    // Cancelled / zero-duration sessions do not qualify.
+    return currentStreakLengthFromSessionsResult(
+      await getAll(),
+      _clock.now(),
+      restDays: restDays,
     );
   }
 }

@@ -1,20 +1,21 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'adherence_banner.dart';
@@ -38,7 +39,8 @@ class StudyPlanTab extends ConsumerStatefulWidget {
   ConsumerState<StudyPlanTab> createState() => _StudyPlanTabState();
 }
 
-class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
+class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
+    with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('StudyPlanTab');
   String? _selectedSubjectId;
   final TextEditingController _daysController = TextEditingController();
@@ -46,15 +48,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   final TextEditingController _planNameController = TextEditingController();
   final List<SyllableEntry> _syllabusEntries = [];
   bool _useMultiSyllabus = false;
-  List<Subject> _allSubjects = [];
-  bool _subjectsLoadFailed = false;
   bool _showValidation = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSubjects();
-  }
 
   @override
   void dispose() {
@@ -67,31 +61,29 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     super.dispose();
   }
 
-  Future<void> _loadSubjects() async {
-    try {
-      final repo = ref.read(subjectRepositoryProvider);
-      await repo.init();
-      final result = await repo.getAll();
-      if (result.isFailure) {
-        _logger.w('Failed to load subjects', result.error);
-        if (mounted) setState(() => _subjectsLoadFailed = true);
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          _allSubjects = result.data ?? [];
-          _subjectsLoadFailed = false;
-          if (_allSubjects.isNotEmpty && _selectedSubjectId == null) {
-            _selectedSubjectId = _allSubjects.first.id;
-          }
-        });
-      }
-    } catch (e) {
-      _logger.w('Failed to load subjects', e);
-      if (mounted) {
-        setState(() => _subjectsLoadFailed = true);
-      }
+  /// The subject the form acts on: the explicit selection when it still
+  /// exists in the list, otherwise the first loaded subject.
+  String? _effectiveSubjectId(List<Subject> subjects) {
+    final selected = _selectedSubjectId;
+    if (selected != null && subjects.any((s) => s.id == selected)) {
+      return selected;
     }
+    return subjects.firstOrNull?.id;
+  }
+
+  /// Placeholder for the subject slot while the shared list is loading: a
+  /// disabled dropdown with a localized hint, so no empty-state card or
+  /// "Create subject" action is shown for a list that simply is not here yet.
+  Widget _buildSubjectsLoading(BuildContext context, AppLocalizations l10n) {
+    return DropdownButtonFormField<String>(
+      isDense: true,
+      style: Theme.of(context).textTheme.bodyLarge,
+      decoration: InputDecoration(labelText: l10n.courseSubject),
+      hint: Text(l10n.loadingSubjects),
+      isExpanded: true,
+      items: const [],
+      onChanged: null,
+    );
   }
 
   Future<void> _generatePlan() async {
@@ -127,6 +119,25 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         final topicsResult = await topicRepo.getBySubject(
           entry.selectedSubjectId!,
         );
+        if (topicsResult.isFailure) {
+          // A failed read is not an empty subject: never tell the student to
+          // create topics that may already exist (#2130).
+          _logger.w(
+            'Failed to load topics for ${entry.selectedSubjectId}',
+            topicsResult.error,
+          );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10nGen.failedToLoadTopics),
+              action: SnackBarAction(
+                label: l10nGen.retry,
+                onPressed: () => _generatePlan(),
+              ),
+            ),
+          );
+          return;
+        }
         final topics = topicsResult.data ?? [];
         if (topics.isEmpty) {
           final subjectName =
@@ -188,8 +199,10 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       return;
     }
 
-    final selectedSubject = _selectedSubjectId != null
-        ? _allSubjects.where((s) => s.id == _selectedSubjectId).firstOrNull
+    final subjects = ref.read(subjectListProvider).valueOrNull ?? const <Subject>[];
+    final effectiveSubjectId = _effectiveSubjectId(subjects);
+    final selectedSubject = effectiveSubjectId != null
+        ? subjects.where((s) => s.id == effectiveSubjectId).firstOrNull
         : null;
     final daysValue = int.tryParse(_daysController.text);
     final hoursValue = int.tryParse(_hoursController.text);
@@ -200,17 +213,39 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue <= 0 ||
         hoursValue <= 0 ||
         hoursValue > 24) {
+      // The fields say themselves what is wrong with them. Without a subject
+      // there are no fields to say it.
       setState(() => _showValidation = true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
+      if (subjects.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.addSubjectFirst)));
+      }
       return;
     }
 
     final topicRepo = ref.read(topicRepositoryProvider);
     await topicRepo.init();
     final topicsResult = await topicRepo.getBySubject(selectedSubject.id);
+    if (topicsResult.isFailure) {
+      // A failed read is not an empty subject: never offer "Add Topic" for a
+      // subject whose topics merely could not be read (#2130).
+      _logger.w(
+        'Failed to load topics for ${selectedSubject.id}',
+        topicsResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10nGen.failedToLoadTopics),
+          action: SnackBarAction(
+            label: l10nGen.retry,
+            onPressed: () => _generatePlan(),
+          ),
+        ),
+      );
+      return;
+    }
     final hasTopics = (topicsResult.data ?? []).isNotEmpty;
     if (!hasTopics) {
       if (!mounted) return;
@@ -246,8 +281,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     );
   }
 
+  /// The Create Plan form (text controllers, picked subject, syllabus
+  /// entries) lives in this State; without keep-alive the offscreen
+  /// TabBarView page is disposed and switching tabs silently wipes it.
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
 
@@ -261,7 +303,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       ResponsiveUtils.formMaxWidth,
     );
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
-      return Center(
+      // Beside the figure every page begins at the same height.
+      return Align(
+        alignment: R99Style.maybeOf(context) == null
+            ? Alignment.center
+            : Alignment.topCenter,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
@@ -295,6 +341,18 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     PlannerState state,
     AppLocalizations l10n,
   ) {
+    final subjectsAsync = ref.watch(subjectListProvider);
+    final subjects = subjectsAsync.valueOrNull ?? const <Subject>[];
+    final effectiveSubjectId = _effectiveSubjectId(subjects);
+    final subjectDropdown = safeDropdown<String>(
+      items: subjects.map(
+        (s) => DropdownMenuItem(
+          value: s.id,
+          child: Text(s.name, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      current: effectiveSubjectId,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -327,14 +385,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const MissedLessonsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        if (_subjectsLoadFailed)
-          ErrorRetryWidget(
-            title: l10n.failedToLoadSubjects,
-            onRetry: _loadSubjects,
+        // Already large: scaling it further than 1.5x only wraps it (#234).
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.5,
+          child: Text(
+            l10n.createStudyPlan,
+            style: Theme.of(context).textTheme.titleLarge,
           ),
-        Text(
-          l10n.createStudyPlan,
-          style: Theme.of(context).textTheme.titleLarge,
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Align(
@@ -382,7 +439,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         if (_useMultiSyllabus)
           MultiSyllabusInput(
             entries: _syllabusEntries,
-            allSubjects: _allSubjects,
+            allSubjects: subjects,
             onAddEntry: () =>
                 setState(() => _syllabusEntries.add(SyllableEntry())),
             onRemoveEntry: (index) {
@@ -394,7 +451,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             onSubjectChanged: (index, subjectId) {
               setState(() {
                 _syllabusEntries[index].selectedSubjectId = subjectId;
-                _syllabusEntries[index].selectedSubjectTitle = _allSubjects
+                _syllabusEntries[index].selectedSubjectTitle = subjects
                     .where((s) => s.id == subjectId)
                     .firstOrNull
                     ?.name;
@@ -403,117 +460,118 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               });
             },
           )
-        else ...[
-          if (_allSubjects.isEmpty)
-            Card(
-              margin: const EdgeInsets.only(bottom: 16),
-              child: Padding(
-                padding: ResponsiveUtils.cardPadding(context),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.info_outline,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            l10n.noSubjectsYet,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      l10n.addSubjectFirst,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        else if (subjectsAsync.hasError && !subjectsAsync.hasValue)
+          ErrorRetryWidget(
+            title: l10n.failedToLoadSubjects,
+            onRetry: () => ref.invalidate(subjectListProvider),
+          )
+        else if (!subjectsAsync.hasValue)
+          _buildSubjectsLoading(context, l10n)
+        else if (subjects.isEmpty)
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: ResponsiveUtils.cardPadding(context),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.add),
-                      label: Text(l10n.createSubject),
-                      onPressed: () => Navigator.pushNamed(
-                        context,
-                        AppRoutes.subjectSelection,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.noSubjectsYet,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    l10n.addSubjectFirst,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: Text(l10n.createSubject),
+                    onPressed: () => Navigator.pushNamed(
+                      context,
+                      AppRoutes.subjectSelection,
+                    ),
+                  ),
+                ],
               ),
-            )
-          else ...[
-            DropdownButtonFormField<String>(
-              isDense: true,
-              style: Theme.of(context).textTheme.bodyLarge,
-              initialValue: _selectedSubjectId,
-              decoration: InputDecoration(labelText: l10n.courseSubject),
-              hint: Text(l10n.courseHint),
-              isExpanded: true,
-              items: _allSubjects
-                  .map(
-                    (s) => DropdownMenuItem(
-                      value: s.id,
-                      child: Text(s.name, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() => _selectedSubjectId = v),
             ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final narrow = constraints.maxWidth < ResponsiveUtils.xsMax;
-                Widget numberField(
-                  TextEditingController controller, {
-                  required bool days,
-                }) {
-                  final number = int.tryParse(controller.text);
-                  final invalid =
-                      number == null || number < 1 || (!days && number > 24);
-                  return TextField(
-                    controller: controller,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) {
-                      if (_showValidation) setState(() {});
-                    },
-                    decoration: InputDecoration(
-                      labelText: days ? l10n.days : l10n.hoursPerDay,
-                      helperText: days ? l10n.daysHelper : l10n.hoursHelper,
-                      helperMaxLines: 4,
-                      errorMaxLines: 4,
-                      errorText: _showValidation && invalid
-                          ? (days ? l10n.positiveDays : l10n.validHours)
-                          : null,
-                    ),
-                  );
-                }
-
-                final fields = [
-                  numberField(_daysController, days: true),
-                  numberField(_hoursController, days: false),
-                ];
-                if (narrow) {
-                  return Column(
-                    spacing: ResponsiveUtils.verticalSpacing(context),
-                    children: fields,
-                  );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: ResponsiveUtils.horizontalSpacing(context),
-                  children: [
-                    for (final field in fields) Expanded(child: field),
-                  ],
+          )
+        else ...[
+          DropdownButtonFormField<String>(
+            isDense: true,
+            style: Theme.of(context).textTheme.bodyLarge,
+            initialValue: subjectDropdown.value,
+            decoration: InputDecoration(
+              labelText: l10n.courseSubject,
+              errorText: _showValidation && effectiveSubjectId == null
+                  ? l10n.requiredField
+                  : null,
+            ),
+            hint: Text(l10n.courseHint),
+            isExpanded: true,
+            items: subjectDropdown.items,
+            onChanged: (v) => setState(() => _selectedSubjectId = v),
+          ),
+          SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < ResponsiveUtils.xsMax;
+              Widget numberField(
+                TextEditingController controller, {
+                required bool days,
+              }) {
+                final number = int.tryParse(controller.text);
+                final invalid =
+                    number == null || number < 1 || (!days && number > 24);
+                return TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) {
+                    if (_showValidation) setState(() {});
+                  },
+                  decoration: InputDecoration(
+                    labelText: days ? l10n.days : l10n.hoursPerDay,
+                    helperText: days ? l10n.daysHelper : l10n.hoursHelper,
+                    helperMaxLines: 4,
+                    errorMaxLines: 4,
+                    errorText: _showValidation && invalid
+                        ? (days ? l10n.positiveDays : l10n.validHours)
+                        : null,
+                  ),
                 );
-              },
-            ),
-          ],
+              }
+
+              final fields = [
+                numberField(_daysController, days: true),
+                numberField(_hoursController, days: false),
+              ];
+              if (narrow) {
+                return Column(
+                  spacing: ResponsiveUtils.verticalSpacing(context),
+                  children: fields,
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: ResponsiveUtils.horizontalSpacing(context),
+                children: [for (final field in fields) Expanded(child: field)],
+              );
+            },
+          ),
         ],
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         TextField(
@@ -523,7 +581,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             hintText: l10n.newStudyPlan,
           ),
         ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          height: R99Style.maybeOf(context) == null
+              ? ResponsiveUtils.verticalSpacing(context)
+              : 20,
+        ),
         SizedBox(
           width: ResponsiveUtils.breakpointOf(context).isXs
               ? double.infinity
@@ -544,13 +606,38 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: AppRadius.circularSm,
             ),
-            child: Text(switch (state.error) {
-              'failedToLoadPlan' ||
-              'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
-              _ => state.error!,
-            }, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    switch (state.error) {
+                      'failedToLoadPlan' ||
+                      'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+                      _ => state.error!,
+                    },
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+                // The banner outlives its source (an error set while this tab
+                // was unmounted is never consumed by the screen listener), so
+                // it must be dismissable (#3675).
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                  onPressed: () =>
+                      ref.read(plannerProvider.notifier).clearError(),
+                  icon: const Icon(Icons.close, size: AppIconSize.small),
+                  label: Text(l10n.dismiss),
+                ),
+              ],
+            ),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
         if (state.plan != null) ...[
@@ -609,7 +696,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         subjectId: subjectId,
         plannerService: plannerService,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .scheduleLesson(
                 topicId: topicId,

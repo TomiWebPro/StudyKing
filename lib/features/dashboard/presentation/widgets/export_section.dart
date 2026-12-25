@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
@@ -14,6 +17,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -56,14 +60,23 @@ class ExportSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
+        // One filled button per page in the 1999 interface, and here it is
+        // the ticket.
+        if (R99Style.maybeOf(context) != null)
+          OutlinedButton.icon(
             onPressed: () => _exportPDF(context, exportService, studentId),
             icon: const Icon(Icons.picture_as_pdf),
             label: Text(l10n.exportPdf),
+          )
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _exportPDF(context, exportService, studentId),
+              icon: const Icon(Icons.picture_as_pdf),
+              label: Text(l10n.exportPdf),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -120,7 +133,8 @@ class ExportSection extends ConsumerWidget {
                     fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
-            TextButton.icon(
+            // The browser version has no backup, as Settings says.
+            if (!kIsWeb) TextButton.icon(
               onPressed: () =>
                   _exportBackupDirect(context, ref),
               icon: Icon(Icons.backup, size: AppIconSize.small,
@@ -134,13 +148,15 @@ class ExportSection extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          l10n.backupRestoreHint,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (!kIsWeb) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.backupRestoreHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -168,7 +184,7 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 details,
@@ -428,7 +444,7 @@ class ExportSection extends ConsumerWidget {
                           .colorScheme
                           .errorContainer
                           .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -490,9 +506,12 @@ class ExportSection extends ConsumerWidget {
       final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if the user chose so: strip only credential
-      // material, keeping the rest of the settings preferences (#2077).
+      // material, keeping the rest of the settings preferences (#2077), and
+      // drop the profile PII box entirely (name, student id, learning goal -
+      // #2262).
       if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
         DataBackupService.stripSensitiveSettings(boxData);
+        boxData.remove(HiveBoxNames.profile);
       }
 
       // Warn before sharing an incomplete backup instead of proceeding
@@ -519,17 +538,53 @@ class ExportSection extends ConsumerWidget {
         if (proceed != true || !context.mounted) return;
       }
 
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
+      }
+
       final result = await backupService.exportAllData(boxData: boxData);
+      if (result.isFailure) {
+        if (context.mounted) {
+          _logger.w('Dashboard backup export failed', result.error);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(
+                  result.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (result.isSuccess && context.mounted) {
         final filePath = result.data!;
         final fileSize = await XFile(filePath).length();
-        final localeName = l10n.localeName;
-        final sizeStr = fileSize > 1048576
-            ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-            : fileSize > 1024
-                ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                : '$fileSize B';
-        final shareText = l10n.exportBackup;
+        final shareText = buildBackupShareText(l10n: l10n, fileSize: fileSize);
         // The export lives in the temp directory; delete it once the
         // share completes so the full backup does not linger there. A
         // failed share keeps the file so the user can retry (#921).
@@ -538,7 +593,7 @@ class ExportSection extends ConsumerWidget {
           share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
-              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+              text: shareText,
             ),
           ),
         );
@@ -641,4 +696,25 @@ class ExportSection extends ConsumerWidget {
 
     return buffer.toString();
   }
+}
+
+/// Builds the backup share text: localized title, locale-formatted date and
+/// human-readable size (#379).
+///
+/// The date uses the student's locale ([AppLocalizations.localeName]) instead
+/// of an ISO timestamp; [now] is injectable so the formatting is testable.
+@visibleForTesting
+String buildBackupShareText({
+  required AppLocalizations l10n,
+  required int fileSize,
+  DateTime? now,
+}) {
+  final localeName = l10n.localeName;
+  final sizeStr = fileSize > 1048576
+      ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+      : fileSize > 1024
+          ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+          : '$fileSize B';
+  return '${l10n.exportBackup} — '
+      '${DateFormat.yMd(localeName).format(now ?? DateTime.now())} — $sizeStr';
 }

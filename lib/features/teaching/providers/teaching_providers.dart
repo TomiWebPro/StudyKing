@@ -22,6 +22,13 @@ final teachingModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.tutor);
 });
 
+/// Model for the per-turn conversation-intent decision (#3471): cheap
+/// structured classification, so it uses the classification model instead of
+/// spending a full tutor-model call on every turn.
+final intentModelIdProvider = Provider<String>((ref) {
+  return ref.watch(modelRouterProvider).resolve(LlmTaskType.classification);
+});
+
 /// Model selected for exercise/answer evaluation (balanced capability).
 final evaluationModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.evaluation);
@@ -66,12 +73,13 @@ final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
 
 final tutorServiceProvider = Provider<TutorService>((ref) {
   final database = ref.watch(databaseProvider);
-  return TutorService(
+  final service = TutorService(
     database: database,
     llmService: ref.watch(llmServiceProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     modelId: ref.watch(teachingModelIdProvider),
+    intentModelId: ref.watch(intentModelIdProvider),
     exerciseEvaluator: ref.watch(exerciseEvaluatorProvider),
     conversationRepository: database.conversationRepository,
     voiceService: ref.watch(voiceServiceProvider),
@@ -93,6 +101,11 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     // picture are evaluated and recorded like text answers (#2099).
     visionInterpretationService: ref.watch(visionInterpretationServiceProvider),
   );
+  // Release the service's TaskReconstructor registration when the provider is
+  // rebuilt (e.g. locale change) or the container is disposed, so a stale
+  // TutorService never keeps reconstructing prep tasks (issue #2214).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final lessonRecapRepositoryProvider = Provider<LessonRecapRepository>((ref) {

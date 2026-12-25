@@ -115,4 +115,134 @@ void main() {
       expect(logs.single, isNot(contains('Stack:')));
     });
   });
+
+  // #1182: one structured redactor at the Logger boundary. Every level must
+  // scrub API key material before it reaches debugPrint, whatever shape the
+  // payload has (nested JSON, escaped quotes, single quotes, query string).
+  group('secret redaction at the Logger boundary (#1182)', () {
+    const rawKey = 'sk-live-SENTINEL-0123456789abcdef';
+    const redacted = '[REDACTED]';
+
+    late Logger logger;
+    late List<String> logs;
+
+    setUp(() {
+      logger = const Logger('RedactionTest');
+      logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+      Logger.setVerbose(true);
+      addTearDown(() => Logger.setVerbose(false));
+    });
+
+    void logAllLevels(String payload) {
+      logger.d(payload);
+      logger.i(payload);
+      logger.w(payload);
+      logger.e(payload);
+    }
+
+    test('nested JSON API keys are redacted at every level', () {
+      logAllLevels('{"request":{"headers":{"API_KEY":"$rawKey"}},"model":"m1"}');
+
+      expect(logs, hasLength(4));
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), contains(redacted));
+      expect(logs.join('\n'), contains('m1'));
+    });
+
+    test('escaped quotes in JSON and in plain text are fully redacted', () {
+      logAllLevels('{"apiKey":"ab\\"cd$rawKey"}');
+      logAllLevels('prefix "apiKey": "ab\\"cd$rawKey" suffix');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), isNot(contains('cd$rawKey')));
+    });
+
+    test('single-quoted and query-string forms are redacted', () {
+      logAllLevels("{'api_key': '$rawKey'}");
+      logAllLevels('GET https://example.test/v1?api_key=$rawKey&model=m1');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('case variants are redacted', () {
+      logAllLevels('{"Api-Key":"$rawKey"}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('a malformed JSON payload with key material does not recurse', () {
+      // Trailing comma: jsonDecode throws, so the redactor logs a debug line
+      // from inside redaction. The boundary must not re-enter itself.
+      logger.d('{"apiKey": "$rawKey",}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('messages without key-like tokens are logged unchanged', () {
+      logger.i('hello world');
+
+      expect(logs.single, endsWith('hello world'));
+    });
+
+    // #4034: the cheap prefilter in Logger must know every shape the shared
+    // pattern list in secret_redaction.dart scrubs. Each sample below matches
+    // one credential prefix from that list; if a prefix is dropped from the
+    // prefilter, Logger short-circuits before redaction and the raw value
+    // reaches debugPrint unredacted, failing these tests.
+    const syntheticSecrets = <String, String>{
+      'sk-': 'sk-live-SENTINEL-0123456789abcdef',
+      'AIza': 'AIzaSyA-SENTINEL-0123456789',
+      'ghp_': 'ghp_SENTINEL0123456789',
+      'github_pat_': 'github_pat_SENTINEL_0123456789',
+      'AKIA': 'AKIASENTINEL0123456789',
+      'xoxb-': 'xoxb-SENTINEL-0123456789',
+    };
+
+    for (final entry in syntheticSecrets.entries) {
+      final prefix = entry.key;
+      final secret = entry.value;
+
+      test('$prefix credential is redacted at i and w', () {
+        logger.i('info payload $secret');
+        logger.w('warn payload $secret');
+
+        expect(logs, hasLength(2));
+        for (final line in logs) {
+          expect(line, contains(redacted));
+          expect(line, isNot(contains(secret)));
+        }
+      });
+
+      test('$prefix credential is redacted in warn error and stack', () {
+        logger.w(
+          'warn payload $secret',
+          Exception('boom $secret'),
+          StackTrace.fromString('explicit-trace $secret'),
+        );
+
+        expect(logs, hasLength(1));
+        final line = logs.single;
+        expect(line, contains('Error:'));
+        expect(line, contains('Stack:'));
+        expect(line, isNot(contains(secret)));
+        // One marker for the message, one for the exception, one for the
+        // explicit stack.
+        expect(redacted.allMatches(line), hasLength(3));
+      });
+    }
+
+    test('ordinary bearer prose survives unchanged', () {
+      logger.i('the bearer of bad news arrived');
+      logger.w('the bearer of bad news', Exception('boom'));
+
+      expect(logs, hasLength(2));
+      expect(logs.first, endsWith('the bearer of bad news arrived'));
+      expect(logs.last, contains('the bearer of bad news'));
+    });
+  });
 }

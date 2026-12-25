@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,5 +170,40 @@ void main() {
       tester.widget<StudyChart>(find.byType(StudyChart)).data.kind,
       PlotKind.line,
     );
+  });
+
+  testWidgets('table exposes table, row and columnHeader semantics', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(lesson('| a | b |\n|---|---|\n| 1 | 2 |'));
+    await tester.pumpAndSettle();
+
+    final tableNode = tester.getSemantics(find.byType(Table));
+    expect(tableNode.getSemanticsData().role, SemanticsRole.table);
+
+    final rowRoles = <SemanticsRole>[];
+    final headerCellRoles = <SemanticsRole>[];
+    final dataCellRoles = <SemanticsRole>[];
+    var rowIndex = 0;
+    tableNode.visitChildren((row) {
+      rowRoles.add(row.getSemanticsData().role);
+      final isHeaderRow = rowIndex == 0;
+      row.visitChildren((cell) {
+        (isHeaderRow ? headerCellRoles : dataCellRoles).add(
+          cell.getSemanticsData().role,
+        );
+        return true;
+      });
+      rowIndex++;
+      return true;
+    });
+    expect(rowRoles, isNotEmpty);
+    expect(rowRoles, everyElement(SemanticsRole.row));
+    expect(headerCellRoles, isNotEmpty);
+    expect(headerCellRoles, everyElement(SemanticsRole.columnHeader));
+    expect(dataCellRoles, isNotEmpty);
+    expect(dataCellRoles, everyElement(SemanticsRole.cell));
+    handle.dispose();
   });
 }

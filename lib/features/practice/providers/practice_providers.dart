@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
@@ -10,17 +11,17 @@ import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, modelRouterProvider;
-import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
-    show whisperAsrEngineProvider;
+    show llmAnswerEvaluatorProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
-import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider;
+
+export 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 
 /// Injectable clock for practice timing (question start / timeSpentMs),
 /// so widget tests can advance time deterministically instead of relying
@@ -55,6 +56,9 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
+    dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -71,32 +75,6 @@ final masteryGraphServiceProvider = Provider<MasteryGraphService>((ref) {
   );
 });
 
-final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
-  final llmService = ref.watch(llmServiceProvider);
-  // Rich answers include drawings/graphs, so the grading client must reach a
-  // model that can actually see the submission.
-  final router = ref.watch(modelRouterProvider);
-  final evaluationModelId = router.resolve(LlmTaskType.evaluation);
-  final modelId = router.resolveMultimodal(
-    preferredModelId: evaluationModelId,
-  );
-  final asrEngine = ref.watch(whisperAsrEngineProvider);
-  return LlmAnswerEvaluator(
-    llmClient: LlmGradingMultimodalClient(
-      llmService: llmService,
-      modelId: modelId,
-    ),
-    // ASR transcripts are graded by text: a paraphrase mismatch must reach
-    // the LLM (or manual review), never an automatic incorrect verdict (#2141).
-    textLlmClient: LlmGradingTextClient(
-      llmService: llmService,
-      modelId: evaluationModelId,
-    ),
-    transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
-    messages: ValidationMessagesForEvaluator.english,
-  );
-});
-
 final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
   return MasteryRecorder(
     masteryGraphService: ref.watch(masteryGraphServiceProvider),
@@ -104,6 +82,8 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     attemptRepo: ref.watch(attemptRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -121,7 +101,13 @@ final examSessionServiceProvider = Provider<ExamSessionService>((ref) {
     sessionRepo: ref.watch(sessionRepositoryProvider),
     studentIdService: ref.watch(studentIdServiceProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    planOrchestrator: ref.watch(planOrchestratorProvider),
   );
+});
+
+/// In-progress session drafts shared by the practice and exam screens.
+final sessionDraftRepositoryProvider = Provider<SessionDraftRepository>((ref) {
+  return SessionDraftRepository();
 });
 
 final mistakeReviewServiceProvider = Provider<MistakeReviewService>((ref) {
@@ -130,5 +116,6 @@ final mistakeReviewServiceProvider = Provider<MistakeReviewService>((ref) {
     questionRepo: ref.watch(questionRepositoryProvider),
   );
 });
+
 
 
