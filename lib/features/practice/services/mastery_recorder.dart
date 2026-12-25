@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -9,7 +10,6 @@ import 'package:studyking/features/practice/services/spaced_repetition_engine.da
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
@@ -29,6 +29,53 @@ class RichAttemptOutcome {
   });
 }
 
+/// Truthful outcome of a [MasteryRecorder] write.
+enum MasteryRecordOutcome {
+  /// Every write persisted; the answer was recorded exactly once.
+  recorded,
+
+  /// Nothing was persisted; retrying the same answer is safe.
+  retryableFailure,
+
+  /// The mastery write committed but a follow-up write failed. Retrying
+  /// would advance mastery/SM-2 a second time, so callers must not retry.
+  partialNonRetryable,
+}
+
+/// Typed error codes a [MasteryRecorder] puts in [Result.error].
+///
+/// [Result] keeps its single failure channel; domain-specific codes follow
+/// the spaced-repetition error-code precedent instead of adding a parallel
+/// field to the shared type.
+enum MasteryRecordErrorCode {
+  /// The mastery write committed but a follow-up write failed. Not
+  /// retryable: mastery/SM-2 already advanced.
+  partialWriteNonRetryable;
+
+  /// Parses a code from an error string produced by this recorder.
+  static MasteryRecordErrorCode? tryParse(String? error) {
+    if (error == null) return null;
+    for (final code in values) {
+      if (error == code.name || error.startsWith('${code.name}: ')) {
+        return code;
+      }
+    }
+    return null;
+  }
+}
+
+extension MasteryRecordOutcomeX on Result<void> {
+  /// Classifies this result so a partial write is never mistaken for a clean
+  /// failure that can be retried.
+  MasteryRecordOutcome get masteryOutcome {
+    if (isSuccess) return MasteryRecordOutcome.recorded;
+    return MasteryRecordErrorCode.tryParse(error) ==
+            MasteryRecordErrorCode.partialWriteNonRetryable
+        ? MasteryRecordOutcome.partialNonRetryable
+        : MasteryRecordOutcome.retryableFailure;
+  }
+}
+
 class MasteryRecorder {
   static final Logger _logger = const Logger('MasteryRecorder');
   final MasteryGraphService _masteryGraphService;
@@ -37,6 +84,8 @@ class MasteryRecorder {
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
   final StudentIdService? _studentIdService;
+  final int Function() _minIntervalDays;
+  final int Function() _maxIntervalDays;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -45,7 +94,13 @@ class MasteryRecorder {
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
     StudentIdService? studentIdService,
+    int Function()? minIntervalDays,
+    int Function()? maxIntervalDays,
   })  : _masteryGraphService = masteryGraphService,
+        _minIntervalDays =
+            minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
+        _maxIntervalDays =
+            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
@@ -99,7 +154,7 @@ class MasteryRecorder {
 
     EvaluationResult evaluation;
     if (_evaluator != null) {
-      final evalResult = await _evaluateRich(type, userAnswer, question.markscheme);
+      final evalResult = await _evaluateRich(question, userAnswer);
       if (evalResult.isSuccess) {
         evaluation = evalResult.data!;
       } else {
@@ -149,7 +204,10 @@ class MasteryRecorder {
       timestamp: timestamp,
     );
     if (recordResult.isFailure) {
-      return Result.failure(recordResult.error);
+      return Result.failure(
+        recordResult.error,
+        errorKind: recordResult.errorKind,
+      );
     }
 
     return Result.success(RichAttemptOutcome(
@@ -166,19 +224,45 @@ class MasteryRecorder {
       type == QuestionType.audioRecording;
 
   Future<Result<EvaluationResult>> _evaluateRich(
-    QuestionType type,
+    Question question,
     String userAnswer,
-    Markscheme? markscheme,
   ) {
-    switch (type) {
+    switch (question.type) {
       case QuestionType.graphDrawing:
-        return _evaluator!.evaluateGraphDrawing(userAnswer, markscheme);
+        // Typed graph descriptions (keyboard path) must not be sent to the
+        // multimodal image client as base64: grade them as text instead.
+        if (LlmAnswerEvaluator.imageMimeType(userAnswer) == null) {
+          final markscheme = question.markscheme;
+          if (markscheme == null) {
+            return Future.value(
+              Result<EvaluationResult>.failure(
+                'No markscheme for graph text answer',
+              ),
+            );
+          }
+          return _evaluator!.evaluateTextAnswer(
+            question: question.text,
+            options: question.options,
+            kind: question.type.name,
+            answer: userAnswer,
+            markscheme: markscheme,
+          );
+        }
+        return _evaluator!.evaluateGraphDrawing(
+          userAnswer,
+          question.markscheme,
+        );
       case QuestionType.fileUpload:
-        return _evaluator!.evaluateFileUpload(userAnswer, markscheme);
+        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme);
       case QuestionType.audioRecording:
-        return _evaluator!.evaluateAudioRecording(userAnswer, markscheme);
+        return _evaluator!.evaluateAudioRecording(
+          userAnswer,
+          question.markscheme,
+        );
       default:
-        return Future.value(Result<EvaluationResult>.failure('Not a rich question type'));
+        return Future.value(
+          Result<EvaluationResult>.failure('Not a rich question type'),
+        );
     }
   }
 
@@ -194,8 +278,11 @@ class MasteryRecorder {
     DateTime? timestamp,
   }) async {
     final now = timestamp ?? DateTime.now();
-    StudentAttempt? attempt;
 
+    // Phase 1: read + pure SM-2 computation. Nothing is persisted here, so
+    // any failure is retry-safe.
+    final Question question;
+    final SM2Result srResult;
     try {
       // A storage failure must never masquerade as a missing question: the
       // repository error is propagated, and Question_not_found is only
@@ -207,84 +294,44 @@ class MasteryRecorder {
       );
       if (questionResult.isFailure) {
         return Result.failure(
-          questionResult.error,
+          questionResult.error ?? 'Question_not_found: $questionId',
           errorKind: questionResult.errorKind,
         );
       }
-      final question = questionResult.data!;
+      question = questionResult.data!;
 
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,
         confidence: confidence,
       );
-      final currentSrData = _deserializeSrData(question.srDataJson);
-      final srResult = _srEngine.scheduleReview(
+      srResult = _srEngine.scheduleReview(
         questionId: questionId,
         grade: grade,
-        currentData: currentSrData,
+        currentData: _deserializeSrData(question.srDataJson),
         now: now,
+        minInterval: Duration(days: _minIntervalDays()),
+        maxInterval: Duration(days: _maxIntervalDays()),
       );
-
-      // A timestamp-derived id collides when two attempts for the same
-      // question land in the same millisecond and the repository `put`
-      // overwrites the first one. A v4 uuid is unique per attempt.
-      attempt = StudentAttempt(
-        id: const Uuid().v4(),
-        studentId: studentId,
-        questionId: questionId,
-        subjectId: subjectId,
-        isCorrect: isCorrect,
-        timeSpentMs: timeSpentMs,
-        confidence: confidence,
-        timestamp: now,
-        userAnswer: userAnswer,
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Failed to prepare attempt for question $questionId',
+        e,
+        stackTrace,
       );
-      final attemptResult = await _attemptRepo.create(attempt);
-      if (attemptResult.isFailure) {
-        _logger.w(
-          'Failed to persist attempt for question $questionId',
-          attemptResult.error,
-        );
-        return Result.failure(attemptResult.error);
-      }
+      return Result.failure(e.toString());
+    }
 
+    // Phase 2: the authoritative mastery write is the commit point of this
+    // unit of work. It owns SM-2 (the question mastery state stores the next
+    // review) and applies the topic/question updates exactly once for this
+    // answer. Nothing has been persisted before it, so a failure or throw
+    // here leaves nothing to restore and the caller may safely retry.
+    try {
       // Answering a question is studying: refresh lastActivityAt
       // so absence gates measure real activity in a long-running
       // session instead of the app launch instant.
-      await (_studentIdService ?? StudentIdService.shared)
-          .updateLastActivity();
+      await (_studentIdService ?? StudentIdService.shared).updateLastActivity();
 
-      // Save the SM-2 payload before the mastery graph write. If this
-      // save fails, no mastery state has been touched yet, so deleting
-      // the just-created attempt makes the failure fully retry-safe.
-      final updatedQuestion = question.copyWith(
-        nextReview: srResult.nextReview,
-        srDataJson: _serializeSrData(srResult.updatedData),
-      );
-      final questionSaveResult = await _questionRepo.save(
-        questionId,
-        updatedQuestion,
-      );
-      if (questionSaveResult.isFailure) {
-        _logger.w(
-          'Failed to update spaced-repetition data for question $questionId',
-          questionSaveResult.error,
-        );
-        if (await _deleteAttempt(attempt.id)) {
-          return Result.failure(questionSaveResult.error);
-        }
-        // Compensation failed: the attempt is persisted, so report
-        // success rather than inviting a retry that stores it twice.
-        _logger.w(
-          'Attempt for question $questionId persisted but spaced-repetition save failed and compensation delete failed; treating attempt as unit of success',
-          questionSaveResult.error,
-        );
-        return Result.success(null);
-      }
-
-      // Single authoritative mastery write: the graph service applies
-      // the topic and question updates (including the SM-2 next review)
-      // exactly once for this answer.
       final masteryResult = await _masteryGraphService.recordAttempt(
         studentId: studentId,
         topicId: topicId,
@@ -300,44 +347,94 @@ class MasteryRecorder {
         _logger.w(
           'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
         );
-        final deleted = await _deleteAttempt(attempt.id);
-        final restoredResult = await _questionRepo.save(questionId, question);
-        if (deleted && restoredResult.isSuccess) {
-          return Result.failure(masteryResult.error);
-        }
-        // Compensation incomplete: do not invite a blind retry, which
-        // would store a second attempt and advance SM-2 again.
-        _logger.w(
-          'Attempt for question $questionId persisted but mastery write failed and compensation was incomplete (deleted: $deleted, question restored: ${restoredResult.isSuccess}); treating attempt as unit of success',
-          masteryResult.error,
+        return Result.failure(
+          masteryResult.error ?? 'Mastery write failed: unknown error',
+          errorKind: masteryResult.errorKind,
         );
-        return Result.success(null);
       }
-
-      // Variant-family aggregation: a family is one concept, so once enough
-      // distinct variants are demonstrated the concept-level verdict must
-      // reach the base question too (#2100).
-      await _aggregateVariantFamilyMastery(
-        studentId: studentId,
-        question: question,
-        now: now,
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Mastery write threw for question $questionId; nothing persisted, retry is safe',
+        e,
+        stackTrace,
       );
-
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('MasteryRecorder.recordAttempt failed', e);
-      if (attempt != null && await _deleteAttempt(attempt.id)) {
-        return Result.failure(e.toString());
-      }
-      if (attempt != null) {
-        _logger.w(
-          'Attempt persisted but a later step threw and compensation delete failed; treating attempt as unit of success',
-          e,
-        );
-        return Result.success(null);
-      }
       return Result.failure(e.toString());
     }
+
+    // Phase 3: follow-up writes after the commit point. A failure here is a
+    // partial write - mastery (and the SM-2 next review it owns) already
+    // advanced - so it is reported as non-retryable instead of success.
+    try {
+      // A timestamp-derived id collides when two attempts for the same
+      // question land in the same millisecond and the repository `put`
+      // overwrites the first one. A v4 uuid is unique per attempt.
+      final attempt = StudentAttempt(
+        id: const Uuid().v4(),
+        studentId: studentId,
+        questionId: questionId,
+        subjectId: subjectId,
+        isCorrect: isCorrect,
+        timeSpentMs: timeSpentMs,
+        confidence: confidence,
+        timestamp: now,
+        userAnswer: userAnswer,
+      );
+      final attemptResult = await _attemptRepo.create(attempt);
+      if (attemptResult.isFailure) {
+        return _partialFailure(
+          'Attempt write failed after mastery commit for question $questionId',
+          attemptResult.error,
+        );
+      }
+
+      final updatedQuestion = question.copyWith(
+        nextReview: srResult.nextReview,
+        srDataJson: _serializeSrData(srResult.updatedData),
+      );
+      final questionSaveResult = await _questionRepo.save(
+        questionId,
+        updatedQuestion,
+      );
+      if (questionSaveResult.isFailure) {
+        return _partialFailure(
+          'SM-2 payload save failed after mastery commit for question $questionId',
+          questionSaveResult.error,
+        );
+      }
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Follow-up write threw after mastery commit for question $questionId',
+        e,
+        stackTrace,
+      );
+      return _partialFailure(
+        'Follow-up write threw after mastery commit for question $questionId',
+        e.toString(),
+      );
+    }
+
+    // Variant-family aggregation: a family is one concept, so once enough
+    // distinct variants are demonstrated the concept-level verdict must
+    // reach the base question too (#2100).
+    await _aggregateVariantFamilyMastery(
+      studentId: studentId,
+      question: question,
+      now: now,
+    );
+
+    return Result.success(null);
+  }
+
+  /// Reports a write that committed mastery but failed a follow-up step.
+  ///
+  /// Never returns success: the [MasteryRecordErrorCode.partialWriteNonRetryable]
+  /// code tells callers that a retry would advance mastery/SM-2 a second time.
+  Result<void> _partialFailure(String message, String? detail) {
+    final error = detail == null ? message : '$message: $detail';
+    _logger.w(error);
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: $error',
+    );
   }
 
   /// Re-aggregates a variant family's per-variant mastery through
@@ -474,22 +571,6 @@ class MasteryRecorder {
         'Variant concept-mastery aggregation failed for ${question.id}',
         e,
       );
-    }
-  }
-
-  Future<bool> _deleteAttempt(String attemptId) async {
-    try {
-      final result = await _attemptRepo.delete(attemptId);
-      if (result.isFailure) {
-        _logger.w(
-          'Failed to delete attempt $attemptId during compensation',
-          result.error,
-        );
-      }
-      return result.isSuccess;
-    } catch (e) {
-      _logger.w('Failed to delete attempt $attemptId during compensation', e);
-      return false;
     }
   }
 

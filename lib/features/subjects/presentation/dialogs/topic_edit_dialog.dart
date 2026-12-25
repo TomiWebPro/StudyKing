@@ -30,6 +30,7 @@ class TopicEditDialog extends StatefulWidget {
 }
 
 class _TopicEditDialogState extends State<TopicEditDialog> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late TextEditingController _titleController;
   late TextEditingController _descriptionController;
   late TextEditingController _syllabusController;
@@ -42,8 +43,12 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.topic?.title ?? '');
-    _descriptionController = TextEditingController(text: widget.topic?.description ?? '');
-    _syllabusController = TextEditingController(text: widget.topic?.syllabusText ?? '');
+    _descriptionController = TextEditingController(
+      text: widget.topic?.description ?? '',
+    );
+    _syllabusController = TextEditingController(
+      text: widget.topic?.syllabusText ?? '',
+    );
     _parentId = widget.topic?.parentId ?? '';
     // Guard against pre-existing cyclic data (#841): never keep a current
     // parent that is the edited topic itself or one of its descendants —
@@ -114,8 +119,9 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   Topic _buildTopic() {
     return Topic(
       id: _isEditing ? widget.topic!.id : IdGenerator.generate('topic'),
-      subjectId:
-          _isEditing ? widget.topic!.subjectId : (widget.subjectId ?? ''),
+      subjectId: _isEditing
+          ? widget.topic!.subjectId
+          : (widget.subjectId ?? ''),
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim(),
       syllabusText: _syllabusController.text.trim(),
@@ -143,60 +149,68 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
       title: Text(widget.title),
       content: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _titleController,
-              decoration: InputDecoration(
-                labelText: l10n.topicTitleLabel,
-                hintText: l10n.topicTitleHint,
-                border: const OutlineInputBorder(),
-              ),
-              textCapitalization: TextCapitalization.sentences,
-              autofocus: true,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _descriptionController,
-              decoration: InputDecoration(
-                labelText: l10n.topicDescriptionLabel,
-                hintText: l10n.topicDescriptionHint,
-                border: const OutlineInputBorder(),
-              ),
-              maxLines: 2,
-              textCapitalization: TextCapitalization.sentences,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _syllabusController,
-              decoration: InputDecoration(
-                labelText: l10n.syllabusTextLabel,
-                hintText: l10n.syllabusTextHint,
-                border: const OutlineInputBorder(),
-              ),
-              maxLines: 3,
-              textCapitalization: TextCapitalization.sentences,
-            ),
-            if (eligibleParentTopics.any((t) => t.parentId == null)) ...[
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: parentDropdown.value,
+        child: Form(
+          key: _formKey,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextFormField(
+                controller: _titleController,
                 decoration: InputDecoration(
-                  labelText: l10n.parentTopic,
+                  labelText: l10n.topicTitleLabel,
+                  hintText: l10n.topicTitleHint,
                   border: const OutlineInputBorder(),
                 ),
-                items: parentDropdown.items,
-                onChanged: (v) => setState(() => _parentId = v ?? ''),
+                textCapitalization: TextCapitalization.sentences,
+                autofocus: true,
+                validator: (value) =>
+                    (value ?? '').trim().isEmpty ? l10n.requiredField : null,
               ),
-            ],
-            if (_isEditing) ...[
               const SizedBox(height: 16),
-              Text(l10n.sortOrderValue(_sortOrder),
-                style: theme.textTheme.bodySmall),
+              TextField(
+                controller: _descriptionController,
+                decoration: InputDecoration(
+                  labelText: l10n.topicDescriptionLabel,
+                  hintText: l10n.topicDescriptionHint,
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 2,
+                textCapitalization: TextCapitalization.sentences,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _syllabusController,
+                decoration: InputDecoration(
+                  labelText: l10n.syllabusTextLabel,
+                  hintText: l10n.syllabusTextHint,
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+              ),
+              if (eligibleParentTopics.any((t) => t.parentId == null)) ...[
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: parentDropdown.value,
+                  decoration: InputDecoration(
+                    labelText: l10n.parentTopic,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: parentDropdown.items,
+                  onChanged: (v) => setState(() => _parentId = v ?? ''),
+                ),
+              ],
+              if (_isEditing) ...[
+                const SizedBox(height: 16),
+                Text(
+                  l10n.sortOrderValue(_sortOrder),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       actions: [
@@ -206,7 +220,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
         ),
         ElevatedButton(
           onPressed: () {
-            if (_titleController.text.trim().isEmpty) return;
+            if (!(_formKey.currentState?.validate() ?? false)) return;
             Navigator.pop(context, _buildTopic());
           },
           child: Text(l10n.save),

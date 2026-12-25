@@ -233,7 +233,10 @@ class TranscriptionExtractor {
     }
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        final asrResult = await _asrEngine.transcribeFile(
+          filePath: filePath,
+          language: _localeName,
+        );
         // Preserve provider errors (#1634). Only empty successful
         // transcripts fall back to a native media model.
         if (asrResult.isError) {

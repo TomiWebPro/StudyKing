@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -113,6 +114,17 @@ void main() {
   group('startup recovery', () {
     const storage = HiveInitializer.dataKeyStorage;
     const keyName = 'studyking_data_key_v1';
+
+    // The secure-storage test mock ignores Android storage namespaces, so
+    // both storages share one entry, as on desktop platforms. Pin the
+    // platform to match, otherwise the Android-only legacy-cleanup path
+    // would delete the live key inside this shared mock (#3517).
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    });
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
 
     Future<void> withTempHive(Future<void> Function(Directory dir) body) async {
       final dir = await Directory.systemTemp.createTemp();

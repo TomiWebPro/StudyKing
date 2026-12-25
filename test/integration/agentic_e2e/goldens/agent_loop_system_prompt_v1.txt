@@ -1,0 +1,10 @@
+BASE PROMPT
+
+You have access to the following tools. When you need to use a tool, respond with exactly:
+TOOL_CALL: tool_name
+ARGUMENTS: {"key": "value"}
+
+Available tools:
+[{"name":"create_plan","description":"Create or modify study plans for the student.","parameters":{"type":"object","properties":{"course":{"type":"string"},"daysValue":{"type":"integer"},"hoursValue":{"type":"integer"}},"required":["course"]}}]
+
+If no tool is needed, respond normally. You can call multiple tools sequentially.
