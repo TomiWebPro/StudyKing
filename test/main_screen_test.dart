@@ -380,6 +380,7 @@ Widget _buildTestApp({
   StudentIdService? studentIdService,
   PlannerService? plannerService,
   String? fixedStudentId = 'test-student',
+  void Function()? onStudentIdProviderRead,
 }) {
   return ProviderScope(
     overrides: [
@@ -389,9 +390,10 @@ Widget _buildTestApp({
         studentIdServiceProvider.overrideWithValue(studentIdService),
         // Resolve the id without the Hive-backed init: real box IO does not
         // complete under the widget-test fake async zone.
-        studentIdProvider.overrideWith(
-          (ref) async => studentIdService.getStudentId().data ?? '',
-        ),
+        studentIdProvider.overrideWith((ref) async {
+          onStudentIdProviderRead?.call();
+          return studentIdService.getStudentId().data ?? '';
+        }),
       ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
@@ -1542,9 +1544,21 @@ void main() {
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
         await tester.pumpWidget(
           _buildTestApp(
             studentIdService: studentIdService,
+            databaseService: databaseService,
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
@@ -1553,6 +1567,7 @@ void main() {
           ),
         );
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         final dashboard = tester.widget<DashboardScreen>(
           find.byType(DashboardScreen),
@@ -1561,6 +1576,57 @@ void main() {
         // receive the widget's fixed seam value instead.
         expect(dashboard.studentId, 'test-student');
         expect(dashboard.studentId, isNot('service-student'));
+
+        // The first-launch orphaned-session check is a shell consumer too:
+        // it must resolve the same seam instead of the singleton (#599).
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(recordingTutorRepo.lastActiveSessionsStudentId, 'test-student');
+      },
+    );
+
+    testWidgets(
+      'the orphaned-session check never reads the Hive-backed student id '
+      'provider (#599)',
+      (tester) async {
+        var studentIdProviderReads = 0;
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
+        await tester.pumpWidget(
+          _buildTestApp(
+            // No fixed seam: the check must resolve through the sync service
+            // instead of the Hive-backed async provider (#2272, #599).
+            fixedStudentId: null,
+            studentIdService: _StubStudentIdService(),
+            databaseService: databaseService,
+            onStudentIdProviderRead: () => studentIdProviderReads++,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The orphaned-session check ran and used the service's id...
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(
+          recordingTutorRepo.lastActiveSessionsStudentId,
+          'service-student',
+        );
+        // ...without ever touching the Hive-backed provider: reading it
+        // aborted the check on a closed settings box (#2272).
+        expect(studentIdProviderReads, 0);
       },
     );
 

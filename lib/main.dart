@@ -1707,11 +1707,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final db = ref.read(databaseProvider);
       // Honor the fixed-id seam instead of always resolving the singleton:
       // tests pass fixedStudentId precisely so no Hive-backed service is
-      // touched (#1566).
-      final fixedStudentId = widget.fixedStudentId;
-      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
-          ? fixedStudentId
-          : await ref.read(studentIdProvider.future);
+      // touched (#1566). Use the shell's student-id seam like the
+      // neighbouring checks: reading studentIdProvider here aborted the
+      // check on a closed settings box (#2272) and ignored
+      // MainScreen.fixedStudentId in widget tests (#2647).
+      final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
