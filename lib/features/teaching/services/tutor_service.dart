@@ -91,6 +91,10 @@ class TutorService {
   final LearningMethodAnalyticsService? _learningAnalytics;
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
+  /// Removes this service's [TaskReconstructor] from the [IdleExecutor] it was
+  /// registered on. Replaced on every re-attach and released by [dispose]
+  /// (issue #2214), so a torn-down TutorService is never consulted again.
+  VoidCallback? _taskReconstructorDisposer;
   ConversationManager? _currentManager;
   String? _scheduledSessionId;
   String? _currentLessonId;
@@ -199,6 +203,9 @@ class TutorService {
     _llmAgent = agent;
     if (agent != null) {
       _registerPrepTaskReconstructor(agent);
+    } else {
+      _taskReconstructorDisposer?.call();
+      _taskReconstructorDisposer = null;
     }
   }
 
@@ -214,7 +221,13 @@ class TutorService {
   /// that originally enqueued the task — without the original `TutorSession`,
   /// which cannot survive process termination.
   void _registerPrepTaskReconstructor(LlmAgent agent) {
-    agent.idleExecutor.addTaskReconstructor((IdleTask task) {
+    // Re-attaching (constructor + every TutorScreen visit) must not grow the
+    // executor's registry: release the previous registration first, and tag
+    // this one with `owner: this` so the executor also replaces it on
+    // re-register (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer =
+        agent.idleExecutor.addTaskReconstructor((IdleTask task) {
       final payload = task.payload;
       if (payload == null) return null;
 
@@ -261,7 +274,15 @@ class TutorService {
         default:
           return null;
       }
-    });
+    }, owner: this);
+  }
+
+  /// Releases this service's [TaskReconstructor] registration from the
+  /// [IdleExecutor] (issue #2214). Called by the owning provider when it is
+  /// rebuilt or disposed; a disposed service must never reconstruct tasks.
+  void dispose() {
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer = null;
   }
 
   int _getDefaultDurationMinutes() {
