@@ -144,7 +144,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           ? result.copyWith(subjectId: widget.subjectId)
           : result;
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(topicToCreate);
+      final createResult = await topicRepo.saveWithHierarchy(topicToCreate);
       if (createResult.isFailure) {
         _logger.w('Topic creation failed: ${createResult.error}');
         if (mounted) {
@@ -207,7 +207,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(result);
+      final createResult = await topicRepo.saveWithHierarchy(result);
       if (createResult.isFailure) {
         _logger.w('Topic update failed: ${createResult.error}');
         if (mounted) {
@@ -385,21 +385,6 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         : Result.failure(firstFailure);
   }
 
-  Topic? _cleanupTopicAfterDelete(Topic other, Topic deleted) {
-    final isChild = other.parentId == deleted.id;
-    final scrubbedChildTopicIds =
-        other.childTopicIds.where((id) => id != deleted.id).toList();
-    if (!isChild &&
-        scrubbedChildTopicIds.length == other.childTopicIds.length) {
-      return null;
-    }
-    return other.copyWith(
-      parentId: isChild ? deleted.parentId : other.parentId,
-      clearParentId: isChild && deleted.parentId == null,
-      childTopicIds: scrubbedChildTopicIds,
-    );
-  }
-
   Future<void> _deleteTopic(Topic topic) async {
     final l10n = AppLocalizations.of(context)!;
 
@@ -435,7 +420,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
-      final deleteResult = await topicRepo.delete(topic.id);
+      final deleteResult = await topicRepo.deleteWithHierarchy(topic);
       if (deleteResult.isFailure) {
         _logger.w('Topic delete failed: ${deleteResult.error}');
         if (mounted) {
@@ -518,18 +503,6 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           }
         }
 
-        // Reparent children of the deleted topic to its own parent
-        // (or to the root when it had none) so no dangling parentId
-        // remains, and scrub the deleted id from childTopicIds.
-        final updatedTopic = _cleanupTopicAfterDelete(other, topic);
-        if (updatedTopic != null) {
-          final topicUpdateResult = await topicRepo.create(updatedTopic);
-          if (topicUpdateResult.isFailure) {
-            cleanupFailed = true;
-            _logger.w(
-                'Failed to reparent topic ${other.id} during topic delete: ${topicUpdateResult.error}');
-          }
-        }
       }
 
       if (cleanupFailed) {

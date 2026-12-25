@@ -40,6 +40,14 @@ class _FakeTopicRepository extends TopicRepository {
   }
 
   @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _storage[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
     return Result.success(_storage.values.where((t) => t.subjectId == subjectId).toList());
   }
@@ -495,6 +503,86 @@ void main() {
         await repository.delete('t2');
         await repository.delete('t3');
         expect((await repository.getAll()).data, isEmpty);
+      });
+    });
+
+    group('hierarchy mirror', () {
+      test('saveWithHierarchy keeps children when an edited parent omits '
+          'the mirror', () async {
+        await repository.create(createTestTopic(id: 'p', childTopicIds: ['c1']));
+        await repository.create(createTestTopic(id: 'c1', parentId: 'p'));
+
+        // The edit dialog rebuilds the topic without childTopicIds.
+        final result = await repository.saveWithHierarchy(
+          createTestTopic(id: 'p', title: 'Renamed'),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final stored = (await repository.get('p')).data!;
+        expect(stored.title, 'Renamed');
+        expect(stored.childTopicIds, ['c1']);
+      });
+
+      test('saveWithHierarchy moves the child link on re-parent', () async {
+        await repository.create(createTestTopic(id: 'p1'));
+        await repository.create(createTestTopic(id: 'p2'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p1'));
+
+        await repository.saveWithHierarchy(
+          createTestTopic(id: 'c', parentId: 'p2'),
+        );
+
+        expect((await repository.get('p1')).data!.childTopicIds, isEmpty);
+        expect((await repository.get('p2')).data!.childTopicIds, ['c']);
+      });
+
+      test('saveWithHierarchy heals ghost entries and missing children',
+          () async {
+        await repository.create(
+          createTestTopic(id: 'p', childTopicIds: ['ghost']),
+        );
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        await repository.saveWithHierarchy(createTestTopic(id: 'p'));
+
+        expect((await repository.get('p')).data!.childTopicIds, ['c']);
+      });
+
+      test('saveWithHierarchy orders children by sortOrder then id',
+          () async {
+        await repository.create(createTestTopic(id: 'p'));
+        await repository.create(createTestTopic(id: 'b', parentId: 'p', sortOrder: 2));
+        await repository.create(createTestTopic(id: 'a', parentId: 'p', sortOrder: 1));
+
+        await repository.saveWithHierarchy(createTestTopic(id: 'p'));
+
+        expect((await repository.get('p')).data!.childTopicIds, ['a', 'b']);
+      });
+
+      test('deleteWithHierarchy re-parents children and scrubs the mirror',
+          () async {
+        await repository.create(createTestTopic(id: 'g', childTopicIds: ['p']));
+        await repository.create(createTestTopic(id: 'p', parentId: 'g'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        final result = await repository.deleteWithHierarchy(
+          (await repository.get('p')).data!,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('p')).data, isNull);
+        expect((await repository.get('c')).data!.parentId, 'g');
+        expect((await repository.get('g')).data!.childTopicIds, ['c']);
+      });
+
+      test('deleteWithHierarchy re-parents to root when the deleted topic '
+          'had no parent', () async {
+        await repository.create(createTestTopic(id: 'p'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        await repository.deleteWithHierarchy((await repository.get('p')).data!);
+
+        expect((await repository.get('c')).data!.parentId, isNull);
       });
     });
 
