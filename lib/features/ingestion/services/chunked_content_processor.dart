@@ -747,6 +747,9 @@ class ChunkedContentProcessor {
 
   bool _cancelled = false;
 
+  /// Whether [cancel] has been requested since the last [reset] (#1770).
+  bool get isCancelled => _cancelled;
+
   void cancel() {
     _cancelled = true;
   }
