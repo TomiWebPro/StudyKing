@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -41,12 +42,14 @@ Widget _buildTestApp(
   Widget widget, {
   bool reduceMotion = false,
   Locale locale = const Locale('en'),
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
         (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
       ),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -118,8 +121,9 @@ Future<void> pumpShowDialog(WidgetTester tester, Widget child) async {
 /// on the root navigator, mirroring `main.dart` `_handleFirstLaunch`.
 Future<void> pumpOnboardingDialogOverHome(
   WidgetTester tester,
-  OnboardingDialog dialog,
-) async {
+  OnboardingDialog dialog, {
+  String underlyingLabel = 'Home',
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -133,9 +137,9 @@ Future<void> pumpOnboardingDialogOverHome(
           builder: (context) => Scaffold(
             body: Column(
               children: [
-                const Text('Home'),
+                Text(underlyingLabel),
                 ElevatedButton(
-                  onPressed: () => showDialog<void>(
+                  onPressed: () => showDialog<bool>(
                     context: context,
                     barrierDismissible: false,
                     builder: (_) => dialog,
@@ -548,56 +552,59 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.byType(OnboardingDialog), findsOneWidget);
     });
 
     testWidgets(
-      'Skip button with service navigates to dashboard',
+      'Skip over the shell pops back to the shell, no second Dashboard',
       (tester) async {
         final svc = OnboardingService(
           storage: InMemoryOnboardingStorage(),
         );
-        await tester.pumpWidget(
-          _buildTestAppWithRoutes(
-            OnboardingDialog(service: svc),
-          ),
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: svc),
         );
-        await tester.pump();
         await tester.tap(find.text('Skip'));
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
       },
     );
 
     testWidgets(
-      'Get Started with service navigates to dashboard',
+      'Get Started over the shell pops back to the shell',
       (tester) async {
         final svc = OnboardingService(
           storage: InMemoryOnboardingStorage(),
         );
-        await tester.pumpWidget(
-          _buildTestApp(OnboardingDialog(service: svc)),
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: svc),
         );
-        await tester.pump();
         await navigateToLastPage(tester);
         await tester.pump();
         await tester.tap(find.text('Get Started'));
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
       },
     );
 
     testWidgets(
-      'Get Started with checkbox and service navigates to dashboard',
+      'Get Started with checkbox over the shell pops back to the shell',
       (tester) async {
         final svc = OnboardingService(
           storage: InMemoryOnboardingStorage(),
         );
-        await tester.pumpWidget(
-          _buildTestApp(OnboardingDialog(service: svc)),
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: svc),
         );
-        await tester.pump();
         await tester.tap(find.text("Don't show again"));
         await tester.pump();
         await navigateToLastPage(tester);
@@ -605,13 +612,105 @@ void main() {
         await tester.tap(find.text('Get Started'));
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
       },
     );
 
     testWidgets(
-      'Get Started replaces the dialog route — back from Dashboard '
-      'returns to home, not the dialog',
+      'failed write keeps the dialog open and shows an error',
+      (tester) async {
+        final svc = OnboardingService(
+          storage: _FailingOnboardingStorage(),
+        );
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: svc),
+        );
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Something went wrong'), findsOneWidget);
+        // No success exit on a failed write: dialog stays, flag lost.
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'completing the Settings tour returns to Settings',
+      (tester) async {
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(
+            service: OnboardingService(
+              storage: InMemoryOnboardingStorage(),
+            ),
+          ),
+          underlyingLabel: 'Settings',
+        );
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Settings'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'API key expander hit area is at least 48dp high',
+      (tester) async {
+        await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+        await tester.pump();
+        await navigateToApiKeyPage(tester);
+        await tester.pump();
+        final expander = find.ancestor(
+          of: find.text('What is an API key?'),
+          matching: find.byType(InkWell),
+        );
+        expect(expander, findsOneWidget);
+        final size = tester.getSize(expander);
+        expect(size.height, greaterThanOrEqualTo(48));
+        // Still tappable and expands (bring it into view first; the
+        // API-key page content scrolls).
+        await tester.ensureVisible(expander);
+        await tester.pumpAndSettle();
+        await tester.tap(expander);
+        await tester.pump();
+        expect(find.byIcon(Icons.expand_less), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'no overflow at 480x360 landscape viewport',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(480, 360);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(
+            service: OnboardingService(
+              storage: InMemoryOnboardingStorage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        // Navigate pages at the short height too.
+        await navigateToApiKeyPage(tester);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Get Started pops the dialog — exactly one shell underneath, '
+      'no second Dashboard route',
       (tester) async {
         await pumpOnboardingDialogOverHome(
           tester,
@@ -628,23 +727,16 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // Dashboard replaced the dialog route; the dialog is gone.
-        expect(find.text('Dashboard'), findsOneWidget);
+        // The dialog popped back to the shell underneath; no extra
+        // Dashboard route was pushed over it.
+        expect(find.text('Dashboard'), findsNothing);
         expect(find.byType(OnboardingDialog), findsNothing);
-
-        // Simulate the Android back button: it must land on Home.
-        // Before the fix, the dialog route lingered under Dashboard
-        // and back returned to the (non-dismissible) dialog.
-        tester.state<NavigatorState>(find.byType(Navigator)).pop();
-        await tester.pumpAndSettle();
         expect(find.text('Home'), findsOneWidget);
-        expect(find.byType(OnboardingDialog), findsNothing);
       },
     );
 
     testWidgets(
-      'Skip replaces the dialog route — back from Dashboard '
-      'returns to home, not the dialog',
+      'Skip pops the dialog — no second Dashboard route over the shell',
       (tester) async {
         await pumpOnboardingDialogOverHome(
           tester,
@@ -659,15 +751,9 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // Dashboard replaced the dialog route; the dialog is gone.
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
         expect(find.byType(OnboardingDialog), findsNothing);
-
-        // Back from Dashboard lands on Home, never the leaked dialog.
-        tester.state<NavigatorState>(find.byType(Navigator)).pop();
-        await tester.pumpAndSettle();
         expect(find.text('Home'), findsOneWidget);
-        expect(find.byType(OnboardingDialog), findsNothing);
       },
     );
 
@@ -1189,6 +1275,48 @@ void main() {
     });
 
     testWidgets(
+      'uses the service from onboardingServiceProvider when none is passed',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        final result = await service.isOnboardingNeeded();
+        expect(result.data, isFalse);
+      },
+    );
+
+    testWidgets(
+      'completion invalidates the cached onboarding providers',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(OnboardingDialog)),
+        );
+        expect(await container.read(onboardingNeededProvider.future), isTrue);
+        expect(await container.read(isFirstLaunchProvider.future), isTrue);
+
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        expect(await container.read(onboardingNeededProvider.future), isFalse);
+        expect(await container.read(isFirstLaunchProvider.future), isFalse);
+      },
+    );
+
+    testWidgets(
       'failed write keeps dialog open with error and does not navigate',
       (tester) async {
         final failingService = OnboardingService(
@@ -1266,7 +1394,10 @@ void main() {
         await tester.tap(find.text('Skip'));
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(find.text('Dashboard'), findsOneWidget);
+        // The dialog pops with `true`: we return to the underlying home
+        // instead of pushing a second Dashboard route over it (#2713).
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
         expect(find.byType(OnboardingDialog), findsNothing);
         final afterSkip = await service.isOnboardingNeeded();
         expect(afterSkip.data, isFalse);
@@ -1274,14 +1405,12 @@ void main() {
     );
 
     testWidgets(
-      'settings-tour reset then back leaves dialog; Skip re-records flag',
+      'showing the tour with a persisted completion keeps it after back',
       (tester) async {
-        // Mirror settings _showOnboardingTour: flags are reset before
-        // the tour is shown again.
+        // Settings opens the tour without resetting the flags (#424):
+        // a cancel-like dismissal must not clear an earned completion.
         await service.markCompleted();
-        final reset = await service.resetOnboarding();
-        expect(reset.isSuccess, isTrue);
-        expect((await service.isOnboardingNeeded()).data, isTrue);
+        expect((await service.isOnboardingNeeded()).data, isFalse);
 
         await pumpOnboardingDialogOverHome(
           tester,
@@ -1294,11 +1423,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(OnboardingDialog), findsOneWidget);
 
-        await tester.tap(find.text('Skip'));
-        await tester.pump();
-        await tester.pumpAndSettle();
-        // Exiting via Skip re-recorded completion, so onboarding
-        // will not be shown again on the next launch.
+        // The persisted completion survives: onboarding is not
+        // re-shown on the next launch.
         expect((await service.isOnboardingNeeded()).data, isFalse);
       },
     );

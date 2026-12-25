@@ -74,7 +74,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&
-            r.date.isAfter(start) &&
+            !r.date.isBefore(start) &&
             r.date.isBefore(end))
         .toList();
     return Result.success(filtered);

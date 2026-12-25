@@ -54,6 +54,32 @@ void main() {
       expect(result.data, hasLength(1));
       expect(result.data!.single['text'], 'a');
     });
+
+    test('extracts the array from an object-wrapped response', () {
+      final result = decoder.decodeContainer('{"variants": [{"text": "a"}]}');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+      expect(result.data!.single['text'], 'a');
+    });
+
+    test('skips a leading metadata object before the array', () {
+      final result = decoder.decodeContainer(
+        'Metadata: {"count": 2} variants: [{"text": "a"}]',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+    });
+
+    test('keeps the array when trailing prose holds another [...]', () {
+      final result = decoder.decodeContainer(
+        '[{"text": "a"}] Note: option [B] is the distractor.',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+    });
   });
 
   group('QuestionVariantDecoder.decodeVariant', () {

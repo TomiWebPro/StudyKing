@@ -84,6 +84,9 @@ void main() {
       final allowlist = <String>[
         // Settings debug screen inspects feature providers for diagnostic display
         'lib/features/settings/presentation/settings_screen.dart',
+        // Shared account-boundary reset (#2639): one list of account-scoped
+        // providers serves sign-out, backup restore and delete-account.
+        'lib/features/settings/presentation/llm_config_reset.dart',
         // Backup restores models from the feature-owned Hive boxes.
         'lib/features/settings/services/data_backup_service.dart',
         // Provider and tool wiring invokes the corresponding feature APIs.
@@ -98,6 +101,9 @@ void main() {
         'lib/features/mentor/services/tools/revisit_sources_tool.dart',
         'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
         'lib/features/mentor/services/tools/search_sources_tool.dart',
+        // Validates LLM-supplied subject ids against the student's plan
+        // before persisting a syllabus focus (#2506).
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -254,6 +260,9 @@ void main() {
         'lib/core/services/handwriting_recognition_service.dart',
         'lib/core/services/conversation_memory.dart',
         'lib/core/services/plan_adherence_orchestrator.dart',
+        // Consumes the planner's Hive adherence rows for the shared
+        // missed-minutes walk (same reason as the orchestrator above).
+        'lib/core/services/missed_minutes_calculator.dart',
         'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
@@ -597,8 +606,6 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
-        // Rethrow / Future.error after rolling back a failed lesson start.
-        'lib/features/teaching/services/tutor_service.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {
@@ -677,6 +684,33 @@ void main() {
       });
     });
 
+    group('Adapter enum decode guards (#2578)', () {
+      test('no raw Enum.values[index] in Hive adapters', () {
+        final rawEnumIndex = RegExp(r'\.values\[');
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final normalized = entity.path.replaceAll(r'\', '/');
+          if (!normalized.contains('/adapters/')) continue;
+          final lines = entity.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (rawEnumIndex.hasMatch(lines[i])) {
+              offenders.add(
+                '${normalized.replaceAll('$projectRoot/', '')}:${i + 1}: '
+                '${lines[i].trim()}',
+              );
+            }
+          }
+        }
+        expect(
+          offenders,
+          isEmpty,
+          reason: 'Raw enum indexing throws a RangeError out of the whole box '
+              'read; use AdapterDecodeUtils.enumByIndex with a documented '
+              'fallback. Offenders:\n${offenders.join('\n')}',
+        );
+      });
+    });
     group('Tautological hashCode assertions (#471)', () {
       test('no test asserts an expression hashCode against itself', () {
         final testDir = Directory('$projectRoot/test');

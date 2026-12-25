@@ -27,6 +27,8 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/onboarding/services/onboarding_service.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -112,6 +114,9 @@ class FakeSettingsRepository implements SettingsRepository {
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? settings.lastLlmError,
       ocrMode: update.ocrMode ?? settings.ocrMode,
+      experimentalModeEnabled:
+          update.experimentalModeEnabled ?? settings.experimentalModeEnabled,
+      uiStyle: update.uiStyle?.storageKey ?? settings.uiStyle,
     );
     return Result.success(null);
   }
@@ -285,7 +290,8 @@ class FakeDataBackupService extends DataBackupService {
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
       );
 
@@ -390,6 +396,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -429,6 +436,8 @@ Widget buildSettingsScreen({
         dataBackupServiceProvider.overrideWith((ref) => backupService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (onboardingService != null)
+        onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -461,6 +470,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -482,6 +492,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();
 }
