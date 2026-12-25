@@ -288,8 +288,6 @@ class TutorService {
         return Result.failure(cancelResult.error);
       }
     }
-    _localeName = localeName;
-    _scheduledSessionId = scheduledSessionId;
     final actualDuration = durationMinutes > 0 ? durationMinutes : _getDefaultDurationMinutes();
     final sessionId = 'tutor_${_clock.now().millisecondsSinceEpoch}';
 
@@ -303,14 +301,33 @@ class TutorService {
       startTime: _clock.now(),
       plannedDurationMinutes: actualDuration,
     );
-    final initialSaveResult =
+    // The in-progress row is the only durable trace of a running lesson: the
+    // startup orphan recovery reads it, so teaching must not begin without it
+    // (#4077). Retry once (the repository overwrites by id, so a retry is
+    // idempotent), then fail closed like focus mode and lesson persistence.
+    var initialSaveResult =
         await _database.tutorSessionRepository.saveSession(session);
+    if (initialSaveResult.isFailure) {
+      _logger.w(
+        'Failed to persist tutor session ${session.id} at lesson start; '
+        'retrying once',
+        initialSaveResult.error,
+      );
+      initialSaveResult =
+          await _database.tutorSessionRepository.saveSession(session);
+    }
     if (initialSaveResult.isFailure) {
       _logger.w(
         'Failed to persist tutor session ${session.id} at lesson start',
         initialSaveResult.error,
       );
+      return Result.failure(
+        initialSaveResult.error ??
+            'Failed to persist tutor session at lesson start',
+      );
     }
+    _localeName = localeName;
+    _scheduledSessionId = scheduledSessionId;
 
     // Capture the scheduled session so startLesson can check whether a
     // pre-generated lesson is ready to consume (Vision Next-Term §4.3).
