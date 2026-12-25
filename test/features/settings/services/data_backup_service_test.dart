@@ -1763,6 +1763,42 @@ void main() {
       });
 
       test(
+          'overwrite restore keeps settings keys absent from the backup '
+          '(#3485)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('onboarding_completed', true);
+        await settings.put('autoBackupIntervalDays', 7);
+        await settings.put('prepBudgetCaps', {'lesson_prep': 900});
+
+        final result = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {
+              '_backupKey': 'settings',
+              ...SettingsBox(themeMode: 1, fontSize: 20.0).toJson(),
+            },
+          ],
+        }, merge: false, deserialize: (boxName, record) {
+          if (boxName == HiveBoxNames.settings) {
+            return DataBackupService.decodeSettingsRecord(record);
+          }
+          return record;
+        });
+
+        expect(result.error, isNull);
+        // Device-local settings keys that an older backup does not contain are
+        // not stale data: overwrite restore merges onto the current settings
+        // instead of silently resetting them (#3485).
+        expect(settings.get('onboarding_completed'), isTrue);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+        expect(settings.get('prepBudgetCaps'), {'lesson_prep': 900});
+        // The settings payload itself is still restored from the backup.
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restored['themeMode'], 1);
+        expect(restored['fontSize'], 20.0);
+      });
+
+      test(
         'overwrite restore keeps a box whose only record was skipped '
         '(#4053)',
         () async {
@@ -1906,7 +1942,10 @@ void main() {
         }, merge: false, deserialize: (_, record) => record);
 
         expect(result.error, isNull);
-        expect(settings.get('lastAutoBackupPath'), isNull);
+        // The untrusted path from the backup is never restored; the existing
+        // device-local path is kept because overwrite restore merges onto the
+        // current settings (#3485).
+        expect(settings.get('lastAutoBackupPath'), '/docs/stale.sk...bak');
         expect(settings.get('autoBackupIntervalDays'), 7);
       });
 
