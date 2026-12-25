@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -104,14 +105,18 @@ class PracticeModeGrid extends StatelessWidget {
         LayoutBuilder(
           builder: (context, constraints) {
             // Count the gaps as well as the cards when enforcing the minimum.
-            const gap = 12.0;
+            final ledger = R99Style.maybeOf(context) != null;
+            final gap = ledger ? 0.0 : 12.0;
             final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
             // Five enlarged cards still fit in the full desktop column.
-            const desktopCard = (ResponsiveUtils.flowMaxWidth - 4 * gap) / 5;
+            const desktopCard = (ResponsiveUtils.flowMaxWidth - 4 * 12) / 5;
             final minimum = largeText ? desktopCard : 160.0;
-            final columns = ((constraints.maxWidth + gap) / (minimum + gap))
-                .floor()
-                .clamp(largeText ? 1 : 2, 5);
+            final columns = ledger
+                ? 1
+                : ((constraints.maxWidth + gap) / (minimum + gap)).floor().clamp(
+                    largeText ? 1 : 2,
+                    5,
+                  );
             final titles = [
               l10n.quickPractice,
               l10n.spacedRepetition,
@@ -147,6 +152,7 @@ class PracticeModeGrid extends StatelessWidget {
             return ResponsiveUtils.cardRows(
               [
                 PracticeModeCard(
+                  order: 1,
                   icon: Icons.flash_on,
                   title: titles[0],
                   minTitleHeight: heights[0],
@@ -164,15 +170,17 @@ class PracticeModeGrid extends StatelessWidget {
                       : null,
                 ),
                 PracticeModeCard(
+                  order: 2,
                   icon: Icons.schedule,
                   title: titles[1],
                   minTitleHeight: heights[1],
                   subtitle: _getSpacedRepetitionSubtitle(l10n),
                   color: Theme.of(context).colorScheme.tertiary,
-                  onTap: dueCounts.values.any((c) => c > 0)
+                  onTap: !isLoadingDueCounts && dueCounts.values.any((c) => c > 0)
                       ? onSpacedRepetition
                       : null,
-                  onTapDisabled: dueCounts.values.every((c) => c <= 0)
+                  onTapDisabled: !isLoadingDueCounts &&
+                          dueCounts.values.every((c) => c <= 0)
                       ? () => _showDisabledCardDialog(
                           context,
                           l10n.spacedRepetition,
@@ -187,6 +195,7 @@ class PracticeModeGrid extends StatelessWidget {
                   }(),
                 ),
                 PracticeModeCard(
+                  order: 3,
                   icon: Icons.category,
                   title: titles[2],
                   minTitleHeight: heights[2],
@@ -195,6 +204,7 @@ class PracticeModeGrid extends StatelessWidget {
                   onTap: onTopicFocus,
                 ),
                 PracticeModeCard(
+                  order: 4,
                   icon: Icons.bar_chart,
                   title: titles[3],
                   minTitleHeight: heights[3],
@@ -215,6 +225,7 @@ class PracticeModeGrid extends StatelessWidget {
                       : null,
                 ),
                 PracticeModeCard(
+                  order: 5,
                   icon: Icons.person,
                   title: titles[4],
                   minTitleHeight: heights[4],
@@ -257,8 +268,8 @@ class PracticeModeGrid extends StatelessWidget {
   }
 
   String _getSpacedRepetitionSubtitle(AppLocalizations l10n) {
+    if (isLoadingDueCounts) return l10n.loading;
     final totalDue = dueCounts.values.fold(0, (a, b) => a + b);
-    if (isLoadingDueCounts) return l10n.comingSoon;
     if (totalDue == 0) return l10n.noReviewsScheduled;
     return l10n.dueQuestionsCount(totalDue);
   }

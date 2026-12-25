@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -26,7 +27,7 @@ class MathExpressionWidget extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: cs.primaryContainer.withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
         ),
         child: _buildStyledText(context, styledExpression),

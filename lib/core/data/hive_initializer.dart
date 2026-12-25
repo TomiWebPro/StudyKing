@@ -2,7 +2,8 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
@@ -273,6 +274,9 @@ class HiveInitializer {
 
   static const _manifestName = 'sk_cipher_v1';
   static const _keyName = 'studyking_data_key_v1';
+
+  /// Byte length [HiveAesCipher] requires (256-bit AES key).
+  static const _keyLengthBytes = 32;
   static Future<({Box<int> manifest, List<int> key})>? _unlocking;
 
   /// Dedicated secure storage for the Hive data key.
@@ -300,28 +304,103 @@ class HiveInitializer {
 
   /// Reads the Hive data key, migrating the one written by older builds
   /// into [dataKeyStorage] on first run after the update.
-  static Future<String?> _readDataKey() async {
+  static Future<String?> _readDataKey() => _readDataKeyFrom(
+    dataKeyStorage,
+    _legacyDataKeyStorage,
+    // Only Android gives the isolated storage its own namespace. On other
+    // platforms both instances address the same underlying entry, so
+    // "cleaning up" a legacy copy found next to a current key would delete
+    // the live key.
+    retryLegacyCleanup:
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+  );
+
+  /// [readDataKeyForTest] lets tests inject storages into the migration
+  /// logic without touching the real secure storage.
+  @visibleForTesting
+  static Future<String?> readDataKeyForTest({
+    required FlutterSecureStorage dataKeyStorage,
+    required FlutterSecureStorage legacyDataKeyStorage,
+    bool retryLegacyCleanup = true,
+  }) => _readDataKeyFrom(
+    dataKeyStorage,
+    legacyDataKeyStorage,
+    retryLegacyCleanup: retryLegacyCleanup,
+  );
+
+  /// Migrates a legacy key into the isolated storage.
+  ///
+  /// Only a failed write or verification of the migrated key is fatal: the
+  /// key is then the only way to decrypt the boxes. Deleting the legacy
+  /// copy is best-effort (#3517) because the verified copy is already
+  /// usable, and it is retried on later launches while it still exists.
+  static Future<String?> _readDataKeyFrom(
+    FlutterSecureStorage dataKey,
+    FlutterSecureStorage legacyDataKey, {
+    required bool retryLegacyCleanup,
+  }) async {
+    String? current;
     try {
-      final current = await dataKeyStorage.read(key: _keyName);
-      if (current != null) return current;
+      current = await dataKey.read(key: _keyName);
     } catch (e) {
       _logger.w('Failed to read the Hive data key from secure storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
     }
-    try {
-      final legacy = await _legacyDataKeyStorage.read(key: _keyName);
-      if (legacy == null) return null;
-      await dataKeyStorage.write(key: _keyName, value: legacy);
-      final migrated = await dataKeyStorage.read(key: _keyName);
-      if (migrated == legacy) {
-        // Verified copy: drop the unprotected original so an API-key
-        // storage reset can no longer take the data key with it.
-        await _legacyDataKeyStorage.delete(key: _keyName);
+    if (current != null) {
+      // A previous migration may have failed to delete the legacy copy;
+      // retry that cleanup without ever blocking startup on it.
+      if (retryLegacyCleanup) {
+        await _deleteLegacyDataKey(legacyDataKey, 'after an earlier migration');
       }
-      return migrated ?? legacy;
+      return current;
+    }
+    String? legacy;
+    try {
+      legacy = await legacyDataKey.read(key: _keyName);
+    } catch (e) {
+      // Cannot tell "no legacy key" from "unreadable legacy key"; a null
+      // return would provision a fresh key over existing encrypted data.
+      _logger.w('Failed to read the legacy Hive data key', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+    if (legacy == null) return null;
+    try {
+      await dataKey.write(key: _keyName, value: legacy);
+      final migrated = await dataKey.read(key: _keyName);
+      if (migrated != legacy) {
+        // Keep the key that is known to open the data, and drop the bad copy
+        // so the next launch copies it again (#4009).
+        _logger.w('The copied Hive data key does not match the original');
+        await dataKey.delete(key: _keyName);
+        return legacy;
+      }
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
+    }
+    await _deleteLegacyDataKey(legacyDataKey, 'after migration');
+    return legacy;
+  }
+
+  /// Drops the legacy copy once the isolated one is verified, so an
+  /// API-key storage reset can no longer take the data key with it.
+  ///
+  /// Never fatal: a failure here leaves the verified key usable and the
+  /// cleanup is retried on the next launch (#3517).
+  static Future<void> _deleteLegacyDataKey(
+    FlutterSecureStorage legacyDataKey,
+    String reason,
+  ) async {
+    try {
+      if (await legacyDataKey.read(key: _keyName) == null) return;
+      await legacyDataKey.delete(key: _keyName);
+    } catch (e, stack) {
+      _logger.w(
+        'Failed to delete the legacy Hive data key ($reason); '
+        'will retry on a later launch',
+        e,
+        stack,
+      );
     }
   }
 
@@ -356,7 +435,26 @@ class HiveInitializer {
       // encrypted and must not be opened as plaintext.
       throw const HiveKeyUnavailableException.manifestMissing();
     }
-    final key = base64Decode(encoded);
+    // A mangled stored value must be classified before use (#3981): a raw
+    // FormatException or ArgumentError would escape as a generic startup
+    // error with a retry that can never succeed, while the key is in fact
+    // permanently unusable and the confirmed reset is the legitimate exit.
+    final List<int> key;
+    try {
+      key = base64Decode(encoded);
+    } on FormatException catch (e) {
+      _logger.w('Stored Hive data key is not valid base64', e);
+      throw HiveKeyUnavailableException.keyMismatch(e);
+    }
+    if (key.length != _keyLengthBytes) {
+      final error = ArgumentError.value(
+        key.length,
+        'dataKey.length',
+        'must be $_keyLengthBytes bytes',
+      );
+      _logger.w('Stored Hive data key has an invalid length', error);
+      throw HiveKeyUnavailableException.keyMismatch(error);
+    }
     // Hive recovery can truncate undecodable frames on a key mismatch.
     try {
       final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
@@ -696,35 +794,10 @@ class HiveInitializer {
     }
     if (healthy(HiveBoxNames.lessonRecaps) &&
         healthy(HiveBoxNames.dbVersion)) {
-      final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-      if (versions.get('recaps45') != 1) {
-        try {
-          if (recaps.isNotEmpty) {
-            // Rewrite record by record: one unreadable recap must neither
-            // abort startup nor be retried on every launch (#564).
-            for (final key in recaps.keys.toList()) {
-              try {
-                final recap = recaps.get(key);
-                if (recap != null) await recaps.put(key, recap);
-              } catch (e) {
-                _logger.w(
-                  'Skipping unreadable lesson recap "$key" during rewrite',
-                  e,
-                );
-              }
-            }
-            await recaps.compact();
-          }
-        } catch (e) {
-          _logger.w(
-            'Lesson recap rewrite failed; marking it done to avoid a retry loop',
-            e,
-          );
-        } finally {
-          await versions.put('recaps45', 1);
-        }
-      }
+      await migrateLessonRecaps(
+        Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps),
+        Hive.box<int>(HiveBoxNames.dbVersion),
+      );
     } else {
       _logger.w(
         'Skipping recaps45 rewrite; unavailable box(es): '
@@ -734,6 +807,77 @@ class HiveInitializer {
     if (migrationError != null) {
       Error.throwWithStackTrace(migrationError, migrationStack!);
     }
+  }
+
+  /// Rewrites legacy type-30 lesson recap frames through the current type-45
+  /// adapter, one entry at a time (#2616).
+  ///
+  /// The historic shared type id 30 also holds plan-adherence metrics, so a
+  /// metric-shaped frame in the recap box decodes to the wrong model. This
+  /// migration isolates every entry: an unreadable frame is logged and
+  /// skipped instead of aborting startup on every launch. Each rewritten
+  /// entry is read back and compared, and the version flag is only set once
+  /// every entry verified - a partially migrated box is retried next launch
+  /// rather than marked done. The version lives in the device-local
+  /// [HiveBoxNames.dbVersion] box; #2610 tracks travelling schema versions
+  /// with backup data.
+  @visibleForTesting
+  static Future<void> migrateLessonRecaps(
+    Box<LessonRecapModel> recaps,
+    Box<int> versions,
+  ) async {
+    const flag = 'recaps45';
+    if ((versions.get(flag) ?? 0) >= 1) return;
+
+    var unverified = 0;
+    final unreadableKeys = <dynamic>[];
+    for (final key in recaps.keys.toList()) {
+      try {
+        final recap = recaps.get(key);
+        if (recap == null) continue;
+        await recaps.put(key, recap);
+        final written = recaps.get(key);
+        if (written == null ||
+            written.id != recap.id ||
+            written.generatedAt != recap.generatedAt ||
+            written.generatedAt.isUtc != recap.generatedAt.isUtc) {
+          unverified++;
+          _logger.w(
+            'Lesson recap "$key" did not round-trip; migration stays incomplete',
+          );
+        }
+      } catch (e) {
+        unreadableKeys.add(key);
+        _logger.w(
+          'Skipping unreadable lesson recap frame "$key" during migration',
+          e,
+        );
+      }
+    }
+
+    if (unverified > 0) {
+      _logger.w(
+        'Lesson recap migration incomplete ($unverified unverified); '
+        'version flag left unset for retry',
+      );
+      return;
+    }
+    if (unreadableKeys.isNotEmpty) {
+      // A frame that cannot be read will not become readable by retrying, so
+      // it must not keep the migration pending on every launch (#564). It is
+      // skipped and the flag is still set; only a failed round-trip of a
+      // written entry (possibly transient I/O) is retried.
+      _logger.w(
+        'Skipped ${unreadableKeys.length} unreadable lesson recap frame(s): '
+        '$unreadableKeys',
+      );
+    }
+
+    await recaps.flush();
+    if (recaps.isNotEmpty) await recaps.compact();
+    await versions.put(flag, 1);
+    await versions.flush();
+    _logger.i('Lesson recap migration verified for ${recaps.length} frame(s)');
   }
 
   /// Repositories borrow shared handles. Close only after all users have

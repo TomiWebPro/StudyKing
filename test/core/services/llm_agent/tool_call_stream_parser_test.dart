@@ -26,6 +26,22 @@ class _ParserCase {
 }
 
 void main() {
+  test('markers are recognised whatever their capitals (#3959)', () {
+    for (final reply in [
+      'tool_call: get_plan\narguments: {"a": 1}',
+      'Tool_Call: get_plan\nArguments: {"a": 1}',
+    ]) {
+      final parser = ToolCallStreamParser();
+      // Fed a character at a time, as a slow stream would.
+      for (var i = 0; i < reply.length; i++) {
+        parser.add(reply[i]);
+      }
+      parser.finish();
+
+      expect(parser.calls.single.toolName, 'get_plan', reason: reply);
+    }
+  });
+
   group('ToolCallStreamParser', () {
     const cases = <_ParserCase>[
       // ---- ordinary text ----
@@ -304,7 +320,16 @@ void main() {
       expect(parser.pendingToolName, 'echo');
     });
 
-    test('collectAllCalls keeps the inline-JSON fallback in calls', () {
+    test('fenced JSON quoted inside prose is not a call (#1826)', () {
+    final parser = ToolCallStreamParser(allowInlineJson: true);
+    parser.add('The old format was:\n```json\n'
+        '{"tool": "switch_provider", "arguments": {}}\n```\nDo not use it.');
+    parser.finish();
+
+    expect(parser.calls, isEmpty);
+  });
+
+  test('collectAllCalls keeps the inline-JSON fallback in calls', () {
       final parser = ToolCallStreamParser(
         allowInlineJson: true,
         collectAllCalls: true,

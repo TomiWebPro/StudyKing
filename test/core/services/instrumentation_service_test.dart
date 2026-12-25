@@ -21,8 +21,12 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 
 class FakeMasteryGraphRepository extends MasteryGraphRepository {
   FakeMasteryGraphRepository();
+  int initCalls = 0;
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -111,6 +115,14 @@ class _ChangingAccuracyRepository extends FakeMasteryGraphRepository {
       masteryLevel: MasteryLevel.proficient,
     );
     return Result.success(state);
+  }
+}
+
+class _FailingMasteryStateRepository extends FakeMasteryGraphRepository {
+  @override
+  Future<Result<MasteryState>> getMasteryState(String studentId, String topicId,
+      {String? subjectId}) async {
+    return Result.failure('mastery state unavailable');
   }
 }
 
@@ -217,7 +229,9 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
+        final callsBefore = mockRepo.initCalls;
         await service.init();
+        expect(mockRepo.initCalls, callsBefore + 1);
       });
     });
 
@@ -670,11 +684,13 @@ void main() {
 
   group('InstrumentationService - trackMasteryImprovement failure', () {
     test('returns failure when repository fails', () async {
-      final failingRepo = FakeMasteryGraphRepository();
+      final failingRepo = _FailingMasteryStateRepository();
       final svc = InstrumentationService(repository: failingRepo);
 
       final result = await svc.trackMasteryImprovement('student1', 'topic1');
-      expect(result.isSuccess, isTrue);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('mastery state unavailable'));
     });
 
     test('propagates tracker write failure and keeps no metric', () async {

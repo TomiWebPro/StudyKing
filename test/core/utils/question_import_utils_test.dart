@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/question_export_utils.dart';import 'package:studyking/core/utils/question_import_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 void main() {
@@ -29,18 +32,27 @@ void main() {
       expect(questions.length, 1);
       expect(questions[0].text, 'What is 2+2?');
       expect(questions[0].markscheme?.correctAnswer, '4');
-      expect(questions[0].type, QuestionType.singleChoice);
+      // No options segment exists in the text format, so the choice token is
+      // converted to typedAnswer instead of an unanswerable empty choice
+      // question (#2453).
+      expect(questions[0].type, QuestionType.typedAnswer);
       expect(questions[0].subjectId, 'subj_math');
       expect(questions[0].topicId, 'topic_arithmetic');
     });
 
-    test('imports structured text with multiChoice type shorthand', () async {
-      final text = 'Pick all that apply || A, B || mc || subj_test || topic_test';
-      final result = await QuestionImportUtils.importFromText(text);
-      expect(result.isSuccess, true);
-      final questions = result.data!;
-      expect(questions.length, 1);
-      expect(questions[0].type, QuestionType.multiChoice);
+    test('choice type tokens without options import as typedAnswer (#2453)',
+        () async {
+      // A choice question with zero options can never be answered, so both
+      // choice tokens must fall back to typedAnswer keeping the answer key.
+      for (final token in ['singleChoice', 'multiChoice', 'sc', 'mc']) {
+        final text = 'Pick all that apply || A, B || $token || subj_test || topic_test';
+        final result = await QuestionImportUtils.importFromText(text);
+        expect(result.isSuccess, true, reason: token);
+        final questions = result.data!;
+        expect(questions.length, 1, reason: token);
+        expect(questions[0].type, QuestionType.typedAnswer, reason: token);
+        expect(questions[0].markscheme?.correctAnswer, 'A, B', reason: token);
+      }
     });
 
     test('imports structured text with typedAnswer type shorthand', () async {
@@ -82,7 +94,7 @@ void main() {
       final questions = result.data!;
       expect(questions.length, 3);
       expect(questions[0].type, QuestionType.typedAnswer);
-      expect(questions[1].type, QuestionType.singleChoice);
+      expect(questions[1].type, QuestionType.typedAnswer);
       expect(questions[1].markscheme?.correctAnswer, '4');
       expect(questions[2].type, QuestionType.typedAnswer);
     });
@@ -221,9 +233,94 @@ void main() {
       expect(q.allowedAnswerTypes, 'text,voice');
       expect(q.difficultyText, 'hard');
     });
+
+    test(
+        'round-trips an exported question preserving id, markscheme, '
+        'nextReview and validationStatus (#2396)', () async {
+      final nextReview = DateTime(2026, 7, 1);
+      final original = Question(
+        id: 'q_roundtrip',
+        text: 'Round trip me',
+        type: QuestionType.typedAnswer,
+        difficulty: 2,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        options: const ['A', 'B'],
+        markscheme: Markscheme(correctAnswer: 'A', acceptableAnswers: ['B']),
+        nextReview: nextReview,
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 2),
+      );
+
+      // Same payload shape as QuestionExportUtils.exportAsJson.
+      final json = jsonEncode([original.toJson()]);
+      final result = await QuestionImportUtils.importFromJsonString(json);
+
+      expect(result.isSuccess, true);
+      final restored = result.data!.single;
+      expect(restored.id, original.id);
+      expect(restored.text, original.text);
+      expect(restored.markscheme?.correctAnswer, 'A');
+      expect(restored.markscheme?.acceptableAnswers, ['B']);
+      expect(restored.nextReview, nextReview);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
+    test('honours the overwrite conflict strategy', () async {
+      final json = '''
+      [
+        {"id": "q1", "text": "Updated first", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"},
+        {"id": "q2", "text": "Second", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"}
+      ]
+      ''';
+      final result = await QuestionImportUtils.importFromJsonString(
+        json,
+        existingIds: {'q1'},
+        strategy: ConflictStrategy.overwrite,
+      );
+      expect(result.isSuccess, true);
+      expect(result.data!.map((q) => q.id), ['q1', 'q2']);
+      expect(result.data!.first.text, 'Updated first');
+    });
+
+    test('accepts a single question object as a backup payload', () async {
+      final json = '{"id": "q_single", "text": "Solo", "type": 0, '
+          '"difficulty": 1, "subjectId": "", "topicId": "", "options": [], '
+          '"createdAt": "2026-01-01T00:00:00.000", '
+          '"updatedAt": "2026-01-01T00:00:00.000"}';
+      final result = await QuestionImportUtils.importFromJsonString(json);
+      expect(result.isSuccess, true);
+      expect(result.data!.single.id, 'q_single');
+    });
   });
 
   group('QuestionImportUtils.importFromCsv', () {
+    test('keeps multi-line cells from its own export in one row (#3833)',
+        () async {
+      final now = DateTime(2026, 1, 1);
+      final question = Question(
+        id: 'q_multi',
+        text: 'Line one\nLine two, with a "quote"',
+        type: QuestionType.singleChoice,
+        subjectId: 's',
+        topicId: 't',
+        explanation: 'Because\r\nreasons',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final file = File('${Directory.systemTemp.path}/multi_line_'
+          '${DateTime.now().microsecondsSinceEpoch}.csv');
+      addTearDown(() => file.delete());
+      await file.writeAsString(QuestionExportUtils.buildCsv([question]));
+
+      final report = (await QuestionImportUtils.importFromCsv(file.path)).data!;
+
+      expect(report.malformedCount, 0);
+      expect(report.questions.single.text, question.text);
+      expect(report.questions.single.explanation, question.explanation);
+    });
+
     test('imports from CSV file with 18-column format', () async {
       final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt
  q_imp_1,Imported question,0,1,subj_1,topic_1,,src_1,opt1|opt2,text,opt1,Explanation text,tag1;tag2,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000''';
@@ -244,8 +341,81 @@ void main() {
       expect(report.questions[0].tags, ['tag1', 'tag2']);
       expect(report.questions[0].difficultyText, 'easy');
       expect(report.questions[0].nextReview, DateTime(2026, 6, 1));
+      expect(report.questions[0].srDataJson, isNull);
       expect(report.malformedCount, 0);
       expect(report.skippedRows, isEmpty);
+
+      await file.delete();
+    });
+
+    test('roundtrips srDataJson and nextReview through CSV export/import', () async {
+      const srDataJson =
+          '{"repetitions":3,"easeFactor":2.36,"interval":11,'
+          '"previousInterval":6,"lastReview":"2026-05-01T00:00:00.000",'
+          '"log":[{"interval":11,"grade":4}]}';
+      final question = Question(
+        id: 'q_rt_1',
+        text: 'Roundtrip, with "quotes" and, commas',
+        type: QuestionType.singleChoice,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        options: ['A', 'B'],
+        markscheme: Markscheme(correctAnswer: 'A'),
+        // UTC so the assertion is timezone-independent: master exports
+        // timestamps as explicit UTC (Z) and DateTime.parse returns UTC.
+        nextReview: DateTime.utc(2026, 6, 1),
+        srDataJson: srDataJson,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 5, 20),
+      );
+      final csv = QuestionExportUtils.buildCsv([question]);
+      final path =
+          '${Directory.systemTemp.path}/test_import_roundtrip_${DateTime.now().millisecondsSinceEpoch}.csv';
+      final file = File(path);
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final imported = result.data!.questions.single;
+      expect(imported.srDataJson, srDataJson);
+      expect(imported.nextReview, DateTime.utc(2026, 6, 1));
+
+      await file.delete();
+    });
+
+    test('19-column row with empty srDataJson keeps nextReview', () async {
+      final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson
+ q_empty_sr,Empty sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,''';
+      final file = File(
+          '${Directory.systemTemp.path}/test_import_empty_sr_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final imported = result.data!.questions.single;
+      expect(imported.srDataJson, isNull);
+      expect(imported.nextReview, DateTime(2026, 6, 1));
+
+      await file.delete();
+    });
+
+    test('invalid srDataJson drops both srDataJson and nextReview', () async {
+      final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson
+ q_bad_sr,Invalid sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,not-json{
+ q_arr_sr,Array sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,"[1,2]"''';
+      final file = File(
+          '${Directory.systemTemp.path}/test_import_bad_sr_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final report = result.data!;
+      expect(report.questions.length, 2);
+      expect(report.malformedCount, 0);
+      for (final imported in report.questions) {
+        expect(imported.srDataJson, isNull);
+        expect(imported.nextReview, isNull);
+      }
 
       await file.delete();
     });

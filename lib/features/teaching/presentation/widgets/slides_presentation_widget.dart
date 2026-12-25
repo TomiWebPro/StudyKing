@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -41,6 +43,10 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   bool _isFullScreen = false;
   bool _showThumbnailGrid = false;
   bool _showControls = true;
+
+  /// Answer state per block id, owned here so submitted answers survive
+  /// leaving and returning to a slide in the PageView (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
 
   /// Serializes system UI/orientation updates: each platform-channel call is
   /// awaited in order, and a dispose-time restore always runs after any
@@ -154,6 +160,28 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   }
 
   Widget _buildPresentationView(AppLocalizations l10n) {
+    // Hiding the bars removes every button, so keyboard and screen reader
+    // users need their own way back (#3862).
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f10): _toggleControls,
+      },
+      child: FocusScope(
+        autofocus: true,
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          customSemanticsActions: {
+            CustomSemanticsAction(label: l10n.toggleSlideControls):
+                _toggleControls,
+          },
+          child: _buildSlides(l10n),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlides(AppLocalizations l10n) {
     return GestureDetector(
       onTap: _toggleControls,
       child: SafeArea(
@@ -163,7 +191,15 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
             Expanded(
               child: PageView.builder(
                 controller: _pageController,
-                onPageChanged: (index) => setState(() => _currentIndex = index),
+                onPageChanged: (index) {
+                  setState(() => _currentIndex = index);
+                  // Nothing else tells a screen reader it changed (#3677).
+                  unawaited(SemanticsService.sendAnnouncement(
+                    View.of(context),
+                    l10n.pageIndicator(index + 1, widget.blocks.length),
+                    Directionality.of(context),
+                  ));
+                },
                 itemCount: widget.blocks.length,
                 itemBuilder: (context, index) => InteractiveViewer(
                   minScale: 1,
@@ -171,9 +207,14 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(12),
                     child: LessonBlockCard(
+                      key: ValueKey(widget.blocks[index].id),
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      answerState: _answerStates.putIfAbsent(
+                        widget.blocks[index].id,
+                        LessonBlockAnswerState.new,
+                      ),
                       onAnswered: widget.onAnswered,
                     ),
                   ),
@@ -331,7 +372,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 : Theme.of(context).dividerColor,
             width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           color: Theme.of(context).colorScheme.surfaceContainerLow,
         ),
         child: Column(
@@ -349,8 +390,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.sm),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                   ),
                 ),
                 child: Column(
@@ -381,8 +422,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 color: isSelected
                     ? Theme.of(context).colorScheme.primaryContainer
                     : null,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(AppRadius.sm),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                 ),
               ),
               child: Text(

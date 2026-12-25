@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +44,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
   }
 
   Future<void> _loadTopics() async {
+    // Called again after the multi-await save flows (_addTopic,
+    // _editTopic, _editDependencies, _deleteTopic); leaving the tab while
+    // one of those is in flight must not setState on the disposed state.
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
@@ -139,7 +144,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           ? result.copyWith(subjectId: widget.subjectId)
           : result;
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(topicToCreate);
+      final createResult = await topicRepo.saveWithHierarchy(topicToCreate);
       if (createResult.isFailure) {
         _logger.w('Topic creation failed: ${createResult.error}');
         if (mounted) {
@@ -169,6 +174,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         return;
       }
 
+      // topicTitlesProvider is session-cached: invalidate it so every
+      // surface reading topic id -> title (Dashboard, Focus) sees the
+      // new topic without an app restart.
+      ref.invalidate(topicTitlesProvider);
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -202,7 +211,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(result);
+      final createResult = await topicRepo.saveWithHierarchy(result);
       if (createResult.isFailure) {
         _logger.w('Topic update failed: ${createResult.error}');
         if (mounted) {
@@ -214,6 +223,8 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         }
         return;
       }
+      // A rename must not leave the old title cached for the session.
+      ref.invalidate(topicTitlesProvider);
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -380,21 +391,6 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         : Result.failure(firstFailure);
   }
 
-  Topic? _cleanupTopicAfterDelete(Topic other, Topic deleted) {
-    final isChild = other.parentId == deleted.id;
-    final scrubbedChildTopicIds =
-        other.childTopicIds.where((id) => id != deleted.id).toList();
-    if (!isChild &&
-        scrubbedChildTopicIds.length == other.childTopicIds.length) {
-      return null;
-    }
-    return other.copyWith(
-      parentId: isChild ? deleted.parentId : other.parentId,
-      clearParentId: isChild && deleted.parentId == null,
-      childTopicIds: scrubbedChildTopicIds,
-    );
-  }
-
   Future<void> _deleteTopic(Topic topic) async {
     final l10n = AppLocalizations.of(context)!;
 
@@ -430,7 +426,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
-      final deleteResult = await topicRepo.delete(topic.id);
+      final deleteResult = await topicRepo.deleteWithHierarchy(topic);
       if (deleteResult.isFailure) {
         _logger.w('Topic delete failed: ${deleteResult.error}');
         if (mounted) {
@@ -442,6 +438,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         }
         return;
       }
+
+      // The topic is gone even if the dependency cleanup below fails and
+      // early-returns, so drop its cached title first.
+      ref.invalidate(topicTitlesProvider);
 
       final depRepo = ref.read(topicDependencyRepositoryProvider);
 
@@ -513,18 +513,6 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           }
         }
 
-        // Reparent children of the deleted topic to its own parent
-        // (or to the root when it had none) so no dangling parentId
-        // remains, and scrub the deleted id from childTopicIds.
-        final updatedTopic = _cleanupTopicAfterDelete(other, topic);
-        if (updatedTopic != null) {
-          final topicUpdateResult = await topicRepo.create(updatedTopic);
-          if (topicUpdateResult.isFailure) {
-            cleanupFailed = true;
-            _logger.w(
-                'Failed to reparent topic ${other.id} during topic delete: ${topicUpdateResult.error}');
-          }
-        }
       }
 
       if (cleanupFailed) {
@@ -707,7 +695,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
               buildDefaultDragHandles: false,
               proxyDecorator: (child, index, animation) => Material(
                 elevation: 2,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
                 child: child,
               ),
               itemBuilder: (context, index) {
