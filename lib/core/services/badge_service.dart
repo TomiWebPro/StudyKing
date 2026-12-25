@@ -79,11 +79,11 @@ class BadgeService {
       final newlyUnlocked = <BadgeModel>[];
 
       for (final definition in BadgeDefinitions.all) {
-        if (existing.containsKey('${definition.id}_$studentId')) continue;
+        if (existing.containsKey(BadgeIdCodec.encode(definition.id, studentId))) continue;
 
         if (definition.isSatisfiedBy(stats)) {
           final badge = BadgeModel(
-            id: '${definition.id}_$studentId',
+            id: BadgeIdCodec.encode(definition.id, studentId),
             studentId: studentId,
             name: definition.name,
             description: definition.description,
@@ -191,7 +191,7 @@ class BadgeService {
       }
       final existing = existingResult.data!;
       return Result.success(BadgeDefinitions.all
-          .where((d) => !existing.containsKey('${d.id}_$studentId'))
+          .where((d) => !existing.containsKey(BadgeIdCodec.encode(d.id, studentId)))
           .toList());
     } catch (e) {
       _logger.w('getLockedBadges failed', e);

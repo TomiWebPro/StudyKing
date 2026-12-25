@@ -162,6 +162,47 @@ void main() {
     });
   });
 
+  group('SettingsBox json field classification', () {
+    test('classifies only fields toJson emits, without duplicates', () {
+      final emitted = SettingsBox().toJson().keys.toSet();
+      final classified = SettingsBox.jsonFields.map((f) => f.key).toList();
+
+      // Additive-robust: a new SettingsBox field may stay unclassified (it
+      // then carries the default non-credential, non-identity role), but a
+      // classification must never name a field that is not emitted, and no
+      // field may be classified twice. This keeps a concurrent PR that adds
+      // fields from breaking this test while still catching stale entries.
+      expect(emitted.containsAll(classified), isTrue,
+          reason: 'classified fields not emitted: '
+              '${classified.toSet().difference(emitted)}');
+      expect(classified.length, classified.toSet().length);
+    });
+
+    test('credential-bound fields are the ones paired with stored keys', () {
+      expect(
+        SettingsBox.credentialBoundJsonFields,
+        {
+          'apiBaseUrl',
+          'selectedModel',
+          'llmProviderName',
+          'backupLlmProviderName',
+          'backupBaseUrl',
+          'backupModel',
+        },
+      );
+      // Every credential-bound field is a real JSON field.
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.credentialBoundJsonFields), isTrue);
+    });
+
+    test('identity fields are always emitted and identify a settings payload',
+        () {
+      expect(SettingsBox.identityJsonFields, isNotEmpty);
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.identityJsonFields), isTrue);
+    });
+  });
+
   group('SettingsBox constructor fields', () {
     test('sets studyRemindersEnabled from constructor', () {
       final settings = SettingsBox(studyRemindersEnabled: false);

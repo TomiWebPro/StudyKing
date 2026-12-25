@@ -1926,7 +1926,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.importConfirmTitle),
-          content: Text(l10n.selectedBoxesWillBeOverwritten),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.selectedBoxesWillBeOverwritten),
+              if (selectedBoxes.contains(HiveBoxNames.settings)) ...[
+                const SizedBox(height: 12),
+                Text(l10n.restoreKeepsLocalApiEndpoint),
+              ],
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -2023,6 +2033,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
       }
 
+      // Captured before the restore: it describes the local configuration
+      // that the restore keeps (and that a backup key must not be paired
+      // with, #828), not the post-restore record.
+      final preservesLocalCredentials =
+          backupService.preservesLocalCredentialSettings();
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -2055,7 +2070,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         final legacyCredentials = DataBackupService.extractLegacyCredentials(
           filteredData[HiveBoxNames.settings] ?? const [],
         );
-        if (legacyCredentials.isNotEmpty) {
+        if (legacyCredentials.isNotEmpty && preservesLocalCredentials) {
+          // The restore keeps the local endpoint/provider/model (#828): the
+          // backup's key would not belong to them, so the local key stays
+          // in secure storage instead.
+          _logger.w(
+            'Skipped legacy API key import during restore: the local '
+            'endpoint and provider are kept, so the backup key does not '
+            'belong to them',
+          );
+        } else if (legacyCredentials.isNotEmpty) {
           final secure = ref.read(secureApiKeyServiceProvider);
           for (final entry in legacyCredentials.entries) {
             final saved = entry.key == 'apiKey'
