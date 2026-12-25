@@ -1100,7 +1100,10 @@ class PlannerService {
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
         status: newPercentage >= 100 ? 'completed' : roadmap.status,
-        plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
+        // Always pass the map, even when empty: copyWith treats null as
+        // "keep", so un-completing the last milestone would otherwise save
+        // the stale completion timestamps back (#555).
+        plannedVsActual: plannedVsActual,
       );
 
       final saveResult = await roadmapRepo.saveRoadmap(updated);
@@ -2148,21 +2151,23 @@ class PlannerService {
           'Reschedule action $actionId can never succeed unchanged; '
           'rejecting it instead of reverting to pending: $staleReschedule',
         );
+        // The action was claimed (executing) above, and rejection only
+        // applies to a pending action: revert the claim first so the
+        // rejection is a legal transition.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert stale reschedule action $actionId to pending',
+            revertResult.error,
+          );
+          return Result.failure(revertResult.error);
+        }
         final rejectResult = await pendingActionRepo.markRejected(actionId);
         if (rejectResult.isFailure) {
           _logger.w(
             'Failed to mark stale reschedule action $actionId rejected',
             rejectResult.error,
           );
-          // It was claimed above; hand it back rather than leave it stuck
-          // in `executing` when the rejection write fails.
-          final revertResult = await pendingActionRepo.markPending(actionId);
-          if (revertResult.isFailure) {
-            _logger.w(
-              'Failed to revert stale reschedule action $actionId to pending',
-              revertResult.error,
-            );
-          }
         }
         return Result.failure(staleReschedule);
       }

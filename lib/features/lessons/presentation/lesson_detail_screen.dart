@@ -43,6 +43,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   Duration _elapsed = Duration.zero;
   Timer? _timer;
   bool _loadError = false;
+  bool _recapError = false;
 
   /// Answer state per block id, owned here so submitted quiz/exercise
   /// answers survive a block card being disposed while scrolled out of
@@ -120,15 +121,29 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     try {
       final service = ref.read(lessonRecapServiceProvider);
       final result = await service.getRecapForLesson(lessonId);
-      if (mounted && result.isSuccess && result.data != null) {
-        setState(() => _recap = result.data);
+      if (!mounted) return;
+      if (result.isFailure) {
+        // A failed recap read must not look like "no recap exists".
+        _logger.w('Failed to load lesson recap for $lessonId', result.error);
+        setState(() => _recapError = true);
+        return;
       }
+      setState(() {
+        _recap = result.data;
+        _recapError = false;
+      });
     } catch (e) {
       _logger.w('Failed to load lesson recap', e);
+      if (mounted) setState(() => _recapError = true);
     }
   }
 
   Future<void> _loadLesson() async {
+    // A previous lesson/timer must not leak into this load: the leave
+    // confirmation is driven by _elapsed, so it restarts from zero and the
+    // timer only runs while a lesson with blocks is actually shown.
+    _timer?.cancel();
+    _elapsed = Duration.zero;
     try {
       final repo = ref.read(lessonRepositoryProvider);
       final lessonResult = await repo.get(widget.args.lessonId);
@@ -143,17 +158,22 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
         setState(() {
           _lesson = null;
           _recap = null;
+          _recapError = false;
           _loadError = true;
         });
         return;
       }
+      final lesson = lessonResult.data;
       setState(() {
-        _lesson = lessonResult.data;
+        _lesson = lesson;
         _recap = null;
+        _recapError = false;
         _loadError = false;
       });
-      _loadRecap(lessonResult.data?.id);
-      _startTimer();
+      _loadRecap(lesson?.id);
+      if (lesson != null && lesson.blocks.isNotEmpty) {
+        _startTimer();
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _loadError = true);
@@ -454,27 +474,35 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   ResponsiveUtils.listPadding(context),
                   ResponsiveUtils.flowMaxWidth,
                 ),
-                itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
+                itemCount: lesson.blocks.length +
+                    ((_recap != null || _recapError) ? 1 : 0),
                 itemBuilder: (context, i) {
                   if (i < lesson.blocks.length) {
                     final block = lesson.blocks[i];
                     final slideIndex = block.type == LessonBlockType.slide
                         ? slideBlocks.indexWhere((b) => b.id == block.id)
                         : -1;
-                    return Semantics(
-                      label: block.content,
-                      child: LessonBlockCard(
-                        key: ValueKey(block.id),
-                        block: block,
-                        answerState: _answerStates.putIfAbsent(
-                          block.id,
-                          LessonBlockAnswerState.new,
-                        ),
-                        allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
-                        blockIndex: slideIndex >= 0 ? slideIndex : null,
-                        onStartTutor: _openTutorMode,
-                        onAnswered: _onBlockAnswered,
+                    // No outer Semantics label here: wrapping the card in
+                    // Semantics(label: block.content) announced the raw
+                    // content, including a quiz's hidden declared answer.
+                    // The card's own (already sanitized) semantics are the
+                    // single source of truth.
+                    return LessonBlockCard(
+                      key: ValueKey(block.id),
+                      block: block,
+                      answerState: _answerStates.putIfAbsent(
+                        block.id,
+                        LessonBlockAnswerState.new,
                       ),
+                      allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
+                      blockIndex: slideIndex >= 0 ? slideIndex : null,
+                      onStartTutor: _openTutorMode,
+                      onAnswered: _onBlockAnswered,
+                    );
+                  }
+                  if (_recapError) {
+                    return _LessonRecapUnavailableCard(
+                      onRetry: () => _loadRecap(lesson.id),
                     );
                   }
                   return _LessonRecapCard(
@@ -610,6 +638,43 @@ class _LessonRecapCard extends StatelessWidget {
                 ),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Explicit state for a failed recap read: unlike "no recap exists" this is
+/// retryable, so the student can tell a transient failure from an empty recap.
+class _LessonRecapUnavailableCard extends StatelessWidget {
+  final VoidCallback? onRetry;
+
+  const _LessonRecapUnavailableCard({this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(
+              Icons.summarize_outlined,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.recapUnavailable,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            if (onRetry != null)
+              TextButton(onPressed: onRetry, child: Text(l10n.retry)),
           ],
         ),
       ),

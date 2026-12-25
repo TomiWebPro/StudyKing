@@ -796,6 +796,58 @@ void main() {
       expect(find.byType(NavigationDestination), findsNWidgets(5));
     });
 
+    testWidgets('keeps every nav label at 1.5x and 2.0x in en and es', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+
+      for (final locale in AppLocalizations.supportedLocales) {
+        for (final scale in [1.5, 2.0]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: AppTheme.lightTheme(),
+              home: MediaQuery(
+                data: MediaQueryData(
+                  size: const Size(375, 800),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: StudyKingShell(
+                  selectedIndex: 0,
+                  onSelected: (_) {},
+                  bodyContent: const SizedBox(),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final reason = 'locale=$locale scale=$scale';
+          final navBar = tester.widget<NavigationBar>(
+            find.byType(NavigationBar),
+          );
+          expect(
+            navBar.labelBehavior,
+            NavigationDestinationLabelBehavior.alwaysShow,
+            reason: reason,
+          );
+          // The painted labels stay under the label role cap.
+          expect(
+            MediaQuery.textScalerOf(
+              tester.element(find.byType(NavigationBar)),
+            ).scale(10),
+            lessThanOrEqualTo(13.5 + 1e-9),
+            reason: reason,
+          );
+          expect(tester.takeException(), isNull, reason: reason);
+        }
+      }
+    });
+
     testWidgets('seeds l10nProvider when the locale changes (#2201)', (tester) async {
       // No explicit MaterialApp locale, so the app's localeProvider is
       // observed the way it is at runtime.
@@ -1335,6 +1387,8 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1350,6 +1404,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         // Pre-#3343 main.dart gated this on `hasApiKey`, so the scheduler
         // never got a mentor and `_sendMentorNudges` returned immediately.

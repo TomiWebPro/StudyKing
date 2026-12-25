@@ -1893,6 +1893,10 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
+  "addAnswerBeforeSubmitting": "Add an answer before submitting.",
+  "@addAnswerBeforeSubmitting": {
+    "description": "Error message when answer is empty"
+  },
   "type": "Type",
   "@type": {
     "description": "Label for type field"
@@ -6236,6 +6240,10 @@
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
   },
+  "recapUnavailable": "The recap couldn't be loaded.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
+  },
   "languageInstruction": "IMPORTANT: Respond in the same language as the student (locale: {localeName}). Do not use English unless the student does.",
   "@languageInstruction": {
     "description": "Instruction for LLM to respond in the student's language",
@@ -7935,6 +7943,10 @@
   "excludeSensitiveData": "Exclude sensitive data",
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
+  },
+  "includeSensitiveData": "Include sensitive data",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
   },
   "sensitiveDataWillBeExcluded": "Sensitive data will be excluded. You will need to re-enter your API key after restore.",
   "@sensitiveDataWillBeExcluded": {
@@ -10089,6 +10101,7 @@
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
   "mathSymbolNotEqual": "not equal",
+  "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
   "failedToLoadQuestions": "Could not load questions.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"

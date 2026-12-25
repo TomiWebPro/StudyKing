@@ -3,6 +3,8 @@ import 'package:studyking/core/providers/app_providers.dart'
     show selectedModelProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show semanticChunkIndexProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
@@ -12,7 +14,9 @@ final questionRepositoryProvider = Provider<QuestionRepository>((ref) {
 });
 
 final sourceRepositoryProvider = Provider<SourceRepository>((ref) {
-  return SourceRepository();
+  return SourceRepository(
+    semanticIndex: ref.watch(semanticChunkIndexProvider),
+  );
 });
 
 /// Service that generates and links LLM-produced variants of a question and

@@ -2279,10 +2279,12 @@ class StudyKingShell extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Labels are capped, so they can all stay (#266).
-                child: MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.35,
-                  child: R99Touch(
+                // The label role owns the 1.35x cap (#293); the policy
+                // replaces the former raw clamp. Labels are capped, so they
+                // can all stay (#266).
+                child: ResponsiveUtils.withTextScaleRole(
+                  TextScaleRole.label,
+                  R99Touch(
                     child: NavigationBar(
                       selectedIndex: selectedIndex,
                       onDestinationSelected: onSelected,

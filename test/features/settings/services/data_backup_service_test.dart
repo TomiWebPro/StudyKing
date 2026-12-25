@@ -31,8 +31,10 @@ import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
+import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -134,15 +136,21 @@ class _FailingRestoreService extends DataBackupService {
 }
 
 class _FailingClearService extends DataBackupService {
-  _FailingClearService(this.failBox, {this.unrecoverable = false});
+  _FailingClearService(
+    this.failBox, {
+    this.unrecoverable = false,
+    this.throwOnRead = false,
+  });
 
   final String failBox;
   final bool unrecoverable;
+  final bool throwOnRead;
 
   @override
   RestoreTarget openRestoreTarget(String name) {
     final target = super.openRestoreTarget(name);
     if (name != failBox) return target;
+    if (throwOnRead) return _ThrowingReadTarget(target);
     return unrecoverable
         ? _UnrecoverableClearTarget(target)
         : _ThrowingClearTarget(target);
@@ -1391,6 +1399,103 @@ void main() {
         expect(planContext.get('student-1'), 'plan-123');
       });
 
+      PersonalLearningPlan planFor(String studentId, String planId) =>
+          PersonalLearningPlan(
+            studentId: studentId,
+            planId: planId,
+            generatedAt: DateTime.utc(2026, 1, 1),
+            dailyPlans: [],
+            summary: PlanSummary(
+              totalQuestions: 1,
+              totalMinutes: 30,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+      void registerPlanAdapters() {
+        if (!Hive.isAdapterRegistered(19)) {
+          Hive.registerAdapter(PersonalLearningPlanAdapter());
+        }
+        if (!Hive.isAdapterRegistered(20)) {
+          Hive.registerAdapter(DailyPlanAdapter());
+        }
+        if (!Hive.isAdapterRegistered(21)) {
+          Hive.registerAdapter(PlannedTopicAdapter());
+        }
+        if (!Hive.isAdapterRegistered(22)) {
+          Hive.registerAdapter(PlanSummaryAdapter());
+        }
+        if (!Hive.isAdapterRegistered(23)) {
+          Hive.registerAdapter(PlanRecommendationAdapter());
+        }
+      }
+
+      test(
+        'keeps a working local plan pointer over a restored dangling one (#3341)',
+        () async {
+          registerPlanAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final planContext = await Hive.openBox<String>(
+            HiveBoxNames.planContext,
+          );
+          await plans.put('local-plan', planFor('student-1', 'local-plan'));
+          await planContext.put('student-1', 'local-plan');
+
+          // Selective restore: the pointer comes back, its plan does not.
+          final applied = await service.applyRestore({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'student-1', '_backupValue': 'foreign-plan'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(applied.error, isNull);
+          expect(planContext.get('student-1'), 'local-plan');
+
+          final repository = PlanRepository();
+          await repository.init();
+          final loaded = await repository.loadPlan('student-1');
+          expect(loaded.data, isNotNull);
+          expect(loaded.data!.planId, 'local-plan');
+        },
+      );
+
+      test(
+        'drops a restored pointer when neither it nor the previous one resolves (#3341)',
+        () async {
+          registerPlanAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final planContext = await Hive.openBox<String>(
+            HiveBoxNames.planContext,
+          );
+          // Legacy row: the plan id is the student id.
+          await plans.put('student-1', planFor('student-1', 'student-1'));
+          await planContext.put('student-1', 'stale-plan');
+
+          final applied = await service.applyRestore({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'student-1', '_backupValue': 'foreign-plan'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(applied.error, isNull);
+          expect(planContext.get('student-1'), isNull);
+
+          final repository = PlanRepository();
+          await repository.init();
+          final loaded = await repository.loadPlan('student-1');
+          expect(loaded.data, isNotNull);
+          expect(loaded.data!.planId, 'student-1');
+        },
+      );
+
       test('cross-device restore remaps student-id-derived keys', () async {
         if (!Hive.isAdapterRegistered(35)) {
           Hive.registerAdapter(StudentAvailabilityModelAdapter());
@@ -1763,6 +1868,42 @@ void main() {
       });
 
       test(
+          'overwrite restore keeps settings keys absent from the backup '
+          '(#3485)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('onboarding_completed', true);
+        await settings.put('autoBackupIntervalDays', 7);
+        await settings.put('prepBudgetCaps', {'lesson_prep': 900});
+
+        final result = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {
+              '_backupKey': 'settings',
+              ...SettingsBox(themeMode: 1, fontSize: 20.0).toJson(),
+            },
+          ],
+        }, merge: false, deserialize: (boxName, record) {
+          if (boxName == HiveBoxNames.settings) {
+            return DataBackupService.decodeSettingsRecord(record);
+          }
+          return record;
+        });
+
+        expect(result.error, isNull);
+        // Device-local settings keys that an older backup does not contain are
+        // not stale data: overwrite restore merges onto the current settings
+        // instead of silently resetting them (#3485).
+        expect(settings.get('onboarding_completed'), isTrue);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+        expect(settings.get('prepBudgetCaps'), {'lesson_prep': 900});
+        // The settings payload itself is still restored from the backup.
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restored['themeMode'], 1);
+        expect(restored['fontSize'], 20.0);
+      });
+
+      test(
         'overwrite restore keeps a box whose only record was skipped '
         '(#4053)',
         () async {
@@ -1906,7 +2047,10 @@ void main() {
         }, merge: false, deserialize: (_, record) => record);
 
         expect(result.error, isNull);
-        expect(settings.get('lastAutoBackupPath'), isNull);
+        // The untrusted path from the backup is never restored; the existing
+        // device-local path is kept because overwrite restore merges onto the
+        // current settings (#3485).
+        expect(settings.get('lastAutoBackupPath'), '/docs/stale.sk...bak');
         expect(settings.get('autoBackupIntervalDays'), 7);
       });
 
@@ -2598,6 +2742,28 @@ void main() {
         // planContext was cleared before the failure and is restored.
         expect(planContext.toMap(), {'student-1': 'plan-123'});
         // The failing box never lost its data either.
+        expect(sessions.toMap(), {'s1': '{"id":"s1"}'});
+      });
+
+      test('a throwing snapshot returns a failure instead of escaping',
+          () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await planContext.put('student-1', 'plan-123');
+        await sessions.put('s1', '{"id":"s1"}');
+
+        final failing = _FailingClearService(
+          HiveBoxNames.sessions,
+          throwOnRead: true,
+        );
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.sessions));
+        // Nothing was cleared: the snapshot failed before any step ran.
+        expect(planContext.toMap(), {'student-1': 'plan-123'});
         expect(sessions.toMap(), {'s1': '{"id":"s1"}'});
       });
 

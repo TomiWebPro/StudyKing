@@ -1876,6 +1876,10 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
+  "addAnswerBeforeSubmitting": "Agregue una respuesta antes de enviar.",
+  "@addAnswerBeforeSubmitting": {
+    "description": "Error message when answer is empty"
+  },
   "type": "Tipo",
   "@type": {
     "description": "Label for type field"
@@ -6144,6 +6148,10 @@
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
   },
+  "recapUnavailable": "No se pudo cargar el resumen.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
+  },
   "languageInstruction": "IMPORTANTE: Responda en el mismo idioma que el estudiante (locale: {localeName}). No use inglés a menos que el estudiante lo haga.",
   "@languageInstruction": {
     "description": "Instruction for LLM to respond in the student's language",
@@ -7800,6 +7808,10 @@
   "excludeSensitiveData": "Excluir datos sensibles",
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
+  },
+  "includeSensitiveData": "Incluir datos sensibles",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
   },
   "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.",
   "@sensitiveDataWillBeExcluded": {
@@ -9866,6 +9878,7 @@
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
   "mathSymbolNotEqual": "distinto de",
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"

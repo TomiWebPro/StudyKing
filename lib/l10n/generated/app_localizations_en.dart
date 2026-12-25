@@ -1567,6 +1567,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
+  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
+
+  @override
   String get type => 'Type';
 
   @override
@@ -2167,9 +2170,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adjustPlan => 'Adjust Plan';
-
-  @override
-  String get dismiss => 'Dismiss';
 
   @override
   String get voiceInput => 'Voice Input';
@@ -4651,6 +4651,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
 
   @override
+  String get dismiss => 'Dismiss';
+
+  @override
   String get keepSession => 'Keep session';
 
   @override
@@ -4884,6 +4887,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recapNotAvailable => 'No recap is available for this lesson yet.';
+
+  @override
+  String get recapUnavailable => 'The recap couldn\'t be loaded.';
 
   @override
   String languageInstruction(String localeName) {
@@ -6171,6 +6177,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get excludeSensitiveData => 'Exclude sensitive data';
+
+  @override
+  String get includeSensitiveData => 'Include sensitive data';
 
   @override
   String get sensitiveDataWillBeExcluded =>
@@ -7958,6 +7967,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'not equal';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 
   @override
   String get failedToLoadQuestions => 'Could not load questions.';
