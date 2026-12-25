@@ -6579,10 +6579,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
-  String get fullPracticeSubtitle =>
-      'Navegar a la pantalla de práctica completa';
-
-  @override
   String get timerOnlyDescription =>
       'El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.';
 
@@ -6653,9 +6649,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get fileAttached => 'Archivo adjunto';
-
-  @override
-  String get recordAudio => 'Grabar audio';
 
   @override
   String get recordingComplete => 'Grabación completa';
@@ -7032,17 +7025,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'Clave API requerida';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?';
-
-  @override
   String get configureApiKey => 'Configurar clave API';
-
-  @override
-  String get maybeLater => 'Quizás después';
 
   @override
   String get recommended => 'Recomendado';

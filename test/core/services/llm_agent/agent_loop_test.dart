@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -1970,6 +1973,92 @@ void main() {
       expect(agentTask.status, LlmTaskStatus.failed);
       expect(agentTask.status, isNot(LlmTaskStatus.done));
       expect(agentTask.error, contains('Empty LLM reply'));
+    });
+
+    test('runStream empty reply keeps the empty-reply error on the task (#3823)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2)); // initial + one retry
+      expect(chunks.join(), contains("didn't receive a response"));
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.error, 'Empty LLM reply',
+          reason: 'the finally block must not overwrite the real cause '
+              'with a cancel that never happened');
+      expect(agentTask.error, isNot(contains('cancelled')));
+    });
+
+    test(
+        'runStream cancelled at a yield still records the cancel reason',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['Hello there']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Pause synchronously on the first chunk so the generator stays
+      // suspended at that yield, then cancel for real: the consumer really
+      // did cancel, so the finally block must still record it. (An
+      // unpaused cancel can arrive after the generator already resumed
+      // past the yield, and at the empty-reply fallback the first failure
+      // is deliberately kept - #170 - so the cancel is only observable on
+      // a yield reached before any failure.)
+      late StreamSubscription<String> sub;
+      final firstChunk = Completer<String>();
+      sub = loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .listen((chunk) {
+        if (!firstChunk.isCompleted) {
+          firstChunk.complete(chunk);
+          sub.pause();
+        }
+      });
+      await firstChunk.future;
+      await sub.cancel();
+
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.endTime, isNotNull);
+      expect(agentTask.error, contains('cancelled'));
     });
   });
 
