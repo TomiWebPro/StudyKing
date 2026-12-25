@@ -185,7 +185,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _studentIdService = ref.read(studentIdServiceProvider);
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
-    _difficultyAdapter = DifficultyController();
+    _difficultyAdapter = DifficultyController.practice();
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
@@ -289,7 +289,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         _sessionService.pauseTimer();
         // Best effort: the OS may kill the process right after this, so the
         // in-progress practice state is written before it can vanish
-        // (#3437).
+        // (#3437). The answer being typed right now is snapshotted too - the
+        // draft only received it on Back/Next before (#3710).
+        _saveDraftAnswer();
         unawaited(_persistDraft());
       case AppLifecycleState.resumed:
         _sessionService.resumeTimer();
@@ -422,6 +424,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// student continues exactly where the process died.
   Future<void> _restoreDraft(SessionDraft draft) async {
     final byId = {for (final q in _questions) q.id: q};
+    // Answered questions may be absent from the new selection (the practice
+    // cap, re-scoring on relaunch, or spaced repetition excluding items with a
+    // future nextReview), so load every missing draft question from the box
+    // by id instead of intersecting with the selection (#3710).
+    final missingIds = <String>{
+      ...draft.questionIds,
+      for (final answer in draft.answers) answer.questionId,
+    }.where((id) => !byId.containsKey(id));
+    for (final id in missingIds) {
+      final result = await _questionRepo.get(id);
+      if (result.isFailure) {
+        _logger.w('Failed to load draft question $id', result.error);
+        continue;
+      }
+      final question = result.data;
+      if (question != null) byId[id] = question;
+    }
     final ordered = <Question>[];
     for (final id in draft.questionIds) {
       final question = byId.remove(id);
@@ -978,16 +997,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   void _reorderRemainingByDifficulty() {
-    final targetDifficulty = _difficultyAdapter.currentDifficulty;
     if (_currentIndex >= _questions.length - 1) return;
     final remaining = _questions.sublist(_currentIndex + 1);
-    remaining.sort((a, b) {
-      final aMatch = a.difficulty == targetDifficulty ? 0 : 1;
-      final bMatch = b.difficulty == targetDifficulty ? 0 : 1;
-      final diff = aMatch - bMatch;
-      if (diff != 0) return diff;
-      return a.difficulty.compareTo(b.difficulty);
-    });
+    remaining.sort(
+      (a, b) => _difficultyAdapter.compareDifficulty(a.difficulty, b.difficulty),
+    );
     _questions
       ..removeRange(_currentIndex + 1, _questions.length)
       ..addAll(remaining);
@@ -1024,9 +1038,20 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     if (at < 0) return;
     setState(() {
       _queuedVariantIds.add(variant.id);
-      _questions.insert(at + 1, variant);
-      if (at < _currentIndex) _currentIndex++;
+      // Keep the navigated-to question's transient input under its own id
+      // before the insert can change which question is current (#3801).
+      _saveDraftAnswer();
+      final insertIndex = (at + 1).clamp(0, _questions.length);
+      _questions.insert(insertIndex, variant);
+      if (insertIndex <= _currentIndex) {
+        // The insert shifted the displayed question forward by one; follow
+        // it so the question on screen never changes silently (#3801) and
+        // the variant is never swapped in as current (#1729).
+        _currentIndex++;
+      }
     });
+    // Persist the draft saved above together with the adjusted index.
+    unawaited(_persistDraft());
   }
 
   /// Saves the current question's unsubmitted draft answer so Back/Next
@@ -2269,7 +2294,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
                                 children: [
-                                  Radio<int?>(value: i),
+                                  Semantics(
+                                    label: l10n.markOptionCorrect(i + 1),
+                                    child: Radio<int?>(value: i),
+                                  ),
                                   Expanded(child: TextField(controller: controller, onChanged: (_) => setInnerState(() {}), decoration: InputDecoration(hintText: '${l10n.addOption} ${i + 1}', border: const OutlineInputBorder(), isDense: true))),
                                   if (optionControllers.length > 2)
                                     IconButton(
@@ -2301,6 +2329,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                           child: Row(
                             children: [
                               Checkbox(
+                                semanticLabel: l10n.markOptionCorrect(i + 1),
                                 value: selectedCorrectOptions.contains(i),
                                 onChanged: (v) => setInnerState(() {
                                   if (v == true) { selectedCorrectOptions.add(i); } else { selectedCorrectOptions.remove(i); }

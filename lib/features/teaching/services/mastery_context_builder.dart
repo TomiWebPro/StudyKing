@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 
 /// Builds a concise, LLM-facing context note describing a student's weak topics
@@ -30,10 +31,15 @@ class MasteryContextBuilder {
       buffer.writeln();
     }
 
-    // The just-started session is saved with questionsAsked == 0; exclude it so
-    // the in-progress lesson never appears as "0/0" history for itself.
-    final recent =
-        recentSessions.where((s) => s.questionsAsked > 0).take(3).toList();
+    // Only completed lessons are history: the just-started session is saved
+    // with questionsAsked == 0, and cancelled/discarded lessons are persisted
+    // with their real exercise counts (cancelActiveSession), so they would
+    // otherwise surface as "Recent lesson history" and skew adaptation.
+    final recent = recentSessions
+        .where((s) =>
+            s.status == SessionStatus.completed && s.questionsAsked > 0)
+        .take(3)
+        .toList();
     if (recent.isNotEmpty) {
       buffer.writeln('Recent lesson history:');
       for (final s in recent) {

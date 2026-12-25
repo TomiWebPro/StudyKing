@@ -33,6 +33,9 @@ import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -221,6 +224,26 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
       _perTaskTypeCost;
 }
 
+class FakeSourceRepository extends SourceRepository {
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  /// Sources the next [getFailed] call reports as failed.
+  List<Source> failed = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Source>>> getFailed() async =>
+      Result.success(List<Source>.of(failed));
+
+  @override
+  Stream<void> watchChanges() => _changes.stream;
+
+  /// Simulates a source box mutation (an upload failing, a retry, a delete).
+  void emitChange() => _changes.add(null);
+}
+
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
   String? savedApiKey;
@@ -367,6 +390,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
@@ -409,6 +433,8 @@ Widget buildSettingsScreen({
         studentIdServiceProvider.overrideWithValue(studentIdService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (sourceRepository != null)
+        sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -444,6 +470,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
@@ -467,6 +494,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    sourceRepository: sourceRepository,
     onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();
@@ -756,6 +784,19 @@ class _FakeHttpClient implements HttpClient {
   @override
   void Function(String host, int port, String path, String method)?
       onBadCertificate;
+}
+
+/// Installs [overrides] as the global HTTP override for the current test and
+/// restores the previous one on teardown.
+///
+/// Restoring (instead of setting `HttpOverrides.global = null`) keeps
+/// flutter_test's mock HTTP client active for later tests in the same file:
+/// clearing it lets a following test reach the real network, and a hanging
+/// request now leaves the model-catalog timeout timer pending at teardown.
+void useHttpOverrides(HttpOverrides overrides) {
+  final previous = HttpOverrides.current;
+  HttpOverrides.global = overrides;
+  addTearDown(() => HttpOverrides.global = previous);
 }
 
 class FakeSettingsHttpOverride extends HttpOverrides {

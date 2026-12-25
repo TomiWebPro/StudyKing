@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -129,11 +131,17 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     final index = _questions.indexWhere((q) => q.id == questionId);
     if (index == -1) return Result.failure('Question_not_found');
-    _questions[index] = _questions[index].copyWith(validationStatus: status);
+    _questions[index] = _questions[index].copyWith(
+      validationStatus: status,
+      answerVerification: answerVerification,
+      verificationSource: verificationSource,
+    );
     return Result.success(null);
   }
 }
@@ -176,6 +184,8 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeSourceRepo extends SourceRepository {
   final List<Source> _sources;
+  final List<Source> saved = [];
+  bool saveShouldFail = false;
 
   _FakeSourceRepo(this._sources);
 
@@ -185,6 +195,19 @@ class _FakeSourceRepo extends SourceRepository {
   @override
   Future<Result<List<Source>>> getAll() async =>
       Result.success(List.from(_sources));
+
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (saveShouldFail) return Result.failure('Hive write failed');
+    final index = _sources.indexWhere((s) => s.id == key);
+    if (index == -1) {
+      _sources.add(item);
+    } else {
+      _sources[index] = item;
+    }
+    saved.add(item);
+    return Result.success(null);
+  }
 }
 
 /// Minimal [LlmService] stand-in: the fake variant service below overrides
@@ -385,6 +408,13 @@ final sources = [
     createdAt: DateTime(2024, 1, 1),
   ),
 ];
+
+void _expectSelectedKey(WidgetTester tester, int number) {
+  final label = find.bySemanticsLabel('Mark option $number as correct');
+  expect(label, findsOneWidget);
+  final data = tester.getSemantics(label).getSemanticsData();
+  expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+}
 
 void main() {
   group('QuestionBankScreen', () {
@@ -1404,6 +1434,191 @@ void main() {
         expect(find.text('Something went wrong'), findsOneWidget);
       },
     );
+
+    group('source question index (#3754)', () {
+      Source sourceWithQuestions(String id, List<String> questionIds) => Source(
+        id: id,
+        title: 'Source $id',
+        type: SourceType.pdf,
+        generatedQuestionIds: questionIds,
+      );
+
+      Future<void> deleteFirstQuestion(WidgetTester tester) async {
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('deleting a question prunes it from its source index', (
+        tester,
+      ) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+
+        // The source index is the live backlink consumers count and gate on:
+        // a deleted question must not linger there (#3754).
+        expect(sourceRepo.saved, hasLength(1));
+        expect(sourceRepo.saved.single.id, 'src1');
+        expect(sourceRepo.saved.single.generatedQuestionIds, ['q2']);
+      });
+
+      testWidgets('multi-source question is pruned from every owning source', (
+        tester,
+      ) async {
+        final multi = mockQuestions.first.copyWith(sourceIds: ['src1', 'src2']);
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+          sourceWithQuestions('src2', ['q1']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo([multi, ...mockQuestions.skip(1)]),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+
+        expect(
+          sourceRepo.saved.map((s) => s.id),
+          unorderedEquals(['src1', 'src2']),
+        );
+        expect(
+          sourceRepo.saved
+              .firstWhere((s) => s.id == 'src1')
+              .generatedQuestionIds,
+          ['q2'],
+        );
+        expect(
+          sourceRepo.saved
+              .firstWhere((s) => s.id == 'src2')
+              .generatedQuestionIds,
+          isEmpty,
+        );
+      });
+
+      testWidgets('undo re-links the pruned question id', (tester) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+        expect(sourceRepo.saved, hasLength(1));
+
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+
+        // Prune-on-delete must not turn undo into an under-reported index.
+        expect(sourceRepo.saved, hasLength(2));
+        expect(sourceRepo.saved.last.id, 'src1');
+        expect(sourceRepo.saved.last.generatedQuestionIds, hasLength(2));
+        expect(
+          sourceRepo.saved.last.generatedQuestionIds,
+          containsAll(['q1', 'q2']),
+        );
+      });
+
+      testWidgets(
+        'source save failure is logged but the question stays deleted',
+        (tester) async {
+          final logs = <String>[];
+          final previousDebugPrint = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            final sourceRepo = _FakeSourceRepo([
+              sourceWithQuestions('src1', ['q1']),
+            ])..saveShouldFail = true;
+            await tester.pumpWidget(
+              _buildWidget(
+                questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+                subjectRepo: _FakeSubjectRepo(subjects),
+                topicRepo: _FakeTopicRepo(topics),
+                sourceRepo: sourceRepo,
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            await deleteFirstQuestion(tester);
+
+            // The question delete already succeeded: a backlink write failure
+            // is reported, never rolled back.
+            expect(find.text('What is Newton\'s first law?'), findsNothing);
+            expect(find.text('Question deleted'), findsOneWidget);
+            expect(sourceRepo.saved, isEmpty);
+            expect(
+              logs.where(
+                (line) =>
+                    line.contains('Failed to prune question q1 in source src1'),
+              ),
+              isNotEmpty,
+            );
+          } finally {
+            debugPrint = previousDebugPrint;
+          }
+        },
+      );
+
+      testWidgets('bulk delete prunes every source of the deleted questions', (
+        tester,
+      ) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Select multiple'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('What is Newton\'s first law?'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Solve for x: 2x + 3 = 7'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Delete selected'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        // Bulk delete has no undo, so the index must be pruned here.
+        expect(sourceRepo.saved, hasLength(1));
+        expect(sourceRepo.saved.single.generatedQuestionIds, ['q2']);
+      });
+    });
 
     testWidgets('create question dialog cancel returns to screen', (
       tester,
@@ -2572,6 +2787,9 @@ void main() {
         expect(find.text('Needs review'), findsNothing);
         final stored = await repo.get('ai-q');
         expect(stored.data!.validationStatus, ValidationStatus.approved);
+        // #3309: human approval is what verifies the key.
+        expect(stored.data!.answerVerification, AnswerVerification.verified);
+        expect(stored.data!.verificationSource, VerificationSource.humanReview);
       },
     );
 
@@ -2815,6 +3033,7 @@ void main() {
               .widgetList<Checkbox>(find.byType(Checkbox))
               .map((c) => c.value)
               .toList();
+          _expectSelectedKey(tester, 2);
           expect(checkboxes, [false, true, false, true]);
 
           await tapSave(tester);
@@ -3469,6 +3688,7 @@ void main() {
         await tester.tap(radios.at(1));
         await tester.pump();
 
+        _expectSelectedKey(tester, 2);
         await tapSave(tester);
 
         final markscheme = stored.single.markscheme!;
@@ -4059,6 +4279,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(radio);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);
@@ -4095,6 +4316,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(checkbox);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);

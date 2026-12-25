@@ -215,8 +215,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               ),
               // Never let an unreviewed AI-generated question look like a
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
-              if (question.validationStatus == ValidationStatus.pending ||
-                  question.validationStatus == ValidationStatus.needsReview) ...[
+              if (question.answerVerification !=
+                  AnswerVerification.verified) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -287,6 +287,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           initialDrawing: currentAnswer,
           isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
+          onAlternativeAnswer: (answer) =>
+              onAnswerSelected(answer.trim().isEmpty ? null : answer),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
 
