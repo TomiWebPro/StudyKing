@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_stats_bar.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -29,6 +30,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     score: 0.0,
     feedback: 'Does not match',
   );
+
+  /// When set, the evaluator fails instead of returning [nextResult].
+  Result<EvaluationResult>? nextFailure;
   int graphCalls = 0;
   int audioCalls = 0;
   String? lastDrawing;
@@ -41,7 +45,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     graphCalls++;
     lastDrawing = drawingBase64;
-    return Result.success(nextResult);
+    return nextFailure ?? Result.success(nextResult);
   }
 
   @override
@@ -51,7 +55,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     audioCalls++;
     lastAudio = audioData;
-    return Result.success(nextResult);
+    return nextFailure ?? Result.success(nextResult);
   }
 }
 
@@ -138,6 +142,12 @@ void main() {
       expect(evaluator.lastDrawing, isNotEmpty);
       expect(recorder.callCount, 1);
       expect(recorder.lastIsCorrect, isTrue);
+      // A graded correct answer still counts in both sides of the stats.
+      final stats = tester.widget<PracticeSessionStatsBar>(
+        find.byType(PracticeSessionStatsBar),
+      );
+      expect(stats.correctAnswers, 1);
+      expect(stats.answeredCount, 1);
     });
 
     testWidgets('an incorrect drawing is never graded correct',
@@ -164,6 +174,93 @@ void main() {
       expect(feedback.isCorrect, isFalse);
     });
 
+    testWidgets('manual-review verdict records no mastery attempt',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Needs a teacher',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      // The evaluator was consulted, but an ungraded (manual review)
+      // answer must not be written as a graded incorrect attempt: that
+      // would reset SM-2 and drop mastery from a synthetic verdict.
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      // The answer stays unsubmitted (no graded feedback) and the student
+      // is told it could not be graded yet - it must not be persisted as
+      // a graded incorrect attempt.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(
+        find.text('${_l10n.somethingWentWrong} ${_l10n.tryAgain}'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'manual-review verdict is not counted as correct in the stats bar',
+        (tester) async {
+      // A low-confidence verdict can be tentatively isCorrect while still
+      // requiring manual review. It is ungraded, so it must count in
+      // neither side of the stats: the answer record is the denominator,
+      // and counting only the numerator shows "1 correct / 0 answered"
+      // and overstates accuracy (#3466).
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'Needs a teacher',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      expect(recorder.callCount, 0);
+      final stats = tester.widget<PracticeSessionStatsBar>(
+        find.byType(PracticeSessionStatsBar),
+      );
+      expect(stats.correctAnswers, 0);
+      expect(stats.answeredCount, 0);
+    });
+
+    testWidgets('evaluator failure records no mastery attempt',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextFailure = Result.failure('evaluator unavailable');
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      // A failed model grade is retryable, not rendered as graded feedback.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(
+        find.text('${_l10n.somethingWentWrong} ${_l10n.tryAgain}'),
+        findsOneWidget,
+      );
+    });
     testWidgets(
         'audio is judged by the evaluator, not by its file path',
         (tester) async {
