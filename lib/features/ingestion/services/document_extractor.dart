@@ -945,9 +945,14 @@ class DocumentExtractor {
               }
               final (text, figures) = extracted.data!;
               if (text.isNotEmpty) {
-                final chunks = _chunkContent(text);
+                // #4155: chunks feed chunk classification and question
+                // generation, so strip image placeholders before chunking --
+                // not only on the text field -- to keep the no-leak invariant
+                // for every downstream field. Figures stay as collected.
+                final cleanText = stripImagePlaceholders(text);
+                final chunks = _chunkContent(cleanText);
                 return ExtractionResult(
-                  text: stripImagePlaceholders(text),
+                  text: cleanText,
                   extractionMethod: '${extension}_parsed',
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
