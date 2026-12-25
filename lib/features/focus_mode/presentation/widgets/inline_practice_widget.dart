@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -71,8 +72,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isCorrect = false;
-  bool _isLoading = true;
-  bool _loadFailed = false;
+  // null while loading; a failure stays a failure instead of collapsing
+  // into the empty state (the shared ResultStateView keeps them apart, #2640).
+  Result<List<Question>>? _questionsResult;
   bool _isComplete = false;
   bool _isCompleting = false;
   bool _advancing = false;
@@ -112,6 +114,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   }
 
   Future<void> _loadQuestions() async {
+    // A retry drops back to the loading state so progress is visible.
+    if (_questionsResult != null) {
+      setState(() => _questionsResult = null);
+    }
+    Result<List<Question>> result;
     try {
       // The first action on a fresh launch must be attributed to the real
       // student id, never '' (#765).
@@ -131,61 +138,56 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
-      if (questionsResult.isFailure) {
-        _showLoadError(questionsResult.error);
-        return;
-      }
-      var selected = (questionsResult.data ?? []).toList();
-
-      if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
-        final srService = ref.read(spacedRepetitionServiceProvider);
-        final dueResult = await srService.getQuestionsDueForReview();
-        if (dueResult.isFailure) {
-          _showLoadError(dueResult.error);
-          return;
-        }
-        var fallback = dueResult.data ?? [];
-        if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
-          fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
-        }
-        if (widget.topicId != null && widget.topicId!.isNotEmpty) {
-          fallback = fallback.where((q) => q.topicId == widget.topicId).toList();
-        }
-        fallback.shuffle();
-        selected = fallback.take(widget.questionCount).toList();
-      }
-
-      if (mounted) {
-        setState(() {
-          _questions = selected;
-          _isLoading = false;
-          // The first question is displayed now; start its timer (#854).
-          if (selected.isNotEmpty) {
-            _questionShownAt = _clock.now();
+      result = await questionsResult.when(
+        success: (questions) async {
+          final selected = questions.toList();
+          if (selected.isNotEmpty || widget.sessionType != FocusSessionType.weakAreaAttack) {
+            return Result.success(selected);
           }
-        });
-      }
+          // Only a successful empty read may fall back to due questions;
+          // a failed weak-area read is surfaced, never substituted (#2640).
+          final srService = ref.read(spacedRepetitionServiceProvider);
+          final dueResult = await srService.getQuestionsDueForReview();
+          return dueResult.when(
+            success: (dueQuestions) {
+              var fallback = dueQuestions.toList();
+              if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
+                fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
+              }
+              if (widget.topicId != null && widget.topicId!.isNotEmpty) {
+                fallback = fallback.where((q) => q.topicId == widget.topicId).toList();
+              }
+              fallback.shuffle();
+              return Result.success(fallback.take(widget.questionCount).toList());
+            },
+            failure: (error) {
+              _logger.w('Failed to load due questions for weak-area fallback: $error');
+              return Result.failure(error);
+            },
+          );
+        },
+        failure: (error) {
+          _logger.w('Failed to load questions for inline practice: $error');
+          return Result.failure(error);
+        },
+      );
     } catch (e) {
-      _showLoadError(e);
+      _logger.w('Failed to load questions for inline practice', e);
+      result = Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
-  }
 
-  void _showLoadError(Object? error) {
-    _logger.w('Failed to load questions for inline practice', error);
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-        _loadFailed = true;
-      });
-    }
-  }
-
-  void _retryLoad() {
+    if (!mounted) return;
     setState(() {
-      _isLoading = true;
-      _loadFailed = false;
+      _questionsResult = result;
+      _questions = result.when(
+        success: (questions) => questions,
+        failure: (_) => const <Question>[],
+      );
+      // The first question is displayed now; start its timer (#854).
+      if (_questions.isNotEmpty) {
+        _questionShownAt = _clock.now();
+      }
     });
-    unawaited(_loadQuestions());
   }
 
   Future<void> _submitAnswer() async {
@@ -299,16 +301,15 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    if (_isLoading) {
-      return const LoadingIndicator();
-    }
-
-    if (_loadFailed) {
-      return ErrorRetryWidget(onRetry: _retryLoad);
-    }
-
-    if (_questions.isEmpty) {
-      return Card(
+    // A failed read renders as an error with retry, never as the empty
+    // state, and the weak-area fallback only runs on a successful empty
+    // read (#2640; shared ResultStateView).
+    return ResultStateView<List<Question>>(
+      result: _questionsResult,
+      isEmpty: (questions) => questions.isEmpty,
+      errorTitle: l10n.somethingWentWrong,
+      onRetry: _loadQuestions,
+      emptyBuilder: () => Card(
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -330,9 +331,12 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
             ],
           ),
         ),
-      );
-    }
+      ),
+      dataBuilder: (_) => _buildLoaded(theme, l10n),
+    );
+  }
 
+  Widget _buildLoaded(ThemeData theme, AppLocalizations l10n) {
     if (_isComplete) {
       final perTopicAccuracies = _perTopicAccuracies;
       return Card(

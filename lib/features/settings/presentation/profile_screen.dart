@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
@@ -68,10 +70,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // so fields the form does not edit round-trip instead of being dropped.
   UserProfile? _loadedProfile;
   String _language = 'en';
-  // Language last known to be persisted in the profile, so backing out
-  // without Save can restore the app locale instead of keeping the preview
-  // (#2076).
+  // Language last known to be persisted in the profile. The dropdown
+  // persists on change, so this is only needed to revert the preview when
+  // that write fails (#418).
   String _persistedLanguage = 'en';
+  bool _isSavingLanguage = false;
 
   @override
   void initState() {
@@ -180,6 +183,52 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return;
     }
     _persistedNotificationsEnabled = value;
+  }
+
+  /// Persists the language as soon as it is picked, so the previewed app
+  /// locale and the stored profile never disagree (single source of truth,
+  /// architect CONVERGE `locale-source-of-truth`, #418). On failure the
+  /// preview is reverted and the error is surfaced.
+  Future<void> _setLanguage(String value) async {
+    final previousLanguage = _persistedLanguage;
+    // Captured before the await: once this State is disposed `ref` is no
+    // longer usable, but the locale preview is app-wide and must still be
+    // reverted on failure (the notifier outlives the screen).
+    final localeNotifier = ref.read(localeProvider.notifier);
+    setState(() {
+      _language = value;
+      _isSavingLanguage = true;
+    });
+    localeNotifier.state = Locale(value);
+    try {
+      final repository = ref.read(settingsRepositoryProvider);
+      final fallback = _loadedProfile ?? UserProfile(id: _profileId, name: _nameController.text.trim());
+      // Merges onto the profile as stored when the write runs, so a full
+      // save that is queued earlier is not overwritten by this snapshot.
+      final result = await repository.updateProfileLanguage(value, fallback: fallback);
+      if (result.isFailure) {
+        _logger.w('Error persisting language: ${result.error}');
+        localeNotifier.state = Locale(previousLanguage);
+        if (!mounted) return;
+        setState(() => _language = previousLanguage);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        return;
+      }
+      _persistedLanguage = value;
+      _loadedProfile = result.data;
+    } catch (e) {
+      _logger.w('Error persisting language', e);
+      localeNotifier.state = Locale(previousLanguage);
+      if (!mounted) return;
+      setState(() => _language = previousLanguage);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+    } finally {
+      if (mounted) setState(() => _isSavingLanguage = false);
+    }
   }
 
   Future<void> _saveProfile() async {
@@ -457,15 +506,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return PopScope(
-      // The language dropdown previews instantly; without Save the persisted
-      // locale must win again when the screen is left (#2076).
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop && _language != _persistedLanguage) {
-          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
-        }
-      },
-      child: Scaffold(
+    return Scaffold(
       appBar: AppBar(
         title: Text(l10n.profile),
         actions: [
@@ -576,14 +617,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
+                          // Keep master's #209 sanitized value/items; keep the
+                          // PR's #418 persist-immediately handler (the locale
+                          // preview is updated inside _setLanguage only after
+                          // the persisted value is accepted).
                           value: languageDropdown.value,
                           items: languageDropdown.items,
-                          onChanged: (value) {
-                            if (value != null) {
-                              setState(() => _language = value);
-                              ref.read(localeProvider.notifier).state = Locale(value);
-                            }
-                          },
+                          onChanged: _isSavingLanguage
+                              ? null
+                              : (value) {
+                                  if (value != null && value != _language) {
+                                    unawaited(_setLanguage(value));
+                                  }
+                                },
                         ),
                       ),
                     ),
@@ -631,7 +677,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: 24),
           ],
         ),
-      ),
       ),
     );
   }

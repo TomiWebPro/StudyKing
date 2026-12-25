@@ -60,6 +60,8 @@ import 'package:studyking/features/planner/data/models/student_availability_mode
     show StudentAvailabilityModel;
 import 'package:studyking/features/planner/data/models/task_model.dart'
     show TaskModel;
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart'
+    show PlanContextRepository;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/settings/data/models/user_profile_model.dart'
@@ -157,7 +159,10 @@ class DataBackupService {
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
-  }) : assert(
+    PlanContextRepository? planContextRepository,
+  }) : _planContextRepository =
+           planContextRepository ?? PlanContextRepository(),
+       assert(
          maxCompressedBackupBytes > 0,
          'Compressed backup size limit must be positive',
        ),
@@ -165,6 +170,10 @@ class DataBackupService {
          maxDecompressedBackupBytes > 0,
          'Decompressed backup size limit must be positive',
        );
+
+  /// Owner of the `plan_context` box writes; used to reconcile restored
+  /// active-plan pointers (#3341).
+  final PlanContextRepository _planContextRepository;
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -649,7 +658,9 @@ class DataBackupService {
           ),
         );
       }
+      final previousPlanContext = _planContextSnapshot();
       await _applyRestoreWrites(writes, merge: merge);
+      await _reconcilePlanContext(previousPlanContext);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
         RestoreOutcome(
@@ -1036,6 +1047,11 @@ class DataBackupService {
     // Written by EngagementScheduler as the List<String> of lesson reminder
     // dedupe keys already shown (#1579); read back filtered to String.
     'notified_lesson_reminder_keys': _isStringList,
+    // Written by SettingsService.setSyllabusFocus as
+    // {subjectId, subjectTitle, days, expiresAt (ISO string)} and read back
+    // field by field with per-field fallbacks (settings_service.dart
+    // getSyllabusFocus; SyllabusFocusService parses it, #4054).
+    SettingsService.syllabusFocusKey: _isMap,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,
@@ -1352,6 +1368,13 @@ class DataBackupService {
   /// mode. The whole batch is atomic: every touched box is snapshotted
   /// before the first write and all touched boxes are restored from their
   /// snapshots if any step throws.
+  ///
+  /// The settings box is exempt from stale-record deletion: it also holds
+  /// device-local preferences that older backups do not contain
+  /// (`autoBackupIntervalDays`, `onboarding_completed`, `prepBudgetCaps`,
+  /// `lastAutoBackupDate`, ...), and restore is defined to merge onto the
+  /// current settings (see [decodeSettingsRecord]) instead of resetting them
+  /// (#3485).
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
@@ -1362,9 +1385,12 @@ class DataBackupService {
             write.target.writeAll(write.records)),
       if (!merge)
         for (final write in writes)
-          // Boxes with skipped records keep their current keys: deleting
-          // them could destroy data the restore could not replace (#4053).
-          if (!write.preserveExisting)
+          // The settings box merges onto current device-local preferences
+          // (#3485); boxes with skipped records keep their current keys
+          // because deleting them could destroy data the restore could not
+          // replace (#4053).
+          if (write.boxName != HiveBoxNames.settings &&
+              !write.preserveExisting)
             AtomicBoxStep(write.boxName, write.target, () async {
               final current = write.target.readAll();
               final stale = current.keys
@@ -1374,6 +1400,70 @@ class DataBackupService {
             }),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
+  }
+
+  /// Captures the active-plan pointers that exist before a restore writes.
+  ///
+  /// Used by [_reconcilePlanContext] so a restore that leaves a dangling
+  /// pointer can fall back to the pointer that resolved before it. Returns
+  /// null when the box is not open (nothing to reconcile against).
+  Map<String, String>? _planContextSnapshot() {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext)) return null;
+    try {
+      return Map<String, String>.from(
+        Hive.box<String>(HiveBoxNames.planContext).toMap(),
+      );
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not snapshot plan context before restore',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  /// Keeps a restored active-plan pointer only when it resolves to a plan
+  /// that exists after the restore (#3341).
+  ///
+  /// `plan_context` maps student id -> active plan id. A restore that brings
+  /// back the pointer without the pointed plan (selective restore, skipped
+  /// record, overwrite of a newer plan set) leaves it dangling: every plan
+  /// read then reports "no plan" while plans exist, and the plan switcher
+  /// asserts on a value absent from its items. A pointer that no longer
+  /// resolves is reverted to the pre-restore pointer when that one still
+  /// resolves, otherwise it is dropped, so the legacy student-id key can
+  /// resolve instead. Best-effort: a failure is logged and never turns an
+  /// already-applied restore into a reported failure.
+  Future<void> _reconcilePlanContext(Map<String, String>? previous) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext) ||
+        !Hive.isBoxOpen(HiveBoxNames.learningPlans)) {
+      return;
+    }
+    final initResult = await _planContextRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Could not reconcile restored plan context',
+        initResult.error,
+      );
+      return;
+    }
+    try {
+      final planIds =
+          Hive.box<PersonalLearningPlan>(HiveBoxNames.learningPlans)
+              .keys
+              .map((key) => key.toString())
+              .toSet();
+      final result = await _planContextRepository.reconcileActivePlanIds(
+        existingPlanIds: planIds,
+        previous: previous,
+      );
+      if (result.isFailure) {
+        _logger.w('Could not reconcile restored plan context', result.error);
+      }
+    } catch (e, stackTrace) {
+      _logger.w('Could not reconcile restored plan context', e, stackTrace);
+    }
   }
 
   /// Clears every open study-data box as one atomic batch.

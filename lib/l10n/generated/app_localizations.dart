@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -2629,6 +2632,12 @@ abstract class AppLocalizations {
   /// **'Got it'**
   String get gotIt;
 
+  /// Error message when answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Add an answer before submitting.'**
+  String get addAnswerBeforeSubmitting;
+
   /// Label for type field
   ///
   /// In en, this message translates to:
@@ -3636,12 +3645,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Adjust Plan'**
   String get adjustPlan;
-
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
 
   /// Tooltip for voice input button
   ///
@@ -7620,6 +7623,12 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
 
+  /// Affirmative button that dismisses the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
   /// Negative button that keeps the stale session
   ///
   /// In en, this message translates to:
@@ -7953,6 +7962,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No recap is available for this lesson yet.'**
   String get recapNotAvailable;
+
+  /// Message shown when reading the lesson recap failed (retryable)
+  ///
+  /// In en, this message translates to:
+  /// **'The recap couldn\'t be loaded.'**
+  String get recapUnavailable;
 
   /// Instruction for LLM to respond in the student's language
   ///
@@ -9999,6 +10014,12 @@ abstract class AppLocalizations {
   /// **'Exclude sensitive data'**
   String get excludeSensitiveData;
 
+  /// Explicit opt-in action to keep credentials in the backup export
+  ///
+  /// In en, this message translates to:
+  /// **'Include sensitive data'**
+  String get includeSensitiveData;
+
   /// Info about sensitive data exclusion
   ///
   /// In en, this message translates to:
@@ -10473,12 +10494,6 @@ abstract class AppLocalizations {
   /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
-  /// Subtitle for full practice session option in focus mode
-  ///
-  /// In en, this message translates to:
-  /// **'Navigate to full practice session screen'**
-  String get fullPracticeSubtitle;
-
   /// Description shown in the mode toggle when timer mode is selected
   ///
   /// In en, this message translates to:
@@ -10604,12 +10619,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'File attached'**
   String get fileAttached;
-
-  /// Semantics label for audio recording button
-  ///
-  /// In en, this message translates to:
-  /// **'Record audio'**
-  String get recordAudio;
 
   /// Button label when recording is complete
   ///
@@ -11185,29 +11194,11 @@ abstract class AppLocalizations {
   /// **'{count} subtopics'**
   String topicSubtopicsCount(int count);
 
-  /// Dialog title when API key is needed for upload
-  ///
-  /// In en, this message translates to:
-  /// **'API Key Required'**
-  String get apiKeyRequiredForUploadTitle;
-
-  /// Dialog message when user tries to upload without API key
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?'**
-  String get apiKeyRequiredForUpload;
-
   /// Button label to go to API configuration
   ///
   /// In en, this message translates to:
   /// **'Configure API Key'**
   String get configureApiKey;
-
-  /// Button label to postpone an action
-  ///
-  /// In en, this message translates to:
-  /// **'Maybe Later'**
-  String get maybeLater;
 
   /// Badge label for recommended option
   ///
@@ -12558,6 +12549,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter model ID'**
   String get enterModelId;
+
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
 
   /// Label for the optional acceptable answers field for non-choice questions
   ///
