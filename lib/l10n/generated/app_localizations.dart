@@ -9999,6 +9999,12 @@ abstract class AppLocalizations {
   /// **'Exclude sensitive data'**
   String get excludeSensitiveData;
 
+  /// Explicit opt-in action to keep credentials in the backup export
+  ///
+  /// In en, this message translates to:
+  /// **'Include sensitive data'**
+  String get includeSensitiveData;
+
   /// Info about sensitive data exclusion
   ///
   /// In en, this message translates to:
