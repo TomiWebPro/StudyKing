@@ -28,6 +28,7 @@ void main() {
           selectedModelProvider.overrideWith((ref) => 'model-x'),
         ],
       );
+      addTearDown(container.dispose);
 
       final service = container.read(questionVariantServiceProvider);
       expect(service, isA<QuestionVariantService>());

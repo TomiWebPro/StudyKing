@@ -110,6 +110,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get positiveDays => '请至少输入一天';
 
   @override
+  String maxDays(int max) {
+    return '最多输入 $max 天';
+  }
+
+  @override
   String get hoursHelper => '每天学习小时数（1‑24）';
 
   @override
@@ -1528,6 +1533,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syllabusLabel => '大纲';
+
+  @override
+  String subjectSyllabus(String subject) {
+    return '$subject 课程大纲';
+  }
 
   @override
   String get textbookLabel => '教材';

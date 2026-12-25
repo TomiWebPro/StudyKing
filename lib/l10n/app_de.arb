@@ -2134,5 +2134,7 @@
   "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.",
   "addAnswerBeforeSubmitting": "Füge vor dem Absenden eine Antwort hinzu.",
   "includeSensitiveData": "Sensible Daten einschließen",
-  "recapUnavailable": "Die Zusammenfassung konnte nicht geladen werden."
+  "recapUnavailable": "Die Zusammenfassung konnte nicht geladen werden.",
+  "maxDays": "Gib höchstens {max} Tage ein",
+  "subjectSyllabus": "{subject}-Lehrplan"
 }

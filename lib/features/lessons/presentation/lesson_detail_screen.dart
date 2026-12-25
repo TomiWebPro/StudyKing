@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'dart:ui' show AppExitResponse;
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -7,6 +8,7 @@ import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart'
@@ -40,7 +42,8 @@ class LessonDetailScreen extends ConsumerStatefulWidget {
       _LessonDetailScreenState();
 }
 
-class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
+class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen>
+    with WidgetsBindingObserver {
   static final Logger _logger = const Logger('LessonDetailScreen');
   Lesson? _lesson;
   LessonRecapModel? _recap;
@@ -48,6 +51,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   Timer? _timer;
   bool _loadError = false;
   bool _recapError = false;
+
+  /// Stable id of this visit's session row: the lifecycle checkpoint and the
+  /// final record share it so a paused-then-killed visit is replaced, never
+  /// duplicated, when the student leaves (#3569).
+  final String _studySessionId = const Uuid().v4();
 
   /// Answer state per block id, owned here so submitted quiz/exercise
   /// answers survive a block card being disposed while scrolled out of
@@ -64,9 +72,38 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _studyRecorder = ref.read(lessonStudyRecorderProvider);
     _studentId = ref.read(studentIdValueProvider);
     _loadLesson();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The OS can kill a backgrounded app without dispose(): checkpoint the
+    // visit first so its study time and answered blocks survive (#3569).
+    // `hidden` is synthesized before `paused` on mobile and is the desktop
+    // minimize state; `detached` is the desktop window close; `inactive`
+    // precedes both on desktop. `paused` stays for platforms that do not
+    // synthesize `hidden`. Same states the practice/exam screens persist on
+    // (#3437/#3482).
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        unawaited(_checkpointLessonStudy());
+      case AppLifecycleState.resumed:
+        break;
+    }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    // Desktop window close asks before exiting, so the final checkpoint can
+    // be awaited instead of racing the process teardown (#3569).
+    await _checkpointLessonStudy();
+    return AppExitResponse.exit;
   }
 
   /// Collects one answered block for the session record written on leave.
@@ -75,6 +112,37 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   void _onBlockAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
+    unawaited(_checkpointLessonStudy());
+  }
+
+  /// Persists the in-flight visit as one running session row, keyed by
+  /// [_studySessionId]. Best-effort: a checkpoint failure is logged and the
+  /// final record still lands on leave.
+  Future<void> _checkpointLessonStudy() async {
+    final lesson = _lesson;
+    final recorder = _studyRecorder;
+    if (lesson == null || recorder == null) return;
+    final argsSubjectId = widget.args.subjectId;
+    final subjectId =
+        argsSubjectId != null && argsSubjectId.isNotEmpty ? argsSubjectId : null;
+    try {
+      final result = await recorder.checkpointStudy(
+        sessionId: _studySessionId,
+        studentId: _studentId,
+        lesson: lesson,
+        subjectId: subjectId,
+        elapsed: _elapsed,
+        outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to checkpoint lesson study for ${lesson.id}',
+          result.error,
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to checkpoint lesson study for ${lesson.id}', e);
+    }
   }
 
   /// Persists the studied lesson (minutes, answered/correct counts, mastery)
@@ -96,6 +164,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       subjectId: subjectId,
       elapsed: _elapsed,
       outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      checkpointSessionId: _studySessionId,
     );
     unawaited(recordFuture.then((result) {
       if (result.isFailure) {
@@ -315,6 +384,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _recordLessonStudy();
     super.dispose();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +33,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
@@ -219,6 +222,9 @@ class _FakePlanService extends PersonalLearningPlanService {
   String? lastRedistributeStrategy;
   int? lastRedistributeMinutes;
   int? lastExtendDays;
+  int generateCalls = 0;
+  int syllabusCalls = 0;
+  Completer<void>? generateGate;
 
   _FakePlanService({
     super.masteryService,
@@ -259,6 +265,8 @@ class _FakePlanService extends PersonalLearningPlanService {
     String studentId, {
     String courseName = '',
   }) async {
+    generateCalls++;
+    if (generateGate != null) await generateGate!.future;
     if (throwsOnGenerate) throw Exception('plan generation error');
     if (returnsNull) return Result.failure('no plan generated');
     return Result.success(_plan(studentId));
@@ -269,6 +277,8 @@ class _FakePlanService extends PersonalLearningPlanService {
     required String studentId,
     required List<SyllabusGoal> syllabusGoals,
   }) async {
+    syllabusCalls++;
+    if (generateGate != null) await generateGate!.future;
     if (throwsOnSyllabus) throw Exception('syllabus generation error');
     if (returnsNull) return Result.failure('no plan generated');
     return Result.success(_plan(studentId, syllabusGoals: syllabusGoals));
@@ -458,7 +468,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 }
@@ -1057,6 +1067,33 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
         expect(notifier.currentState.error, contains('plan generation error'));
       });
+
+      test('rejects a second generation while one is in flight', () async {
+        final gate = Completer<void>();
+        fakePlanService.generateGate = gate;
+
+        final first = notifier.generatePlan(
+          course: 'Physics',
+          daysValue: 3,
+          hoursValue: 1,
+          l10n: l10n,
+        );
+        expect(notifier.currentState.isGenerating, true);
+
+        final second = notifier.generatePlan(
+          course: 'Physics',
+          daysValue: 3,
+          hoursValue: 1,
+          l10n: l10n,
+        );
+
+        gate.complete();
+        await Future.wait([first, second]);
+
+        // One generation run persists one plan - the second call is dropped.
+        expect(fakePlanService.generateCalls, 1);
+        expect(notifier.currentState.isGenerating, false);
+      });
     });
 
     group('generatePlanFromSyllabus', () {
@@ -1088,6 +1125,57 @@ void main() {
 
         expect(notifier.currentState.plan, isNotNull);
         expect(notifier.currentState.plan!.syllabusGoals, hasLength(1));
+      });
+
+      test('rejects a second syllabus generation while one is in flight',
+          () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'sub_physics',
+          title: 'Kinematics',
+          description: 'Motion',
+          syllabusText: 'IB Physics topic',
+        ));
+        masteryRepo.addMasteryState(
+          MasteryState.initial(studentId: 'test-student', topicId: 'topic-1'),
+        );
+        final gate = Completer<void>();
+        fakePlanService.generateGate = gate;
+
+        final first = notifier.generatePlanFromSyllabus(
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_physics',
+              subjectTitle: 'IB Physics',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+          daysValue: 7,
+          hoursValue: 2,
+          l10n: l10n,
+        );
+        expect(notifier.currentState.isGenerating, true);
+
+        final second = notifier.generatePlanFromSyllabus(
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_physics',
+              subjectTitle: 'IB Physics',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+          daysValue: 7,
+          hoursValue: 2,
+          l10n: l10n,
+        );
+
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(fakePlanService.syllabusCalls, 1);
+        expect(notifier.currentState.isGenerating, false);
       });
 
       test('sets generating state', () async {

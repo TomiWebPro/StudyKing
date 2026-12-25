@@ -199,6 +199,13 @@ class ConversationManager {
   EvaluationResult? lastEvaluationResult;
   String _lastExerciseQuestion = '';
 
+  /// When the pending exercise question was posed, or when the previous
+  /// answer in the same exercise block was recorded. Used to measure the
+  /// active exercise interval per attempt (#3312): each attempt owns a
+  /// disjoint slice of the exercise block, so overlapping retries cannot
+  /// double-count time. Null means no interval is being measured.
+  DateTime? _exerciseIntervalStart;
+
   /// Every exercise answered this lesson, oldest first, bounded by
   /// [_maxRecordedExercises]. Lesson end persists one question + one
   /// `StudentAttempt` per entry so in-class mistakes feed mastery, spaced
@@ -234,6 +241,11 @@ class ConversationManager {
   /// turn. Cleared when consumed or when the reply was captured directly.
   String? _previousTutorReply;
 
+  /// When [_previousTutorReply] was delivered, used as the start of the
+  /// active exercise interval once the next turn confirms it posed an
+  /// exercise (#3312).
+  DateTime? _previousTutorReplyAt;
+
   /// Tutor reply whose exercise classification failed, kept for exactly one
   /// re-classification on the student's next turn (#3473). A failed
   /// resolution is not the same as "does not pose an exercise": dropping it
@@ -241,6 +253,11 @@ class ConversationManager {
   /// mastery / SM-2 write-through - for the rest of the lesson. At most one
   /// reply is kept: a newer reply replaces it and any resolution clears it.
   String? _unclassifiedTutorReply;
+
+  /// When the deferred [_unclassifiedTutorReply] was delivered, so a
+  /// confirmed pose still measures from the question rather than from the
+  /// deferred re-classification (#3312).
+  DateTime? _unclassifiedTutorReplyAt;
 
   /// Pre-stream markers for the last started turn (#2251). Kept while its
   /// reply stream is failing so a retry of the same message is idempotent;
@@ -422,7 +439,9 @@ class ConversationManager {
     // A manager reused for a fresh lesson must not judge the old lesson's
     // last reply (#3471) or revive its deferred retry (#3473).
     _previousTutorReply = null;
+    _previousTutorReplyAt = null;
     _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
     await _loadPersistedMessages();
   }
 
@@ -650,6 +669,7 @@ class ConversationManager {
         } else {
           if (isUnderstandingSignal && !isConfusionSignal) {
             _lastExerciseQuestion = '';
+            _exerciseIntervalStart = null;
           }
           if (_consecutiveIncorrect >= 2) {
             // #1452: a fresh adaptive-review block starts here. Resetting on
@@ -825,6 +845,7 @@ class ConversationManager {
 
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
+      _exerciseIntervalStart = _clock.now();
       _pendingExerciseQuestionCapture = false;
     } else if (phase != ConversationPhase.closing) {
       // #1007: the tutor may have posed an exercise inline during a normal
@@ -836,11 +857,17 @@ class ConversationManager {
       // failed judgement is retried once via [_resolveDeferredTutorReply]
       // (#3473) instead of being treated as "does not pose an exercise".
       _previousTutorReply = assistantContent;
+      // Pose time for the active exercise interval (#3312): the attempt is
+      // measured from when this reply was delivered to the student's answer,
+      // even though the intent judgement is deferred to the next turn.
+      _previousTutorReplyAt = _clock.now();
     } else {
       // Closing has no next student turn to defer to: drop any pending
       // re-classification instead of reviving it if teaching resumes.
       _unclassifiedTutorReply = null;
+      _unclassifiedTutorReplyAt = null;
       _previousTutorReply = null;
+      _previousTutorReplyAt = null;
     }
 
     if (enableVoiceOutput) {
@@ -1278,11 +1305,21 @@ class ConversationManager {
     bool evaluable = true,
     String? questionText,
   }) {
+    final now = _clock.now();
+    final intervalStart = _exerciseIntervalStart;
+    // Active interval for this attempt, then restart the lap: a retry of the
+    // same pending question measures from this answer, not from the pose, so
+    // intervals stay disjoint instead of overlapping (#3312).
+    final activeMs =
+        intervalStart == null ? null : now.difference(intervalStart).inMilliseconds;
+    _exerciseIntervalStart = now;
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
-      evaluatedAt: _clock.now(),
+      evaluatedAt: now,
+      activeDurationMs:
+          activeMs == null || activeMs < 0 ? null : activeMs,
       evaluable: evaluable,
       // Capture the scope at answer time: the lesson may switch syllabus
       // later, and attribution must follow the answer, not the final scope
@@ -1350,16 +1387,20 @@ class ConversationManager {
     required bool resolved,
   }) {
     final previousReply = _previousTutorReply;
+    final previousReplyAt = _previousTutorReplyAt;
     if (previousReply == null || previousReply.trim().isEmpty) return;
     if (!resolved) {
       // #3473: a failed decision is not "does not pose an exercise". Keep the
       // reply for one re-classification on the next turn instead of silently
       // skipping exercise capture and grading.
       _previousTutorReply = null;
+      _previousTutorReplyAt = null;
       _unclassifiedTutorReply = previousReply;
+      _unclassifiedTutorReplyAt = previousReplyAt;
       return;
     }
     _previousTutorReply = null;
+    _previousTutorReplyAt = null;
     if (!decision.has(ConversationIntent.posesExercise)) return;
     // The phase can enter closing between turns (minute timer); a wrap-up
     // turn must never be flipped back into an exercise answer.
@@ -1371,6 +1412,7 @@ class ConversationManager {
     );
     phase = ConversationPhase.exercise;
     _lastExerciseQuestion = previousReply;
+    _exerciseIntervalStart = previousReplyAt ?? _clock.now();
   }
 
   /// Classifies the tutor's latest reply through the structured LLM decision
@@ -1415,8 +1457,10 @@ class ConversationManager {
   /// - never retried more than once, never guessed on a second failure.
   Future<void> _resolveDeferredTutorReply() async {
     final reply = _unclassifiedTutorReply;
+    final replyAt = _unclassifiedTutorReplyAt;
     if (reply == null) return;
     _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
     if (phase == ConversationPhase.closing) return;
     final intent = await _classifyTutorReply(reply);
     if (!intent.resolved) return;
@@ -1428,6 +1472,7 @@ class ConversationManager {
       );
       phase = ConversationPhase.exercise;
       _lastExerciseQuestion = reply;
+      _exerciseIntervalStart = replyAt ?? _clock.now();
     }
   }
 
@@ -1654,8 +1699,10 @@ class ConversationManager {
   void _resetClearedConversationState() {
     phase = ConversationPhase.teaching;
     _lastExerciseQuestion = '';
+    _exerciseIntervalStart = null;
     _unfinishedTurn = null;
     _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
     _pendingExerciseQuestionCapture = false;
     _consecutiveIncorrect = 0;
     _consecutiveConfusionSignals = 0;

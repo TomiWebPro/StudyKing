@@ -115,6 +115,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get positiveDays => 'Gib mindestens einen Tag ein';
 
   @override
+  String maxDays(int max) {
+    return 'Gib höchstens $max Tage ein';
+  }
+
+  @override
   String get hoursHelper => 'Stunden pro Tag (1‑24)';
 
   @override
@@ -1594,6 +1599,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get syllabusLabel => 'Lehrplan';
+
+  @override
+  String subjectSyllabus(String subject) {
+    return '$subject-Lehrplan';
+  }
 
   @override
   String get textbookLabel => 'Lehrbuch';

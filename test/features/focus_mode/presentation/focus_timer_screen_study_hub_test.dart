@@ -48,6 +48,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import '../../../helpers/model_grader.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 // ── Fake SubjectRepository ──────────────────────────────────────────────
 
@@ -354,7 +355,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool recordActivityCalled = false;
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     recordActivityCalled = true;
     return Result.success(null);
   }
@@ -609,6 +610,7 @@ class _FakePathProvider extends Fake
 
 class _FakeFocusSessionRepository extends FocusSessionRepository {
   FocusSession? _latest;
+  int saveCount = 0;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -623,6 +625,7 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
 
   @override
   Future<Result<void>> save(FocusSession session) async {
+    saveCount++;
     _latest = session;
     return Result.success(null);
   }
@@ -1052,7 +1055,9 @@ void main() {
       expect(find.byType(ListTile), findsNothing);
       expect(find.widgetWithText(SnackBarAction, l10n.uploadMaterials), findsOneWidget);
 
-      // One that was made elsewhere in the meantime counts.
+      // One that was made elsewhere in the meantime counts: reopening now
+      // offers the practice options (the spaced-repetition tile replaced
+      // the old full-practice destination in #3166).
       questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
       await tester.tap(find.text('Math'));
       await tester.pumpAndSettle();
@@ -2452,6 +2457,181 @@ void main() {
       // Without a baseline the after-state is never even read.
       expect(masteryGraph.allTopicReads, 0);
       expect(find.text('Mastery Change'), findsNothing);
+    });
+  });
+
+  group('FocusTimerScreen - Review due session type and inline close (#2196, #2198)', () {
+    Question practiceQuestion() {
+      return Question(
+        id: 'q1',
+        text: 'What is 2 + 2?',
+        type: QuestionType.singleChoice,
+        subjectId: 's1',
+        topicId: 't1',
+        options: const ['Four', 'Five'],
+        // Inline practice grades through LlmAnswerEvaluator.gradeQuestion,
+        // which returns null (ungraded) without a markscheme - the tests
+        // then never reach the summary they exercise.
+        markscheme: Markscheme(questionId: 'q1', correctAnswer: 'Four'),
+        createdAt: _now,
+        updatedAt: _now,
+      );
+    }
+
+    Future<void> startInlinePractice(WidgetTester tester) async {
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    Future<void> answerOnlyQuestion(WidgetTester tester) async {
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('Review due questions serves spaced repetition regardless of the chip (#2196)',
+        (tester) async {
+      final focusPractice = _FakeFocusPracticeService([practiceQuestion()]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FakeSpacedRepetitionService([
+          _makeQuestion(id: 'due1', subjectId: 's1', topicId: 't1'),
+        ]),
+        focusPracticeService: focusPractice,
+        masteryGraphService: _FakeMasteryGraphService([]),
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+
+      // Quick Practice selected in the chips: the due-questions button
+      // must not inherit it.
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Quick Practice'));
+      await tester.pump();
+
+      await tester.tap(find.text('Review due questions'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final practice =
+          tester.widget<InlinePracticeWidget>(find.byType(InlinePracticeWidget));
+      expect(practice.sessionType, FocusSessionType.spacedRepetition);
+      expect(focusPractice.lastSessionType, FocusSessionType.spacedRepetition);
+
+      // The chip selection itself is untouched for the normal flow.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      final quickChip = tester.widget<ChoiceChip>(
+          find.widgetWithText(ChoiceChip, 'Quick Practice'));
+      expect(quickChip.selected, isTrue);
+    });
+
+    testWidgets('subject practice keeps the chip session type (#2196)',
+        (tester) async {
+      final focusPractice = _FakeFocusPracticeService([practiceQuestion()]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        focusPracticeService: focusPractice,
+        masteryGraphService: _FakeMasteryGraphService([]),
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Weak Areas'));
+      await tester.pump();
+
+      await startInlinePractice(tester);
+
+      final practice =
+          tester.widget<InlinePracticeWidget>(find.byType(InlinePracticeWidget));
+      expect(practice.sessionType, FocusSessionType.weakAreaAttack);
+      expect(focusPractice.lastSessionType, FocusSessionType.weakAreaAttack);
+    });
+
+    testWidgets('X on the completed practice summary persists the FocusSession once (#2198)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+        focusPracticeService: _FakeFocusPracticeService([practiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+
+      await startInlinePractice(tester);
+      await answerOnlyQuestion(tester);
+      expect(find.widgetWithText(FilledButton, 'Close'), findsOneWidget);
+
+      // The header X is the always-visible close: after the summary it
+      // must persist what Close would.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveCount, 1);
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.questionsAnswered, 1);
+      expect(find.byType(InlinePracticeWidget), findsNothing);
+    });
+
+    testWidgets('Close on the summary persists exactly one FocusSession (#2198)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+        focusPracticeService: _FakeFocusPracticeService([practiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+
+      await startInlinePractice(tester);
+      await answerOnlyQuestion(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveCount, 1);
+    });
+
+    testWidgets('X before the summary still discards without a FocusSession (#2198)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+        focusPracticeService: _FakeFocusPracticeService([practiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+
+      await startInlinePractice(tester);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveCount, 0);
+      expect(find.byType(InlinePracticeWidget), findsNothing);
     });
   });
 

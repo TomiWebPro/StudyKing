@@ -2134,5 +2134,7 @@
   "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。",
   "addAnswerBeforeSubmitting": "提交前请先填写答案。",
   "includeSensitiveData": "包含敏感数据",
-  "recapUnavailable": "无法加载回顾。"
+  "recapUnavailable": "无法加载回顾。",
+  "maxDays": "最多输入 {max} 天",
+  "subjectSyllabus": "{subject} 课程大纲"
 }
