@@ -17,6 +17,7 @@ final _exportDirectory = Platform.environment['STUDYKING_SCREENSHOT_OUTPUT'];
 bool get exportingScreenshots => _exportDirectory != null;
 
 const phone = Size(375, 800);
+const narrow = Size(320, 640);
 const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];
