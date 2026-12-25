@@ -11680,6 +11680,12 @@ abstract class AppLocalizations {
   /// **'Upload a photo of your work'**
   String get uploadPhotoOfWork;
 
+  /// Hint text for the typed alternative when answering a graph drawing question
+  ///
+  /// In en, this message translates to:
+  /// **'Describe your graph answer...'**
+  String get describeYourGraphAnswer;
+
   /// Status label shown while a student-uploaded image is being interpreted by vision
   ///
   /// In en, this message translates to:

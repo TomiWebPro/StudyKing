@@ -9225,6 +9225,10 @@
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
   },
+  "describeYourGraphAnswer": "Describe your graph answer...",
+  "@describeYourGraphAnswer": {
+    "description": "Hint text for the typed alternative when answering a graph drawing question"
+  },
   "interpretingImage": "Interpreting image…",
   "@interpretingImage": {
     "description": "Status label shown while a student-uploaded image is being interpreted by vision"

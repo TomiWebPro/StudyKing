@@ -7213,6 +7213,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get uploadPhotoOfWork => 'Upload a photo of your work';
 
   @override
+  String get describeYourGraphAnswer => 'Describe your graph answer...';
+
+  @override
   String get interpretingImage => 'Interpreting image…';
 
   @override
