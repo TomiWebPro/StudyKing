@@ -31,65 +31,45 @@ class _FakePendingActionRepository extends PendingActionRepository {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
-  @override
-  Future<Result<void>> markCompleted(String id) async {
-    final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'completed');
-    }
-    return Result.success(null);
-  }
+  static const Map<String, Set<String>> _legalTransitions = {
+    'pending': {'executing', 'rejected'},
+    'executing': {'pending', 'completed', 'executed-unconfirmed'},
+    'executed-unconfirmed': {'rejected'},
+  };
 
-  @override
-  Future<Result<void>> markExecuting(String id) async {
+  Result<void> _transition(String id, String toStatus) {
     final action = _storage[id];
     if (action == null) {
       return Result.failure('Pending action $id not found');
     }
-    if (action.status != 'pending') {
+    final allowed = _legalTransitions[action.status] ?? const <String>{};
+    if (!allowed.contains(toStatus)) {
       return Result.failure(
-          'Pending action $id is not pending (status: ${action.status})');
+          'Pending action $id cannot go from ${action.status} to $toStatus');
     }
-    _storage[id] = action.copyWith(status: 'executing');
+    _storage[id] = action.copyWith(status: toStatus);
     return Result.success(null);
   }
 
   @override
-  Future<Result<void>> markExecutedUnconfirmed(String id) async {
-    final action = _storage[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'executing') {
-      return Result.failure(
-          'Pending action $id is not executing (status: ${action.status})');
-    }
-    _storage[id] = action.copyWith(status: 'executed-unconfirmed');
-    return Result.success(null);
-  }
+  Future<Result<void>> markCompleted(String id) async =>
+      _transition(id, 'completed');
 
   @override
-  Future<Result<void>> markPending(String id) async {
-    final action = _storage[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'executing') {
-      return Result.failure(
-          'Pending action $id is not executing (status: ${action.status})');
-    }
-    _storage[id] = action.copyWith(status: 'pending');
-    return Result.success(null);
-  }
+  Future<Result<void>> markExecutedUnconfirmed(String id) async =>
+      _transition(id, 'executed-unconfirmed');
 
   @override
-  Future<Result<void>> markRejected(String id) async {
-    final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'rejected');
-    }
-    return Result.success(null);
-  }
+  Future<Result<void>> markExecuting(String id) async =>
+      _transition(id, 'executing');
+
+  @override
+  Future<Result<void>> markPending(String id) async =>
+      _transition(id, 'pending');
+
+  @override
+  Future<Result<void>> markRejected(String id) async =>
+      _transition(id, 'rejected');
 
   @override
   Future<Result<void>> delete(String id) async {
@@ -201,19 +181,28 @@ void main() {
     });
 
     group('markCompleted', () {
-      test('marks pending action as completed', () async {
+      test('completes a claimed (executing) action', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-        await repository.markCompleted('a1');
-        final result = await repository.get('a1');
-        expect(result.data?.status, 'completed');
+        await repository.markExecuting('a1');
+        final result = await repository.markCompleted('a1');
+        expect(result.isSuccess, isTrue);
+        final stored = await repository.get('a1');
+        expect(stored.data?.status, 'completed');
       });
 
-      test('does nothing for non-existent action', () async {
+      test('refuses a pending action and leaves it pending', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        final result = await repository.markCompleted('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'pending');
+      });
+
+      test('returns failure for non-existent action and leaves others untouched', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
 
         final result = await repository.markCompleted('none');
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
         // The unrelated action keeps its status.
         expect((await repository.get('a1')).data?.status, 'pending');
       });
@@ -222,13 +211,25 @@ void main() {
     group('markRejected', () {
       test('marks pending action as rejected', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-        await repository.markRejected('a1');
-        final result = await repository.get('a1');
-        expect(result.data?.status, 'rejected');
+        final result = await repository.markRejected('a1');
+        expect(result.isSuccess, isTrue);
+        final stored = await repository.get('a1');
+        expect(stored.data?.status, 'rejected');
       });
 
-      test('does nothing for non-existent action', () async {
-        await repository.markRejected('none');
+      test('refuses an executing action and leaves it executing', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        final result = await repository.markRejected('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'executing',
+            reason: 'a dismiss during execution must never overwrite the '
+                'in-flight status');
+      });
+
+      test('returns failure for non-existent action', () async {
+        final result = await repository.markRejected('none');
+        expect(result.isFailure, isTrue);
       });
     });
 
@@ -478,7 +479,7 @@ void main() {
   group('write failure propagation', () {
     test('markCompleted returns failure when the write fails', () async {
       final box = _WriteFailingPendingActionBox();
-      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
       final repo = PendingActionRepository();
       repo.attachBox(box);
       final result = await repo.markCompleted('a1');
@@ -613,6 +614,7 @@ void main() {
 
     test('markCompleted works after init', () async {
       await repository.create(createTestAction(id: 'm1', studentId: 's1'));
+      await repository.markExecuting('m1');
       await repository.markCompleted('m1');
       final stored = await repository.get('m1');
       expect(stored.data?.status, 'completed');
@@ -642,6 +644,53 @@ void main() {
       expect((await repository.markExecuting('c1')).isFailure, isTrue);
       expect((await repository.markPending('c1')).isSuccess, isTrue);
       expect((await repository.get('c1')).data?.status, 'pending');
+    });
+
+    test('only the legal transitions are accepted (full table)', () async {
+      const statuses = [
+        'pending',
+        'executing',
+        'completed',
+        'rejected',
+        'executed-unconfirmed',
+      ];
+      const allowed = {
+        'pending->executing',
+        'pending->rejected',
+        'executing->pending',
+        'executing->completed',
+        'executing->executed-unconfirmed',
+        'executed-unconfirmed->rejected',
+      };
+      Future<Result<void>> transition(String id, String to) {
+        switch (to) {
+          case 'executing':
+            return repository.markExecuting(id);
+          case 'pending':
+            return repository.markPending(id);
+          case 'rejected':
+            return repository.markRejected(id);
+          case 'completed':
+            return repository.markCompleted(id);
+          case 'executed-unconfirmed':
+            return repository.markExecutedUnconfirmed(id);
+        }
+        throw ArgumentError.value(to);
+      }
+
+      for (final from in statuses) {
+        for (final to in statuses) {
+          final id = '$from-to-$to';
+          await repository.create(
+              createTestAction(id: id, studentId: 's1', status: from));
+          final result = await transition(id, to);
+          final legal = allowed.contains('$from->$to');
+          expect(result.isSuccess, legal, reason: '$from -> $to');
+          expect((await repository.get(id)).data?.status,
+              legal ? to : from,
+              reason: '$from -> $to');
+        }
+      }
     });
 
     test('hasPending returns true when pending actions exist', () async {

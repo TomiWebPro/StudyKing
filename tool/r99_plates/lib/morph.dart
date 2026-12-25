@@ -10,17 +10,139 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'moves.dart';
+import 'outside.dart';
 import 'scenes.dart';
 import 'tracer.dart';
 
 typedef _Fn = double Function(double x, double y, double z);
+
+/// How far a point is outside a surface that fills the cube from -1 to 1. A
+/// class for each kind, as they are asked far too often to be closures.
+abstract class _Unit {
+  double at(double x, double y, double z);
+}
+
+class _Cube extends _Unit {
+  @override
+  double at(double x, double y, double z) =>
+      math.max(x.abs(), math.max(y.abs(), z.abs())) - 1;
+}
+
+class _Sphere extends _Unit {
+  @override
+  double at(double x, double y, double z) =>
+      math.sqrt(x * x + y * y + z * z) - 1;
+}
+
+class _Turned extends _Unit {
+  _Turned(this.a, this.b);
+
+  /// The radii below and above.
+  final double a, b;
+
+  @override
+  double at(double x, double y, double z) => math.max(
+    (math.sqrt(x * x + z * z) - a - (b - a) * (y + 1) / 2) * 0.8,
+    y.abs() - 1,
+  );
+}
+
+/// One that is only known by its distance function.
+class _Solid extends _Unit {
+  _Solid(this.f, _V half, _V off, this.big)
+    : hx = half[0],
+      hy = half[1],
+      hz = half[2],
+      x0 = off[0],
+      y0 = off[1],
+      z0 = off[2];
+  final _Fn f;
+  final double hx, hy, hz, x0, y0, z0, big;
+
+  @override
+  double at(double x, double y, double z) =>
+      f(x * hx + x0, y * hy + y0, z * hz + z0) / big;
+}
+
+/// Between [a] and [b], which is turned by [m].
+class _Between extends _Unit {
+  _Between(this.a, this.b, _V m, this.s)
+    : m0 = m[0],
+      m1 = m[1],
+      m2 = m[2],
+      m3 = m[3],
+      m4 = m[4],
+      m5 = m[5],
+      m6 = m[6],
+      m7 = m[7],
+      m8 = m[8];
+  final _Unit a, b;
+  final double s, m0, m1, m2, m3, m4, m5, m6, m7, m8;
+
+  @override
+  double at(double x, double y, double z) {
+    final p = a.at(x, y, z);
+    final q = b.at(
+      m0 * x + m1 * y + m2 * z,
+      m3 * x + m4 * y + m5 * z,
+      m6 * x + m7 * y + m8 * z,
+    );
+    return p + (q - p) * s;
+  }
+}
+
 typedef _V = List<double>;
+
+/// What a shape on its way is made of, for a renderer that cannot call its
+/// texture. See `gpu.dart`.
+class Mixed {
+  Mixed(
+    this.a,
+    this.b,
+    this.turn,
+    this.half,
+    this.s,
+    this.seed,
+    this.glowA,
+    this.glowB,
+  );
+
+  /// The mix of a shape that has one.
+  static final Expando<Mixed> of = Expando();
+
+  /// What it was and what it becomes, as in [Morph.parts].
+  final PartFacts a, b;
+
+  /// From its own axes to those of [b], and its half sizes.
+  final List<double> turn, half;
+
+  /// How far it is, and what decides how the new stuff runs over it.
+  final double s;
+  final int seed;
+
+  /// What is left of the light both parts give.
+  final double glowA, glowB;
+}
+
+/// A part that stays what it is: its surface fills a box of the size [half]
+/// around the point [off] of [shape].
+abstract interface class PartFacts {
+  Placed get shape;
+  List<double> get half;
+  List<double> get off;
+
+  /// How far a point is outside, when the box is the cube from -1 to 1.
+  double outside(double x, double y, double z);
+}
+
+/// What is known of [shape].
+PartFacts factsOf(Placed shape) => _partOf(shape);
 
 enum _Kind { box, turned, other }
 
 /// A part in its own frame: a surface inside the cube from -1 to 1, stretched
 /// by [half].
-class _Part {
+class _Part implements PartFacts {
   _Part(this.shape, this.kind, this.half, this.off, this.unit)
     : axes = [
         for (var i = 0; i < 3; i++)
@@ -37,10 +159,12 @@ class _Part {
     ];
   }
 
+  @override
   final Placed shape;
   final _Kind kind;
+  @override
   final _V half, off;
-  final _Fn unit;
+  final _Unit unit;
 
   /// Local to world, row by row.
   final _V axes;
@@ -49,6 +173,9 @@ class _Part {
   final _V at;
 
   double get volume => half[0] * half[1] * half[2];
+
+  @override
+  double outside(double x, double y, double z) => unit.at(x, y, z);
 
   void paint(double x, double y, double z, Surf o) {
     var face = 0;
@@ -90,9 +217,31 @@ class _Part {
       }
     }
   }
-  final step = radius / n;
+  // It ends somewhere between two planes of that grid. A box that is too small
+  // cuts off the end of the way, and one that is too large leaves a gap.
+  bool fills(int a, double at) {
+    for (var i = 0; i <= n; i++) {
+      for (var j = 0; j <= n; j++) {
+        final p = [at, at, at];
+        p[(a + 1) % 3] = (i / n * 2 - 1) * radius;
+        p[(a + 2) % 3] = (j / n * 2 - 1) * radius;
+        if (f(p[0], p[1], p[2]) <= 0) return true;
+      }
+    }
+    return false;
+  }
+
+  for (var a = 0; a < 3; a++) {
+    for (final (ends, way) in [(lo, -1), (hi, 1)]) {
+      var step = 2 * radius / n;
+      for (var k = 0; k < 10; k++) {
+        step /= 2;
+        if (fills(a, ends[a] + way * step)) ends[a] += way * step;
+      }
+    }
+  }
   return (
-    [for (var a = 0; a < 3; a++) (hi[a] - lo[a]) / 2 + step],
+    [for (var a = 0; a < 3; a++) (hi[a] - lo[a]) / 2],
     [for (var a = 0; a < 3; a++) (hi[a] + lo[a]) / 2],
   );
 }
@@ -100,13 +249,7 @@ class _Part {
 _Part _partOf(Placed s) {
   switch (s) {
     case Box():
-      return _Part(
-        s,
-        _Kind.box,
-        [s.hx, s.hy, s.hz],
-        const [0, 0, 0],
-        (x, y, z) => math.max(x.abs(), math.max(y.abs(), z.abs())) - 1,
-      );
+      return _Part(s, _Kind.box, [s.hx, s.hy, s.hz], const [0, 0, 0], _Cube());
     case Frustum():
       final r = math.max(s.r0, s.r1), a = s.r0 / r, b = s.r1 / r;
       return _Part(
@@ -114,19 +257,10 @@ _Part _partOf(Placed s) {
         _Kind.turned,
         [r, s.h2, r],
         const [0, 0, 0],
-        (x, y, z) => math.max(
-          (math.sqrt(x * x + z * z) - a - (b - a) * (y + 1) / 2) * 0.8,
-          y.abs() - 1,
-        ),
+        _Turned(a, b),
       );
     case Ball():
-      return _Part(
-        s,
-        _Kind.other,
-        [s.r, s.r, s.r],
-        const [0, 0, 0],
-        (x, y, z) => math.sqrt(x * x + y * y + z * z) - 1,
-      );
+      return _Part(s, _Kind.other, [s.r, s.r, s.r], const [0, 0, 0], _Sphere());
     default:
       final _Fn f = switch (s) {
         Convex() => s.distance,
@@ -135,26 +269,15 @@ _Part _partOf(Placed s) {
       };
       final (half, off) = _bounds(f, s.radius);
       final big = half.reduce(math.max);
-      return _Part(
-        s,
-        _Kind.other,
-        half,
-        off,
-        (x, y, z) =>
-            f(
-              x * half[0] + off[0],
-              y * half[1] + off[1],
-              z * half[2] + off[2],
-            ) /
-            big,
-      );
+      return _Part(s, _Kind.other, half, off, _Solid(f, half, off, big));
   }
 }
 
-Iterable<Placed> _flat(List<Shape> shapes) sync* {
+/// All shapes, also those in groups.
+Iterable<Placed> flat(List<Shape> shapes) sync* {
   for (final s in shapes) {
     if (s is Group) {
-      yield* _flat(s.shapes);
+      yield* flat(s.shapes);
     } else if (s is Placed) {
       yield s;
     }
@@ -247,17 +370,15 @@ double _step(double x) {
 
 double _ease(double a, double b, double x) => _step((x - a) / (b - a));
 
-/// Leaves at once and arrives gently.
-double _soft(double a, double b, double x) {
+/// How everything with a weight moves, drawers too.
+///
+/// The speed is t²(1-t)²(3-2t): it grows out of nothing, is highest after
+/// 44 % of the time, at 1.9 times the mean, and dies away. Force does not
+/// jump anywhere, neither at the ends nor on the way back, when the same
+/// frames run the other way round.
+double _heavy(double a, double b, double x) {
   final t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-  final s = t * t * (3 - 2 * t);
-  return 0.45 * s + 0.55 * (1 - math.pow(1 - s, 2.2).toDouble());
-}
-
-/// A drawer is pushed and runs out.
-double _slide(double a, double b, double x) {
-  final t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-  return 1 - math.pow(1 - t * t * (1.6 - 0.6 * t), 1.7).toDouble();
+  return t * t * t * (15 + t * (-30 + t * (21 - 5 * t)));
 }
 
 double _mixd(double a, double b, double t) => a + (b - a) * t;
@@ -272,6 +393,7 @@ class _Piece {
     required this.wholeB,
     required this.pullA,
     required this.pullB,
+    required this.peel,
     required (_V, _V) boxA,
     required (_V, _V) boxB,
   }) {
@@ -351,6 +473,9 @@ class _Piece {
   /// How far it is pulled out of its case at the beginning and at the end.
   final _V? pullA, pullB;
 
+  /// How far it is turned while it goes into another part or comes out.
+  final double peel;
+
   /// From the axes of the piece to those of [b].
   late _V turn;
   late _V _halfA, _halfB, _qa, _qb;
@@ -400,28 +525,8 @@ class _Piece {
     ];
   }
 
-  /// The piece at [s] of its way, moved by [by]. [slid] is how far
-  /// the drawer has gone, and [glowA] and [glowB] what is left of the lights
-  /// painted on both parts. Null once it has gone into another one.
-  Placed? at(
-    double s,
-    double slid,
-    _V by,
-    double lift,
-    double out,
-    double glowA,
-    double glowB,
-  ) {
-    final b = this.b, a = this.a, m = turn;
-    final rests = _long(by) < 1e-6;
-    if (s <= 0 && slid <= 0) {
-      if (!wholeA) return null;
-      if (glowA >= 1 && rests) return a.shape;
-    }
-    if (s >= 1 && (pullB == null || slid >= 1)) {
-      if (!wholeB) return null;
-      if (glowB >= 1 && rests) return b.shape;
-    }
+  /// Where its middle is at [s] of its way, its half sizes and its axes.
+  (_V, _V, _V) pose(double s, double slid, _V by, double lift, double out) {
     final half = [for (var i = 0; i < 3; i++) _half(i, s)];
     final p = [for (var i = 0; i < 3; i++) _mixd(start[i], end[i], s) + by[i]];
     for (final (pull, k) in [(pullA, s - slid), (pullB, slid - s)]) {
@@ -433,6 +538,65 @@ class _Piece {
     p[1] += lift * loose;
     p[2] += out * loose;
     final axes = _matrix(_slerp(_qa, _qb, s));
+    if (peel > 0 && wholeA != wholeB) _peel(p, half, axes, s);
+    return (p, half, axes);
+  }
+
+  /// A flat piece that sinks into a flat face, and lies along it, is gone all
+  /// at once. Turned a little it goes in from one end to the other. A piece
+  /// that stands upright opens like a door for that: one end stays where it is.
+  void _peel(_V p, _V half, _V axes, double s) {
+    final flat = wholeA ? _halfA : _halfB;
+    var thin = 0, long = 0;
+    for (var i = 1; i < 3; i++) {
+      if (flat[i] < flat[thin]) thin = i;
+      if (flat[i] > flat[long]) long = i;
+    }
+    if (thin == long) return;
+    final angle = peel * _ease(0, 0.12, wholeA ? s : 1 - s);
+    final c = math.cos(angle), k = math.sin(angle);
+    final out = [for (var w = 0; w < 3; w++) axes[w * 3 + thin]];
+    var side = 0.0;
+    for (var w = 0; w < 3; w++) {
+      side += out[w] * (start[w] - end[w]) * (wholeA ? 1 : -1);
+    }
+    final door = out[1].abs() < 0.5 ? side.sign * k * half[long] : 0.0;
+    for (var w = 0; w < 3; w++) {
+      final u = axes[w * 3 + long], v = out[w];
+      p[w] += v * door;
+      axes[w * 3 + long] = u * c + v * k;
+      axes[w * 3 + thin] = v * c - u * k;
+    }
+  }
+
+  /// The piece at [s] of its way, moved by [by]. [slid] is how far
+  /// the drawer has gone, and [glowA] and [glowB] what is left of the lights
+  /// painted on both parts. Null once it has gone into another one.
+  ///
+  /// Some parts cast no shadow. Between one of them and another part, [dice]
+  /// decides, a number from 0 to 1 that differs from moment to moment, so the
+  /// shadow of a frame comes little by little.
+  Placed? at(
+    double s,
+    double slid,
+    _V by,
+    double lift,
+    double out,
+    double glowA,
+    double glowB,
+    double dice,
+  ) {
+    final b = this.b, a = this.a, m = turn;
+    final rests = _long(by) < 1e-6;
+    if (s <= 0 && slid <= 0) {
+      if (!wholeA) return null;
+      if (glowA >= 1 && rests) return a.shape;
+    }
+    if (s >= 1 && (pullB == null || slid >= 1)) {
+      if (!wholeB) return null;
+      if (glowB >= 1 && rests) return b.shape;
+    }
+    final (p, half, axes) = pose(s, slid, by, lift, out);
     final rot = Rot.of(
       Float64List.fromList([
         for (var i = 0; i < 3; i++)
@@ -466,10 +630,12 @@ class _Piece {
       if (k <= 0) {
         o
           ..rgb(sa.r, sa.g, sa.b)
+          ..shine(sa.rough, spec: sa.spec, metal: sa.metal)
           ..glow(sa.er, sa.eg, sa.eb);
       } else if (k >= 1) {
         o
           ..rgb(sb.r, sb.g, sb.b)
+          ..shine(sb.rough, spec: sb.spec, metal: sb.metal)
           ..glow(sb.er, sb.eg, sb.eb);
       } else {
         o
@@ -477,6 +643,11 @@ class _Piece {
             _mixd(sa.r, sb.r, k),
             _mixd(sa.g, sb.g, k),
             _mixd(sa.b, sb.b, k),
+          )
+          ..shine(
+            _mixd(sa.rough, sb.rough, k),
+            spec: _mixd(sa.spec, sb.spec, k),
+            metal: _mixd(sa.metal, sb.metal, k),
           )
           ..glow(
             _mixd(sa.er, sb.er, k),
@@ -489,7 +660,8 @@ class _Piece {
     final Placed shape;
     final fa = a.unit, fb = b.unit;
     if (a.kind == _Kind.box && b.kind == _Kind.box) {
-      shape = Box(tex, x, y, z, half[0], half[1], half[2], rot: rot);
+      // The parts bring their worn edges with them.
+      shape = Box(tex, x, y, z, half[0], half[1], half[2], rot: rot, wear: 0);
     } else {
       shape = _Blend(
         tex,
@@ -497,21 +669,22 @@ class _Piece {
         y,
         z,
         half,
-        s <= 0
-            ? fa
-            : (u, v, w) => _mixd(
-                fa(u, v, w),
-                fb(
-                  m[0] * u + m[1] * v + m[2] * w,
-                  m[3] * u + m[4] * v + m[5] * w,
-                  m[6] * u + m[7] * v + m[8] * w,
-                ),
-                s,
-              ),
+        s <= 0 ? fa : _Between(fa, fb, m, s),
         rot: rot,
       );
     }
-    shape.castsShadow = (s < 0.5 ? a : b).shape.castsShadow;
+    shape.relief = _mixd(a.shape.relief, b.shape.relief, s);
+    shape.castsShadow = (dice < _ease(0.25, 0.75, s) ? b : a).shape.castsShadow;
+    Mixed.of[shape] = Mixed(
+      a,
+      b,
+      m,
+      half,
+      s,
+      seed,
+      wholeA ? glowA : 0,
+      wholeB ? glowB : 0,
+    );
     return shape;
   }
 }
@@ -540,11 +713,48 @@ class _Thing {
   /// way is taller in between than at both ends.
   double sunk(double s) {
     if (!stands || s <= 0 || s >= 1 || _own.isEmpty) return 0;
+    final x = s * _steps, i = math.min(x.floor(), _steps - 1), f = x - i;
+    final a = _depth(i - 1), b = _depth(i), c = _depth(i + 1);
+    final d = _depth(i + 2);
+    // A curve through all points, whose slope does not jump at any of them.
+    return b +
+        f *
+            0.5 *
+            (c -
+                a +
+                f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  }
+
+  static const int _steps = 64;
+
+  /// Beyond both ends the curve goes on as its own mirror image, so it leaves
+  /// them as straight as it comes.
+  double _depth(int i) => i < 0
+      ? -_depths[-i]
+      : i > _steps
+      ? -_depths[2 * _steps - i]
+      : _depths[i];
+
+  /// Which corner is the lowest changes from one moment to the next, and with
+  /// it the speed. All that stands on this would feel the jolt, so it is
+  /// rounded off.
+  late List<double> _depths = () {
     double low(double s) => [
       for (final p in _own) _mixd(p.start[1], p.end[1], s) - p.tall(s),
     ].reduce(math.min);
-    return low(s) - _mixd(low(0), low(1), s);
-  }
+    final a = low(0), b = low(1);
+    _depths = [
+      for (var i = 0; i <= _steps; i++)
+        low(i / _steps) - _mixd(a, b, i / _steps),
+    ];
+    for (var pass = 0; pass < 24; pass++) {
+      _depths = [
+        for (var i = 0; i <= _steps; i++)
+          (_depth(i - 1) + 2 * _depth(i) + _depth(i + 1)) / 4,
+      ];
+    }
+    return _depths;
+  }();
 }
 
 /// A surface between two others, marched in the cube both of them fill.
@@ -567,7 +777,7 @@ class _Blend extends Placed {
        );
 
   final _V half;
-  final _Fn f;
+  final _Unit f;
 
   @override
   void local(
@@ -582,7 +792,7 @@ class _Blend extends Placed {
     final hx = half[0], hy = half[1], hz = half[2];
     final ux = ox / hx, uy = oy / hy, uz = oz / hz;
     final vx = dx / hx, vy = dy / hy, vz = dz / hz;
-    var tn = 1e-4, tf = h.t;
+    var tn = 1e-4, tf = h.t, side = -1;
     for (var i = 0; i < 3; i++) {
       final o = i == 0 ? ux : (i == 1 ? uy : uz);
       final d = i == 0 ? vx : (i == 1 ? vy : vz);
@@ -591,21 +801,41 @@ class _Blend extends Placed {
         continue;
       }
       final a = (-1.01 - o) / d, b = (1.01 - o) / d;
-      tn = math.max(tn, math.min(a, b));
+      if (math.min(a, b) > tn) {
+        tn = math.min(a, b);
+        side = i;
+      }
       tf = math.min(tf, math.max(a, b));
       if (tn > tf) return;
     }
     final speed = math.sqrt(vx * vx + vy * vy + vz * vz);
     var t = tn;
-    final sign = f(ux + vx * t, uy + vy * t, uz + vz * t) < 0 ? -1.0 : 1.0;
+    final f = this.f;
+    final first = f.at(ux + vx * t, uy + vy * t, uz + vz * t);
+    if (side >= 0 && first < 0) {
+      // It fills the cube up to this side, which is its surface then.
+      double n(int i, double d) => i != side ? 0 : (d > 0 ? -1 : 1);
+      final x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
+      put(h, t, x, y, z, n(0, vx), n(1, vy), n(2, vz), 0);
+      return;
+    }
+    final sign = first < 0 ? -1.0 : 1.0;
     for (var i = 0; i < 90 && t < tf; i++) {
       final x = ux + vx * t, y = uy + vy * t, z = uz + vz * t;
-      final d = f(x, y, z) * sign;
+      final d = (i == 0 ? first : f.at(x, y, z)) * sign;
       if (d < 1.5e-3 && t > 2e-3) {
-        const e = 2e-3;
-        var nx = (f(x + e, y, z) - f(x - e, y, z)) / hx;
-        var ny = (f(x, y + e, z) - f(x, y - e, z)) / hy;
-        var nz = (f(x, y, z + e) - f(x, y, z - e)) / hz;
+        if (h.shadow) {
+          h.shape = this;
+          return;
+        }
+        // As wide as the edges of the plates are round.
+        final e = math.min(0.010, 0.4 * math.min(hx, math.min(hy, hz)));
+        final ex = math.max(2e-3, e / hx),
+            ey = math.max(2e-3, e / hy),
+            ez = math.max(2e-3, e / hz);
+        var nx = (f.at(x + ex, y, z) - f.at(x - ex, y, z)) / (ex * hx);
+        var ny = (f.at(x, y + ey, z) - f.at(x, y - ey, z)) / (ey * hy);
+        var nz = (f.at(x, y, z + ez) - f.at(x, y, z - ez)) / (ez * hz);
         final l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12;
         nx = nx / l * sign;
         ny = ny / l * sign;
@@ -631,12 +861,10 @@ Look _between(Look a, Look b, double t) {
     spot: mix(a.spot, b.spot),
     spotCos: _mixd(a.spotCos, b.spotCos, t),
     spotEdge: _mixd(a.spotEdge, b.spotEdge, t),
-    city: (x, y, o) {
-      a.city(x, y, o);
-      final r = o.r, g = o.g, c = o.b;
-      b.city(x, y, o);
-      o.rgb(_mixd(r, o.r, t), _mixd(g, o.g, t), _mixd(c, o.b, t));
-    },
+    hour: Hour.lerp(a.hour, b.hour, t),
+    pane: _mixd(a.pane, b.pane, t),
+    spotSize: _mixd(a.spotSize, b.spotSize, t),
+    fall: _mixd(a.fall, b.fall, t),
   );
 }
 
@@ -716,8 +944,8 @@ class Morph {
     : _from = buildScene(from, day),
       _to = buildScene(to, day),
       moves = _movesOf(from, to) {
-    final shapesA = _flat(props(from, day, cut: true).shapes).toList(),
-        shapesB = _flat(props(to, day, cut: true).shapes).toList();
+    final shapesA = flat(props(from, day, cut: true).shapes).toList(),
+        shapesB = flat(props(to, day, cut: true).shapes).toList();
     final a = [
       for (final s in shapesA)
         if (s is! Glass) _partOf(s),
@@ -726,6 +954,7 @@ class Morph {
       for (final s in shapesB)
         if (s is! Glass) _partOf(s),
     ];
+    parts = [...a, ...b];
     var seed = 1;
     final seenA = <int>{}, seenB = <int>{};
     (_V, _V) box(Iterable<_Part> parts) {
@@ -753,6 +982,7 @@ class Morph {
               seed++,
               wholeA: seenA.add(i),
               wholeB: seenB.add(j),
+              peel: move.peel,
               pullA: from == 'subjects' ? drawerPull(i) : null,
               pullB: to == 'subjects' ? drawerPull(j) : null,
               boxA: box([
@@ -800,6 +1030,9 @@ class Morph {
   final bool day;
   final Moves moves;
   final Scene _from, _to;
+
+  /// Every part of both objects.
+  late final List<PartFacts> parts;
   late final List<_Thing> _things;
   late final List<Glass> _glassFrom, _glassTo;
   late final _Lamp _lampFrom, _lampTo;
@@ -807,30 +1040,26 @@ class Morph {
   late final double _span;
 
   /// Things begin at once and are done a little before the film is.
-  static const double done = 0.96;
+  static const double done = 0.985;
 
   /// Glass that is filled in from below.
-  Glass _risen(Glass g, double k) => Glass(
-    g.cx,
-    g.cy,
-    g.cz,
-    g.radius,
-    (x, y, z) =>
-        math.max(g.sdf(x, y, z), y - (_mixd(-1.02, 1.02, k) * g.radius)),
-  );
+  Glass _risen(Glass g, double k) {
+    final top = _mixd(-1.02, 1.02, k) * g.radius;
+    return Glass(
+      g.cx,
+      g.cy,
+      g.cz,
+      g.radius,
+      (x, y, z) => math.max(g.sdf(x, y, z), y - top),
+      top: top,
+    );
+  }
 
-  Scene at(double t) {
-    if (t <= 0) return _from;
-    if (t >= 1) return _to;
-    final now = t / done * _span;
-    final (l0, l1) = moves.light;
-    final leaving = _ease(l0, l0 + 120, now),
-        arriving = _ease(l1 - 110, l1 + 10, now);
-
-    // How far everything is, and where that carries what stands on it.
+  /// How far everything is, and where that carries what stands on it.
+  (List<double>, List<_V>) _stateAt(double now) {
     final by = <_V>[], way = <double>[];
     for (final thing in _things) {
-      final s = _soft(thing.move.from, thing.move.to, now);
+      final s = _heavy(thing.move.from, thing.move.to, now);
       final d = [0.0, -thing.sunk(s), 0.0];
       if (thing.move.on case final on?) {
         final below = _things[on];
@@ -842,6 +1071,56 @@ class Morph {
       way.add(s);
       by.add(d);
     }
+    return (way, by);
+  }
+
+  /// The corners of every part that is something at both ends, on the plate,
+  /// as x and y in fractions of it. One list for each thing. For measuring how
+  /// smooth the way is.
+  List<List<_V>> corners(double t, double aspect) {
+    final now = t.clamp(0.0, 1.0) / done * _span;
+    final (way, by) = _stateAt(now);
+    return [
+      for (final (i, thing) in _things.indexed)
+        [
+          for (final p in thing._own)
+            for (final (x, y, z) in const [(-1, -1, 1), (1, 1, 1), (1, -1, -1)])
+              () {
+                final move = thing.move, glide = move.glide;
+                final (at, half, axes) = p.pose(
+                  way[i],
+                  glide == null || p.pullA == null && p.pullB == null
+                      ? way[i]
+                      : _heavy(glide.$1, glide.$2, now),
+                  by[i],
+                  move.lift,
+                  move.out,
+                );
+                final c = [x * half[0], y * half[1], z * half[2]];
+                double w(int r) =>
+                    axes[r * 3] * c[0] +
+                    axes[r * 3 + 1] * c[1] +
+                    axes[r * 3 + 2] * c[2];
+                return Camera.project(
+                  plinthX + at[0] + w(0),
+                  plinthTop + at[1] + w(1),
+                  plinthZ + at[2] + w(2),
+                  aspect,
+                );
+              }(),
+        ],
+    ];
+  }
+
+  /// The scene at [t], from 0 to 1. See [_Piece.at] for [dice].
+  Scene at(double t, {double dice = 0.5}) {
+    if (t <= 0) return _from;
+    if (t >= 1) return _to;
+    final now = t / done * _span;
+    final (l0, l1) = moves.light;
+    final leaving = _ease(l0, l0 + 120, now),
+        arriving = _ease(l1 - 110, l1 + 10, now);
+    final (way, by) = _stateAt(now);
     RectLight dim(RectLight l, double k, _V by) => RectLight(
       [for (var w = 0; w < 3; w++) l.c[w] + by[w]],
       l.u,
@@ -853,7 +1132,7 @@ class Morph {
     var riseA = const [0.0, 0.0, 0.0], riseB = riseA;
     for (final (i, thing) in _things.indexed) {
       final move = thing.move, s = way[i], glide = move.glide;
-      final slid = glide == null ? s : _slide(glide.$1, glide.$2, now);
+      final slid = glide == null ? s : _heavy(glide.$1, glide.$2, now);
       for (final p in thing.pieces) {
         // A window is carried by its book before the light leaves it.
         if (p.wholeA && p.a == _litA) riseA = _way(p, s, by[i]);
@@ -866,6 +1145,7 @@ class Morph {
           move.out,
           1 - leaving,
           arriving,
+          dice,
         );
         if (shape != null) shapes.add(shape);
       }
