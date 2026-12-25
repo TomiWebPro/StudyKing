@@ -85,7 +85,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
       if (mounted) {
         setState(() {
-          _subjects = result.data ?? [];
+          _subjects = result.requireData();
           if (_subjects.isNotEmpty && _selectedSubjectId.isEmpty) {
             _selectedSubjectId = _subjects.first.id;
           }
@@ -154,7 +154,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         }
         return;
       }
-      final sessions = sessionsResult.data ?? [];
+      final sessions = sessionsResult.requireData();
       if (mounted) {
         setState(() {
           _allSessions = sessions.toList();
@@ -347,10 +347,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     final fixed = widget.fixedStudentId;
     if (fixed != null && fixed.isNotEmpty) return fixed;
     final result = ref.read(studentIdServiceProvider).getStudentId();
-    final id = result.data ?? '';
-    if (result.isFailure || id.isEmpty) {
-      _logger.w('Failed to read the student id',
-          result.error ?? 'empty student id');
+    // No UI here: this runs from initState too (via _loadSessions).
+    // _readStudentId surfaces the failure for user-initiated actions.
+    if (result.isFailure) {
+      _logger.w('Failed to read the student id', result.error);
+      return null;
+    }
+    final id = result.requireData();
+    if (id.isEmpty) {
+      _logger.w('Failed to read the student id', 'empty student id');
       return null;
     }
     return id;

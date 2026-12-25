@@ -1,7 +1,5 @@
-lib/core/data/repositories/plan_adherence_repository.dart 1
 lib/core/data/repositories/topic_repository.dart 1
 lib/core/services/conversation_memory.dart 2
-lib/core/services/plan_adherence_orchestrator.dart 3
 lib/core/widgets/result_state_view.dart 1
 lib/features/dashboard/presentation/widgets/next_up_card.dart 1
 lib/features/dashboard/presentation/widgets/weak_areas_card.dart 2
@@ -48,7 +46,6 @@ lib/features/practice/presentation/screens/practice_screen.dart 11
 lib/features/practice/presentation/screens/practice_session_screen.dart 2
 lib/features/questions/presentation/question_bank_screen.dart 4
 lib/features/sessions/presentation/session_history_screen.dart 1
-lib/features/sessions/presentation/session_tracker_screen.dart 2
 lib/features/subjects/presentation/subject_detail_screen.dart 1
 lib/features/subjects/presentation/subject_list_screen.dart 1
 lib/features/subjects/presentation/widgets/subject_history_tab.dart 2

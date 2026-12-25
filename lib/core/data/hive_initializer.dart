@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
@@ -670,7 +671,10 @@ class HiveInitializer {
       );
     }
     if (failed.isNotEmpty || migrationFailed) {
-      throw StateError(
+      // A storage read failed at startup: keep it a StateError for the
+      // startup error screen, but as a ResultReadError so the structured
+      // error kind survives for retry classification (#3345).
+      throw ResultReadError(
         'Hive initialization incomplete: failed boxes '
         '[${failed.join(', ')}]'
         '${migrationFailed ? '; migrations failed' : ''}',

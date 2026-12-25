@@ -167,7 +167,7 @@ class ProactiveEngagementTriggers {
           );
         }
       }
-      final qualifyingDays = qualifyingStudyDays(sessionsResult.data ?? []);
+      final qualifyingDays = qualifyingStudyDays(sessionsResult.requireData());
       final studiedToday = qualifyingDays.contains(now.dateOnly);
       final consecutiveDays =
           currentStreakLength(qualifyingDays, now, restDays: restDays);
@@ -223,7 +223,7 @@ class ProactiveEngagementTriggers {
       }
       final now = asOf ?? _clock.now();
       final windowEnd = addCalendarDays(now, windowDays);
-      final lessons = (scheduledResult.data ?? []).where((s) {
+      final lessons = scheduledResult.requireData().where((s) {
         if (s.completed || s.endTime != null) return false;
         if (!s.startTime.isAfter(now)) return false;
         return !s.startTime.isAfter(windowEnd);

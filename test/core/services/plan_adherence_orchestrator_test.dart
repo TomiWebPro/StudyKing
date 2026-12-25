@@ -26,6 +26,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   bool failOnLowDays = false;
   bool failOnGetByStudent = false;
   bool failOnGetWeekly = false;
+  bool failOnGetConsecutiveLowDays = false;
 
   @override
   Future<Result<void>> init() async {

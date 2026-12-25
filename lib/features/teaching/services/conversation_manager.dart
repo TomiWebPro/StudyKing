@@ -1295,7 +1295,7 @@ class ConversationManager {
         );
       }
       return (
-        decision: result.data ?? ConversationIntentDecision.none,
+        decision: result.requireData(),
         resolved: true,
       );
     } catch (e, st) {

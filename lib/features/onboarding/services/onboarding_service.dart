@@ -26,8 +26,8 @@ class OnboardingService {
           'Failed to check onboarding dont-show flag', dontShowResult.error);
       return Result.success(true);
     }
-    final completed = completedResult.data ?? false;
-    final dontShow = dontShowResult.data ?? false;
+    final completed = completedResult.requireData();
+    final dontShow = dontShowResult.requireData();
     return Result.success(!completed && !dontShow);
   }
 

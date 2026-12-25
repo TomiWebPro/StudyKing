@@ -124,6 +124,13 @@ jobs:
       - name: Future-lint baseline gate (#2688)
         run: bash scripts/check_lint_baseline.sh
 
+      # Blocking: failure-as-empty ratchet (#2510, #3345). Fails when a
+      # Result.data read with a fallback has no isFailure/isSuccess guard
+      # above it, or a hand-written StateError conversion grows; the
+      # per-file baselines may only shrink.
+      - name: Result-read ratchet (#3345)
+        run: bash scripts/check_result_reads.sh
+
       # Report-only: check 3 still reports ~90 Hive.init() files (#2847).
       # Ratchet deadline 2027-06-30, tracked in #908.
       - name: Test convention checks (report-only ratchet, #908)

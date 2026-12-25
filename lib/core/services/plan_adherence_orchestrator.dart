@@ -232,8 +232,8 @@ class PlanAdherenceOrchestrator {
           avgAdherenceResult.error ?? 'Failed to read average adherence',
         );
       }
-      final lowDays = lowDaysResult.data ?? 0;
-      final avgAdherence = avgAdherenceResult.data ?? 0.0;
+      final lowDays = lowDaysResult.requireData();
+      final avgAdherence = avgAdherenceResult.requireData();
       final missedMinutesResult = await _computeMissedMinutes(
         studentId,
         lowDays,
@@ -251,7 +251,7 @@ class PlanAdherenceOrchestrator {
           missedMinutesResult.error ?? 'Failed to compute missed minutes',
         );
       }
-      final missedMinutes = missedMinutesResult.data ?? 0;
+      final missedMinutes = missedMinutesResult.requireData();
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -324,7 +324,7 @@ class PlanAdherenceOrchestrator {
           recordsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final records = recordsResult.data ?? [];
+      final records = recordsResult.requireData();
       if (records.isEmpty) return Result.success(0);
 
       final inputs = MissedMinutesCalculator.collapse(records);
@@ -406,7 +406,7 @@ class PlanAdherenceOrchestrator {
             factorResult.error ?? 'Failed to calculate adjustment factor',
           );
         }
-        adjustedFactor = factorResult.data ?? 1.0;
+        adjustedFactor = factorResult.requireData();
       }
 
       final adjustedConfig = PlanGenerationConfig(
@@ -452,7 +452,7 @@ class PlanAdherenceOrchestrator {
           metricsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final metrics = metricsResult.data ?? [];
+      final metrics = metricsResult.requireData();
       if (metrics.isEmpty) {
         return Result.success({
           'totalDays': 0,
@@ -487,7 +487,7 @@ class PlanAdherenceOrchestrator {
           weeklyResult.error ?? 'Failed to read weekly adherence',
         );
       }
-      final weekly = weeklyResult.data ?? [];
+      final weekly = weeklyResult.requireData();
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({
@@ -649,7 +649,7 @@ class PlanAdherenceOrchestrator {
         );
         return Result.success(1.0);
       }
-      final avg = avgResult.data ?? 0.0;
+      final avg = avgResult.requireData();
       if (avg <= 0.0) return Result.success(0.7);
       return Result.success((avg + 0.3).clamp(0.5, 1.0));
     } catch (e) {
