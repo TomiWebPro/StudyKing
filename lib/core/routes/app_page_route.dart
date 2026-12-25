@@ -14,6 +14,7 @@ class AppPageRoute extends PageRouteBuilder<dynamic> {
             ? child
             : FadeTransition(opacity: animation, child: child),
         transitionDuration: Timeouts.routeTransition,
+        reverseTransitionDuration: Timeouts.routeTransition,
       );
 
   static const _leaf = R99PageTransitionsBuilder();

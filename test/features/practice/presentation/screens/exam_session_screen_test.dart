@@ -728,10 +728,19 @@ void main() {
       ]));
       await tester.pumpAndSettle();
 
+      ChoiceChip chip(String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+      // 30 minutes is the load-time default.
+      expect(chip('30m').selected, isTrue);
+
       await tester.ensureVisible(find.text('45m'));
       await tester.pump();
       await tester.tap(find.text('45m'));
       await tester.pumpAndSettle();
+
+      expect(chip('45m').selected, isTrue);
+      expect(chip('30m').selected, isFalse);
     });
 
     testWidgets('question count selector reloads questions', (tester) async {
@@ -741,10 +750,22 @@ void main() {
       ]));
       await tester.pumpAndSettle();
 
+      ChoiceChip chip(String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+      // The count feeds the "total selected / question count" summary.
+      expect(find.textContaining('/ 10'), findsOneWidget);
+      expect(chip('10').selected, isTrue);
+
       await tester.ensureVisible(find.text('5'));
       await tester.pump();
       await tester.tap(find.text('5'));
       await tester.pumpAndSettle();
+
+      expect(chip('5').selected, isTrue);
+      expect(chip('10').selected, isFalse);
+      expect(find.textContaining('/ 5'), findsOneWidget);
+      expect(find.textContaining('/ 10'), findsNothing);
     });
 
     testWidgets('changing duration before starting changes the exam timer',
@@ -1073,6 +1094,38 @@ void main() {
       expect(find.textContaining('Correct'), findsWidgets);
     });
 
+    testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+      await tester.pumpWidget(_buildTestApp(questions: [
+        _typedQuestion(id: 'q1'),
+      ]));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+
+      final submit = find.text('Submit Answer');
+      await tester.ensureVisible(submit);
+      await tester.pump();
+      Focus.of(tester.element(submit)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(submit)).hasFocus, isTrue);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final next = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'Next'),
+      );
+      expect(
+        next.focusNode?.hasFocus,
+        isTrue,
+        reason: 'the focused Submit button is gone; focus must land on Next',
+      );
+    });
+
     testWidgets(
         'confidence picked before submit reaches the recorded attempt (#635)',
         (tester) async {
@@ -1100,6 +1153,7 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Answer q1');
       await tester.pump();
+
       await tester.ensureVisible(find.text('Submit Answer'));
       await tester.pump();
       await tester.tap(find.text('Submit Answer'));

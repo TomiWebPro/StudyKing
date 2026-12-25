@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
@@ -20,8 +21,10 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Hand-written fake for the InitGate contract (#1156): a box-backed service
 /// whose init can fail without opening a real Hive box.
@@ -176,10 +179,13 @@ void main() {
       expect(container.read(llmUsageRevisionProvider), 0);
     });
 
-    test('apiKeyProvider mirrors apiKeyProvider default', () {
+    test('apiKeyProvider defaults to empty and stores updates', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider).reveal(), equals(container.read(apiKeyProvider).reveal()));
+      expect(container.read(apiKeyProvider).reveal(), isEmpty);
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-test-key');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-test-key');
     });
 
     test('availableModelsProvider starts empty until a catalog is fetched', () {
@@ -651,6 +657,61 @@ void main() {
     });
   });
 
+  group('llmAnswerEvaluatorProvider messages (#3573)', () {
+    test('falls back to English before the app locale is resolved', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      expect(container.read(l10nProvider), isNull);
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateGraphDrawing('', null);
+
+      expect(
+        result.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
+    });
+
+    test('uses the Spanish ARB verdicts once l10nProvider holds es', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      container.read(l10nProvider.notifier).state = es;
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final drawing = await evaluator.evaluateGraphDrawing('', null);
+      final upload = await evaluator.evaluateFileUpload('', null);
+
+      expect(drawing.data!.feedback, es.noDrawingDetected);
+      expect(upload.data!.feedback, es.addAnswerBeforeSubmitting);
+      expect(
+        drawing.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+      );
+    });
+
+    test('rebuilds the evaluator when the locale changes', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      final before = container.read(llmAnswerEvaluatorProvider);
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('es'));
+      final after = container.read(llmAnswerEvaluatorProvider);
+
+      expect(identical(before, after), isFalse);
+      final result = await after.evaluateGraphDrawing('', null);
+      expect(
+        result.data!.feedback,
+        lookupAppLocalizations(const Locale('es')).noDrawingDetected,
+      );
+      final beforeResult = await before.evaluateGraphDrawing('', null);
+      expect(
+        beforeResult.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
+    });
+  });
   // ------------------------------------------------------------------
   // #1156: the startup boundary awaits the box-backed LLM services'
   // init and surfaces a failure instead of dropping the future.

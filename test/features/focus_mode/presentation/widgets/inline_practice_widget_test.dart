@@ -10,6 +10,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -55,13 +56,17 @@ class _FakeAttemptRepository extends AttemptRepository {
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final QuestionRepository _fakeQRepo;
+  bool failDueRead;
+  int dueCallCount = 0;
 
-  _FakeSpacedRepetitionService({required super.questionRepo})
+  _FakeSpacedRepetitionService({required super.questionRepo, this.failDueRead = false})
       : _fakeQRepo = questionRepo,
         super(attemptRepo: _FakeAttemptRepository());
 
   @override
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
+    dueCallCount++;
+    if (failDueRead) return Result.failure('due read failed');
     final allResult = await _fakeQRepo.getAll();
     final all = allResult.data ?? [];
     final reviewDate = asOf ?? DateTime.now();
@@ -76,6 +81,27 @@ class _FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
+}
+
+class _FailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async => Result.failure('question read failed');
+}
+
+class _MutablePracticeService extends Fake implements FocusPracticeService {
+  _MutablePracticeService(this.result);
+
+  Result<List<Question>> result;
+
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 10,
+  }) async =>
+      result;
 }
 
 /// Clock whose time only moves when the test advances it, so elapsed
@@ -166,10 +192,12 @@ Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
   MasteryRecorder? masteryRecorder,
+  _FakeSpacedRepetitionService? spacedRepetitionService,
+  FocusPracticeService? focusPracticeService,
   LlmAnswerEvaluator? evaluator,
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
-  final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
+  final srService = spacedRepetitionService ?? _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
   final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
@@ -181,11 +209,12 @@ Widget _buildTestApp(
       spacedRepetitionServiceProvider.overrideWithValue(srService),
       masteryGraphServiceProvider.overrideWithValue(mgService),
       focusPracticeServiceProvider.overrideWithValue(
-        FocusPracticeService(
-          srService: srService,
-          masteryGraphService: mgService,
-          questionRepository: fakeQRepo,
-        ),
+        focusPracticeService ??
+            FocusPracticeService(
+              srService: srService,
+              masteryGraphService: mgService,
+              questionRepository: fakeQRepo,
+            ),
       ),
       studentIdValueProvider.overrideWithValue('test-student'),
     ],
@@ -405,6 +434,38 @@ void main() {
       expect(find.text('Next'), findsOneWidget);
     });
 
+    testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+
+      final submit = find.text('Submit Answer');
+      Focus.of(tester.element(submit)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(submit)).hasFocus, isTrue);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final next = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Next'),
+      );
+      expect(
+        next.focusNode?.hasFocus,
+        isTrue,
+        reason: 'the focused Submit button is gone; focus must land on Next',
+      );
+    });
+
     testWidgets('shows Done button on last question after correct answer', (tester) async {
       final questions = [typedQuestion(id: 'q1')];
       await tester.pumpWidget(_buildTestApp(
@@ -455,6 +516,42 @@ void main() {
       expect(capturedAccuracies!.keys, contains('top-1'));
       expect(capturedAccuracies!['top-1']!.correct, 1);
       expect(capturedAccuracies!['top-1']!.total, 1);
+    });
+
+    testWidgets('calls onSummaryShown once when the last question is finished', (tester) async {
+      int? capturedCorrect;
+      int? capturedTotal;
+      Map<String, TopicAccuracy>? capturedAccuracies;
+      var calls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+          onSummaryShown: (correct, total, accuracies) {
+            calls++;
+            capturedCorrect = correct;
+            capturedTotal = total;
+            capturedAccuracies = accuracies;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(capturedCorrect, 1);
+      expect(capturedTotal, 1);
+      expect(capturedAccuracies, isNotNull);
+      expect(capturedAccuracies!.keys, contains('top-1'));
     });
 
     testWidgets('shows completion card with score after finishing', (tester) async {
@@ -873,6 +970,108 @@ void main() {
       // Exactly one step: Q2 is shown ('2 / 2'), the completion card is not.
       expect(find.text('2 / 2'), findsOneWidget);
       expect(find.text('Close'), findsNothing);
+    });
+
+    // #2640: a failed read must surface as an error with retry, never as
+    // the empty state (architect failure-as-empty redirect).
+    testWidgets('shows error/retry state, not empty state, when the question read fails (#2640)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FailingQuestionRepository(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+    });
+
+    testWidgets('retry after a failed read reloads the questions (#2640)', (tester) async {
+      final service = _MutablePracticeService(Result.failure('boom'));
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        focusPracticeService: service,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+
+      service.result = Result.success([typedQuestion(id: 'q1')]);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+    });
+
+    testWidgets('does not run the weak-area fallback when the question read fails (#2640)',
+        (tester) async {
+      final sr = _FakeSpacedRepetitionService(
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'due1')]),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.weakAreaAttack),
+        spacedRepetitionService: sr,
+        focusPracticeService: _MutablePracticeService(Result.failure('weak-area read failed')),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.byType(PracticeSessionQuestionCard), findsNothing);
+      expect(sr.dueCallCount, 0);
+    });
+
+    testWidgets('renders the error when the weak-area fallback due read fails (#2640)',
+        (tester) async {
+      final sr = _FakeSpacedRepetitionService(
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'due1')]),
+        failDueRead: true,
+      );
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.weakAreaAttack),
+        spacedRepetitionService: sr,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.byType(PracticeSessionQuestionCard), findsNothing);
+      expect(sr.dueCallCount, 1);
+    });
+
+    testWidgets('runs the weak-area fallback only on a successful empty read (#2640)',
+        (tester) async {
+      final past = DateTime.now().subtract(const Duration(hours: 2));
+      final sr = _FakeSpacedRepetitionService(
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'due1', nextReview: past)]),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.weakAreaAttack),
+        spacedRepetitionService: sr,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(sr.dueCallCount, 1);
+    });
+
+    testWidgets('does not run the weak-area fallback on a successful non-empty read (#2640)',
+        (tester) async {
+      final sr = _FakeSpacedRepetitionService(
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'due1')]),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.weakAreaAttack),
+        spacedRepetitionService: sr,
+        focusPracticeService: _MutablePracticeService(Result.success([typedQuestion(id: 'main1')])),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(sr.dueCallCount, 0);
     });
   });
 }

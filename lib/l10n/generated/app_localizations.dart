@@ -272,6 +272,12 @@ abstract class AppLocalizations {
   /// **'Enter at least one day'**
   String get positiveDays;
 
+  /// Validation error when the requested plan length exceeds the maximum
+  ///
+  /// In en, this message translates to:
+  /// **'Enter at most {max} days'**
+  String maxDays(int max);
+
   /// Hours each day (1–24)
   ///
   /// In en, this message translates to:
@@ -2632,6 +2638,12 @@ abstract class AppLocalizations {
   /// **'Got it'**
   String get gotIt;
 
+  /// Error message when answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Add an answer before submitting.'**
+  String get addAnswerBeforeSubmitting;
+
   /// Label for type field
   ///
   /// In en, this message translates to:
@@ -2649,6 +2661,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Syllabus'**
   String get syllabusLabel;
+
+  /// Title of the syllabus progress card, combining the subject name with the syllabus label
+  ///
+  /// In en, this message translates to:
+  /// **'{subject} syllabus'**
+  String subjectSyllabus(String subject);
 
   /// Label for textbook source type
   ///
@@ -3652,6 +3670,12 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
+  /// Button to dismiss a nudge or a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
   /// Tooltip for voice input button
   ///
   /// In en, this message translates to:
@@ -3681,6 +3705,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to save session: {error}'**
   String failedToSaveSession(String error);
+
+  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
+  ///
+  /// In en, this message translates to:
+  /// **'Mastery changes unavailable for this session'**
+  String get masteryChangesUnavailable;
 
   /// Metric card label for average session time
   ///
@@ -7629,12 +7659,6 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
 
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
-
   /// Negative button that keeps the stale session
   ///
   /// In en, this message translates to:
@@ -7968,6 +7992,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No recap is available for this lesson yet.'**
   String get recapNotAvailable;
+
+  /// Message shown when reading the lesson recap failed (retryable)
+  ///
+  /// In en, this message translates to:
+  /// **'The recap couldn\'t be loaded.'**
+  String get recapUnavailable;
 
   /// Instruction for LLM to respond in the student's language
   ///
@@ -10014,6 +10044,12 @@ abstract class AppLocalizations {
   /// **'Exclude sensitive data'**
   String get excludeSensitiveData;
 
+  /// Explicit opt-in action to keep credentials in the backup export
+  ///
+  /// In en, this message translates to:
+  /// **'Include sensitive data'**
+  String get includeSensitiveData;
+
   /// Info about sensitive data exclusion
   ///
   /// In en, this message translates to:
@@ -10482,12 +10518,6 @@ abstract class AppLocalizations {
   /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
-  /// Subtitle for full practice session option in focus mode
-  ///
-  /// In en, this message translates to:
-  /// **'Navigate to full practice session screen'**
-  String get fullPracticeSubtitle;
-
   /// Description shown in the mode toggle when timer mode is selected
   ///
   /// In en, this message translates to:
@@ -10613,12 +10643,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'File attached'**
   String get fileAttached;
-
-  /// Semantics label for audio recording button
-  ///
-  /// In en, this message translates to:
-  /// **'Record audio'**
-  String get recordAudio;
 
   /// Button label when recording is complete
   ///
@@ -11194,29 +11218,11 @@ abstract class AppLocalizations {
   /// **'{count} subtopics'**
   String topicSubtopicsCount(int count);
 
-  /// Dialog title when API key is needed for upload
-  ///
-  /// In en, this message translates to:
-  /// **'API Key Required'**
-  String get apiKeyRequiredForUploadTitle;
-
-  /// Dialog message when user tries to upload without API key
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?'**
-  String get apiKeyRequiredForUpload;
-
   /// Button label to go to API configuration
   ///
   /// In en, this message translates to:
   /// **'Configure API Key'**
   String get configureApiKey;
-
-  /// Button label to postpone an action
-  ///
-  /// In en, this message translates to:
-  /// **'Maybe Later'**
-  String get maybeLater;
 
   /// Badge label for recommended option
   ///
@@ -12580,6 +12586,12 @@ abstract class AppLocalizations {
   /// **'Enter model ID'**
   String get enterModelId;
 
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
+
   /// Label for the optional acceptable answers field for non-choice questions
   ///
   /// In en, this message translates to:
@@ -12850,17 +12862,17 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
-
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
 }
 
 class _AppLocalizationsDelegate

@@ -63,6 +63,9 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -358,6 +361,14 @@ ProviderContainer _createContainer({
         (ref) => plannerService ?? _buildPlannerService(mastery),
       ),
       questionRepositoryProvider.overrideWith((ref) => questions),
+      // The production sourceRepositoryProvider watches
+      // semanticChunkIndexProvider, whose eager unawaited init() opens the
+      // encrypted chunk_embeddings Hive box through HiveInitializer. That
+      // background open races this file's plaintext Hive.close() teardown
+      // (sk_cipher_v1.lock PathNotFoundException in CI). None of these tests
+      // exercise source search, so inject a bare repository and keep the
+      // provider tests on the intentional plaintext idle-tasks/memory boxes.
+      sourceRepositoryProvider.overrideWithValue(SourceRepository()),
       mentorProgressTrackerProvider.overrideWith(
         (ref) => _buildProgressTracker(mastery),
       ),

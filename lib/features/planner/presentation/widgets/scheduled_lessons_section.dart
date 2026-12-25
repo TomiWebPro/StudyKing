@@ -36,8 +36,13 @@ class ScheduledLessonsSection extends ConsumerWidget {
             ).format(lesson.startTime);
             final title =
                 lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
+            // Cancelled is distinct from completed: a cancelled lesson must
+            // never render as done/strikethrough nor inflate completion UI,
+            // while an explicit completed status still renders as done.
             final isCompleted =
-                lesson.status == SessionStatus.completed || lesson.completed;
+                lesson.status == SessionStatus.completed ||
+                (lesson.completed &&
+                    lesson.status != SessionStatus.cancelled);
             return Card(
               margin: const EdgeInsets.only(bottom: 4),
               child: ListTile(

@@ -113,6 +113,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get positiveDays => 'Enter at least one day';
 
   @override
+  String maxDays(int max) {
+    return 'Enter at most $max days';
+  }
+
+  @override
   String get hoursHelper => 'Hours each day (1‑24)';
 
   @override
@@ -1567,6 +1572,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
+  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
+
+  @override
   String get type => 'Type';
 
   @override
@@ -1574,6 +1582,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syllabusLabel => 'Syllabus';
+
+  @override
+  String subjectSyllabus(String subject) {
+    return '$subject syllabus';
+  }
 
   @override
   String get textbookLabel => 'Textbook';
@@ -2175,6 +2188,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get adjustPlan => 'Adjust Plan';
 
   @override
+  String get dismiss => 'Dismiss';
+
+  @override
   String get voiceInput => 'Voice Input';
 
   @override
@@ -2192,6 +2208,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String failedToSaveSession(String error) {
     return 'Failed to save session: $error';
   }
+
+  @override
+  String get masteryChangesUnavailable =>
+      'Mastery changes unavailable for this session';
 
   @override
   String get avgSession => 'Avg Session';
@@ -4650,9 +4670,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
 
   @override
-  String get dismiss => 'Dismiss';
-
-  @override
   String get keepSession => 'Keep session';
 
   @override
@@ -4886,6 +4903,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recapNotAvailable => 'No recap is available for this lesson yet.';
+
+  @override
+  String get recapUnavailable => 'The recap couldn\'t be loaded.';
 
   @override
   String languageInstruction(String localeName) {
@@ -6175,6 +6195,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get excludeSensitiveData => 'Exclude sensitive data';
 
   @override
+  String get includeSensitiveData => 'Include sensitive data';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Sensitive data will be excluded. You will need to re-enter your API key after restore.';
 
@@ -6506,9 +6529,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Practice directly in focus mode — no timer during practice';
 
   @override
-  String get fullPracticeSubtitle => 'Navigate to full practice session screen';
-
-  @override
   String get timerOnlyDescription =>
       'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.';
 
@@ -6579,9 +6599,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get fileAttached => 'File attached';
-
-  @override
-  String get recordAudio => 'Record audio';
 
   @override
   String get recordingComplete => 'Recording complete';
@@ -6953,17 +6970,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'API Key Required';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?';
-
-  @override
   String get configureApiKey => 'Configure API Key';
-
-  @override
-  String get maybeLater => 'Maybe Later';
 
   @override
   String get recommended => 'Recommended';
@@ -7806,6 +7813,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterModelId => 'Enter model ID';
 
   @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Acceptable answers (comma-separated, optional)';
 
@@ -7982,9 +7993,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
-  String get secureEndpointRequired =>
-      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
+  String get failedToLoadQuestions => 'Could not load questions.';
 
   @override
-  String get failedToLoadQuestions => 'Could not load questions.';
+  String get unknownLlmProvider => 'Stored AI provider is not recognized';
 }

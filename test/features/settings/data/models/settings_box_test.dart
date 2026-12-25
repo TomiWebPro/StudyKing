@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -298,4 +300,105 @@ void main() {
     });
   });
 
+  group('SettingsBox.fromLegacyFields (#651)', () {
+    test('absent fields keep the constructor defaults', () {
+      final result = SettingsBox.fromLegacyFields({
+        1: 'https://legacy.url',
+        3: 1,
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiBaseUrl, 'https://legacy.url');
+      expect(settings.themeMode, 1);
+      expect(settings.studyRemindersEnabled, isTrue);
+      expect(settings.requestTimeoutSeconds,
+          SettingsBox.defaultRequestTimeoutSeconds);
+      expect(settings.sessionDurationMinutes,
+          SettingsBox.defaultSessionDurationMinutes);
+      expect(settings.llmProviderName, 'openRouter');
+      expect(settings.firstFocusVisit, isTrue);
+    });
+
+    test('present fields are decoded, including the secret fields', () {
+      final result = SettingsBox.fromLegacyFields({
+        0: 'sk-legacy',
+        8: false,
+        26: true,
+        28: 'sk-backup',
+        31: false,
+        32: 'vision',
+        33: false,
+        34: true,
+        35: '1999',
+        36: 3,
+        37: 90,
+        38: 10,
+        39: 60,
+        40: 7,
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiKey, 'sk-legacy');
+      expect(settings.studyRemindersEnabled, isFalse);
+      expect(settings.boldText, isTrue);
+      expect(settings.backupApiKey, 'sk-backup');
+      expect(settings.weeklyDigestEnabled, isFalse);
+      expect(settings.ocrMode, 'vision');
+      expect(settings.weakTopicsEnabled, isFalse);
+      expect(settings.experimentalModeEnabled, isTrue);
+      expect(settings.uiStyle, '1999');
+      expect(settings.srMinIntervalDays, 3);
+      expect(settings.srMaxIntervalDays, 90);
+      expect(settings.srDailyReviewLimit, 10);
+      expect(settings.dailyCapMinutes, 60);
+      expect(settings.autoBackupIntervalDays, 7);
+    });
+
+    test('every generated adapter field id is handled', () {
+      final generated = File(
+        'lib/features/settings/data/models/settings_box.g.dart',
+      ).readAsStringSync();
+      final ids = RegExp(r'fields\[(\d+)\]')
+          .allMatches(generated)
+          .map((match) => int.parse(match.group(1)!))
+          .toSet();
+
+      expect(ids, isNotEmpty);
+      for (final id in ids) {
+        final result = SettingsBox.fromLegacyFields({id: #unsupported});
+        expect(
+          result.isFailure,
+          isTrue,
+          reason: 'HiveField $id is not handled by fromLegacyFields',
+        );
+      }
+    });
+
+    test('null values are treated as absent', () {
+      final result = SettingsBox.fromLegacyFields({8: null, 26: null});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studyRemindersEnabled, isTrue);
+      expect(result.data!.boldText, isFalse);
+    });
+
+    test('unknown field ids are ignored', () {
+      final result = SettingsBox.fromLegacyFields({1: 'https://x', 99: 'future'});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.apiBaseUrl, 'https://x');
+    });
+
+    test('wrong-typed fields fail with field name and both types', () {
+      final result = SettingsBox.fromLegacyFields({9: 'x', 26: 'yes'});
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('requestTimeoutSeconds'));
+      expect(result.error, contains('expected int, got String'));
+      expect(result.error, contains('boldText'));
+      expect(result.error, contains('expected bool, got String'));
+    });
+  });
 }

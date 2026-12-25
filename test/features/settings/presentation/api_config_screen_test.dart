@@ -42,6 +42,13 @@ class FakeSettingsRepository implements SettingsRepository {
   SecureApiKeyService? keysService;
 
   @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
+
+  @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   /// When set, [updateSettings] waits for it before completing, so tests
@@ -147,9 +154,13 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
   @override
+  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) async =>
+      Result.success((fallback ?? UserProfile(id: 'default_profile', name: '')).copyWith(language: language));
+  @override
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
+
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
       Result.success(defaultValue);
@@ -201,25 +212,6 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   Future<Result<String>> getBackupApiKey() async => Result.success('');
   @override
   Future<Result<void>> clearAll() async => Result.success(null);
-}
-
-class _TestSettingsNotifier extends SettingsController {
-  _TestSettingsNotifier() : super(fakeApiRepo);
-
-  @override
-  Future<Result<void>> updateSettings(
-    SettingsUpdate update, {
-    LlmProvider? llmProvider,
-  }) async {
-    final result = await fakeApiRepo.updateSettings(update);
-    if (result.isFailure) return result;
-    if (llmProvider != null) {
-      final providerResult = await fakeApiRepo.saveProvider(llmProvider);
-      if (providerResult.isFailure) return providerResult;
-    }
-    state = fakeApiRepo._settings;
-    return Result.success(null);
-  }
 }
 
 /// Hand-written usage-meter fake that records every `recordUsage` call, so a
@@ -278,12 +270,9 @@ Widget buildApiConfigScreen({
 }) {
   return ProviderScope(
     overrides: [
-      if (settingsRepository != null)
-        settingsProvider.overrideWith(
-          (ref) => SettingsController(settingsRepository),
-        )
-      else
-        settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(settingsRepository ?? fakeApiRepo),
+      ),
       apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
@@ -2142,6 +2131,74 @@ void main() {
       });
     });
 
+    group('Model Selector', () {
+      Future<void> openCustomModelDialog(WidgetTester tester) async {
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Custom model…').last);
+        await tester.pumpAndSettle();
+      }
+
+      TextField dialogModelField(WidgetTester tester) =>
+          tester.widget<TextField>(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            ),
+          );
+
+      testWidgets(
+          'cancelling the custom-model dialog restores the previous dropdown display',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(dialogModelField(tester).controller!.text, 'gpt-4o-mini');
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
+
+      testWidgets(
+          'accepting the unchanged custom model restores the dropdown display',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
+
+      testWidgets('accepting a new custom model keeps it selected',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'my-custom-model',
+        );
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('my-custom-model'), findsOneWidget);
+      });
+    });
+
     group('Backup Provider Selection', () {
       testWidgets('backup dropdown is headed by Backup Provider, not AI Model',
           (tester) async {
@@ -2324,6 +2381,36 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.widgetWithText(OutlinedButton, 'Test Connection'), findsOneWidget);
+      });
+
+      testWidgets(
+          'blocked endpoint sends no request and records the failure (#205)',
+          (tester) async {
+        final recording = _RecordingHttpOverride();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://evil.example',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, isEmpty,
+            reason: 'the API key must never be sent to a disallowed endpoint');
+        expect(fakeApiRepo.settings.lastLlmError,
+            'Blocked endpoint: http://evil.example');
+        // Master's UI-level fail-closed guard (#1543) fires before the service
+        // probe, so the snackbar names the endpoint problem instead of a
+        // generic connection failure; the service guard itself is covered in
+        // llm_chat_service_test.dart.
+        expect(find.textContaining('Enter an HTTPS endpoint'), findsOneWidget);
       });
     });
 
@@ -2806,6 +2893,31 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Ollama'), findsOneWidget);
+      });
+
+      testWidgets(
+          'persists the selected provider in the settings record startup reads (#585)',
+          (tester) async {
+        final repo = FakeSettingsRepository();
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          initialApiKey: '',
+          initialSelectedModel: 'llama3',
+          settingsRepository: repo,
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        // main.dart seeds the provider from SettingsBox.llmProviderName at
+        // startup; the save must land in that record (together with the base
+        // URL), not in a separate raw Hive key nothing reads.
+        expect(repo.settings.llmProviderName, 'ollama');
+        expect(repo.settings.apiBaseUrl, 'http://localhost:11434');
       });
     });
 
