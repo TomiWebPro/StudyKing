@@ -2690,6 +2690,7 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
+  "dismiss": "Descartar",
   "@dismiss": {
     "description": "Botón para descartar un aviso o una sesión obsoleta"
   },

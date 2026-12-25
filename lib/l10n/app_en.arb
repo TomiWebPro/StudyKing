@@ -2733,6 +2733,7 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
+  "dismiss": "Dismiss",
   "@dismiss": {
     "description": "Button to dismiss a nudge or a stale session"
   },
