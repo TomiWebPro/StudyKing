@@ -1,0 +1,7 @@
+name: r99_plates
+description: Offline renderer for the still lifes of the 1999 interface.
+publish_to: none
+environment:
+  sdk: ^3.10.0
+dependencies:
+  image: 4.3.0

@@ -8,8 +8,8 @@ The Planner provides long-term study planning and scheduling. It handles everyth
 
 | Layer | Files |
 |---|---|---|
-| Services | `PlannerService`, `PersonalLearningPlanService`, `ActionExecutor`, `SyllabusResolver`, `PlannerAdvisorStrategy`, `LlmPlannerAdvisorStrategy` |
-| Repositories | `PlanRepository`, `RoadmapRepository`, `PendingActionRepository`, `AdvisorSuggestionsRepository`, `StudentAvailabilityRepository` |
+| Services | `PlannerService`, `PersonalLearningPlanService`, `ActionExecutor`, `SyllabusResolver`, `PlannerAdvisorStrategy` |
+| Repositories | `PlanRepository`, `RoadmapRepository`, `PendingActionRepository`, `StudentAvailabilityRepository` |
 | Models | `PersonalLearningPlan`, `RoadmapModel`, `PlanAdherenceModel`, `PendingActionModel`, `StudentAvailabilityModel`, `TaskModel`, `EngagementNudgeModel`, `MilestoneModel`, `PlanAdherenceMetric`, `PlanAdvisorSuggestionModel` |
 | Screens | `PlannerScreen` |
 | Widgets | `StudyPlanTab`, `RoadmapsTab`, `CalendarViewWidget`, `DailyPlanCard`, `DailyPlansSection`, `LessonBookingSheet`, `MilestoneTimeline`, `MissedLessonsSection`, `MultiSyllabusInput`, `PaceAdjustmentCard`, `PendingActionCard`, `PendingActionsSection`, `PlanSummaryCard`, `ProgressOverlayWidget`, `RoadmapCard`, `ScheduledLessonsSection`, `SubjectProgressTabs`, `SyllabusProgressCard`, `AdherenceBanner` |
@@ -58,13 +58,12 @@ Handles the creation and editing of learning plans:
 - `getCurrentAdherence(studentId)` — Get average adherence score
 - `getConsecutiveLowAdherenceDays(studentId)` — Count consecutive low adherence days
 
-### PlannerAdvisorStrategy / LlmPlannerAdvisorStrategy
+### PlannerAdvisorStrategy
 
 Provides AI-powered planning advice:
 
 - `PlannerAdvisorStrategy` — Abstract strategy with `analyzeForPlanGeneration()` and `analyzeForAdaptation()`
 - `AdvisorAnalysis` — Data class holding workload estimate, pathway suggestion, motivation, adaptation reasoning
-- `LlmPlannerAdvisorStrategy` — LLM-backed implementation using `LlmService`
 
 ### SyllabusResolver
 

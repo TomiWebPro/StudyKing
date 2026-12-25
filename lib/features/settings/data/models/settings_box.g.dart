@@ -50,13 +50,21 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       backupModel: fields[30] as String,
       weeklyDigestEnabled: fields[31] as bool? ?? true,
       ocrMode: fields[32] as String? ?? 'hybrid',
+      weakTopicsEnabled: fields[33] as bool? ?? true,
+      experimentalModeEnabled: fields[34] as bool? ?? false,
+      uiStyle: fields[35] as String? ?? 'standard',
+      srMinIntervalDays: fields[36] as int? ?? SrConfig.defaultMinIntervalDays,
+      srMaxIntervalDays: fields[37] as int? ?? SrConfig.defaultMaxIntervalDays,
+      srDailyReviewLimit: fields[38] as int? ?? SrConfig.defaultDailyReviewLimit,
+      dailyCapMinutes: fields[39] as int? ?? 0,
+      autoBackupIntervalDays: fields[40] as int? ?? 0,
     );
   }
 
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(31)
+      ..writeByte(39)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
@@ -118,7 +126,23 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       ..writeByte(31)
       ..write(obj.weeklyDigestEnabled)
       ..writeByte(32)
-      ..write(obj.ocrMode);
+      ..write(obj.ocrMode)
+      ..writeByte(33)
+      ..write(obj.weakTopicsEnabled)
+      ..writeByte(34)
+      ..write(obj.experimentalModeEnabled)
+      ..writeByte(35)
+      ..write(obj.uiStyle)
+      ..writeByte(36)
+      ..write(obj.srMinIntervalDays)
+      ..writeByte(37)
+      ..write(obj.srMaxIntervalDays)
+      ..writeByte(38)
+      ..write(obj.srDailyReviewLimit)
+      ..writeByte(39)
+      ..write(obj.dailyCapMinutes)
+      ..writeByte(40)
+      ..write(obj.autoBackupIntervalDays);
   }
 
   @override

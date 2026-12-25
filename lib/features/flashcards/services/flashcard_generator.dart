@@ -26,6 +26,7 @@ class FlashcardGenerator {
     String localeName = 'en',
     int maxCards = 20,
   }) async {
+    final savedCards = <Flashcard>[];
     try {
       final prompt = _buildFlashcardPrompt(content, maxCards);
       final systemPrompt = _buildSystemPrompt(localeName);
@@ -39,7 +40,7 @@ class FlashcardGenerator {
 
       if (result.isFailure) {
         _logger.w('Flashcard generation LLM call failed: ${result.error}');
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'Failed to generate the flashcard');
       }
 
       final parseResult = _parseFlashcards(
@@ -75,15 +76,33 @@ class FlashcardGenerator {
         final saveResult = await _flashcardRepository.create(card);
         if (saveResult.isFailure) {
           _logger.w('Failed to save flashcard ${card.id}: ${saveResult.error}');
-          return Result.failure(saveResult.error!);
+          await _rollbackSavedCards(savedCards);
+          return Result.failure(saveResult.error ?? 'Failed to save the flashcard');
         }
+        savedCards.add(card);
       }
 
       _logger.d('Generated ${flashcards.length} flashcards for source $sourceId');
       return Result.success(flashcards);
     } catch (e) {
       _logger.w('Flashcard generation failed', e);
+      await _rollbackSavedCards(savedCards);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Deletes cards already persisted by a generation run that ultimately
+  /// failed, so a retry cannot leave orphaned duplicates behind.
+  ///
+  /// A failed delete is logged and does not mask the original error.
+  Future<void> _rollbackSavedCards(List<Flashcard> savedCards) async {
+    for (final card in savedCards) {
+      final deleteResult = await _flashcardRepository.delete(card.id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to roll back flashcard ${card.id}: ${deleteResult.error}',
+        );
+      }
     }
   }
 

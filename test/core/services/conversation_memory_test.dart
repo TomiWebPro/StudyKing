@@ -45,6 +45,18 @@ class _FailingConversationRepository extends ConversationRepository {
   }
 }
 
+class _FailingLoadRepository extends ConversationRepository {
+  @override
+  Future<Result<void>> saveMessage(ConversationMessage msg) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<ConversationMessage>>> getSessionMessages(String sessionId) async {
+    return Result.failure('load failed');
+  }
+}
+
 /// Hand-written fake that mimics Hive's `put` semantics: saving a message
 /// under an id that already exists overwrites the previous message, so
 /// colliding ids silently lose the earlier message.
@@ -452,6 +464,41 @@ void main() {
         final memory = ConversationMemory(sessionId: 'sess1');
         await memory.loadFromRepository();
         expect(memory.messages, isEmpty);
+      });
+
+      test('a failed load preserves the current history', () async {
+        final memory = ConversationMemory(
+          sessionId: 'sess1',
+          repository: _FailingLoadRepository(),
+          maxTurns: 500,
+        );
+        await memory.addUserMessage('keep me');
+
+        await memory.loadFromRepository();
+
+        expect(memory.messages, hasLength(1));
+        expect(memory.messages.first.content, equals('keep me'));
+      });
+
+      test('a failed load logs the error', () async {
+        final originalDebugPrint = debugPrint;
+        final logs = <String>[];
+        debugPrint = (String? message, {int? wrapWidth}) {
+          logs.add(message ?? '');
+        };
+        try {
+          final memory = ConversationMemory(
+            sessionId: 'sess1',
+            repository: _FailingLoadRepository(),
+          );
+          await memory.loadFromRepository();
+        } finally {
+          debugPrint = originalDebugPrint;
+        }
+        expect(
+          logs.join('\n'),
+          contains('Failed to load conversation messages'),
+        );
       });
     });
 

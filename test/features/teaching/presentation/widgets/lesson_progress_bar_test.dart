@@ -179,6 +179,11 @@ void main() {
             durationMinutes: 20,
             type: LessonSectionType.explanation,
           ),
+          LessonSection(
+            title: 'Review',
+            durationMinutes: 20,
+            type: LessonSectionType.exercise,
+          ),
         ],
         checkpoints: [],
         estimatedDifficulty: 2,
@@ -198,6 +203,9 @@ void main() {
       );
 
       expect(find.text('Main'), findsOneWidget);
+      expect(find.bySemanticsLabel('Completed'), findsOneWidget);
+      expect(find.bySemanticsLabel('In Progress'), findsOneWidget);
+      expect(find.bySemanticsLabel('Not Started'), findsOneWidget);
       expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
     });
 

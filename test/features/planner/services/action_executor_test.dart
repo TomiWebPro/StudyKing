@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -14,6 +15,20 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
   String? lastStudentId;
+  PersonalLearningPlan? regeneratedPlan = PersonalLearningPlan(
+    studentId: 'student-1',
+    generatedAt: DateTime(2025, 1, 1),
+    dailyPlans: const [],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0.0,
+      focusAreas: const [],
+    ),
+    recommendations: const [],
+  );
 
   _FakePlanAdherenceOrchestrator() : super();
 
@@ -23,7 +38,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     lastAdjustmentFactor = adjustmentFactor;
     lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
-    return Result.success(null);
+    return Result.success(regeneratedPlan);
   }
 
   @override
@@ -52,6 +67,8 @@ class FakePlannerService extends PlannerService {
   bool throwOnSchedule = false;
   bool throwOnCancel = false;
   bool throwOnRegenerate = false;
+  String? lastActivePlanId;
+  bool activateShouldFail = false;
 
   // Atomic in-place reschedule (1860): mirrors PlannerService.rescheduleLesson
   // semantics — one stored session per id, moved only on success.
@@ -76,6 +93,14 @@ class FakePlannerService extends PlannerService {
           fixedStudentId: 'student-1',
           topicRepository: topicRepository,
         );
+
+  final List<String> deletedPlanIds = [];
+
+  @override
+  Future<Result<void>> deletePlan(String planId) async {
+    deletedPlanIds.add(planId);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<bool>> scheduleLesson({
@@ -118,6 +143,17 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<Session?>> getSession(String sessionId) async {
+    final startTime = sessionTimes[sessionId];
+    if (startTime == null) return Result.success(null);
+    return Result.success(Session(
+      id: sessionId,
+      studentId: 'student-1',
+      startTime: startTime,
+    ));
+  }
+
+  @override
   Future<Result<bool>> rescheduleLesson({
     required String sessionId,
     required DateTime newStartTime,
@@ -157,6 +193,13 @@ class FakePlannerService extends PlannerService {
     regenerateCalled = true;
     lastAdjustmentFactor = adjustmentFactor;
     return regenerateResult;
+  }
+
+  @override
+  Future<Result<void>> setActivePlanId(String planId) async {
+    if (activateShouldFail) return Result.failure('activate failed');
+    lastActivePlanId = planId;
+    return Result.success(null);
   }
 
   // createPlan execution (#2781): the UI-confirmed pending action reaches
@@ -268,7 +311,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.scheduleCalled, isTrue);
           expect(plannerService.lastTopicId, 'topic-1');
           expect(plannerService.lastTopicTitle, 'Algebra');
@@ -287,7 +330,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastDurationMinutes, 30);
         });
 
@@ -408,7 +451,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isFalse);
+          expect(result.data, ActionExecutionOutcome.notExecuted);
         });
 
         test('propagates failure when plannerService returns Result.failure', () async {
@@ -454,7 +497,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.cancelCalled, isFalse);
           expect(plannerService.scheduleCalled, isTrue);
           expect(plannerService.lastDurationMinutes, 45);
@@ -479,7 +522,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.lastRescheduleDurationMinutes, 45);
@@ -645,7 +688,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.lastRescheduleDurationMinutes, 60);
@@ -732,7 +775,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.cancelCalled, isFalse);
@@ -863,6 +906,50 @@ void main() {
           expect(plannerService.sessionTimes['session-1'], equals(originalTime));
         });
 
+        test('reports executed-unconfirmed when the move persisted but '
+            'rescheduleLesson still failed (reminder failure)', () async {
+          plannerService.rescheduleShouldFail = true;
+          final target = DateTime.now().add(const Duration(days: 7));
+          // The session move was already saved before the reminder failed.
+          plannerService.sessionTimes['session-1'] = target;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': target.toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(result.data, ActionExecutionOutcome.executedUnconfirmed,
+              reason: 'a persisted move must never be reported as '
+                  'not-executed, or the claim is released and retried');
+          expect(plannerService.sessionTimes['session-1'], equals(target));
+        });
+
+        test('reports not-executed when the failed move did not persist',
+            () async {
+          plannerService.rescheduleShouldFail = true;
+          // The stored session is somewhere else: nothing moved yet.
+          plannerService.sessionTimes['session-1'] =
+              DateTime.now().add(const Duration(days: 1));
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime':
+                  DateTime.now().add(const Duration(days: 7)).toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('reschedule failed result'));
+        });
+
         test('returns failure when rescheduleLesson reports no move (data false)', () async {
           plannerService.rescheduleResult = false;
           plannerService.sessionTimes['session-1'] =
@@ -927,7 +1014,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.8);
@@ -976,10 +1063,58 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.0);
+        });
+
+        test('activates the regenerated plan instead of discarding it (#2374)',
+            () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          final regenerated = orch.regeneratedPlan!;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
+          expect(plannerService.lastActivePlanId, regenerated.planId,
+              reason: 'the regenerated plan must be made active, not dropped');
+        });
+
+        test('returns failure without activating when regeneration yields '
+            'no plan (#2374)', () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          orch.regeneratedPlan = null;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isFailure, isTrue);
+          expect(plannerService.lastActivePlanId, isNull);
+        });
+
+        test('returns failure when activating the regenerated plan fails '
+            '(#2374)', () async {
+          plannerService.activateShouldFail = true;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('activate failed'));
+          expect(plannerService.lastActivePlanId, isNull,
+              reason: 'a failed activation must not be reported as applied');
         });
       });
 
@@ -1008,11 +1143,34 @@ void main() {
           );
         }
 
+        test('a confirmed replacement deletes the plan it replaces', () async {
+          final result = await executor.execute(createPlanAction(
+            args: {
+              'course': 'Mathematics',
+              'daysValue': 7,
+              'hoursValue': 2,
+              'replaceExisting': true,
+            },
+            expectedActivePlanId: 'old-plan',
+          ));
+
+          expect(result.data, ActionExecutionOutcome.executed);
+          expect(plannerService.deletedPlanIds, ['old-plan']);
+        });
+
+        test('keeps the existing plan when not asked to replace it', () async {
+          await executor.execute(
+            createPlanAction(expectedActivePlanId: 'old-plan'),
+          );
+
+          expect(plannerService.deletedPlanIds, isEmpty);
+        });
+
         test('executes the confirmed proposal through generatePlan', () async {
           final result = await executor.execute(createPlanAction());
 
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.generatePlanCallCount, equals(1));
           expect(plannerService.lastGenerateCourse, equals('Mathematics'));
           expect(plannerService.lastGenerateDaysValue, equals(7));
@@ -1026,7 +1184,7 @@ void main() {
             'hoursValue': '3',
           }));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastGenerateDaysValue, equals(7));
           expect(plannerService.lastGenerateHoursValue, equals(3));
         });
@@ -1038,7 +1196,7 @@ void main() {
             'daysValue': 7,
           }));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastGenerateHoursValue, equals(2));
         });
 
@@ -1048,7 +1206,7 @@ void main() {
           final result = await executor.execute(createPlanAction());
 
           expect(result.isSuccess, isTrue);
-          expect(result.data, isFalse);
+          expect(result.data, ActionExecutionOutcome.notExecuted);
           expect(plannerService.generatePlanCallCount, equals(1));
         });
 

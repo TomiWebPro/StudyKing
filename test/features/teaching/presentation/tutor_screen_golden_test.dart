@@ -76,6 +76,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(
       '{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}]}',
@@ -94,6 +95,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales
@@ -334,7 +336,7 @@ class _FakeTutorService extends TutorService {
 /// `pushed: true` mirrors production, where the tutor is reached through the
 /// app router, so the AppBar back affordance and pushed title gutter are
 /// captured instead of the root-route layout.
-Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
+Widget buildTutorGolden(Locale locale, ThemeMode theme, double textScale) {
   return screenGoldenApp(
     // TutorScreen already contains its own Scaffold.
     ProviderScope(
@@ -423,7 +425,7 @@ void main() {
     for (final size in [phone, desktop, const Size(1440, 900)]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
-        _buildScreen(const Locale('en'), ThemeMode.light, 1),
+        buildTutorGolden(const Locale('en'), ThemeMode.light, 1),
       );
       await tester.pumpAndSettle();
       final title = tester.getTopLeft(find.text('Algebra')).dx;
@@ -449,7 +451,7 @@ void main() {
     for (final size in [phone, desktop]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
-        _buildScreen(const Locale('es'), ThemeMode.light, 2),
+        buildTutorGolden(const Locale('es'), ThemeMode.light, 2),
       );
       await tester.pumpAndSettle();
       expect(find.text('Dos pendientes'), findsOneWidget);
@@ -468,7 +470,7 @@ void main() {
     for (final size in [phone, desktop]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
-        _buildScreen(const Locale('en'), ThemeMode.light, 2),
+        buildTutorGolden(const Locale('en'), ThemeMode.light, 2),
       );
       await tester.pumpAndSettle();
       final title = find.text('Comparing slopes');
@@ -489,7 +491,7 @@ void main() {
   });
   visualMatrix(
     'tutor_screen',
-    _buildScreen,
+    buildTutorGolden,
     contrastGuideline: _TutorContrastGuideline(),
   );
 }

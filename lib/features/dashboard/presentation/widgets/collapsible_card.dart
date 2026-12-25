@@ -39,6 +39,8 @@ class DashboardCard extends StatelessWidget {
     Widget content;
     if (asyncValue != null) {
       content = asyncValue!.when(
+        // Numbers that are read again must not blink.
+        skipLoadingOnReload: true,
         loading: () => padded(
           loadingSkeleton ??
               const SizedBox(

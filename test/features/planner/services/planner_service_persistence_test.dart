@@ -219,7 +219,16 @@ void main() {
           targetDays: 30,
           targetHoursPerDay: 2,
         ),
-        existingPlan: _planWithDay(),
+        existingPlan: _planWithDay().copyWith(metadata: {
+          'syllabus_goals': [
+            SyllabusGoal(
+              subjectId: 'sub_existing',
+              subjectTitle: 'Existing',
+              targetDays: 30,
+              targetHoursPerDay: 2,
+            ).toJson(),
+          ],
+        }),
       );
       expect(result.isFailure, isTrue);
       expect(result.error, 'simulated save failure');

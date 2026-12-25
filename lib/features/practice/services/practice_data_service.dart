@@ -46,6 +46,9 @@ class PracticeDataService {
     return Result.success(result.data ?? const []);
   }
 
+  /// Reads the due count of every subject. A failed read is a failure of the
+  /// whole call: storing 0 for it would mask the error and show "nothing due"
+  /// for a subject whose box is closed.
   Future<Result<Map<String, int>>> loadDueCounts(List<Subject> subjects) async {
     final dueCounts = <String, int>{};
     for (final subject in subjects) {

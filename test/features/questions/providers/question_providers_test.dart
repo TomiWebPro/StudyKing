@@ -15,8 +15,9 @@ class _FakeQuestionRepo extends QuestionRepository {
   _FakeQuestionRepo(this._questions);
 
   @override
-  Future<void> init() async {
-    if (shouldThrow) throw Exception('init error');
+  Future<Result<void>> init() async {
+    if (shouldThrow) return Result.failure('init error');
+    return Result.success(null);
   }
 
   @override
@@ -59,8 +60,9 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   @override
-  Future<void> init() async {
-    if (shouldThrow) throw Exception('init error');
+  Future<Result<void>> init() async {
+    if (shouldThrow) return Result.failure('init error');
+    return Result.success(null);
   }
 
   @override
