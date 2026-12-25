@@ -8341,10 +8341,6 @@
    "@inlinePracticeSubtitle": {
      "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
-    "fullPracticeSubtitle": "Navigate to full practice session screen",
-    "@fullPracticeSubtitle": {
-      "description": "Subtitle for full practice session option in focus mode"
-    },
     "timerOnlyDescription": "Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.",
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
@@ -8437,10 +8433,6 @@
     "fileAttached": "File attached",
     "@fileAttached": {
       "description": "Button label when a file is attached"
-    },
-    "recordAudio": "Record audio",
-    "@recordAudio": {
-      "description": "Semantics label for audio recording button"
     },
     "recordingComplete": "Recording complete",
     "@recordingComplete": {
@@ -8888,21 +8880,9 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "API Key Required",
-    "@apiKeyRequiredForUploadTitle": {
-      "description": "Dialog title when API key is needed for upload"
-    },
-    "apiKeyRequiredForUpload": "You'll need to configure an API key first to upload and process content. Would you like to configure it now?",
-    "@apiKeyRequiredForUpload": {
-      "description": "Dialog message when user tries to upload without API key"
-    },
     "configureApiKey": "Configure API Key",
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
-    },
-    "maybeLater": "Maybe Later",
-    "@maybeLater": {
-      "description": "Button label to postpone an action"
     },
     "recommended": "Recommended",
     "@recommended": {
@@ -9954,6 +9934,7 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
+  "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
   "acceptableAnswersLabel": "Acceptable answers (comma-separated, optional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
