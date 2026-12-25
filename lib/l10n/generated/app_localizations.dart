@@ -614,12 +614,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
   String quickPracticeUpToQuestions(int count);
 
-  /// Label for unavailable features
-  ///
-  /// In en, this message translates to:
-  /// **'Coming soon'**
-  String get comingSoon;
-
   /// Spaced repetition mode title
   ///
   /// In en, this message translates to:
@@ -2638,18 +2632,6 @@ abstract class AppLocalizations {
   /// **'Got it'**
   String get gotIt;
 
-  /// Error message when answer is empty
-  ///
-  /// In en, this message translates to:
-  /// **'Add an answer before submitting.'**
-  String get addAnswerBeforeSubmitting;
-
-  /// Button label for next question
-  ///
-  /// In en, this message translates to:
-  /// **'Next Question'**
-  String get nextQuestion;
-
   /// Label for type field
   ///
   /// In en, this message translates to:
@@ -2722,12 +2704,6 @@ abstract class AppLocalizations {
   /// **'Type your answer here...'**
   String get typeYourAnswerHere;
 
-  /// Hint text for essay answer input
-  ///
-  /// In en, this message translates to:
-  /// **'Write your essay answer...'**
-  String get writeYourEssayAnswer;
-
   /// Message for unsupported question types
   ///
   /// In en, this message translates to:
@@ -2769,12 +2745,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Diagram'**
   String get diagram;
-
-  /// Label for graph question type
-  ///
-  /// In en, this message translates to:
-  /// **'Graph'**
-  String get graphQuestion;
 
   /// Label for step-by-step question type
   ///
@@ -4359,12 +4329,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Error: {error}'**
   String errorWithMessage(String error);
-
-  /// Default label for unknown question type
-  ///
-  /// In en, this message translates to:
-  /// **'Question'**
-  String get questionTypeDefault;
 
   /// Separator between duration parts
   ///
@@ -7821,12 +7785,6 @@ abstract class AppLocalizations {
   /// **'Failed to set wellbeing reminder. Please try again.'**
   String get toolWellbeingReminderFail;
 
-  /// Result message when lesson block generation fails via tool
-  ///
-  /// In en, this message translates to:
-  /// **'Failed to generate lesson blocks'**
-  String get toolGenerateBlocksFail;
-
   /// Result message when a plan is created via tool
   ///
   /// In en, this message translates to:
@@ -9569,12 +9527,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No extracted text available'**
   String get noExtractedText;
-
-  /// Section header for structured source chunks/pages
-  ///
-  /// In en, this message translates to:
-  /// **'Source Content'**
-  String get sourceContentSection;
 
   /// Section header for source content with chunk count
   ///
@@ -12460,18 +12412,6 @@ abstract class AppLocalizations {
   /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
   String get bulkQueuePersistenceWarning;
 
-  /// Empty state for the background queue section
-  ///
-  /// In en, this message translates to:
-  /// **'No background jobs in progress'**
-  String get noBackgroundJobs;
-
-  /// Placeholder when the file list is empty
-  ///
-  /// In en, this message translates to:
-  /// **'No files selected'**
-  String get noFilesSelected;
-
   /// Tooltip for the remove-file icon in the multi-file list
   ///
   /// In en, this message translates to:
@@ -12501,12 +12441,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show answer'**
   String get flashcardShowAnswer;
-
-  /// Hint shown on the front of a flashcard before it is revealed
-  ///
-  /// In en, this message translates to:
-  /// **'Tap the card to reveal the answer'**
-  String get flashcardTapToReveal;
 
   /// Recall grade meaning the student forgot the card
   ///
@@ -12669,30 +12603,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter model ID'**
   String get enterModelId;
-
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
-
-  /// No description provided for @confirmEndpoint.
-  ///
-  /// In en, this message translates to:
-  /// **'Send a test request to this endpoint?'**
-  String get confirmEndpoint;
-
-  /// No description provided for @localHttpWarning.
-  ///
-  /// In en, this message translates to:
-  /// **'HTTP sends your study data without encryption. Use only a trusted local network.'**
-  String get localHttpWarning;
-
-  /// No description provided for @webSessionKeys.
-  ///
-  /// In en, this message translates to:
-  /// **'In a browser, API keys are kept only for this session.'**
-  String get webSessionKeys;
 
   /// Label for the optional acceptable answers field for non-choice questions
   ///
@@ -12963,6 +12873,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
 
   /// Error shown when reading the question bank fails, with a retry action
   ///
