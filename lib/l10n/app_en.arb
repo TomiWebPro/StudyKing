@@ -379,10 +379,6 @@
       }
     }
   },
-  "comingSoon": "Coming soon",
-  "@comingSoon": {
-    "description": "Label for unavailable features"
-  },
   "spacedRepetition": "Spaced Repetition",
   "@spacedRepetition": {
     "description": "Spaced repetition mode title"
@@ -1897,14 +1893,6 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
-  "addAnswerBeforeSubmitting": "Add an answer before submitting.",
-  "@addAnswerBeforeSubmitting": {
-    "description": "Error message when answer is empty"
-  },
-  "nextQuestion": "Next Question",
-  "@nextQuestion": {
-    "description": "Button label for next question"
-  },
   "type": "Type",
   "@type": {
     "description": "Label for type field"
@@ -1953,10 +1941,6 @@
   "@typeYourAnswerHere": {
     "description": "Hint text for text answer input"
   },
-  "writeYourEssayAnswer": "Write your essay answer...",
-  "@writeYourEssayAnswer": {
-    "description": "Hint text for essay answer input"
-  },
   "questionTypeNotSupported": "This question type is not yet supported in this view.",
   "@questionTypeNotSupported": {
     "description": "Message for unsupported question types"
@@ -1984,10 +1968,6 @@
   "diagram": "Diagram",
   "@diagram": {
     "description": "Label for diagram question type"
-  },
-  "graphQuestion": "Graph",
-  "@graphQuestion": {
-    "description": "Label for graph question type"
   },
   "stepByStep": "Step-by-Step",
   "@stepByStep": {
@@ -3260,10 +3240,6 @@
         "type": "String"
       }
     }
-  },
-  "questionTypeDefault": "Question",
-  "@questionTypeDefault": {
-    "description": "Default label for unknown question type"
   },
   "durationSeparator": " ",
   "@durationSeparator": {
@@ -6122,10 +6098,6 @@
   "@toolWellbeingReminderFail": {
     "description": "Failure message when setting a wellbeing reminder"
   },
-  "toolGenerateBlocksFail": "Failed to generate lesson blocks",
-  "@toolGenerateBlocksFail": {
-    "description": "Result message when lesson block generation fails via tool"
-  },
   "toolCreatePlanResult": "Plan created for {course} over {days} days",
   "@toolCreatePlanResult": {
     "description": "Result message when a plan is created via tool",
@@ -7500,10 +7472,6 @@
   "noExtractedText": "No extracted text available",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
-  },
-  "sourceContentSection": "Source Content",
-  "@sourceContentSection": {
-    "description": "Section header for structured source chunks/pages"
   },
   "sourceContentCount": "Source Content ({count})",
   "@sourceContentCount": {
@@ -9880,14 +9848,6 @@
   "@bulkQueuePersistenceWarning": {
     "description": "Warning shown when the durable background job list could not be opened; retry action follows"
   },
-  "noBackgroundJobs": "No background jobs in progress",
-  "@noBackgroundJobs": {
-    "description": "Empty state for the background queue section"
-  },
-  "noFilesSelected": "No files selected",
-  "@noFilesSelected": {
-    "description": "Placeholder when the file list is empty"
-  },
   "removeFile": "Remove",
   "@removeFile": {
     "description": "Tooltip for the remove-file icon in the multi-file list"
@@ -9912,10 +9872,6 @@
   "flashcardShowAnswer": "Show answer",
   "@flashcardShowAnswer": {
     "description": "Button that reveals the back of a flashcard"
-  },
-  "flashcardTapToReveal": "Tap the card to reveal the answer",
-  "@flashcardTapToReveal": {
-    "description": "Hint shown on the front of a flashcard before it is revealed"
   },
   "flashcardAgain": "Again",
   "@flashcardAgain": {
@@ -10050,10 +10006,6 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
-  "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
-  "confirmEndpoint": "Send a test request to this endpoint?",
-  "localHttpWarning": "HTTP sends your study data without encryption. Use only a trusted local network.",
-  "webSessionKeys": "In a browser, API keys are kept only for this session.",
   "acceptableAnswersLabel": "Acceptable answers (comma-separated, optional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"

@@ -395,9 +395,6 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get comingSoon => 'Próximamente';
-
-  @override
   String get spacedRepetition => 'Repetición espaciada';
 
   @override
@@ -1591,13 +1588,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
-  String get addAnswerBeforeSubmitting =>
-      'Agregue una respuesta antes de enviar.';
-
-  @override
-  String get nextQuestion => 'Siguiente pregunta';
-
-  @override
   String get type => 'Tipo';
 
   @override
@@ -1634,9 +1624,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get typeYourAnswerHere => 'Escriba su respuesta aquí...';
 
   @override
-  String get writeYourEssayAnswer => 'Escriba su respuesta de ensayo...';
-
-  @override
   String get questionTypeNotSupported =>
       'Este tipo de pregunta aún no es compatible en esta vista.';
 
@@ -1657,9 +1644,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get diagram => 'Diagrama';
-
-  @override
-  String get graphQuestion => 'Gráfico';
 
   @override
   String get stepByStep => 'Paso a paso';
@@ -2602,9 +2586,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String errorWithMessage(String error) {
     return 'Error: $error';
   }
-
-  @override
-  String get questionTypeDefault => 'Pregunta';
 
   @override
   String get durationSeparator => ' ';
@@ -4873,9 +4854,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo establecer el recordatorio de bienestar. Por favor, inténtalo de nuevo.';
 
   @override
-  String get toolGenerateBlocksFail => 'Error al generar bloques de lección';
-
-  @override
   String toolCreatePlanResult(String course, int days) {
     return 'Plan creado para $course durante $days días';
   }
@@ -5967,9 +5945,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noExtractedText => 'No hay texto extraído disponible';
-
-  @override
-  String get sourceContentSection => 'Contenido de la fuente';
 
   @override
   String sourceContentCount(int count) {
@@ -7842,12 +7817,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.';
 
   @override
-  String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
-
-  @override
-  String get noFilesSelected => 'No se han seleccionado archivos';
-
-  @override
   String get removeFile => 'Eliminar';
 
   @override
@@ -7870,10 +7839,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get flashcardShowAnswer => 'Mostrar respuesta';
-
-  @override
-  String get flashcardTapToReveal =>
-      'Toque la tarjeta para revelar la respuesta';
 
   @override
   String get flashcardAgain => 'Otra vez';
@@ -7980,22 +7945,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get enterModelId => 'Introduzca el ID del modelo';
-
-  @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
-
-  @override
-  String get confirmEndpoint =>
-      '¿Enviar una solicitud de prueba a este destino?';
-
-  @override
-  String get localHttpWarning =>
-      'HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.';
-
-  @override
-  String get webSessionKeys =>
-      'En el navegador, las claves de API se guardan solo durante esta sesión.';
 
   @override
   String get acceptableAnswersLabel =>
