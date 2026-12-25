@@ -30,6 +30,7 @@ import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/services/tools/create_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/create_practice_session_tool.dart';
@@ -948,16 +949,25 @@ void main() {
       expect(registeredToolNames, contains('schedule_lesson'));
     });
 
-    test('Step 5: SystemMonitorService implemented — PASS (was FAIL in scenario)',
-        () {
-      // Scenario file says FAIL — SystemMonitorService not implemented.
-      // But current code: lib/core/services/system_monitor_service.dart:20
-      // IS implemented with canRunHeavyPrepNow, batteryLevel, cpuLoad, etc.
-      // mentor_context_builder.dart:216-218 injects device status.
-      // This step was FIXED since the scenario was written.
-      // ignore: avoid_print
-      print('Step 5: PASS — SystemMonitorService is now implemented '
-          '(system_monitor_service.dart:20), heavy prep defers under load');
+    test('Step 5: SystemMonitorService implemented (was FAIL in scenario)', () {
+      // Scenario file said FAIL (service missing); it now exists with the
+      // pure gating policy below and a healthy no-op fallback.
+      const monitor = NoopSystemMonitorService();
+      expect(monitor.canRunHeavyPrepNow, isTrue);
+      expect(monitor.batteryLevel, equals(-1));
+
+      expect(
+        SystemMonitorService.shouldDeferDueToBattery(10, false),
+        isTrue,
+        reason: 'low battery on battery power must defer heavy prep',
+      );
+      expect(
+        SystemMonitorService.shouldDeferDueToBattery(10, true),
+        isFalse,
+        reason: 'charging never defers on battery level',
+      );
+      expect(SystemMonitorService.shouldDeferDueToCpu(0.9), isTrue);
+      expect(SystemMonitorService.shouldDeferDueToCpu(0.1), isFalse);
     });
 
     test('Step 6: new students can choose a plan or upload a syllabus', () {
@@ -982,33 +992,6 @@ void main() {
       expect(mentorContext.contains('Backup'), isTrue);
     });
 
-    test('Verdict trace: api-key-missing scenario produces trace', () {
-      final trace = <String>[];
-      var allPass = true;
-
-      trace.add('Step 1: PASS — app does not crash without API key');
-      trace.add('Step 2: PASS — Settings → AI Provider screen exists');
-      trace.add('Step 3: PASS — Ollama works without API key');
-      trace.add('Step 4: PASS — B4 failover + retry-with-backoff handle network issues');
-      trace.add('Step 5: PASS — SystemMonitorService is now implemented');
-      trace.add('Step 6: PARTIAL — mentor guides but not syllabus-specific');
-      allPass = false; // Step 6 is PARTIAL
-
-      // ignore: avoid_print
-      print('=== API-key-missing scenario trace ===');
-      for (final line in trace) {
-        // ignore: avoid_print
-        print(line);
-      }
-      // ignore: avoid_print
-      print('Verdict: PARTIAL — gap in syllabus-guided guidance for new users');
-      // ignore: avoid_print
-      print('=== End trace ===');
-
-      expect(allPass, isFalse,
-          reason: 'API-key-missing scenario has a PARTIAL step — '
-              'see dry-run-test/scenario_api_key_missing.md');
-    });
   });
 
   // ---------------------------------------------------------------------------
@@ -1026,7 +1009,8 @@ void main() {
         'Practice session created with 5 questions.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('practice-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('practice-student');
 
       final tool = CreatePracticeSessionTool(
         questionRepo: FakeQuestionRepository(),
@@ -1074,7 +1058,8 @@ void main() {
           ),
         ],
       );
-      final idService = FakeStudentIdService()..setStudentId('adaptive-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('adaptive-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: mastery,
@@ -1241,6 +1226,8 @@ void main() {
         'Chapter 4 covers aldol condensation on pages 102-105.',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = SearchSourcesTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1260,7 +1247,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1290,6 +1277,8 @@ void main() {
         'I found 2 sources. "Organic Chemistry" (most recent) and "IB Biology Notes".',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = RevisitSourcesTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1311,7 +1300,7 @@ void main() {
             createdAt: DateTime.now().add(const Duration(days: 1)),
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1346,6 +1335,8 @@ void main() {
         'On page 102: "Aldol condensation is a carbon-carbon bond-forming reaction."',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = ReadSourceContentTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1365,7 +1356,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1474,7 +1465,8 @@ void main() {
         'I prepared 5 practice questions on basic fractions to review first.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('feedback-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('feedback-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
@@ -1600,7 +1592,8 @@ void main() {
         'I adjusted Chemistry pacing to 30 days and scheduled your Quanta lesson.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('multi-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('multi-student');
 
       final syllabusTool = GetSyllabusStructureTool(
         subjectRepo: tool_fakes.FakeSubjectRepository([
@@ -1757,32 +1750,13 @@ void main() {
       expect(mentorContext.contains('provider'), isTrue);
     });
 
-    test('Verdict trace: offline-stress scenario produces trace', () {
-      final trace = <String>[];
-
-      trace.add('Step 1: PASS — SystemMonitorService implemented, heavy prep defers');
-      trace.add('Step 2: PASS — retry-with-backoff implemented in LlmService');
-      trace.add('Step 3: PASS — Ollama backup works without API key (B4 failover)');
-      trace.add('Step 4: PASS — device status + provider config injected into mentor context (mentor_context_builder.dart:211-234,358-366)');
-      trace.add('Step 5: FAIL — ingest_pdf_to_kb tool IS registered but no device-aware file-size ceiling (closed issue ingestion-file-size-token-ceiling-missing tracked the real gap)');
-
-      // ignore: avoid_print
-      print('=== Offline-stress scenario trace ===');
-      for (final line in trace) {
-        // ignore: avoid_print
-        print(line);
-      }
-      // ignore: avoid_print
-      print('Verdict: PARTIAL — Step 5 still FAIL (device-aware file-size ceiling gap)');
-      // ignore: avoid_print
-      print('=== End trace ===');
-    });
   });
 
   group('Dry-run scenario: practice mistake review', () {
     test('Step 1: get_student_stats is reachable through AgentLoop', () async {
-      final fakeIdService =
-          FakeStudentIdService()..setStudentId('review-student');
+      final fakeIdService = FakeStudentIdService();
+
+      await fakeIdService.setStudentId('review-student');
       final progressTracker = StudyProgressTracker(
         attemptRepo: FakeAttemptRepository(),
         sessionRepo: FakeSessionRepository(),
@@ -1833,8 +1807,10 @@ void main() {
         'I found 2 weak topics. I created a practice session and scheduled a lesson on Fractions.',
       ]);
 
-      final fakeIdService =
-          FakeStudentIdService()..setStudentId('mistake-student');
+      final fakeIdService = FakeStudentIdService();
+
+
+      await fakeIdService.setStudentId('mistake-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
@@ -1933,26 +1909,6 @@ void main() {
       expect(audit, contains('review_mistakes -> HAD'));
     });
 
-    test('Verdict trace: practice-mistake-review scenario produces trace', () {
-      final trace = <String>[];
-
-      trace.add('Step 1: PASS — get_student_stats is reachable through AgentLoop');
-      trace.add('Step 2: PARTIAL — markscheme explanations exist; review_mistakes agent tool now FOUND');
-      trace.add('Step 3: PARTIAL — variants enqueued but not immediately served');
-      trace.add('Step 4: PASS — get_weak_topics + create_practice_session + schedule_lesson reachable');
-      trace.add('Step 5: PASS — refresh_mastery updates mastery state');
-
-      // ignore: avoid_print
-      print('=== Practice-mistake-review scenario trace ===');
-      for (final line in trace) {
-        // ignore: avoid_print
-        print(line);
-      }
-      // ignore: avoid_print
-      print('Verdict: PARTIAL — review_mistakes agent tool now FOUND; no dedicated conversational review screen');
-      // ignore: avoid_print
-      print('=== End trace ===');
-    });
   });
 
   // ---------------------------------------------------------------------------

@@ -184,22 +184,21 @@ class SettingsController extends StateNotifier<SettingsBox> {
     SettingsUpdate update, {
     LlmProvider? llmProvider,
   }) async {
-    final updateResult = await _repository.updateSettings(update);
+    // Persist the provider in the same settings record that startup reads
+    // (SettingsBox.llmProviderName in main.dart), not in a second raw Hive
+    // key that nothing reads (#585).
+    final effectiveUpdate = llmProvider == null
+        ? update
+        : update.copyWith(llmProviderName: llmProvider.name);
+    final updateResult = await _repository.updateSettings(effectiveUpdate);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
-    if (llmProvider != null) {
-      final providerResult = await _repository.saveProvider(llmProvider);
-      if (providerResult.isFailure) {
-        _logger.w('Error saving provider: ${providerResult.error}');
-        return Result.failure(providerResult.error ?? 'Failed to save provider');
-      }
-    }
     // #2679: the write succeeded, so reflect it in state before the
     // best-effort reload. A failed reload must not snap the UI back to the
     // pre-update value for a change that is already persisted.
-    if (mounted) state = update.applyTo(state);
+    if (mounted) state = effectiveUpdate.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       if (mounted) state = settingsResult.data!;
@@ -225,6 +224,20 @@ class SettingsController extends StateNotifier<SettingsBox> {
     return Result.failure(
       settingsResult.error ?? 'Failed to load settings after saving API key',
     );
+  }
+
+  /// Persists an API-key banner dismissal through the repository (#1706)
+  /// and returns its [Result], so the caller can keep the banner visible
+  /// when the write fails instead of dismissing it in memory only.
+  Future<Result<void>> setApiKeyBannerDismissed(
+    String key,
+    Object value,
+  ) async {
+    final result = await _repository.saveApiKeyBannerDismissal(key, value);
+    if (result.isFailure) {
+      _logger.w('Error saving API-key banner dismissal: ${result.error}');
+    }
+    return result;
   }
 
   Future<void> updateStats({
@@ -253,6 +266,13 @@ final settingsProvider = StateNotifierProvider<SettingsController, SettingsBox>(
 });
 
 final llmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
+
+/// Set when a persisted LLM provider name cannot be decoded (#3152).
+///
+/// The provider states keep their current value instead of being silently
+/// switched to a guess; Settings renders this message so the corrupt value
+/// is visible and can be re-selected by the user.
+final llmProviderNameErrorProvider = StateProvider<String?>((ref) => null);
 
 String? _initialLanguageCode;
 

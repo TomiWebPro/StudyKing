@@ -610,6 +610,7 @@ class PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
   }) async {
     try {
       final result = await _planService.recordDailyAdherence(
@@ -617,6 +618,7 @@ class PlanAdherenceOrchestrator {
         actualQuestions: actualQuestions,
         actualMinutes: actualMinutes,
         planId: planId,
+        reportedDimensions: reportedDimensions,
       );
       if (result.isFailure) {
         _logger.w('recordActivity failed', result.error);

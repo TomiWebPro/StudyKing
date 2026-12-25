@@ -26,6 +26,14 @@ import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// The one active input source of the upload form.
+///
+/// Replaces the old pair of independent booleans (`_useUrlInput`,
+/// `_useFilePicker`) that had to stay mutually exclusive by hand: every
+/// caller set both, and one forgotten cross-assignment submitted a hidden
+/// field (#2341-#2344).
+enum _InputSource { paste, url, file, photo }
+
 class UploadScreen extends ConsumerStatefulWidget {
   /// Extensions the ingestion picker offers. Must stay in sync with the
   /// extractors in `DocumentExtractor` (`_extractFromZip` / `_extractRtf`) and
@@ -129,10 +137,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   final FocusNode _titleFocus = FocusNode();
   final FocusNode _contentFocus = FocusNode();
   bool _uploadSucceeded = false;
-  bool _useUrlInput = false;
+  _InputSource _source = _InputSource.paste;
   bool _isFetchingUrl = false;
   int _urlFetchGeneration = 0;
-  bool _useFilePicker = false;
 
   /// The URL (trimmed) that [_contentController] was scraped from, so a
   /// later submit only reuses that text for the URL it belongs to (#495).
@@ -150,6 +157,29 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   int _processingTotalStages = 6;
   final Stopwatch _processingStopwatch = Stopwatch();
   final GlobalKey _backgroundQueueKey = GlobalKey();
+
+  // Read-only views of the single source, so the rest of the file keeps its
+  // old vocabulary without keeping the old two-boolean invariant by hand.
+  bool get _useUrlInput => _source == _InputSource.url;
+  bool get _useFilePicker =>
+      _source == _InputSource.file || _source == _InputSource.photo;
+
+  /// Switches the active input source and clears everything that only
+  /// belonged to the previous one. This is the single place that owns the
+  /// mutual exclusion, so a hidden field can never be submitted by a
+  /// forgotten half-assignment (#2341-#2344).
+  void _selectSource(_InputSource source, {List<XFile>? files}) {
+    setState(() {
+      _source = source;
+      if (source == _InputSource.file || source == _InputSource.photo) {
+        _urlController.clear();
+        if (files != null) _selectedFiles = files;
+      } else {
+        _selectedFiles = [];
+        if (source == _InputSource.paste) _urlController.clear();
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -327,15 +357,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
-        setState(() {
-          _selectedFiles = result.files
-              .map((pf) => XFile(pf.path ?? '', name: pf.name))
-              .toList();
-          _useFilePicker = true;
-          // A picked file supersedes URL mode: otherwise the hidden URL
-          // stays the submitted content and becomes the file's sourceUrl.
-          _useUrlInput = false;
-        });
+        final files =
+            result.files.map((pf) => XFile(pf.path ?? '', name: pf.name)).toList();
+        // A picked file supersedes URL mode: otherwise the hidden URL
+        // stays the submitted content and becomes the file's sourceUrl
+        // (#2344).
+        _selectSource(_InputSource.file, files: files);
       }
     } catch (e) {
       _logger.w('File picker failed', e);
@@ -360,13 +387,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       );
       if (!mounted) return;
       if (photo != null) {
-        setState(() {
-          _selectedFiles = [photo];
-          _useFilePicker = true;
-          // Same as _pickFile: a captured photo leaves URL mode, so a stale
-          // URL is not submitted as the content/sourceUrl of the upload.
-          _useUrlInput = false;
-        });
+        // Same as _pickFile: a captured photo leaves URL mode, so a stale
+        // URL is not submitted as the content/sourceUrl of the upload.
+        _selectSource(_InputSource.photo, files: [photo]);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.imageCaptured)),
         );
@@ -516,15 +539,18 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     if (!mounted) return;
 
-    // Clear the form — files are now in the background queue.
+    // Clear the form — files are now in the background queue. The inline
+    // required markers and any stale banner go with it: a successful enqueue
+    // must not leave validation state behind (#2342).
     setState(() {
-      _selectedFiles = [];
-      _useFilePicker = false;
-      _titleController.clear();
-      _contentController.clear();
-      _urlController.clear();
-      _scrapedUrl = null;
+      _showMissing = false;
+      _error = null;
+      _errorDetail = '';
     });
+    _selectSource(_InputSource.paste);
+    _titleController.clear();
+    _contentController.clear();
+    _scrapedUrl = null;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -620,11 +646,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
     if (_isUploading || _isFetchingUrl) return;
-    // A new submit supersedes the previous outcome: hide the stale success
-    // banner up front so every path (bulk enqueue included) starts clean.
-    // The banner is never cleared right after being shown (#1317).
-    if (_uploadSucceeded) {
-      setState(() => _uploadSucceeded = false);
+    // A new submit supersedes the previous outcome: clear the stale error
+    // and success banners up front so every path (bulk included) starts
+    // from a clean state. The banner is never cleared right after being
+    // shown (#1317) - only when the next submit begins.
+    if (_error != null || _uploadSucceeded) {
+      setState(() {
+        _error = null;
+        _errorDetail = '';
+        _uploadSucceeded = false;
+      });
     }
     final title = _titleController.text.trim();
     // URL mode (#495/#496): submit the scraped page text for this URL when
@@ -933,7 +964,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _contentController.clear();
         _urlController.clear();
         _selectedFiles = [];
-        _useFilePicker = false;
+        _source = _InputSource.paste;
         _scrapedUrl = null;
       });
       if (mounted) {
@@ -1182,19 +1213,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   children: [
                     ChoiceChip(
                       label: Text(l10n.pasteText),
-                      selected: !_useUrlInput && !_useFilePicker,
-                      onSelected: (_) => setState(() {
-                        _useUrlInput = false;
-                        _useFilePicker = false;
-                      }),
+                      selected: _source == _InputSource.paste,
+                      onSelected: (_) => _selectSource(_InputSource.paste),
                     ),
                     ChoiceChip(
                       label: Text(l10n.urlLink),
-                      selected: _useUrlInput,
-                      onSelected: (_) => setState(() {
-                        _useUrlInput = true;
-                        _useFilePicker = false;
-                      }),
+                      selected: _source == _InputSource.url,
+                      onSelected: (_) => _selectSource(_InputSource.url),
                     ),
                     ActionChip(
                       avatar: const Icon(Icons.upload_file, size: 18),
@@ -1246,12 +1271,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                               IconButton(
                                 icon: const Icon(Icons.close, size: 18),
                                 tooltip: l10n.removeFile,
-                                onPressed: () => setState(() {
-                                  _selectedFiles.removeAt(index);
+                                onPressed: () {
+                                  setState(() {
+                                    _selectedFiles.removeAt(index);
+                                  });
                                   if (_selectedFiles.isEmpty) {
-                                    _useFilePicker = false;
+                                    _selectSource(_InputSource.paste);
                                   }
-                                }),
+                                },
                               ),
                           ],
                         );
@@ -1299,6 +1326,44 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                                         if (url.isNotEmpty) _fetchUrlContent(url);
                                       },
                               ),
+                            ),
+                            // #2343: show the scraped page text right in URL
+                            // mode, so a successful fetch is visible without
+                            // leaving URL mode (the URL stays the sourceUrl,
+                            // #495).
+                            ListenableBuilder(
+                              listenable: Listenable.merge([
+                                _urlController,
+                                _contentController,
+                              ]),
+                              builder: (context, _) {
+                                final url = _urlController.text.trim();
+                                final scraped = _contentController.text.trim();
+                                if (scraped.isEmpty ||
+                                    _scrapedUrl == null ||
+                                    _scrapedUrl!.normalized !=
+                                        url.normalized) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      scraped,
+                                      maxLines: 6,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         )

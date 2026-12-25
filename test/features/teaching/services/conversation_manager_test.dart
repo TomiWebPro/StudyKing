@@ -19,6 +19,8 @@ import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import '../../../helpers/fakes.dart';
 
+const _jpegPayload = '/9j/4AAQSkZJRg==';
+
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
   final List<String> deletedSessionIds = [];
@@ -610,7 +612,7 @@ void main() {
         final timedManager = buildWithClock(clock: clock);
 
         clock.advance(const Duration(minutes: 27));
-        await timedManager.processImage('fakeBase64Data').toList();
+        await timedManager.processImage(_jpegPayload).toList();
 
         expect(llmService.lastSystemPrompt, isNotNull);
         expect(
@@ -1233,6 +1235,98 @@ void main() {
       });
     });
 
+    group('exercise interval measurement', () {
+      late AdvancingClock clock;
+
+      setUp(() async {
+        clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        manager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'test-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          intentResolver: intentResolver,
+          clock: clock,
+        );
+        await manager.initialize();
+      });
+
+      test('measures unequal intervals per attempt, not class-time shares',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+
+        clock.advance(const Duration(minutes: 3));
+        await manager.sendMessage('4').toList();
+        // A second answer to the same pending question restarts the lap: its
+        // interval must not overlap the first answer's.
+        clock.advance(const Duration(minutes: 7));
+        await manager.sendMessage('5').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises[0].activeDurationMs, equals(180000));
+        expect(manager.evaluatedExercises[1].activeDurationMs, equals(420000));
+      });
+
+      test('leaves the interval unmeasured without a posed question',
+          () async {
+        manager.phase = ConversationPhase.exercise;
+        clock.advance(const Duration(minutes: 3));
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.activeDurationMs, isNull);
+      });
+
+      test('measures an inline tutor-posed exercise from its reply time',
+          () async {
+        // #3471 defers the "poses exercise?" judgement to the next turn;
+        // the interval must still start when the question was delivered,
+        // not when it was classified (#3312).
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('Teach me algebra').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+
+        clock.advance(const Duration(minutes: 4));
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('4').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.activeDurationMs,
+            equals(240000));
+      });
+
+      test('clears the measurement when the exercise block closes',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('4').toList();
+
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
+        await manager.sendMessage('continue').toList();
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        manager.transitionToExercise();
+        clock.advance(const Duration(minutes: 2));
+        await manager.sendMessage('new answer').toList();
+
+        // The prior block's pose time must not leak into the new one: the
+        // fresh block starts unmeasured until its question is captured.
+        expect(manager.evaluatedExercises.last.activeDurationMs, isNull);
+      });
+    });
+
     group('phase transitions', () {
       setUp(() async {
         await manager.initialize();
@@ -1395,6 +1489,24 @@ void main() {
 
         final session = manager.toSession();
         expect(session.tutorNotes, contains('Adaptive pace'));
+      });
+
+      test('session keeps the requested planned duration (#1202)', () async {
+        for (final minutes in [30, 90]) {
+          final timed = ConversationManager(
+            llmService: llmService,
+            modelId: 'test-model',
+            sessionId: 'test-session-$minutes',
+            studentId: 'student-123',
+            topicTitle: 'Algebra Basics',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            exerciseEvaluator: exerciseEvaluator,
+            localeName: 'en',
+            plannedDurationMinutes: minutes,
+          );
+          expect(timed.toSession().plannedDurationMinutes, equals(minutes));
+        }
       });
 
       test('session uses clock for endTime', () async {
@@ -2157,7 +2269,7 @@ void main() {
         // below re-persists the message and re-grades the answer.
         llmService.shouldThrowStream = false;
         llmService.streamResponse = 'I can see your work!';
-        await m.processImage('fakeBase64Data').toList();
+        await m.processImage(_jpegPayload).toList();
 
         // Retry: only the reply is regenerated.
         llmService.streamResponse = 'Great job!';
@@ -2198,7 +2310,7 @@ void main() {
       });
 
       test('processes image and adds messages', () async {
-        final chunks = await manager.processImage('fakeBase64Data').toList();
+        final chunks = await manager.processImage(_jpegPayload).toList();
 
         expect(chunks.isNotEmpty, isTrue);
         expect(manager.messages.length, equals(2));
@@ -2208,7 +2320,7 @@ void main() {
       test('transitions to teaching when image is submitted during greeting', () async {
         expect(manager.phase, equals(ConversationPhase.greeting));
 
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
@@ -2217,7 +2329,7 @@ void main() {
         llmService.shouldThrowStream = true;
 
         expect(
-          () => manager.processImage('fakeBase64Data').toList(),
+          () => manager.processImage(_jpegPayload).toList(),
           throwsA(isA<Exception>()),
         );
       });
@@ -2233,7 +2345,7 @@ void main() {
 
         intentResolver.scriptStudent(
             decided(ConversationIntent.posesExercise));
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         // The folded judgement ran on the image turn and captured the
         // pending question before the image was routed as an answer.
@@ -2258,7 +2370,7 @@ void main() {
         // surfaces: a failed turn must never look like a successful
         // completion (failure-as-empty).
         await expectLater(
-          manager.processImage('fakeBase64Data').toList(),
+          manager.processImage(_jpegPayload).toList(),
           throwsA(isA<Exception>()),
         );
         expect(
@@ -2272,7 +2384,7 @@ void main() {
         // feature that classifies as LlmTaskType.tutor (Vision Next-Term §0:
         // students steer where tokens go), not the 'general' default that
         // leaks into the 'unknown' bucket.
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(llmService.lastFeature, isNotNull);
         expect(llmService.lastFeature, contains('teaching'));
@@ -2285,18 +2397,28 @@ void main() {
 
       test('sends the image as image data, not embedded in the prompt text',
           () async {
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(
           llmService.lastImageDataUrl,
-          'data:image/jpeg;base64,fakeBase64Data',
+          'data:image/jpeg;base64,$_jpegPayload',
           reason: 'the pixel payload must travel as a multimodal part (#2427)',
         );
         expect(
           llmService.lastStreamMessage,
-          isNot(contains('fakeBase64Data')),
+          isNot(contains(_jpegPayload)),
           reason: 'the text prompt must not carry the raw base64 blob',
         );
+      });
+
+      test('rejects invalid base64 before recording or sending an image', () async {
+        final before = manager.messages.length;
+        await expectLater(
+          manager.processImage('!invalid!').toList(),
+          throwsFormatException,
+        );
+        expect(llmService.lastImageDataUrl, isNull);
+        expect(manager.messages, hasLength(before));
       });
 
       test('declares png for a PNG drawing payload (#3311)', () async {
