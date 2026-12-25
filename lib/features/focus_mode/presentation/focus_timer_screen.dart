@@ -2293,7 +2293,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: FilledButton(
                 // Minimum height only: the button must grow with its
                 // label instead of clipping it at large text scales
                 // (#3459).
@@ -2301,10 +2301,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   minimumSize: const Size.fromHeight(56),
                 ),
                 onPressed: _starting ? null : _startFocus,
-                icon: const Icon(Icons.play_arrow),
-                label: Text(
-                  l10n.focusForMinutes(_selectedMinutes),
-                  style: const TextStyle(fontSize: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.play_arrow),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        l10n.focusForMinutes(_selectedMinutes),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -2439,15 +2448,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   ),
                 ),
                 const SizedBox(width: 4),
-                TextButton(
-                  onPressed: () async {
-                    await Navigator.pushNamed(
-                        context, AppRoutes.subjectSelection);
-                    if (!mounted) return;
-                    await _loadSubjects();
-                    await _loadDueCounts();
-                  },
-                  child: Text(l10n.addSubject),
+                Flexible(
+                  child: TextButton(
+                    onPressed: () async {
+                      await Navigator.pushNamed(
+                          context, AppRoutes.subjectSelection);
+                      if (!mounted) return;
+                      await _loadSubjects();
+                      await _loadDueCounts();
+                    },
+                    child: Text(l10n.addSubject, textAlign: TextAlign.center),
+                  ),
                 ),
               ],
             ),
