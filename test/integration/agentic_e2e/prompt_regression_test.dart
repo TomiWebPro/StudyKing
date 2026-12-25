@@ -303,6 +303,7 @@ void main() {
         // the real output of AgentLoop._buildAgentSystemPrompt: base prompt +
         // TOOL_CALL / ARGUMENTS instruction + tool-registry JSON.
         final systemPrompt = await captureAgentLoopSystemPrompt();
+        expect(systemPrompt, contains('BASE PROMPT'));
         await assertMatchesGolden(
           systemPrompt,
           '${goldensDir.path}/agent_loop_system_prompt_v1.txt',

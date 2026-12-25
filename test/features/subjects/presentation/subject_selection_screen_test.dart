@@ -257,6 +257,21 @@ Widget _buildTestApp(
   );
 }
 
+/// Pumps in small increments until [finder] matches or the budget is spent.
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 300,
+}) async {
+  var pumps = 0;
+  while (finder.evaluate().isEmpty && pumps < maxPumps) {
+    pumps++;
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)));
+  }
+}
+
 void main() {
   group('SubjectSelectionScreen', () {
     testWidgets('renders form fields and save button', (tester) async {
@@ -921,11 +936,7 @@ void main() {
         await tester.pump();
         // The seed flow awaits repository writes and only renders the
         // dialog on pumped frames, so interleave pumps until it appears.
-        for (var i = 0; i < 300; i++) {
-          if (find.text('Topics Created').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Topics Created'));
 
         // Seed flow shows the "Topics Created" dialog.
         expect(find.text('Topics Created'), findsOneWidget);
@@ -1001,22 +1012,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Save'));
         await tester.pump();
-        for (var i = 0; i < 300; i++) {
-          if (find.text('Topics Created').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Topics Created'));
         expect(find.text('Topics Created'), findsOneWidget);
         await tester.tap(find.text('Review & Edit'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
-        for (var i = 0; i < 100; i++) {
-          if (find.text('Subject Detail Mock').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Subject Detail Mock'),
+            maxPumps: 100);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('Subject Detail Mock'), findsOneWidget);
@@ -1050,20 +1052,11 @@ void main() {
         await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
         await tester.pump();
 
-        Future<void> pumpUntil(Finder finder) async {
-          for (var i = 0; i < 300; i++) {
-            if (finder.evaluate().isNotEmpty) return;
-            await tester.pump(const Duration(milliseconds: 10));
-            await tester.runAsync(
-                () => Future<void>.delayed(const Duration(milliseconds: 10)));
-          }
-        }
-
         // The seed write and rollback both fail, leaving the subject row.
         await tester.tap(find.text('Save'));
         await tester.pump();
-        await pumpUntil(
-            find.text('Error saving subject: Something went wrong'));
+        await _pumpUntil(
+            tester, find.text('Error saving subject: Something went wrong'));
         expect(find.text('Error saving subject: Something went wrong'),
             findsOneWidget);
         expect(box._storage, hasLength(1));
@@ -1073,7 +1066,7 @@ void main() {
         // second subject.
         await tester.tap(find.text('Save'));
         await tester.pump();
-        await pumpUntil(find.text('Topics Created'));
+        await _pumpUntil(tester, find.text('Topics Created'));
         expect(find.text('Topics Created'), findsOneWidget);
         expect(failingTopics.seedAttempts, 2);
         expect(box._storage, hasLength(1));
