@@ -1,4 +1,5 @@
-import '../services/llm/llm_chat_service.dart' show LlmProvider;
+import '../services/llm/llm_provider_profile.dart';
+export '../services/llm/llm_provider_profile.dart' show openCodeGoCuratedModels;
 import '../../l10n/generated/app_localizations.dart';
 
 /// OpenRouter default model ids, kept in one place so a retired upstream id
@@ -13,19 +14,8 @@ const String openRouterCheapModel = 'google/gemma-3-4b-it';
 /// (transcription/OCR, rich-answer grading).
 const String openRouterMultimodalModel = 'google/gemini-2.5-flash-lite';
 
-String defaultModelForProvider(LlmProvider provider) {
-  switch (provider) {
-    case LlmProvider.openRouter:
-      // OpenRouter only serves namespaced `author/model` ids (#581).
-      return openRouterDefaultModel;
-    case LlmProvider.ollama:
-      return 'llama3';
-    case LlmProvider.openAI:
-      return 'gpt-4o-mini';
-    case LlmProvider.custom:
-      return 'gpt-4o-mini';
-  }
-}
+String defaultModelForProvider(LlmProvider provider) =>
+    provider.profile.defaultModel;
 
 String evaluationPromptTemplate({
   required AppLocalizations l10n,

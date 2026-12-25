@@ -52,7 +52,8 @@ import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.da
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
-    show LlmConfiguration, LlmProvider;
+    show LlmConfiguration;
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -62,18 +63,8 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 /// `baseUrl`. Custom providers have no safe default: an empty string forces
 /// downstream callers (e.g. model listing) to fail closed instead of reusing
 /// the previous endpoint or another provider's host.
-String defaultBaseUrlForProvider(LlmProvider provider) {
-  switch (provider) {
-    case LlmProvider.openRouter:
-      return ApiConfig.openRouterBaseUrlString;
-    case LlmProvider.openAI:
-      return ApiConfig.openAIDefaultUrl;
-    case LlmProvider.ollama:
-      return ApiConfig.ollamaDefaultUrl;
-    case LlmProvider.custom:
-      return '';
-  }
-}
+String defaultBaseUrlForProvider(LlmProvider provider) =>
+    provider.profile.defaultBaseUrl;
 
 /// The provider-scoped LLM configuration resolved by
 /// [ProviderSwitchController.switchProvider].
@@ -114,11 +105,7 @@ class ProviderSwitchController {
   static const _backupPrefix = 'llm_backup_';
 
   /// Endpoints that are provider defaults rather than a user's custom host.
-  static final knownDefaultUrls = [
-    ApiConfig.openRouterBaseUrlString,
-    ApiConfig.ollamaDefaultUrl,
-    ApiConfig.openAIDefaultUrl,
-  ];
+  static final knownDefaultUrls = LlmProviderProfile.knownDefaultUrls;
 
   /// The secure-storage service slot that holds [provider]'s key.
   static String serviceFor(LlmProvider provider, {required bool backup}) =>

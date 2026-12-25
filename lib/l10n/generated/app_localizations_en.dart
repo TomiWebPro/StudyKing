@@ -1746,6 +1746,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyHint => 'sk-or-v1-...';
 
   @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
+
+  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override
@@ -2182,6 +2188,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get adjustPlan => 'Adjust Plan';
 
   @override
+  String get dismiss => 'Dismiss';
+
+  @override
   String get voiceInput => 'Voice Input';
 
   @override
@@ -2199,6 +2208,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String failedToSaveSession(String error) {
     return 'Failed to save session: $error';
   }
+
+  @override
+  String get masteryChangesUnavailable =>
+      'Mastery changes unavailable for this session';
 
   @override
   String get avgSession => 'Avg Session';
@@ -4657,9 +4670,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
 
   @override
-  String get dismiss => 'Dismiss';
-
-  @override
   String get keepSession => 'Keep session';
 
   @override
@@ -6978,6 +6988,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Visit platform.openai.com/api-keys → Create new key → Copy here';
 
   @override
+  String get openCodeGoSetupGuide =>
+      'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Sent to OpenCode Go. Get your key from https://opencode.ai/console';
+
+  @override
   String get firstPracticeBanner =>
       'First time practicing? Quick Practice is a great place to start!';
 
@@ -7975,12 +7993,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
-  String get unknownLlmProvider => 'Stored AI provider is not recognized';
-
-  @override
-  String get masteryChangesUnavailable =>
-      'Mastery changes unavailable for this session';
-
-  @override
   String get failedToLoadQuestions => 'Could not load questions.';
+
+  @override
+  String get unknownLlmProvider => 'Stored AI provider is not recognized';
 }

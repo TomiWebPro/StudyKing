@@ -852,7 +852,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
     // The one capability decision from the configuration: keyless local
-    // providers (Ollama) can list models without an API key.
+    // providers (Ollama / loopback custom) can list models without an API key.
     final providerConfig = LlmConfiguration(
       provider: llmProvider,
       apiKey: apiKey,

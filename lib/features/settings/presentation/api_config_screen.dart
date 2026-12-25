@@ -8,6 +8,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -18,17 +19,18 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show
+        availableModelsProvider,
         jevApiKeyProvider,
         backupLlmProviderProvider,
         backupApiKeyProvider,
         backupBaseUrlProvider,
         backupModelProvider,
+        llmHttpClientFactoryProvider,
         llmTaskManagerProvider,
         llmUsageMeterProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart'
     show providerSwitchControllerProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
-import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 
 class ApiConfigScreen extends ConsumerStatefulWidget {
@@ -73,85 +75,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
+  http.Client? _modelsHttpClient;
 
   /// Monotonic id of the latest model listing request: a completion from an
   /// older request must not touch state owned by a newer one.
   int _modelRequestId = 0;
 
-  static String _providerLabel(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'OpenRouter';
-      case LlmProvider.openAI:
-        return 'OpenAI';
-      case LlmProvider.ollama:
-        return 'Ollama';
-      case LlmProvider.custom:
-        return l10n.providerLabelCustom;
-    }
-  }
-
-  static String _defaultUrlFor(LlmProvider provider) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return ApiConfig.openRouterBaseUrlString;
-      case LlmProvider.ollama:
-        return ApiConfig.ollamaDefaultUrl;
-      case LlmProvider.openAI:
-        return ApiConfig.openAIDefaultUrl;
-      case LlmProvider.custom:
-        return '';
-    }
-  }
-
-  static String _keyHintFor(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'sk-or-v1-...';
-      case LlmProvider.openAI:
-        return 'sk-...';
-      case LlmProvider.ollama:
-        return l10n.localProviderNoKeyHint;
-      case LlmProvider.custom:
-        return l10n.apiKeyHintCustom;
-    }
-  }
-
-  String _keyDescriptionFor(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return l10n.apiKeyDescription;
-      case LlmProvider.openAI:
-        return l10n.openAiKeyDescription;
-      case LlmProvider.ollama:
-        return l10n.localProviderNoKeyNeeded('Ollama');
-      case LlmProvider.custom:
-        return l10n.customEndpointKeyDescription;
-    }
-  }
-
   String _urlHintFor(LlmProvider provider) {
-    final url = _defaultUrlFor(provider);
+    final url = provider.profile.defaultBaseUrl;
     return url.isEmpty ? 'https://your-endpoint/v1' : url;
-  }
-
-  String _setupGuideFor(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return l10n.openRouterSetupGuide;
-      case LlmProvider.openAI:
-        return l10n.openAiSetupGuide;
-      case LlmProvider.ollama:
-        return l10n.ollamaSetupGuide;
-      case LlmProvider.custom:
-        return l10n.apiBaseUrlDescription;
-    }
   }
 
   @override
   void initState() {
     super.initState();
     _loadCurrentValues();
+    if (_selectedProvider.profile.autoLoadModelsOnSelect) {
+      unawaited(_loadModels(silent: true));
+    }
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
     _jevApiKeyController.addListener(_onFieldChanged);
@@ -162,6 +103,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   @override
   void dispose() {
+    _modelsHttpClient?.close();
+    _modelsHttpClient = null;
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
     _jevApiKeyController.removeListener(_onFieldChanged);
@@ -464,7 +407,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final baseUrl = _baseUrlController.text.trim();
 
     final provider = _selectedProvider;
-    final isOllama = provider == LlmProvider.ollama;
+    final profile = provider.profile;
     if (apiKey.isEmpty && !LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
@@ -473,6 +416,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
     // Never test a custom provider against another provider's host (#985).
     if (provider == LlmProvider.custom && baseUrl.isEmpty) {
+      await _recordConnectionTestResult(
+          error: 'Base URL required for custom provider');
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.customProviderBaseUrlRequired),
@@ -483,13 +429,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
 
     // Fail closed (#1543): never send the key to an unvalidated endpoint.
-    // A custom provider with no base URL has no safe default host, so it
-    // must not fall back to another provider's endpoint.
-    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
-        .replaceFirst(RegExp(r'/+$'), '');
-    if (endpoint.isEmpty ||
-        !isAllowedEndpoint(endpoint,
-            ollama: isOllama, localService: provider == LlmProvider.custom)) {
+    // The provider profile resolves the default host; a custom provider
+    // without a base URL was already rejected above.
+    final endpoint = baseUrl.isEmpty
+        ? profile.defaultBaseUrl
+        : profile.normalizeBaseUrl(baseUrl);
+    if (endpoint.isEmpty || !profile.isEndpointAllowed(endpoint)) {
       _logger.w('Connection test blocked: disallowed endpoint', endpoint);
       await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
       if (!mounted) return;
@@ -550,8 +495,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  Future<void> _loadModels() async {
-    final l10n = AppLocalizations.of(context)!;
+  Future<void> _loadModels({bool silent = false}) async {
     // Snapshot the request identity: a slow listing must not be applied to a
     // provider/URL/key the user has since changed.
     final requestProvider = _selectedProvider;
@@ -563,44 +507,64 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         _selectedProvider == requestProvider &&
         _baseUrlController.text.trim() == requestBaseUrl &&
         _apiKeyController.text.trim() == requestApiKey;
-    setState(() {
-      _isLoadingModels = true;
-      _modelLoadError = null;
-    });
+    if (!silent) {
+      setState(() {
+        _isLoadingModels = true;
+        _modelLoadError = null;
+      });
+    }
+    _modelsHttpClient?.close();
+    final client = ref.read(llmHttpClientFactoryProvider)();
+    _modelsHttpClient = client;
     try {
       final service = ModelListingService(
         apiKey: requestApiKey,
         baseUrl: requestBaseUrl,
+        httpClient: client,
         provider: requestProvider,
       );
-      final result =
-          await service.fetchAvailableModels().timeout(Timeouts.apiCall);
+      final fetchFuture = service.fetchAvailableModels();
+      final result = silent
+          ? await fetchFuture
+          : await fetchFuture.timeout(Timeouts.apiCall);
       if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        if (!silent && mounted) {
+          setState(() =>
+              _modelLoadError = AppLocalizations.of(context)!.somethingWentWrong);
+        }
         return;
       }
       final models = List<AiModel>.from(
         (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
       )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      ref.read(availableModelsProvider.notifier).state = models;
       // Teach the single pricing table the catalog prices of the listing we
       // just fetched (and remember them for the next launch), so usage of a
       // configured model is recorded at its real rate instead of the meter's
       // default fallback (#393).
       await learnCatalogPricing(models);
       if (!mounted || !isCurrentRequest()) return;
-      setState(() => _availableModels = models);
+      setState(() {
+        _availableModels = models;
+        _modelLoadError = null;
+      });
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted && isCurrentRequest()) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && !silent && isCurrentRequest()) {
+        setState(() =>
+            _modelLoadError = AppLocalizations.of(context)!.somethingWentWrong);
       }
     } finally {
+      if (identical(_modelsHttpClient, client)) {
+        _modelsHttpClient = null;
+      }
+      client.close();
       // Only the latest request owns the spinner: clearing it from a stale
       // completion would hide a newer in-flight load.
       if (mounted && requestId == _modelRequestId) {
-        setState(() => _isLoadingModels = false);
+        if (!silent) setState(() => _isLoadingModels = false);
       }
     }
   }
@@ -702,10 +666,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider, l10n)),
+              title: l10n.apiKeyForProvider(_selectedProvider.profile.displayName(l10n)),
               controller: _apiKeyController,
-              hint: _keyHintFor(_selectedProvider, l10n),
-              description: _keyDescriptionFor(_selectedProvider, l10n),
+              hint: _selectedProvider.profile.apiKeyHint(l10n),
+              description: _selectedProvider.profile.keyDescription(l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
                 _obscureApiKey = !_obscureApiKey;
@@ -740,7 +704,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _keyHintFor(_selectedBackupProvider, l10n),
+              hint: _selectedBackupProvider.profile.apiKeyHint(l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -874,13 +838,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final theme = Theme.of(context);
     final providerDropdown = safeDropdown<LlmProvider>(
       items: LlmProvider.values.map((provider) {
-        final label = _providerLabel(provider, l10n);
+        final profile = provider.profile;
         return DropdownMenuItem(
           value: provider,
           child: Row(
             children: [
-              Text(label),
-              if (provider == LlmProvider.openRouter) ...[
+              Text(profile.displayName(l10n)),
+              if (profile.isRecommended) ...[
                 const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -984,8 +948,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 _apiKeyController.text = resolved.apiKey;
                 _baseUrlController.text = resolved.baseUrl;
                 _availableModels = const [];
+                _modelLoadError = null;
               });
               _updateUnsavedChanges();
+              if (value.profile.autoLoadModelsOnSelect) {
+                unawaited(_loadModels(silent: true));
+              }
 
               if (hadModelOrKey) {
                 showDialog(
@@ -1035,14 +1003,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedProvider, l10n)),
+                  l10n.providerSetupGuide(_selectedProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _setupGuideFor(_selectedProvider, l10n),
+                  _selectedProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1058,9 +1026,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildModelSelector(AppLocalizations l10n) {
     final theme = Theme.of(context);
     final current = _selectedModel;
+    final fallbackModels = _availableModels.isEmpty
+        ? _selectedProvider.profile.curatedModels
+        : const <String>[];
     final ids = <String>{
       if (current.isNotEmpty) current,
       ..._availableModels.map((m) => m.id),
+      ...fallbackModels,
     }.toList();
     final modelDropdown = safeDropdown<String>(
       items: [
@@ -1151,10 +1123,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final theme = Theme.of(context);
     final backupProviderDropdown = safeDropdown<LlmProvider>(
       items: LlmProvider.values.map((provider) {
-        final label = _providerLabel(provider, l10n);
         return DropdownMenuItem(
           value: provider,
-          child: Text(label),
+          child: Text(provider.profile.displayName(l10n)),
         );
       }),
       current: _selectedBackupProvider,
@@ -1273,14 +1244,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider, l10n)),
+                  l10n.providerSetupGuide(_selectedBackupProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _setupGuideFor(_selectedBackupProvider, l10n),
+                  _selectedBackupProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

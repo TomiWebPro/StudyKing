@@ -672,18 +672,32 @@ class _FakeHttpClientResponse extends Stream<List<int>>
 }
 
 class _FakeHttpClient implements HttpClient {
-  _FakeHttpClient(this.statusCode, this.body, {this.hang = false, this.throwsError = false});
+  _FakeHttpClient(
+    this.statusCode,
+    this.body, {
+    this.hang = false,
+    this.throwsError = false,
+    this.responseProvider,
+  });
   final int statusCode;
   final String body;
   final bool hang;
   final bool throwsError;
 
+  /// Optional per-request response override. Used by sequence fakes so a
+  /// client created before the request (e.g. a lazily-watched service) does
+  /// not consume an entry before any HTTP call is actually made.
+  final MapEntry<int, String> Function()? responseProvider;
+
   Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
     if (hang) return Completer<HttpClientResponse>().future;
+    final provided = responseProvider?.call();
+    final status = provided?.key ?? statusCode;
+    final responseBody = provided?.value ?? body;
     return Future.value(
       _FakeHttpClientResponse(
-        statusCode,
-        utf8.encode(body),
+        status,
+        utf8.encode(responseBody),
         _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
       ),
     );
@@ -825,9 +839,11 @@ class SequenceSettingsHttpOverride extends HttpOverrides {
 
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    final index = _next < responses.length ? _next : responses.length - 1;
-    final response = responses[index];
-    _next++;
-    return _FakeHttpClient(response.key, response.value);
+    return _FakeHttpClient(0, '', responseProvider: () {
+      final index = _next < responses.length ? _next : responses.length - 1;
+      final response = responses[index];
+      _next++;
+      return response;
+    });
   }
 }

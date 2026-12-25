@@ -17,6 +17,7 @@ import 'package:studyking/core/providers/service_providers.dart'
     show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -185,6 +186,12 @@ void main() {
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('sk-test-key');
       expect(container.read(apiKeyProvider).reveal(), 'sk-test-key');
+    });
+
+    test('availableModelsProvider starts empty until a catalog is fetched', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(availableModelsProvider), isEmpty);
     });
   });
 
@@ -511,6 +518,34 @@ void main() {
       addTearDown(() => container.dispose());
       final router = container.read(modelRouterProvider);
       expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+    });
+
+    test('passes availableModelsProvider metadata to ModelRouter', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openCodeGo),
+          selectedModelProvider.overrideWith((ref) => 'glm-5.3'),
+          availableModelsProvider.overrideWith(
+            (ref) => const [
+              AiModel(
+                id: 'glm-5.3',
+                name: 'GLM-5.3',
+                provider: 'OpenCode Go',
+                supportsVision: false,
+              ),
+              AiModel(
+                id: 'hy4-flash',
+                name: 'Hy4 flash',
+                provider: 'OpenCode Go',
+                supportsVision: true,
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      final router = container.read(modelRouterProvider);
+      expect(router.resolveMultimodal(), equals('hy4-flash'));
     });
   });
 

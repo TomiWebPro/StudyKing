@@ -2107,6 +2107,14 @@
   "@apiKeyHint": {
     "description": "Hint text for API key input"
   },
+  "openAiApiKeyHint": "sk-...",
+  "@openAiApiKeyHint": {
+    "description": "API key field hint for the OpenAI provider"
+  },
+  "openCodeGoApiKeyHint": "oc_sk_...",
+  "@openCodeGoApiKeyHint": {
+    "description": "API key field hint for the OpenCode Go provider"
+  },
   "apiBaseUrlHint": "https://openrouter.ai/api/v1",
   "@apiBaseUrlHint": {
     "description": "Hint text for API base URL input"
@@ -8778,6 +8786,14 @@
     "openAiSetupGuide": "Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí",
     "@openAiSetupGuide": {
       "description": "Setup guide for OpenAI API key"
+    },
+    "openCodeGoSetupGuide": "Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí",
+    "@openCodeGoSetupGuide": {
+      "description": "Setup guide for OpenCode Go API key"
+    },
+    "openCodeGoApiKeyDescription": "Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console",
+    "@openCodeGoApiKeyDescription": {
+      "description": "Description for OpenCode Go API key field"
     },
     "firstPracticeBanner": "¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!",
     "@firstPracticeBanner": {

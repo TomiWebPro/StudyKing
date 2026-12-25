@@ -2956,6 +2956,18 @@ abstract class AppLocalizations {
   /// **'sk-or-v1-...'**
   String get apiKeyHint;
 
+  /// API key field hint for the OpenAI provider
+  ///
+  /// In en, this message translates to:
+  /// **'sk-...'**
+  String get openAiApiKeyHint;
+
+  /// API key field hint for the OpenCode Go provider
+  ///
+  /// In en, this message translates to:
+  /// **'oc_sk_...'**
+  String get openCodeGoApiKeyHint;
+
   /// Hint text for API base URL input
   ///
   /// In en, this message translates to:
@@ -3658,6 +3670,12 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
+  /// Button to dismiss a nudge or a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
   /// Tooltip for voice input button
   ///
   /// In en, this message translates to:
@@ -3687,6 +3705,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to save session: {error}'**
   String failedToSaveSession(String error);
+
+  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
+  ///
+  /// In en, this message translates to:
+  /// **'Mastery changes unavailable for this session'**
+  String get masteryChangesUnavailable;
 
   /// Metric card label for average session time
   ///
@@ -7635,12 +7659,6 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
 
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
-
   /// Negative button that keeps the stale session
   ///
   /// In en, this message translates to:
@@ -11230,6 +11248,18 @@ abstract class AppLocalizations {
   /// **'Visit platform.openai.com/api-keys → Create new key → Copy here'**
   String get openAiSetupGuide;
 
+  /// Setup guide for OpenCode Go API key
+  ///
+  /// In en, this message translates to:
+  /// **'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'**
+  String get openCodeGoSetupGuide;
+
+  /// Description for OpenCode Go API key field
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenCode Go. Get your key from https://opencode.ai/console'**
+  String get openCodeGoApiKeyDescription;
+
   /// Hint banner shown on practice screen for new users
   ///
   /// In en, this message translates to:
@@ -12832,23 +12862,17 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
-  /// Warning shown when the persisted LLM provider name cannot be decoded
-  ///
-  /// In en, this message translates to:
-  /// **'Stored AI provider is not recognized'**
-  String get unknownLlmProvider;
-
-  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
-  ///
-  /// In en, this message translates to:
-  /// **'Mastery changes unavailable for this session'**
-  String get masteryChangesUnavailable;
-
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
 }
 
 class _AppLocalizationsDelegate
