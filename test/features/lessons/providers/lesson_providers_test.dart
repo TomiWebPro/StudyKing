@@ -237,6 +237,7 @@ void main() {
       final fakeSessionRepo = FakeSessionRepository(seed: [
         Session(
           id: 'wired-session',
+          status: SessionStatus.inProgress,
           studentId: 'stu1',
           type: SessionType.tutoring,
           startTime: DateTime.now(),

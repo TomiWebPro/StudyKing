@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -1130,6 +1131,55 @@ void main() {
         expect(recordingService.minutesAtGenerate, 30.0);
         expect(identical(recordingService.config, previousConfig), isTrue);
       });
+
+      test('overlapping regenerations each use their own config (#2305)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
+            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
+        final gatedService = _GatedPlanService();
+        final originalConfig = gatedService.config;
+        final gatedAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: gatedService,
+        );
+
+        final first = gatedAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.5,
+        );
+        await _pumpUntil(() => gatedService.gates.length == 1);
+        final second = gatedAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.8,
+        );
+        await _pumpUntil(() => gatedService.gates.length >= 2);
+        expect(gatedService.gates.length, 1,
+            reason: 'the second regeneration must wait for the first, '
+                'because both share one service config');
+
+        gatedService.gates[0].complete();
+        await first;
+        await _pumpUntil(() => gatedService.gates.length == 2);
+        gatedService.gates[1].complete();
+        await second;
+
+        // Each run read its own adjusted target (60*0.5, then 60*0.8),
+        // never the other run's value.
+        expect(gatedService.minutesAtGate, [30.0, 48.0]);
+        expect(gatedService.config, same(originalConfig));
+      });
     });
 
     group('getAdherenceReport', () {
@@ -1855,6 +1905,48 @@ class _RecordingPlanService extends PersonalLearningPlanService {
         recommendations: const [],
       ),
     );
+  }
+}
+
+class _GatedPlanService extends PersonalLearningPlanService {
+  _GatedPlanService()
+      : super(adherenceRepository: _FakePlanAdherenceRepository());
+
+  final List<Completer<void>> gates = [];
+  final List<double> minutesAtGate = [];
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlan(
+    String studentId, {
+    String courseName = '',
+  }) async {
+    final gate = Completer<void>();
+    gates.add(gate);
+    await gate.future;
+    // Read the shared config only after the await, like _buildPlan does.
+    minutesAtGate.add(config.targetMinutesPerDay);
+    return Result.success(PersonalLearningPlan(
+      studentId: studentId,
+      generatedAt: DateTime.now(),
+      dailyPlans: const [],
+      summary: PlanSummary(
+        totalQuestions: 0,
+        totalMinutes: 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0.0,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    ));
+  }
+}
+
+/// Yields to the event loop up to [turns] times, stopping early when
+/// [done] is true.
+Future<void> _pumpUntil(bool Function() done, {int turns = 20}) async {
+  for (var i = 0; i < turns && !done(); i++) {
+    await Future<void>.delayed(Duration.zero);
   }
 }
 
