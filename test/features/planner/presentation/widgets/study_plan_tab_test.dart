@@ -142,6 +142,30 @@ Widget buildApp(
   );
 }
 
+/// Two-page [TabBarView] so a test can switch a page offscreen and back,
+/// which disposes it unless its State opts into keep-alive.
+Widget buildTabbedApp(Widget first) {
+  return ProviderScope(
+    overrides: [
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      subjectListProvider.overrideWith((ref) async => [_algebra]),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          body: TabBarView(
+            children: [first, const Center(child: Text('Other tab'))],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 final _algebra = Subject(
   id: 's',
   name: 'Algebra',
@@ -339,6 +363,10 @@ void main() {
       await tester.tap(find.text('Dismiss All Missed'));
       await tester.pumpAndSettle();
 
+      // Dismissing all missed lessons is destructive and asks first (#2134).
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+
       expect(service.dismissCalls, 1);
       // The failed Result is surfaced by the tab error banner ...
       expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);
@@ -448,6 +476,34 @@ void main() {
       expect(service.generateCalls, 1);
       // The guard is released when the run finishes.
       expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    });
+  });
+
+  group('StudyPlanTab - keep-alive', () {
+    testWidgets('form input survives a tab round-trip', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildTabbedApp(const StudyPlanTab()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).last, 'My saved plan');
+      expect(find.text('My saved plan'), findsOneWidget);
+
+      final controller = DefaultTabController.of(
+        tester.element(find.byType(TabBarView)),
+      );
+      controller.animateTo(1);
+      await tester.pumpAndSettle();
+      expect(find.text('Other tab'), findsOneWidget);
+
+      controller.animateTo(0);
+      await tester.pumpAndSettle();
+
+      // Without AutomaticKeepAliveClientMixin the offscreen page is
+      // disposed and the form comes back empty.
+      expect(find.text('My saved plan'), findsOneWidget);
     });
   });
 

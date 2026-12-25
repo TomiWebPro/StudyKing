@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -15,6 +15,22 @@ import 'package:flutter_to_image/flutter_to_image.dart';
 final _exportDirectory = Platform.environment['STUDYKING_SCREENSHOT_OUTPUT'];
 
 bool get exportingScreenshots => _exportDirectory != null;
+
+/// Golden comparisons skipped because the baseline PNG was absent (#656).
+///
+/// Golden fixtures are untracked (test/goldens/.gitignore), so a clean
+/// checkout has nothing to compare against. The skip is never silent: in CI
+/// the running test is marked skipped with the missing path, locally a
+/// notice is printed. `visual_goldens_test.dart` asserts this counter so the
+/// early return cannot regress into a silent pass.
+int missingGoldenBaselineSkips = 0;
+
+/// Test override for CI detection - `Platform.environment` is immutable, so
+/// a unit test cannot set `CI=true` itself.
+@visibleForTesting
+bool? debugGoldenCiOverride;
+
+bool get _isCi => debugGoldenCiOverride ?? Platform.environment['CI'] == 'true';
 
 const phone = Size(375, 800);
 const landscape = Size(800, 375);
@@ -179,46 +195,78 @@ void visualMatrix(
   for (final locale in visualLocales) {
     for (final size in sizes) {
       testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
-        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-          final png = await renderWidgetToPng(
-            build(locale, mode, 1),
-            size: size,
-            pixelRatio: 2,
-          );
-
-          await expectVisualGolden(
-            png,
-            buildGoldenPath(name, locale, size, mode),
-          );
-          if (!sweep.contains(size)) continue;
-          for (final scale in scales) {
-            final scaled = await renderWidgetToPng(
-              build(locale, mode, scale),
-              size: size,
-              pixelRatio: 2,
-            );
-
-            if (scale == 1) {
-              expect(scaled, orderedEquals(png));
-            } else if (assertTextScaleDiffers) {
-              // A build callback that ignores its scale argument produces
-              // byte-identical "scaled" renders that still match their own
-              // goldens - the sweep would pass while text scaling is broken.
-              // Textless widgets may opt out explicitly.
-              expect(
-                listEquals(scaled, png),
-                isFalse,
-                reason: '$name ${locale.languageCode} ${size.width} '
-                    '${mode.name} ${scale}x must differ from the 1x render',
-              );
-            }
-            await expectVisualGolden(
-              scaled,
-              buildGoldenPathWithTextScale(name, locale, size, scale, mode),
-            );
-          }
-        }
+        await runVisualMatrixCell(
+          name,
+          build,
+          locale: locale,
+          size: size,
+          swept: sweep.contains(size),
+          scales: scales,
+          assertTextScaleDiffers: assertTextScaleDiffers,
+        );
       });
+    }
+  }
+}
+
+/// Renders and exports one [visualMatrix] cell.
+///
+/// The 1.0x text scale is the baseline: it is exported once through
+/// [buildGoldenPath] and only re-rendered to assert it stays byte-identical
+/// ([orderedEquals]) - exporting it again under the `_x1.0_` sweep name would
+/// write a duplicate PNG with zero extra coverage (see issue #271). Every
+/// other scale is exported through [buildGoldenPathWithTextScale].
+///
+/// [exportGolden] is injectable so the sweep's export set can be asserted
+/// without writing golden files.
+@visibleForTesting
+Future<void> runVisualMatrixCell(
+  String name,
+  Widget Function(Locale, ThemeMode, double) build, {
+  required Locale locale,
+  required Size size,
+  required bool swept,
+  required List<double> scales,
+  bool assertTextScaleDiffers = true,
+  Future<void> Function(Uint8List png, String path) exportGolden =
+      expectVisualGolden,
+}) async {
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final png = await renderWidgetToPng(
+      build(locale, mode, 1),
+      size: size,
+      pixelRatio: 2,
+    );
+
+    await exportGolden(png, buildGoldenPath(name, locale, size, mode));
+    if (!swept) continue;
+    for (final scale in scales) {
+      final scaled = await renderWidgetToPng(
+        build(locale, mode, scale),
+        size: size,
+        pixelRatio: 2,
+      );
+
+      if (scale == 1) {
+        expect(scaled, orderedEquals(png));
+        continue;
+      }
+      if (assertTextScaleDiffers) {
+        // A build callback that ignores its scale argument produces
+        // byte-identical "scaled" renders that still match their own
+        // goldens - the sweep would pass while text scaling is broken.
+        // Textless widgets may opt out explicitly.
+        expect(
+          listEquals(scaled, png),
+          isFalse,
+          reason: '$name ${locale.languageCode} ${size.width} '
+              '${mode.name} ${scale}x must differ from the 1x render',
+        );
+      }
+      await exportGolden(
+        scaled,
+        buildGoldenPathWithTextScale(name, locale, size, scale, mode),
+      );
     }
   }
 }
@@ -450,7 +498,19 @@ Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
       !File.fromUri(_packageRoot.uri.resolveUri(uri)).existsSync()) {
     // Golden PNGs are untracked fixtures (see test/goldens/.gitignore),
     // regenerated locally via `flutter test --update-goldens`. A clean
-    // checkout (e.g. CI) has none, so there is nothing to compare against.
+    // checkout (e.g. CI) has none, so there is nothing to compare against -
+    // but the skip must stay visible instead of passing silently (#656).
+    missingGoldenBaselineSkips++;
+    final reason =
+        'No golden baseline at ${uri.path} - run '
+        '`flutter test --update-goldens` to generate it.';
+    if (_isCi) {
+      // Shows up in the test summary as a skip with this reason.
+      markTestSkipped(reason);
+    } else {
+      // ignore: avoid_print
+      print('[golden] skipped: $reason');
+    }
     return;
   }
   // Decode PNGs on the real engine loop, then report failures in the test

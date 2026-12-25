@@ -21,13 +21,16 @@ class MilestoneModelAdapter extends TypeAdapter<MilestoneModel> {
       isCompleted: fields[6] as bool? ?? false,
       progress: (fields[7] as num?)?.toDouble() ?? 0.0,
       order: fields[8] as int? ?? 0,
+      // Legacy records written before field 9 existed read as empty;
+      // linkDailyPlanToRoadmap then rebuilds the set from new evidence.
+      completedTopicIds: (fields[9] as List?)?.cast<String>() ?? const [],
     );
   }
 
   @override
   void write(BinaryWriter writer, MilestoneModel obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(10)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -45,7 +48,9 @@ class MilestoneModelAdapter extends TypeAdapter<MilestoneModel> {
       ..writeByte(7)
       ..write(obj.progress)
       ..writeByte(8)
-      ..write(obj.order);
+      ..write(obj.order)
+      ..writeByte(9)
+      ..write(obj.completedTopicIds);
   }
 
   @override

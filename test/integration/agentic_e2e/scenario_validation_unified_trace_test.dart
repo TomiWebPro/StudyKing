@@ -117,11 +117,25 @@ class _FakeQuestionVariantService extends QuestionVariantService {
 // runScenario() — the unified dry-run trace builder
 // ---------------------------------------------------------------------------
 
+/// Ordered equality for tool-name sequences.
+bool _sameSequence(List<String> actual, List<String> expected) {
+  if (actual.length != expected.length) return false;
+  for (var i = 0; i < expected.length; i++) {
+    if (actual[i] != expected[i]) return false;
+  }
+  return true;
+}
+
 /// Captures one step of a scenario verdict trace.
+///
+/// Every step is *derived from the run* (the [AgentResponse], the tool audit
+/// or the expected tool-call sequence) — never supplied by the caller as a
+/// pre-decided boolean.
 class _TraceStep {
   final String description;
-  final bool pass; // true → PASS, false → PARTIAL/FAIL
-  _TraceStep({required this.description, required this.pass});
+  final bool pass; // true → PASS, false → FAIL
+  final String? detail; // failure context, e.g. missing tool names
+  _TraceStep({required this.description, required this.pass, this.detail});
 }
 
 /// A complete result from running one dry-run scenario.
@@ -154,23 +168,37 @@ class ScenarioResult {
   });
 
   /// Build a trace summary suitable for print/expect.
+  ///
+  /// `CHECK: PASS` is printed only when every derived step passed; otherwise
+  /// `CHECK: FAIL` names the failed step(s).
   static String _buildTrace(List<_TraceStep> steps) {
     final buffer = StringBuffer();
     buffer.writeln('CHECK: TRACE');
+    final failed = <String>[];
     for (var i = 0; i < steps.length; i++) {
       final s = steps[i];
-      final verdict = s.pass ? 'PASS' : 'PARTIAL';
-      buffer.writeln('  Step ${i + 1}: $verdict — ${s.description}');
+      final verdict = s.pass ? 'PASS' : 'FAIL';
+      final detail = s.detail == null ? '' : ' (${s.detail})';
+      buffer.writeln('  Step ${i + 1}: $verdict — ${s.description}$detail');
+      if (!s.pass) failed.add('Step ${i + 1}: ${s.description}');
     }
-    final anyPartial = steps.any((s) => !s.pass);
-    buffer.writeln('VERDICT: ${anyPartial ? "PARTIAL" : "PASS"}');
-    buffer.writeln('CHECK: PASS');
+    buffer.writeln('VERDICT: ${failed.isEmpty ? "PASS" : "PARTIAL"}');
+    buffer.writeln(
+      failed.isEmpty ? 'CHECK: PASS' : 'CHECK: FAIL (${failed.join("; ")})',
+    );
     return buffer.toString();
   }
 }
 
 /// Runs a dry-run scenario: wires [script] entries through [AgentLoop],
-/// returns a [ScenarioResult] with PASS/PARTIAL/FAIL trace + tool-audit.
+/// returns a [ScenarioResult] with a PASS/PARTIAL trace + tool-audit whose
+/// steps are derived from the run itself.
+///
+/// [expectedToolCalls] is the ordered sequence of tool names the scenario
+/// expects the AgentLoop to invoke; [expectedContentContains] lists strings
+/// the final assistant content must contain. Together with [needs] they are
+/// the only scenario expectations - there is deliberately no way to hand the
+/// helper a pre-decided pass/fail list.
 Future<ScenarioResult> runScenario({
   required ToolRegistry toolRegistry,
   required List<String> script,
@@ -179,7 +207,8 @@ Future<ScenarioResult> runScenario({
   required String systemPrompt,
   String feature = 'mentor',
   required List<String> needs,
-  required List<bool> steps,
+  List<String> expectedToolCalls = const [],
+  List<String> expectedContentContains = const [],
   required String scenarioName,
   LlmTaskManager? taskManager,
   LlmUsageMeter? usageMeter,
@@ -203,31 +232,49 @@ Future<ScenarioResult> runScenario({
     feature: feature,
   );
 
-  // Build trace steps.
-  final traceSteps = <_TraceStep>[];
-  var allPass = true;
-  for (var i = 0; i < steps.length; i++) {
-    final pass = steps[i];
-    if (!pass) allPass = false;
-    traceSteps.add(_TraceStep(
-      description: 'Step $i',
-      pass: pass,
-    ));
-  }
+  // Collect the tool names actually invoked during the run, in order.
+  final invokedSequence = response.toolCalls.map((t) => t.toolName).toList();
+  final invokedTools = invokedSequence.toSet();
 
-  // Collect unique tool names actually invoked during the run.
-  final invokedTools = response.toolCalls.map((t) => t.toolName).toSet();
+  // For each needed tool, check whether the run actually invoked it.
+  final neededMissing = <String>[
+    for (final name in needs)
+      if (!invokedTools.contains(name)) name,
+  ];
 
-  // For each needed tool, check if it was invoked or exists in registry.
-  final neededInvoked = <String>{};
-  final neededMissing = <String>[];
-  for (final name in needs) {
-    if (invokedTools.contains(name)) {
-      neededInvoked.add(name);
-    } else {
-      neededMissing.add(name);
-    }
-  }
+  // Derive every trace step from the run: the AgentLoop response, the tool
+  // audit and the expected tool-call sequence.
+  final traceSteps = <_TraceStep>[
+    _TraceStep(
+      description: 'loop completed without error',
+      pass: response.error == null,
+      detail: response.error,
+    ),
+    _TraceStep(
+      description: 'all ${needs.length} needed tool(s) invoked',
+      pass: neededMissing.isEmpty,
+      detail: neededMissing.isEmpty
+          ? null
+          : 'missing: ${neededMissing.join(", ")}',
+    ),
+    _TraceStep(
+      description:
+          'tool-call sequence '
+          '${expectedToolCalls.isEmpty ? "empty" : expectedToolCalls.join(" -> ")}',
+      pass: _sameSequence(invokedSequence, expectedToolCalls),
+      detail: 'actual: [${invokedSequence.join(", ")}]',
+    ),
+    _TraceStep(
+      description: 'final content is non-empty',
+      pass: response.content.trim().isNotEmpty,
+    ),
+    for (final needle in expectedContentContains)
+      _TraceStep(
+        description: 'final content contains "$needle"',
+        pass: response.content.contains(needle),
+      ),
+  ];
+  final allPass = traceSteps.every((step) => step.pass);
 
   final trace = ScenarioResult._buildTrace(traceSteps);
 
@@ -290,7 +337,7 @@ void main() {
         userMessage: 'Find physics questions',
         systemPrompt: 'You are a tutor.',
         needs: ['record'],
-        steps: [true],
+        expectedToolCalls: ['record'],
         scenarioName: 'helper_pass',
       );
       expect(result.allPass, isTrue);
@@ -310,13 +357,48 @@ void main() {
         userMessage: 'Test partial',
         systemPrompt: 'You are a mentor.',
         needs: ['record', 'missing_tool_gap'],
-        steps: [true, false],
+        expectedToolCalls: ['record'],
         scenarioName: 'helper_partial',
       );
       expect(result.allPass, isFalse);
       expect(result.trace, contains('PARTIAL'));
       expect(result.trace, contains('VERDICT: PARTIAL'));
       expect(result.toolAudit, contains('missing_tool_gap -> MISSING'));
+    });
+  });
+
+  group('Unite: verdict is derived from the run', () {
+    test('a broken run flips CHECK to FAIL with unchanged expectations',
+        () async {
+      final registry = ToolRegistry()..register(RecordingTool(name: 'record'));
+
+      // The only thing that differs between the two runs below is the LLM
+      // script - i.e. the run. Expectations stay identical.
+      Future<ScenarioResult> run(List<String> script) => runScenario(
+            toolRegistry: registry,
+            script: script,
+            studentId: 'derived-verdict',
+            userMessage: 'Record something',
+            systemPrompt: 'You are a test.',
+            needs: ['record'],
+            expectedToolCalls: ['record'],
+            expectedContentContains: ['Done'],
+            scenarioName: 'derived_verdict',
+          );
+
+      final passing = await run(['TOOL_CALL: record\nARGUMENTS: {}', 'Done.']);
+      expect(passing.allPass, isTrue);
+      expect(passing.trace, contains('CHECK: PASS'));
+
+      // Deliberately broken run: no tool call, wrong final content.
+      final broken = await run(['I could not do that.']);
+      expect(broken.allPass, isFalse);
+      expect(broken.trace, contains('CHECK: FAIL'));
+      expect(broken.trace, isNot(contains('CHECK: PASS')));
+      // The FAIL line names the failed steps instead of a generic verdict.
+      expect(broken.trace, contains('tool-call sequence record'));
+      expect(broken.trace, contains('final content contains "Done"'));
+      expect(broken.trace, contains('VERDICT: PARTIAL'));
     });
   });
 
@@ -340,7 +422,9 @@ void main() {
         userMessage: 'Do something with bad tool',
         systemPrompt: 'You are a tutor.',
         needs: ['nonexistent_tool'],
-        steps: [false], // PARTIAL — needed tool doesn't exist
+        // No tool call can succeed for an unregistered tool; the derived
+        // "needed tool invoked" step is what fails the verdict.
+        expectedToolCalls: const [],
         scenarioName: 'unknown_tool',
       );
 
@@ -434,7 +518,7 @@ void main() {
           'get_syllabus_structure', 'create_plan', 'modify_plan',
           'schedule_lesson', 'get_student_stats', 'switch_syllabus_focus',
         ],
-        steps: [true, true, false], // Step 3 PARTIAL (syllabus-aware scheduling guidance missing)
+        expectedToolCalls: ['switch_syllabus_focus', 'schedule_lesson'],
         scenarioName: 'multisubject_juggling',
       );
 
@@ -489,7 +573,7 @@ void main() {
           'explain_differently', 'suggest_practice', 'get_weak_topics',
           'generate_lesson_blocks', 'get_lesson_history',
         ],
-        steps: [false, true, true, false, false],
+        expectedToolCalls: ['explain_differently', 'suggest_practice'],
         scenarioName: 'teacher_feedback_loop',
       );
 
@@ -574,12 +658,21 @@ void main() {
           'get_student_stats', 'get_weak_topics', 'enqueue_question_variants',
           'create_practice_session', 'schedule_lesson', 'review_mistakes',
         ],
-        steps: [true, true, true, true, true],
+        expectedToolCalls: [
+          'review_mistakes', 'enqueue_question_variants', 'get_weak_topics',
+          'schedule_lesson', 'refresh_mastery',
+        ],
         scenarioName: 'practice_mistake_review',
       );
 
-      expect(result.trace, contains('PASS'));
-      expect(result.trace, contains('VERDICT: PASS'));
+      // The 5 scripted tool calls all ran in order, but 2 of the scenario's
+      // needed tools (get_student_stats, create_practice_session) were never
+      // invoked. The old hand-typed `steps: [true x5]` printed PASS anyway;
+      // the derived verdict reports the gap.
+      expect(result.trace, contains('VERDICT: PARTIAL'));
+      expect(result.trace, contains('CHECK: FAIL'));
+      expect(result.trace, contains('get_student_stats'));
+      expect(result.trace, contains('create_practice_session'));
       // All expected tools invoked in order.
       expect(result.toolCalls.length, greaterThan(0));
     });
@@ -650,7 +743,10 @@ void main() {
           'generate_lesson_blocks', 'search_sources',
           'revisit_sources', 'read_source_content',
         ],
-        steps: [true, false, true, true, true], // Step 2 PARTIAL (syllabus linking)
+        expectedToolCalls: [
+          'ingest_pdf_to_kb', 'search_sources', 'read_source_content',
+          'revisit_sources',
+        ],
         scenarioName: 'pdf_ingestion_kb',
       );
 
@@ -692,11 +788,19 @@ void main() {
             'I have low battery and spotty connection. Can I still use the app?',
         systemPrompt: 'You are a mentor aware of device constraints.',
         needs: [],
-        steps: [true, true, true, false], // Step 4 FAIL (file-size ceiling not implemented)
+        // No tools are expected: the loop answers the constraint message in
+        // one turn. The observable content is asserted instead.
+        expectedToolCalls: const [],
+        expectedContentContains: ['low battery'],
         scenarioName: 'offline_low_end_device_stress',
       );
 
-      expect(result.trace, contains('PARTIAL'));
+      // Nothing was expected to fail: no tools needed, none called, content
+      // carries the constraint answer. The old `steps: [..., false]` typed a
+      // PARTIAL for a file-size ceiling this run cannot observe.
+      expect(result.trace, contains('VERDICT: PASS'));
+      expect(result.trace, contains('CHECK: PASS'));
+      expect(result.trace, isNot(contains('CHECK: FAIL')));
       expect(result.toolAudit, contains('all needed tools available'));
     });
   });
@@ -721,7 +825,7 @@ void main() {
         userMessage: 'Persist transcript test',
         systemPrompt: 'You are a tutor.',
         needs: ['record'],
-        steps: [true],
+        expectedToolCalls: ['record'],
         scenarioName: 'unified_transcript',
         taskManager: taskManager,
         usageMeter: usageMeter,

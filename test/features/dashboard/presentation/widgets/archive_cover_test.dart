@@ -18,6 +18,7 @@ Future<void> _pump(
   Locale locale = const Locale('en'),
   double textScale = 1,
   Brightness brightness = Brightness.dark,
+  DateTime Function()? clock,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -43,7 +44,7 @@ Future<void> _pump(
               activeDays: activeDays,
               onPractice: onPractice ?? () {},
               links: links ?? [('Focus', () {}), ('Flashcards', () {})],
-              clock: () => DateTime(2026, 12, 22, 21, 15),
+              clock: clock ?? () => DateTime(2026, 12, 22, 21, 15),
             ),
           ),
         ),
@@ -122,6 +123,22 @@ void main() {
     ruler = tester.widget<R99WeekRuler>(find.byType(R99WeekRuler));
     expect(ruler.days.first.number, '21');
     expect(ruler.today, 1);
+  });
+
+  testWidgets('goes on with the clock, over midnight too', (tester) async {
+    var now = DateTime(2026, 12, 22, 23, 59, 30);
+    await _pump(tester, clock: () => now);
+    var ruler = tester.widget<R99WeekRuler>(find.byType(R99WeekRuler));
+    expect(ruler.today + ruler.passed, closeTo(3, 1e-3));
+    expect(find.text('TUESDAY'), findsOneWidget);
+
+    now = now.add(const Duration(seconds: 30));
+    await tester.pump(const Duration(seconds: 30));
+    ruler = tester.widget<R99WeekRuler>(find.byType(R99WeekRuler));
+    expect(ruler.today, 3);
+    expect(ruler.passed, 0);
+    expect(find.text('WEDNESDAY'), findsOneWidget);
+    expect(find.textContaining('23 . 12 . 26'), findsOneWidget);
   });
 
   testWidgets('speaks Spanish with the locale\'s own date and decimals', (

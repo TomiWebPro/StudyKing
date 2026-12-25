@@ -165,7 +165,7 @@ class SessionExportService {
                   l10n.noSessionsYet,
                   style: pw.TextStyle(
                     fontSize: 14,
-                    color: PdfColors.grey500,
+                    color: PdfColors.grey600,
                   ),
                 ),
               ),
