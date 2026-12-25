@@ -143,13 +143,11 @@ List<MapEntry<String, Color>> _extractPdfTextRuns(List<int> pdfBytes) {
   return runs;
 }
 
-/// Asserts every drawn occurrence of [sentence] renders at >= [minContrast]
-/// against the white page, matching its words run by run.
-void _expectTextContrast(
+/// Measures every word in every drawn occurrence of [sentence] on white.
+List<double> _textContrastRatios(
   List<MapEntry<String, Color>> runs,
-  String sentence, {
-  double minContrast = 4.5,
-}) {
+  String sentence,
+) {
   final words = sentence.split(' ');
   final starts = <int>[];
   for (var i = 0; i + words.length <= runs.length; i++) {
@@ -159,21 +157,14 @@ void _expectTextContrast(
     }
     if (matches) starts.add(i);
   }
-  expect(starts, isNotEmpty, reason: '"$sentence" was not drawn');
-  for (final start in starts) {
-    for (var j = 0; j < words.length; j++) {
-      final ratio = ColorUtils.contrastRatio(
-        runs[start + j].value,
-        const Color(0xFFFFFFFF),
-      );
-      expect(
-        ratio,
-        greaterThanOrEqualTo(minContrast),
-        reason: '"${words[j]}" of "$sentence" is drawn at '
-            '${ratio.toStringAsFixed(2)}:1 on white',
-      );
-    }
-  }
+  return [
+    for (final start in starts)
+      for (var j = 0; j < words.length; j++)
+        ColorUtils.contrastRatio(
+          runs[start + j].value,
+          const Color(0xFFFFFFFF),
+        ),
+  ];
 }
 
 Session _createExportSession({
@@ -495,7 +486,10 @@ void main() {
       test('empty-state sentence meets the 4.5:1 text contrast bar on white',
           () async {
         final bytes = await SessionExportService.sessionsToPDF([], l10n);
-        _expectTextContrast(_extractPdfTextRuns(bytes), l10n.noSessionsYet);
+        final ratios =
+            _textContrastRatios(_extractPdfTextRuns(bytes), l10n.noSessionsYet);
+        expect(ratios, isNotEmpty, reason: 'Missing empty-state sentence');
+        expect(ratios, everyElement(greaterThanOrEqualTo(4.5)));
       });
 
       test('produces different bytes for different session lists', () async {
