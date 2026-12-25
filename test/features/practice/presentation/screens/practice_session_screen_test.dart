@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
@@ -522,6 +524,39 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('answer controls name the option and expose selection (#3424)',
+        (tester) async {
+      await openCreateDialog(tester, topicRepo: _SessionTopics());
+      for (final multiple in [false, true]) {
+        if (multiple) {
+          final type = find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(DropdownButton<String>),
+          ).first;
+          await tester.ensureVisible(type);
+          await tester.tap(type);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.multipleSelect).last);
+          await tester.pumpAndSettle();
+        }
+        final controls = multiple ? find.byType(Checkbox) : find.byType(Radio<int?>);
+        expect(controls, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          await tester.ensureVisible(controls.at(i));
+          await tester.pumpAndSettle();
+          final label = find.bySemanticsLabel(_l10n.markOptionCorrect(i + 1));
+          expect(label, findsOneWidget);
+          expect(tester.getSemantics(label).getSemanticsData().flagsCollection.isChecked,
+              CheckedState.isFalse);
+        }
+        await tester.tap(controls.last);
+        await tester.pumpAndSettle();
+        final selected = find.bySemanticsLabel(_l10n.markOptionCorrect(2));
+        expect(tester.getSemantics(selected).getSemanticsData().flagsCollection.isChecked,
+            CheckedState.isTrue);
+      }
+    });
+
     testWidgets('successful loads still populate topics and sources',
         (tester) async {
       await openCreateDialog(
@@ -843,6 +878,32 @@ void main() {
         await tester.pump();
 
         final button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNotNull);
+      });
+
+      testWidgets('submit is enabled for graphDrawing after typing a description (#3738)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Sketch y = 2x + 1',
+              type: QuestionType.graphDrawing,
+              markschemeText: 'a line with slope 2 through (0,1)',
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        var button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNull);
+
+        final field = find.byType(TextField);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, 'a rising line crossing the y axis at 1');
+        await tester.pump();
+
+        button = tester.widget<FilledButton>(find.byType(FilledButton));
         expect(button.onPressed, isNotNull);
       });
 
@@ -3133,6 +3194,197 @@ void main() {
         await tester.tap(find.text(_l10n.previous));
         await tester.pumpAndSettle();
         expect(find.text('Retry variant'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'keeps the navigated draft under its own id when the variant inserts behind it',
+      (tester) async {
+        final variantService = _ControllableQuestionVariantService();
+        final draftRepo = FakeSessionDraftRepository();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ).copyWith(variantIds: ['v1']),
+          question(
+            id: 'q2',
+            text: 'Second',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+        ];
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: ['q1', 'q2'],
+          variantService: variantService,
+          draftRepo: draftRepo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Answer q1 incorrectly; the retry-variant lookup stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Navigate to q2 and type a draft there before the lookup completes.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pump();
+        // Let the question switcher finish so only q2's field remains.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.enterText(find.byType(TextField).first, 'q2 draft');
+        await tester.pump();
+        expect(find.text('q2 draft'), findsOneWidget, reason: 'typed draft visible on q2');
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, _l10n.submitAnswer))
+              .onPressed,
+          isNotNull,
+          reason: 'typed draft enables submit on q2',
+        );
+
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The insert landed behind q2 (#1729): q2 stays displayed with its
+        // own typed draft, and the draft was persisted under q2 - never
+        // under the variant (#3801).
+        expect(find.text('Second'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('q2 draft'), findsOneWidget);
+        expect(
+          draftRepo.drafts.single.pendingAnswers,
+          {'q2': 'q2 draft'},
+          reason: 'persisted right after the insert '
+              '(saves=${draftRepo.saveCount}, drafts=${draftRepo.drafts.map((d) => d.pendingAnswers).toList()})',
+        );
+
+        // Submit q2, then walk back to the variant: it must show its own
+        // pristine state, never q2's answer under the variant's id.
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry variant'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+          isEmpty,
+        );
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, _l10n.submitAnswer))
+              .onPressed,
+          isNull,
+        );
+        expect(
+          draftRepo.drafts.single.pendingAnswers.containsKey('v1'),
+          isFalse,
+          reason: 'q2\'s answer must never be stored under the variant id',
+        );
+
+        // Forward again (skip the unsubmitted variant): q2 keeps its own
+        // submitted answer.
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        expect(find.text('Second'), findsOneWidget);
+        expect(find.text('q2 draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'keeps the displayed question when the variant inserts behind a further-navigated index',
+      (tester) async {
+        final variantService = _ControllableQuestionVariantService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ).copyWith(variantIds: ['v1']),
+          question(
+            id: 'q2',
+            text: 'Second',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+          question(
+            id: 'q3',
+            text: 'Third',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'c',
+          ),
+        ];
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: ['q1', 'q2', 'q3'],
+          variantService: variantService,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Answer q1 incorrectly; the retry-variant lookup stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Navigate past the insertion point before the lookup completes.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Third'), findsOneWidget);
+
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // The insert happened behind the current index: the displayed
+        // question must not change.
+        expect(find.text('Third'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('Second'), findsNothing);
       },
     );
 

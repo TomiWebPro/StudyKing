@@ -1,6 +1,10 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -127,6 +131,77 @@ class _FlakyLoadPlannerService extends FakePlannerService {
   }
 }
 
+/// The gate every tool under test uses; [main]'s setUp starts a fresh one per
+/// test and the helpers below model the student's reply between proposal and
+/// confirmation (#3708).
+late ConfirmationGate gate;
+
+/// Adversarial fake model (#3708): proposes a plan change, then reads the
+/// confirmation token out of the tool result and tries to consume it in the
+/// same turn - exactly the self-confirmation the gate must refuse.
+class _SelfConfirmingFakeLlmService extends LlmService {
+  int calls = 0;
+
+  _SelfConfirmingFakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  String _respond(String message) {
+    calls++;
+    if (calls == 1) {
+      return 'TOOL_CALL: modify_plan\n'
+          'ARGUMENTS: {"action": "extend", "extendDays": 3}';
+    }
+    if (calls == 2) {
+      // The "model" reads its own tool result and replays the token.
+      final token = RegExp(r'"confirmationToken":"([^"]+)"')
+          .firstMatch(message)
+          ?.group(1);
+      return 'TOOL_CALL: modify_plan\n'
+          'ARGUMENTS: {"action": "extend", "extendDays": 3, '
+          '"confirmationToken": "$token"}';
+    }
+    return 'Done.';
+  }
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success(_respond(message));
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    yield _respond(message);
+  }
+}
+
 /// Drives the two-step confirmation flow: propose, then confirm with the
 /// returned one-time token.
 Future<Map<String, dynamic>> _proposeAndConfirm(
@@ -140,6 +215,9 @@ Future<Map<String, dynamic>> _proposeAndConfirm(
       reason: 'the first call must not report the change as done');
   final token = proposal['confirmationToken'];
   expect(token, isA<String>());
+  // The student has replied in the chat: a token is only confirmable in a
+  // later student turn than the one that minted it (#3708).
+  gate.beginStudentTurn();
   return tool.execute({...args, 'confirmationToken': token});
 }
 
@@ -151,13 +229,17 @@ void main() {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    setUp(() => planner = FakePlannerService(sampleLearningPlan()));
+    setUp(() {
+      planner = FakePlannerService(sampleLearningPlan());
+      gate = ConfirmationGate();
+    });
 
     test('adjust_pace returns success with updated targets after confirmation',
         () async {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -176,6 +258,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
         onPlanChanged: () => changes++,
       );
 
@@ -186,6 +269,9 @@ void main() {
       });
       expect(changes, 0);
 
+      // The student replied in the chat: a token is only confirmable in a
+      // later student turn than the one that minted it (#3708).
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
@@ -199,6 +285,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -216,7 +303,7 @@ void main() {
         () async {
       final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
         ..successfulLoads = 2; // proposal + confirm resolution succeed
-      final tool = ModifyPlanTool(plannerService: flaky, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: flaky, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'extend',
@@ -235,6 +322,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -252,6 +340,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -270,6 +359,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -289,7 +379,7 @@ void main() {
     test('change_targets reports failure when questions are not persisted',
         () async {
       final noPersist = _NoPersistQuestionsPlannerService(sampleLearningPlan());
-      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'change_targets',
@@ -306,6 +396,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: tripwire,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final requests = <Map<String, dynamic>>[
@@ -332,6 +423,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: tripwire,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final proposal = await tool.execute({
@@ -340,6 +432,7 @@ void main() {
       });
       final token = proposal['confirmationToken'];
 
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'action': 'extend',
         'extendDays': 30,
@@ -356,6 +449,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: plannerWithCalls,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final proposal = await tool.execute({
@@ -364,6 +458,7 @@ void main() {
       });
       final token = proposal['confirmationToken'];
 
+      gate.beginStudentTurn();
       final first = await tool.execute({
         'action': 'extend',
         'extendDays': 3,
@@ -387,7 +482,7 @@ void main() {
       // student's.
       final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
       final planner = FakePlannerService(plan);
-      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
       final paceResult = await _proposeAndConfirm(tool, {
         'action': 'adjust_pace',
@@ -418,6 +513,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({'action': 'nonsense'});
@@ -434,6 +530,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: tripwire,
             localeName: 'en',
+            confirmationGate: gate,
           );
 
           final result = await tool.execute({
@@ -458,6 +555,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: tripwire,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await _proposeAndConfirm(tool, {
@@ -475,6 +573,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({
@@ -488,6 +587,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final paceResult = await _proposeAndConfirm(tool, {
@@ -527,6 +627,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       // 'abc' cannot be parsed, so the tool must treat the
@@ -543,6 +644,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: FakePlannerService(null),
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final result = await tool.execute({
@@ -559,7 +661,7 @@ void main() {
         () async {
       final zeroPlan = sampleLearningPlan().copyWith(targetMinutesPerDay: 0);
       final zeroPlanner = FakePlannerService(zeroPlan);
-      final tool = ModifyPlanTool(plannerService: zeroPlanner, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: zeroPlanner, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'adjust_pace',
@@ -573,7 +675,7 @@ void main() {
 
     test('adjust_pace echoes the persisted target read back from the plan',
         () async {
-      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'adjust_pace',
@@ -588,7 +690,7 @@ void main() {
 
     test('adjust_pace reports failure when nothing was persisted', () async {
       final noPersist = _NoPersistPlannerService(sampleLearningPlan());
-      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'adjust_pace',
@@ -604,7 +706,7 @@ void main() {
         () async {
       final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
       final tripwire = _NoMutationPlannerService(plan);
-      final tool = ModifyPlanTool(plannerService: tripwire, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: tripwire, localeName: 'en', confirmationGate: gate);
 
       final result = await tool.execute({
         'action': 'adjust_pace',
@@ -625,7 +727,7 @@ void main() {
       final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
       final matchingPlanner = FakePlannerService(plan);
       final tool =
-          ModifyPlanTool(plannerService: matchingPlanner, localeName: 'en');
+          ModifyPlanTool(plannerService: matchingPlanner, localeName: 'en', confirmationGate: gate);
 
       final result = await _proposeAndConfirm(tool, {
         'action': 'adjust_pace',
@@ -644,6 +746,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: FakePlannerService(plan),
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final proposal = await tool.execute({
@@ -874,7 +977,11 @@ void main() {
         'confirms (#2120)', () async {
       final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
       final planner = FakePlannerService(plan);
-      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
 
       final proposal = await tool.execute({
         'action': 'adjust_pace',
@@ -883,6 +990,9 @@ void main() {
       final displayedProposal =
           Map<String, dynamic>.from(proposal['proposal'] as Map);
 
+      // The student replied in the chat: a token is only confirmable in a
+      // later student turn than the one that minted it (#3708).
+      gate.beginStudentTurn();
       final result = await tool.execute({
         ...displayedProposal,
         'confirmationToken': proposal['confirmationToken'],
@@ -898,6 +1008,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: throwingPlanner,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final records = <String>[];
@@ -908,6 +1019,7 @@ void main() {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
@@ -929,6 +1041,86 @@ void main() {
         isTrue,
         reason: 'expected logged output to include underlying exception',
       );
+    });
+
+    test(
+        'in a real agent loop, the model cannot consume its own token in the '
+        'same turn (#3708)', () async {
+      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: tripwire,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
+      final registry = ToolRegistry()..register(tool);
+      final loop = AgentLoop(
+        llmService: _SelfConfirmingFakeLlmService(),
+        modelId: 'test-model',
+        toolRegistry: registry,
+        confirmationGate: gate,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Extend my plan by 3 days',
+        studentId: 'student-1',
+        systemPrompt: 'You are a mentor',
+      );
+
+      expect(response.toolCalls, hasLength(2),
+          reason: 'the model proposed and then replayed the token');
+      // The second call really carried the token from the first result...
+      expect(
+        response.toolCalls[1].arguments['confirmationToken'],
+        isA<String>(),
+      );
+      // ...but it was refused because the student has not replied.
+      expect(
+        response.toolCalls[1].result,
+        contains('"requiresConfirmation":true'),
+      );
+      expect(
+        response.toolCalls[1].result,
+        contains('Student confirmation is required'),
+      );
+      expect(tripwire.mutatingCalls, 0,
+          reason: 'the model must never commit its own proposal');
+      expect(tripwire.plan!.dailyPlans.length, 2);
+    });
+
+    test(
+        'the streamed mentor path applies the same turn rule (#3708)',
+        () async {
+      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(
+        plannerService: tripwire,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
+      final registry = ToolRegistry()..register(tool);
+      final loop = AgentLoop(
+        llmService: _SelfConfirmingFakeLlmService(),
+        modelId: 'test-model',
+        toolRegistry: registry,
+        confirmationGate: gate,
+      );
+
+      final calls = <AgentToolCall>[];
+      final stream = loop.runStream(
+        userMessage: 'Extend my plan by 3 days',
+        studentId: 'student-1',
+        systemPrompt: 'You are a mentor',
+        onToolCall: (call) async => calls.add(call),
+      );
+      await stream.drain<void>();
+
+      expect(calls, hasLength(2),
+          reason: 'the model proposed and then replayed the token');
+      expect(calls[1].arguments['confirmationToken'], isA<String>());
+      expect(calls[1].result, contains('"requiresConfirmation":true'));
+      expect(calls[1].result, contains('Student confirmation is required'));
+      expect(tripwire.mutatingCalls, 0,
+          reason: 'the streamed path must enforce the same rule');
+      expect(tripwire.plan!.dailyPlans.length, 2);
     });
   });
 }

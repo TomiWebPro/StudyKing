@@ -30,14 +30,18 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/settings/presentation/backup_box_labels.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/migration_quarantine_tile.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -503,7 +507,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: DirectionalChevron(),
+                // Dense navigation rows keep the fixed 24dp glyph (the
+                // documented DirectionalChevron.size opt-out): the page must
+                // not grow with text scale, only its text.
+                trailing: const DirectionalChevron(size: AppIconSize.action),
                 onTap: () async {
                   // The provider owns the single scheduler; sync the current
                   // settings as a side-effect-free snapshot so a manual run
@@ -607,6 +614,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onAutoBackup: _showAutoBackupDialog,
                 isImporting: _importInProgress,
               ),
+              const MigrationQuarantineTile(),
             ]),
             _section(l10n.aboutSection, [
               _tile(l10n.aboutStudyKing, l10n.versionInfo, Icons.info,
@@ -688,7 +696,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: onTap,
     );
   }
@@ -738,7 +746,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(healthIcon, color: healthColor),
       title: Text(l10n.connectionHealth),
       subtitle: Text(healthLabel),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
     );
   }
@@ -1784,49 +1792,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  String _boxDisplayName(String boxName) {
-    final l10n = AppLocalizations.of(context)!;
-    switch (boxName) {
-      case HiveBoxNames.subjects: return l10n.backupBoxSubjects;
-      case HiveBoxNames.topics: return l10n.backupBoxTopics;
-      case HiveBoxNames.questions: return l10n.backupBoxQuestions;
-      case HiveBoxNames.sources: return l10n.backupBoxSources;
-      case HiveBoxNames.lessons: return l10n.backupBoxLessons;
-      case HiveBoxNames.lessonBlocks: return l10n.backupBoxLessonBlocks;
-      case HiveBoxNames.sessionsTyped: return l10n.backupBoxSessionsTyped;
-      case HiveBoxNames.sessions: return l10n.backupBoxSessions;
-      case HiveBoxNames.masteryStates: return l10n.backupBoxMasteryStates;
-      case HiveBoxNames.questionMasteryStates: return l10n.backupBoxQuestionMasteryStates;
-      case HiveBoxNames.questionEvaluations: return l10n.backupBoxQuestionEvaluations;
-      case HiveBoxNames.learningPlans: return l10n.backupBoxLearningPlans;
-      case HiveBoxNames.planAdherence: return l10n.backupBoxPlanAdherence;
-      case HiveBoxNames.planAdherenceMetrics: return l10n.backupBoxPlanAdherenceMetrics;
-      case HiveBoxNames.masteryImprovementMetrics: return l10n.backupBoxMasteryImprovementMetrics;
-      case HiveBoxNames.conversations: return l10n.backupBoxConversations;
-      case HiveBoxNames.tutorSessions: return l10n.backupBoxTutorSessions;
-      case HiveBoxNames.topicDependencies: return l10n.backupBoxTopicDependencies;
-      case HiveBoxNames.settings: return l10n.backupBoxSettings;
-      case HiveBoxNames.profile: return l10n.backupBoxProfile;
-      case HiveBoxNames.answers: return l10n.backupBoxAnswers;
-      case HiveBoxNames.attempts: return l10n.backupBoxAttempts;
-      case HiveBoxNames.badges: return l10n.backupBoxBadges;
-      case HiveBoxNames.engagementNudges: return l10n.backupBoxEngagementNudges;
-      case HiveBoxNames.focusSessions: return l10n.backupBoxFocusSessions;
-      case HiveBoxNames.pendingActions: return l10n.backupBoxPendingActions;
-      case HiveBoxNames.progress: return l10n.backupBoxProgress;
-      case HiveBoxNames.tasks: return l10n.backupBoxTasks;
-      case HiveBoxNames.studentAvailability: return l10n.backupBoxStudentAvailability;
-      case HiveBoxNames.roadmaps: return l10n.backupBoxRoadmaps;
-      case HiveBoxNames.llmTasks: return l10n.backupBoxLlmTasks;
-      case HiveBoxNames.llmUsageRecords: return l10n.backupBoxLlmUsageRecords;
-      case HiveBoxNames.agentMemory: return l10n.backupBoxAgentMemory;
-      case HiveBoxNames.examResults: return l10n.backupBoxExamResults;
-      case HiveBoxNames.studentId: return l10n.backupBoxStudentId;
-      case HiveBoxNames.dashboardLayoutPrefs: return l10n.backupBoxDashboardLayout;
-      case HiveBoxNames.dbVersion: return l10n.backupBoxDbVersion;
-      default: return boxName;
-    }
-  }
+  String _boxDisplayName(String boxName) =>
+      backupBoxDisplayName(AppLocalizations.of(context)!, boxName);
 
   Future<void> _importBackup() async {
     if (_importInProgress) return;
@@ -2043,36 +2010,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
       }
 
-      // A legacy settings record may still carry plaintext API keys: older
-      // builds persisted them in the settings JSON. Move them into secure
-      // storage before the restore rewrites the record without them, so a
-      // backup restore cannot silently discard the keys (#1371).
-      final legacyCredentials = DataBackupService.extractLegacyCredentials(
-        filteredData[HiveBoxNames.settings] ?? const [],
-      );
-      if (legacyCredentials.isNotEmpty) {
-        final secure = ref.read(secureApiKeyServiceProvider);
-        for (final entry in legacyCredentials.entries) {
-          final saved = entry.key == 'apiKey'
-              ? await secure.saveApiKey(entry.value)
-              : await secure.saveBackupApiKey(entry.value);
-          if (saved.isFailure) {
-            _logger.w(
-              'Failed to preserve legacy ${entry.key} during restore',
-              saved.error,
-            );
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(l10n.importFailedWithError(
-                  saved.error ?? l10n.somethingWentWrong,
-                )),
-              ));
-            }
-            return;
-          }
-        }
-      }
-
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -2093,6 +2030,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // restores legacy session boxes while db_version is device state, so
       // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
+
+      // A legacy settings record may still carry plaintext API keys: older
+      // builds persisted them in the settings JSON. Move them into secure
+      // storage once the restore actually rewrote the record without them,
+      // so a backup restore cannot silently discard the keys (#1371).
+      // A merge restore skips the settings record (its key always exists) and
+      // a failed restore returns above, so in both cases the current keys
+      // stay untouched (#3368).
+      if (restoreMethod != 'merge') {
+        final legacyCredentials = DataBackupService.extractLegacyCredentials(
+          filteredData[HiveBoxNames.settings] ?? const [],
+        );
+        if (legacyCredentials.isNotEmpty) {
+          final secure = ref.read(secureApiKeyServiceProvider);
+          for (final entry in legacyCredentials.entries) {
+            final saved = entry.key == 'apiKey'
+                ? await secure.saveApiKey(entry.value)
+                : await secure.saveBackupApiKey(entry.value);
+            if (saved.isFailure) {
+              _logger.w(
+                'Failed to preserve legacy ${entry.key} after restore',
+                saved.error,
+              );
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(l10n.legacyApiKeysNotPreserved(
+                    saved.error ?? l10n.somethingWentWrong,
+                  )),
+                ));
+              }
+              break;
+            }
+          }
+        }
+      }
       if (mounted) {
         // One shared account-scoped invalidation list: the same providers are
         // dropped on sign-out and delete-account (see llm_config_reset.dart).
@@ -2692,18 +2664,43 @@ class _FailedUploadsTile extends ConsumerStatefulWidget {
 class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
   static final Logger _logger = const Logger('_FailedUploadsTile');
   int _failedCount = 0;
+  late final SourceRepository _sourceRepo;
+  StreamSubscription<void>? _changesSubscription;
 
   @override
   void initState() {
     super.initState();
-    _loadFailedCount();
+    _sourceRepo = ref.read(sourceRepositoryProvider);
+    unawaited(_watchFailedUploads());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_changesSubscription?.cancel() ?? Future<void>.value());
+    super.dispose();
+  }
+
+  /// Opens the sources box once and keeps the badge live off the box's change
+  /// stream: an upload that fails (or is retried/deleted) while Settings is in
+  /// the stack updates the count instead of leaving the initState snapshot
+  /// (#611).
+  Future<void> _watchFailedUploads() async {
+    try {
+      await _sourceRepo.init();
+      if (!mounted) return;
+      _changesSubscription = _sourceRepo.watchChanges().listen(
+        (_) => _loadFailedCount(),
+        onError: (Object e) => _logger.w('Failed uploads watch stopped', e),
+      );
+      await _loadFailedCount();
+    } catch (e) {
+      _logger.w('Failed to watch failed uploads', e);
+    }
   }
 
   Future<void> _loadFailedCount() async {
     try {
-      final repo = SourceRepository();
-      await repo.init();
-      final failedResult = await repo.getFailed();
+      final failedResult = await _sourceRepo.getFailed();
       if (failedResult.isFailure) {
         _logger.w('Failed to load failed count: ${failedResult.error}');
         return;
@@ -2729,7 +2726,7 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
       subtitle: Text(_failedCount > 0
           ? l10n.sourceCountFailed(_failedCount)
           : l10n.noFailedUploads),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }
@@ -2789,7 +2786,7 @@ class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
       subtitle: Text(_activeCount > 0 || _failedCount > 0
           ? l10n.viewActiveAiTasks
           : l10n.noActiveAiTasks),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.llmTasks),
     );
   }
@@ -2877,7 +2874,7 @@ class _PrepBudgetSection extends ConsumerWidget {
 
     if (!budget.enabled) {
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           loadErrorBanner,
           saveErrorBanner,
@@ -2905,7 +2902,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     final costs = service.costByCategory();
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         loadErrorBanner,
         saveErrorBanner,
@@ -3000,85 +2997,88 @@ class _QuietHoursSection extends ConsumerWidget {
       fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
     );
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.quietHours,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.quietHoursDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            if (hasQuietHours) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursStart,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: startHour.value,
-                        items: startHour.items,
-                        onChanged: enabled
-                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursEnd,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: endHour.value,
-                        items: endHour.items,
-                        onChanged: enabled
-                            ? (v) =>
-                                onQuietHoursChanged(budget.quietHoursStart, v)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.quietHours,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
+                      )),
+              const SizedBox(height: 4),
+              Text(l10n.quietHoursDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              if (hasQuietHours) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursStart,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: startHour.value,
+                          items: startHour.items,
+                          onChanged: enabled
+                              ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                icon: const Icon(Icons.clear),
-                label: Text(l10n.clearQuietHours),
-                onPressed: enabled
-                    ? () => onQuietHoursChanged(null, null)
-                    : null,
-              ),
-            ],
-            if (!hasQuietHours)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextButton.icon(
-                  icon: const Icon(Icons.schedule),
-                  label: Text(l10n.setQuietHours),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursEnd,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: endHour.value,
+                          items: endHour.items,
+                          onChanged: enabled
+                              ? (v) =>
+                                  onQuietHoursChanged(budget.quietHoursStart, v)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.clear),
+                  label: Text(l10n.clearQuietHours),
                   onPressed: enabled
-                      ? () => _pickQuietHours(context)
+                      ? () => onQuietHoursChanged(null, null)
                       : null,
                 ),
-              ),
-          ],
+              ],
+              if (!hasQuietHours)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.schedule),
+                    label: Text(l10n.setQuietHours),
+                    onPressed: enabled
+                        ? () => _pickQuietHours(context)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -3131,56 +3131,59 @@ class _PerSubjectPrepSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectListProvider);
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.perSubjectPrep,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.perSubjectPrepDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            const SizedBox(height: 8),
-            subjectsAsync.when(
-              data: (subjects) {
-                if (subjects.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(l10n.noSubjectsAdded,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            )),
-                  );
-                }
-                return Column(
-                  children: subjects.map((subject) {
-                    final isEnabled = budget.isPrepEnabledForSubject(subject.id);
-                    return SwitchListTile(
-                      title: Text(subject.name),
-                      value: isEnabled,
-                      onChanged: onSubjectToggled == null
-                          ? null
-                          : (v) => onSubjectToggled!(subject.id, v),
-                    );
-                  }).toList(),
-                );
-              },
-              loading: () => const Center(child: LoadingIndicator()),
-              error: (e, st) => Text(l10n.failedToLoadSubjects,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.perSubjectPrep,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
                       )),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(l10n.perSubjectPrepDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              const SizedBox(height: 8),
+              subjectsAsync.when(
+                data: (subjects) {
+                  if (subjects.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(l10n.noSubjectsAdded,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              )),
+                    );
+                  }
+                  return Column(
+                    children: subjects.map((subject) {
+                      final isEnabled = budget.isPrepEnabledForSubject(subject.id);
+                      return SwitchListTile(
+                        title: Text(subject.name),
+                        value: isEnabled,
+                        onChanged: onSubjectToggled == null
+                            ? null
+                            : (v) => onSubjectToggled!(subject.id, v),
+                      );
+                    }).toList(),
+                  );
+                },
+                loading: () => const Center(child: LoadingIndicator()),
+                error: (e, st) => Text(l10n.failedToLoadSubjects,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        )),
+              ),
+            ],
+          ),
         ),
       ),
     );

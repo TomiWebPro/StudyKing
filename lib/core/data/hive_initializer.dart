@@ -2,7 +2,8 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
@@ -56,6 +57,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/mastery_improvement_metric_model.dart';
+import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'database_migration.dart';
 import 'hive_box_names.dart';
@@ -151,6 +153,39 @@ class HiveKeyUnavailableException implements Exception {
 
   @override
   String toString() => '$message${cause == null ? '' : ' ($cause)'}';
+}
+
+/// Records preserved in quarantine because the encryption migration could
+/// not read them (#3817).
+///
+/// Each entry describes one `<box>_sk_quarantine` box next to the original
+/// box. Quarantine boxes are encrypted with the same key as the study data,
+/// so preserved records never stay on disk in plaintext.
+class HiveQuarantineEntry {
+  /// Name of the box whose records were quarantined.
+  final String boxName;
+
+  /// Number of preserved entries in the quarantine box.
+  final int recordCount;
+
+  const HiveQuarantineEntry({required this.boxName, required this.recordCount});
+}
+
+/// Outcome of [HiveInitializer.retryQuarantinedRecords].
+class HiveQuarantineRepairReport {
+  /// Records that could be moved back into their box.
+  final int repaired;
+
+  /// Records that still cannot be read by their box and stay quarantined.
+  final int remaining;
+
+  const HiveQuarantineRepairReport({
+    required this.repaired,
+    required this.remaining,
+  });
+
+  /// Whether nothing is left in quarantine.
+  bool get isComplete => remaining == 0;
 }
 
 class HiveInitializer {
@@ -303,33 +338,103 @@ class HiveInitializer {
 
   /// Reads the Hive data key, migrating the one written by older builds
   /// into [dataKeyStorage] on first run after the update.
-  static Future<String?> _readDataKey() async {
+  static Future<String?> _readDataKey() => _readDataKeyFrom(
+    dataKeyStorage,
+    _legacyDataKeyStorage,
+    // Only Android gives the isolated storage its own namespace. On other
+    // platforms both instances address the same underlying entry, so
+    // "cleaning up" a legacy copy found next to a current key would delete
+    // the live key.
+    retryLegacyCleanup:
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+  );
+
+  /// [readDataKeyForTest] lets tests inject storages into the migration
+  /// logic without touching the real secure storage.
+  @visibleForTesting
+  static Future<String?> readDataKeyForTest({
+    required FlutterSecureStorage dataKeyStorage,
+    required FlutterSecureStorage legacyDataKeyStorage,
+    bool retryLegacyCleanup = true,
+  }) => _readDataKeyFrom(
+    dataKeyStorage,
+    legacyDataKeyStorage,
+    retryLegacyCleanup: retryLegacyCleanup,
+  );
+
+  /// Migrates a legacy key into the isolated storage.
+  ///
+  /// Only a failed write or verification of the migrated key is fatal: the
+  /// key is then the only way to decrypt the boxes. Deleting the legacy
+  /// copy is best-effort (#3517) because the verified copy is already
+  /// usable, and it is retried on later launches while it still exists.
+  static Future<String?> _readDataKeyFrom(
+    FlutterSecureStorage dataKey,
+    FlutterSecureStorage legacyDataKey, {
+    required bool retryLegacyCleanup,
+  }) async {
+    String? current;
     try {
-      final current = await dataKeyStorage.read(key: _keyName);
-      if (current != null) return current;
+      current = await dataKey.read(key: _keyName);
     } catch (e) {
       _logger.w('Failed to read the Hive data key from secure storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
     }
+    if (current != null) {
+      // A previous migration may have failed to delete the legacy copy;
+      // retry that cleanup without ever blocking startup on it.
+      if (retryLegacyCleanup) {
+        await _deleteLegacyDataKey(legacyDataKey, 'after an earlier migration');
+      }
+      return current;
+    }
+    String? legacy;
     try {
-      final legacy = await _legacyDataKeyStorage.read(key: _keyName);
-      if (legacy == null) return null;
-      await dataKeyStorage.write(key: _keyName, value: legacy);
-      final migrated = await dataKeyStorage.read(key: _keyName);
-      if (migrated == legacy) {
-        // Verified copy: drop the unprotected original so an API-key
-        // storage reset can no longer take the data key with it.
-        await _legacyDataKeyStorage.delete(key: _keyName);
-      } else {
+      legacy = await legacyDataKey.read(key: _keyName);
+    } catch (e) {
+      // Cannot tell "no legacy key" from "unreadable legacy key"; a null
+      // return would provision a fresh key over existing encrypted data.
+      _logger.w('Failed to read the legacy Hive data key', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+    if (legacy == null) return null;
+    try {
+      await dataKey.write(key: _keyName, value: legacy);
+      final migrated = await dataKey.read(key: _keyName);
+      if (migrated != legacy) {
         // Keep the key that is known to open the data, and drop the bad copy
         // so the next launch copies it again (#4009).
         _logger.w('The copied Hive data key does not match the original');
-        await dataKeyStorage.delete(key: _keyName);
+        await dataKey.delete(key: _keyName);
+        return legacy;
       }
-      return legacy;
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
+    }
+    await _deleteLegacyDataKey(legacyDataKey, 'after migration');
+    return legacy;
+  }
+
+  /// Drops the legacy copy once the isolated one is verified, so an
+  /// API-key storage reset can no longer take the data key with it.
+  ///
+  /// Never fatal: a failure here leaves the verified key usable and the
+  /// cleanup is retried on the next launch (#3517).
+  static Future<void> _deleteLegacyDataKey(
+    FlutterSecureStorage legacyDataKey,
+    String reason,
+  ) async {
+    try {
+      if (await legacyDataKey.read(key: _keyName) == null) return;
+      await legacyDataKey.delete(key: _keyName);
+    } catch (e, stack) {
+      _logger.w(
+        'Failed to delete the legacy Hive data key ($reason); '
+        'will retry on a later launch',
+        e,
+        stack,
+      );
     }
   }
 
@@ -426,6 +531,74 @@ class HiveInitializer {
   // Migration gave up; the legacy plaintext box is kept and not retried.
   static const _phaseMigrationFailed = 3;
 
+  /// Suffix of the encrypted box preserving records the migration could not
+  /// read (#3817). Never opened as plaintext.
+  static String _quarantineName(String name) => '${name}_sk_quarantine';
+
+  /// Whether the encryption manifest is open, i.e. the app already unlocked
+  /// the study data. Used to skip quarantine reads before startup.
+  static bool get storageIsUnlocked => Hive.isBoxOpen(_manifestName);
+
+  static Future<({Box<int> manifest, List<int> key})> _vault() async {
+    final unlocking = _unlocking ??= _unlock();
+    return _awaitUnlock(unlocking);
+  }
+
+  /// The already-open box [name], recovered with its exact type.
+  ///
+  /// [Hive.box] rejects any other type argument even when the box is open,
+  /// and the opened type is only known from [visitBoxes].
+  static Box<dynamic>? _openedBox(String name) {
+    if (!Hive.isBoxOpen(name)) return null;
+    Box<dynamic>? opened;
+    visitBoxes(<T>(String boxName) {
+      if (boxName.toLowerCase() == name) {
+        opened = Hive.box<T>(boxName);
+      }
+    });
+    return opened;
+  }
+
+  /// Opens the quarantine box of [name] with the study-data cipher.
+  ///
+  /// A plaintext quarantine would leak exactly the records the migration is
+  /// encrypting, so this always uses [cipher].
+  static Future<Box<dynamic>?> _openQuarantine(
+    String name,
+    HiveCipher cipher,
+  ) async {
+    try {
+      return await _open<dynamic>(_quarantineName(name), cipher);
+    } catch (e, stack) {
+      _logger.w('Failed to open the quarantine box of "$name"', e, stack);
+      return null;
+    }
+  }
+
+  /// Preserves [value] under [key] in [quarantine].
+  ///
+  /// Returns whether it was preserved.
+  static Future<bool> _quarantineValue(
+    Box<dynamic>? quarantine,
+    dynamic key,
+    dynamic value,
+    String name,
+  ) async {
+    if (quarantine == null) return false;
+    try {
+      await quarantine.put(key, value);
+      await quarantine.flush();
+      return true;
+    } catch (e, stack) {
+      _logger.w(
+        'Failed to preserve record "$key" of box "$name" in quarantine',
+        e,
+        stack,
+      );
+      return false;
+    }
+  }
+
   static Future<Box<T>> _openEncrypted<T>(String name) async {
     if (!Hive.isBoxOpen(_manifestName) && _opening.isEmpty) _unlocking = null;
     final unlocking = _unlocking ??= _unlock();
@@ -470,47 +643,72 @@ class HiveInitializer {
 
   /// Encrypts a legacy plaintext box into [staging].
   ///
-  /// One unreadable record must not abort startup: the original box is kept
-  /// intact and the failure is recorded in the manifest so the migration is
-  /// not retried on every launch (#786).
+  /// One unreadable record must not abort startup and must not keep the whole
+  /// box in plaintext: the record is preserved in the encrypted quarantine box
+  /// and the readable records still migrate. Only when a record can neither be
+  /// read nor preserved is the original box kept intact (#786, #3817).
   static Future<int> _migratePlaintextBox<T>(
     String name,
     String staging,
     Box<int> manifest,
     HiveCipher cipher,
   ) async {
-    final old = await _open<T>(name, null);
+    // The plaintext box is only copied, never used as T, so opening it as
+    // dynamic lets a wrong-typed record reach the typed quarantine below
+    // instead of failing the whole box.
+    final old = await _open<dynamic>(name, null);
+    Box<dynamic>? quarantine;
+    var failed = 0;
+    var preserved = 0;
     try {
       if (await Hive.boxExists(staging)) {
         await Hive.deleteBoxFromDisk(staging);
       }
       final copy = await _open<List>(staging, cipher);
-      var failed = 0;
       try {
-        for (final key in old.keys) {
+        for (final key in old.keys.toList()) {
           try {
             await copy.put(key, [_wrapForMigration(old.get(key))]);
-          } catch (e) {
+          } catch (e, stack) {
             failed++;
             _logger.w(
               'Skipping unreadable record "$key" of box $name while '
               'encrypting it',
               e,
+              stack,
             );
+            quarantine ??= await _openQuarantine(name, cipher);
+            dynamic value;
+            var readable = true;
+            try {
+              value = old.get(key);
+            } catch (_) {
+              readable = false;
+            }
+            if (readable &&
+                await _quarantineValue(quarantine, key, value, name)) {
+              preserved++;
+            }
           }
         }
         await copy.flush();
       } finally {
         await copy.close();
       }
-      if (failed > 0) {
+      if (failed > preserved) {
         _logger.w(
-          'Encryption migration of box $name failed for $failed record(s); '
-          'keeping the original plaintext box',
+          'Encryption migration of box $name could not preserve $failed '
+          'record(s); keeping the original plaintext box',
         );
         await manifest.put(name, _phaseMigrationFailed);
         await manifest.flush();
         return _phaseMigrationFailed;
+      }
+      if (failed > 0) {
+        _logger.w(
+          'Encryption migration of box $name preserved $failed unreadable '
+          'record(s) in quarantine',
+        );
       }
       await manifest.put(name, _phaseStaged);
       await manifest.flush();
@@ -535,9 +733,9 @@ class HiveInitializer {
 
   /// Swaps a fully staged encrypted box into place.
   ///
-  /// Unreadable staging values are skipped instead of aborting startup, and
-  /// the original box is only deleted once every value could be unwrapped
-  /// (#786).
+  /// Unreadable staging values are preserved in the encrypted quarantine box
+  /// instead of aborting startup, and the original box is only deleted once
+  /// every value was either migrated or preserved (#786, #3817).
   static Future<int> _finishMigration<T>(
     String name,
     String staging,
@@ -557,37 +755,47 @@ class HiveInitializer {
     }
     final copy = await _open<List>(staging, cipher);
     final data = <dynamic, T>{};
+    Box<dynamic>? quarantine;
     var failed = 0;
+    var preserved = 0;
     try {
-      for (final key in copy.keys) {
+      for (final key in copy.keys.toList()) {
+        dynamic value;
+        var unreadable = false;
         try {
           final wrapped = copy.get(key);
-          final value = wrapped is List && wrapped.length == 1
+          value = wrapped is List && wrapped.length == 1
               ? wrapped.first
               : wrapped;
-          if (value is T) {
-            data[key] = value;
-          } else {
-            failed++;
-            _logger.w(
-              'Skipping unreadable record "$key" of staging box $staging',
-            );
-          }
-        } catch (e) {
-          failed++;
+        } catch (e, stack) {
+          unreadable = true;
           _logger.w(
             'Skipping unreadable record "$key" of staging box $staging',
             e,
+            stack,
           );
+        }
+        if (!unreadable && value is T) {
+          data[key] = value;
+          continue;
+        }
+        failed++;
+        if (!unreadable) {
+          _logger.w('Skipping unreadable record "$key" of staging box $staging');
+        }
+        quarantine ??= await _openQuarantine(name, cipher);
+        if (!unreadable &&
+            await _quarantineValue(quarantine, key, value, name)) {
+          preserved++;
         }
       }
     } finally {
       await copy.close();
     }
-    if (failed > 0 && await Hive.boxExists(name)) {
+    if (failed > preserved && await Hive.boxExists(name)) {
       _logger.w(
-        'Migration of box $name failed for $failed record(s); keeping the '
-        'original box',
+        'Migration of box $name could not preserve $failed record(s); '
+        'keeping the original box',
       );
       await manifest.put(name, _phaseMigrationFailed);
       await manifest.flush();
@@ -595,8 +803,8 @@ class HiveInitializer {
     }
     if (failed > 0) {
       _logger.w(
-        'Migration of box $name dropped $failed unreadable record(s) '
-        'because the original box is already gone',
+        'Migration of box $name preserved $failed unreadable record(s) '
+        'in quarantine',
       );
     }
     await Hive.deleteBoxFromDisk(name);
@@ -842,6 +1050,94 @@ class HiveInitializer {
     }
   }
 
+  /// Reads the quarantine state of the study boxes (#3817).
+  ///
+  /// Returns one entry per quarantine box that still holds records, so the
+  /// UI can surface a migration that could not fully read a box instead of
+  /// relying on log lines. Empty when nothing is quarantined.
+  static Future<Result<List<HiveQuarantineEntry>>> quarantinedBoxes() async {
+    try {
+      final vault = await _vault();
+      final cipher = HiveAesCipher(vault.key);
+      final entries = <HiveQuarantineEntry>[];
+      for (final name in _types.keys) {
+        final quarantineName = _quarantineName(name);
+        if (!await Hive.boxExists(quarantineName)) continue;
+        final quarantine = Hive.isBoxOpen(quarantineName)
+            ? Hive.box<dynamic>(quarantineName)
+            : await _open<dynamic>(quarantineName, cipher);
+        if (quarantine.isEmpty) continue;
+        entries.add(
+          HiveQuarantineEntry(boxName: name, recordCount: quarantine.length),
+        );
+      }
+      return Result.success(entries);
+    } catch (e, stack) {
+      _logger.w('Failed to read the Hive quarantine state', e, stack);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Retries moving quarantined records back into their boxes (#3817).
+  ///
+  /// A record is repaired when its box can read it again, e.g. after an app
+  /// update fixed an adapter. Records that still fail stay in quarantine.
+  static Future<Result<HiveQuarantineRepairReport>>
+  retryQuarantinedRecords() async {
+    var repaired = 0;
+    var remaining = 0;
+    try {
+      final vault = await _vault();
+      final cipher = HiveAesCipher(vault.key);
+      for (final name in _types.keys) {
+        final quarantineName = _quarantineName(name);
+        if (!await Hive.boxExists(quarantineName)) continue;
+        final quarantine = Hive.isBoxOpen(quarantineName)
+            ? Hive.box<dynamic>(quarantineName)
+            : await _open<dynamic>(quarantineName, cipher);
+        final target = _openedBox(name);
+        for (final key in quarantine.keys.toList()) {
+          if (target == null) {
+            remaining++;
+            continue;
+          }
+          final value = quarantine.get(key);
+          // Deleting detaches a HiveObject from this box, which is what
+          // lets the target box accept the same instance.
+          await quarantine.delete(key);
+          try {
+            await target.put(key, value);
+            repaired++;
+          } catch (e, stack) {
+            _logger.w(
+              'Quarantined record "$key" of box "$name" is still unreadable',
+              e,
+              stack,
+            );
+            try {
+              await quarantine.put(key, value);
+            } catch (e, stack) {
+              _logger.w(
+                'Failed to restore quarantined record "$key" of box "$name"',
+                e,
+                stack,
+              );
+            }
+            remaining++;
+          }
+        }
+        if (target != null) await target.flush();
+        await quarantine.flush();
+      }
+      return Result.success(
+        HiveQuarantineRepairReport(repaired: repaired, remaining: remaining),
+      );
+    } catch (e, stack) {
+      _logger.w('Failed to retry quarantined Hive records', e, stack);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Deletes the Hive data key and every encrypted box file from this device.
   ///
   /// [Box.clear] only removes records: the encrypted box files stay on disk
@@ -849,15 +1145,19 @@ class HiveInitializer {
   /// calls this after clearing the study data, so neither the ciphertext nor
   /// the key survives (#1184).
   ///
-  /// Closes all boxes first, deletes every known box file (manifest and
-  /// migration staging included), then removes the key from the isolated and
-  /// legacy secure storages. A fresh key is provisioned the next time a box
-  /// is opened.
+  /// Closes all boxes first, deletes every known box file (manifest, migration
+  /// staging and quarantine included), then removes the key from the isolated
+  /// and legacy secure storages. A fresh key is provisioned the next time a
+  /// box is opened.
   static Future<void> clearStorageKey() async {
     await closeAll();
     final failures = <(Object, StackTrace)>[];
     final boxNames = <String>{
-      for (final name in _types.keys) ...[name, '${name}_sk_staging'],
+      for (final name in _types.keys) ...[
+        name,
+        '${name}_sk_staging',
+        _quarantineName(name),
+      ],
       _manifestName,
     };
     for (final name in boxNames) {

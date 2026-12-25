@@ -57,10 +57,12 @@ class MasteryGraphService {
       return topicDependencyInit;
     }
 
-    return Result.capture(
-      () => questionEvaluationRepo.init(),
-      context: 'MasteryGraphService.init',
-    );
+    final evaluationInit = await questionEvaluationRepo.init();
+    if (evaluationInit.isFailure) {
+      _logger.w(
+          'QuestionEvaluationRepository init failed', evaluationInit.error);
+    }
+    return evaluationInit;
   }
 
   Future<Result<void>> recordTopicAttempt({

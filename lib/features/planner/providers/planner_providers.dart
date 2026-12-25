@@ -458,7 +458,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       } else {
         state = state.copyWith(
           isGenerating: false,
-          error: l10n.failedToGeneratePlan,
+          error: planResult.error ?? l10n.failedToGeneratePlan,
         );
       }
     } catch (e) {
@@ -519,7 +519,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       } else {
         state = state.copyWith(
           isGenerating: false,
-          error: l10n.failedToGenerateSyllabusPlan,
+          error: planResult.error ?? l10n.failedToGenerateSyllabusPlan,
         );
       }
     } catch (e) {

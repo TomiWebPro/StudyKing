@@ -1,3 +1,4 @@
+import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -51,6 +53,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
@@ -221,6 +224,16 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 }
 
+class _FocusVisitSettings extends _FakeSettingsRepository {
+  int visits = 0;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
+  }
+}
+
 class _FakeStudyProgressTracker extends StudyProgressTracker {
   _FakeStudyProgressTracker()
     : super(
@@ -263,6 +276,9 @@ class _StubStudentIdService extends StudentIdService {
   final int daysSinceLastActivity;
 
   // No Hive in widget tests: the real init opens the student-id box.
+  @override
+  Future<void> init() async {}
+
   @override
   Future<void> init() async {}
 
@@ -353,6 +369,22 @@ class _FakePlannerService extends PlannerService {
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     loadExistingPlanCalls++;
     return planResult;
+  }
+}
+
+/// Planner stub recording the booked-lesson restores requested by the
+/// orphaned-session discard path (#3662).
+class _RecordingRestorePlannerService extends PlannerService {
+  _RecordingRestorePlannerService() : super(fixedStudentId: 'test-student');
+
+  final List<String> restoredTutorSessionIds = [];
+
+  @override
+  Future<Result<int>> restoreBookedLessonForTutorSession(
+    String tutorSessionId,
+  ) async {
+    restoredTutorSessionIds.add(tutorSessionId);
+    return Result.success(1);
   }
 }
 
@@ -485,6 +517,9 @@ Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
         masteryGraphServiceProvider
             .overrideWithValue(_FakeMasteryGraphService()),
         llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        // #1156: the startup gate awaits this; the shell tests do
+        // not exercise real LLM box init.
+        llmCoreServicesReadyProvider.overrideWith((ref) => Future<void>.value()),
         mentorProgressTrackerProvider
             .overrideWithValue(_FakeStudyProgressTracker()),
         mentorModelIdProvider.overrideWithValue('test-model'),
@@ -734,6 +769,8 @@ void main() {
       await LessonFeedbackRepository().init();
       await PlanRepository().init();
       await SessionRepository().init();
+      await FocusSessionRepository().init();
+      await StudentIdService.shared.init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
       await PendingActionRepository().init();
@@ -749,6 +786,8 @@ void main() {
       await ConceptMapRepository().init();
       await FlashcardRepository().init();
       await StudyGuideRepository().init();
+      await StudentIdService.shared.init();
+      expect(StudentIdService.shared.getStudentId().isSuccess, isTrue);
     });
 
 
@@ -839,6 +878,19 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 3);
+    });
+
+    testWidgets('only opening Focus consumes its first visit (#3516)',
+        (tester) async {
+      final settings = _FocusVisitSettings();
+      await tester.pumpWidget(_buildTestApp(settingsRepository: settings));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 0);
+
+      await tester.tap(find.text('Focus'));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
     });
 
     testWidgets('switching to focus mode tab updates selected index', (
@@ -1182,7 +1234,6 @@ void main() {
       'initialized root app builds the shell and resolves the live mentor (#1127)',
       (tester) async {
         await _pumpRootApp(tester);
-
         expect(find.byType(MainScreen), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -1211,6 +1262,104 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('only foreground heartbeats refresh student activity (#3455)',
+        (tester) async {
+      final service = StudentIdService.shared;
+      final box = Hive.box(HiveBoxNames.studentId);
+      final old = DateTime.now().subtract(const Duration(days: 3));
+      await tester.runAsync(() => box.put('lastActivityAt', old.toIso8601String()));
+      await _pumpRootApp(tester);
+      final binding = tester.binding;
+      try {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(hours: 25));
+        expect(service.getLastActivityAt(), old);
+        expect(service.getDaysSinceLastActivity(), greaterThanOrEqualTo(1));
+      } finally {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump();
+      expect(service.getDaysSinceLastActivity(), 0);
+
+      final resumedAt = service.getLastActivityAt()!;
+      await tester.pump(const Duration(hours: 1));
+      expect(service.getLastActivityAt()!.isAfter(resumedAt), isTrue);
+    });
+
+    testWidgets(
+      'keyless mentor still reaches the scheduler for local wellbeing checks (#3343)',
+      (tester) async {
+        // A keyless student: the mentor cannot call the LLM, but the
+        // scheduler's only mentor use is the local wellbeing check, so it
+        // must still receive it.
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+        expect(mentor.hasApiKey, isFalse);
+        final recordingScheduler = _RecordingEngagementScheduler();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              engagementSchedulerProvider.overrideWithValue(
+                recordingScheduler,
+              ),
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        // Pre-#3343 main.dart gated this on `hasApiKey`, so the scheduler
+        // never got a mentor and `_sendMentorNudges` returned immediately.
+        expect(recordingScheduler.lastMentor, same(mentor));
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'a reset-initiated startup offers the backup restore entry (#3403)',
@@ -1291,6 +1440,10 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              // #1156: the startup gate awaits this; the shell tests do
+              // not exercise real LLM box init.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1394,6 +1547,10 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              // #1156: the startup gate awaits this; the shell tests do
+              // not exercise real LLM box init.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1791,5 +1948,88 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'discarding an orphaned session restores its booked lesson (#3662)',
+      (tester) async {
+        final tutorRepo = _OrphanedSessionTutorSessionRepository(
+          saveResult: Result<void>.success(null),
+        );
+        final planner = _RecordingRestorePlannerService();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            plannerService: planner,
+            studentIdService: _StubStudentIdService(),
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+
+        await tester.tap(
+          find.widgetWithText(FilledButton, l10n.discardAndExit),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tutorRepo.saveSessionCalls, 1);
+        // The booked planner row is a separate record: the discard must ask
+        // the planner to release it for rescheduling.
+        expect(planner.restoredTutorSessionIds, ['orphan-session']);
+      },
+    );
   });
+}
+
+/// Minimal [EngagementScheduler] double: records the mentor the root app
+/// pushes into the scheduler, so the wiring can be asserted without the real
+/// scheduler's Hive/plugin side effects.
+class _RecordingEngagementScheduler implements EngagementScheduler {
+  MentorService? lastMentor;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsBox settingsBox) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> updateMentorService(MentorService? mentorService) async {
+    lastMentor = mentorService;
+    return Result.success(null);
+  }
+
+  // main.dart arms the periodic proactive-trigger evaluation on every build;
+  // the real scheduler no-ops without a usable student id, so the double
+  // reports success without starting a timer (#3512).
+  @override
+  Future<Result<void>> startProactiveTriggerChecks({
+    Duration interval = const Duration(minutes: 15),
+  }) async => Result.success(null);
+
+  @override
+  void dispose() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
