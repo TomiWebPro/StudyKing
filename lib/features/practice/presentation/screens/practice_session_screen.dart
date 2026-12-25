@@ -1538,7 +1538,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
+        SnackBar(content: Text(l10n.voiceStartFailed)),
       );
       return;
     }
@@ -2101,7 +2101,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             final difficultyDropdown = safeDropdown<String>(
               items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
                 value: d,
-                child: Text(d[0].toUpperCase() + d.substring(1)),
+                child: Text(difficultyWord(
+                  d == 'medium' ? 2 : (d == 'hard' ? 3 : 1),
+                  l10n,
+                )),
               )),
               current: selectedDifficulty,
               fallback: 'easy',

@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:http/http.dart' as http;
+import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/bounded_body_stream.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/no_redirect_http_client.dart';
 import '../../../core/utils/string_extensions.dart';
+import '../../../l10n/generated/app_localizations.dart';
 import 'llm_chat_service.dart';
 import 'model_pricing_store.dart';
 
@@ -254,6 +257,7 @@ class ModelListingService {
   final String _baseUrl;
   final http.Client _httpClient;
   final LlmProvider? _provider;
+  final String _localeName;
   static final Logger _logger = const Logger('ModelListingService');
 
   ModelListingService({
@@ -261,10 +265,15 @@ class ModelListingService {
     String baseUrl = '',
     http.Client? httpClient,
     LlmProvider? provider,
+    String localeName = 'en',
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
         _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
-        _provider = provider;
+        _provider = provider,
+        _localeName = localeName;
+
+  AppLocalizations get _l10n =>
+      lookupAppLocalizations(AppLocale.fromLocale(Locale(_localeName)).locale);
 
   /// The single base URL used for both validation and the actual request
   /// for [activeProvider]: an explicitly configured [_baseUrl] (gateway /
@@ -298,14 +307,14 @@ class ModelListingService {
     // send the request: fail without performing any HTTP call so the custom
     // key is never transmitted to another provider's host.
     if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
-      return Result.failure('Base URL required for custom provider');
+      return Result.failure(_l10n.llmBaseUrlRequired);
     }
     // Resolve once so the URL validated by the guard below is exactly the
     // URL every _fetch*Models path requests.
     final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
       if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama,localService:activeProvider==LlmProvider.custom)) {
-        return Result.failure('Insecure or invalid provider endpoint');
+        return Result.failure(_l10n.llmInsecureEndpoint);
       }
       switch (activeProvider) {
         case LlmProvider.ollama:

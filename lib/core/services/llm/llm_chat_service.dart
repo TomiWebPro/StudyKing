@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
 import '../conversation_memory.dart';
@@ -430,6 +431,16 @@ class LlmService {
   final LlmResponseCache? _cache;
   final LlmRetryConfig _retryConfig;
 
+  /// Resolves the live UI locale for user-facing error/setup messages (#2440).
+  /// LLM-facing prompt text stays invariant English; only strings shown to
+  /// the user are localized. Defaults to English so tests and headless
+  /// callers keep the previous behavior.
+  final String Function() _localeName;
+
+  AppLocalizations get _l10n => lookupAppLocalizations(
+        AppLocale.fromLocale(Locale(_localeName())).locale,
+      );
+
   /// DNS resolver used by [SsrfGuard] before fetching a remote image
   /// (injectable so tests never touch real DNS, like `OcrExtractor`).
   final PublicHostResolver? _hostResolver;
@@ -622,6 +633,7 @@ class LlmService {
     LlmUsageMeter? usageMeter,
     LlmResponseCache? cache,
     LlmRetryConfig? retryConfig,
+    String Function()? localeName,
     PublicHostResolver? hostResolver,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
@@ -632,6 +644,7 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
+       _localeName = localeName ?? (() => 'en'),
        _hostResolver = hostResolver,
        _imageBodyChunkTimeout = imageBodyChunkTimeout,
        _imageBodyDeadline = imageBodyDeadline,
@@ -680,15 +693,16 @@ class LlmService {
       config.requestTimeout ??
       ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
 
-  /// Status code to typed error mapping (B2)
-  static String _errorForStatusCode(int code, String providerName) {
+  /// Status code to typed error mapping (B2), localized for the user (#2440).
+  String _errorForStatusCode(int code, String providerName) {
     return switch (code) {
-      401 => 'API key is invalid or expired. Update in Settings.',
-      403 => 'Access forbidden. Check your API key permissions.',
-      404 => 'Model not found. Check model name in Settings.',
-      429 => 'Too many requests. Wait and try again.',
-      500 || 502 || 503 => '$providerName server error (HTTP $code). Try again later or switch providers.',
-      _ => '$providerName API Error (HTTP $code)',
+      401 => _l10n.llmApiKeyInvalid,
+      403 => _l10n.llmAccessForbidden,
+      404 => _l10n.llmModelNotFound,
+      429 => _l10n.llmTooManyRequests,
+      500 || 502 || 503 =>
+        _l10n.llmServerError(providerName, code.toString()),
+      _ => _l10n.llmApiError(providerName, code.toString()),
     };
   }
 
@@ -895,8 +909,7 @@ class LlmService {
       if (DateTime.now().difference(waitStart) > _bucketMaxWait) {
         _logger.w('LLM rate limit exceeded for student bucket.');
         throw StateError(
-          'Too many requests. The per-user rate limit was exceeded — '
-          'please wait a moment and try again.',
+          _l10n.llmRateLimitExceeded,
         );
       }
       throttled = true;
@@ -1143,9 +1156,9 @@ class LlmService {
     if (resolvedModelId.isEmpty) {
       // Real failure (#1135), never a settings prompt streamed as content
       // and never a provider call with `modelId: ''`.
-      throw const _ProviderHttpError(
+      throw _ProviderHttpError(
         0,
-        'No model selected. Please go to Settings and select an AI model.',
+        _l10n.llmNoModelSelected,
       );
     }
     final backupConfig = LlmConfiguration(
@@ -1302,9 +1315,7 @@ class LlmService {
               'Backup provider has no model selected; '
               'not failing over with an empty model id.',
             );
-            return Result.failure(
-              'No model selected. Please go to Settings and select an AI model.',
-            );
+            return Result.failure(_l10n.llmNoModelSelected);
           }
           // Out-of-band failover signal (#1140): non-streaming callers get
           // only the backup's Result — no notice text is merged into it.
@@ -1458,9 +1469,7 @@ class LlmService {
       return Result.failure(setupIssue.message);
     }
     if (modelId.isEmpty) {
-      return Result.failure(
-        'No model selected. Please go to Settings and select an AI model.',
-      );
+      return Result.failure(_l10n.llmNoModelSelected);
     }
 
     // Belt-and-braces: the locale boundary (localeProvider /

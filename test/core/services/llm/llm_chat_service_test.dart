@@ -4746,6 +4746,33 @@ void main() {
         );
       });
 
+      test('localizes the 401 stream error for the current locale (#2440)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Unauthorized', 401);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'bad-key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          localeName: () => 'es',
+        );
+        final stream = service.chatStream(message: 'Hi', modelId: 'm');
+        await expectLater(
+          stream,
+          emitsError(
+            predicate<Exception>(
+              (error) =>
+                  error.toString() ==
+                  'La clave de API no es válida o venció. Actualízala en Ajustes.',
+            ),
+          ),
+        );
+      });
+
       test('Ollama non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Not Found', 404);

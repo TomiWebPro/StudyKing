@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -394,6 +395,11 @@ void main() {
   });
 
   group('SettingsScreen - Quiet Hours', () {
+    // Locale-aware hour labels (#2084): mirror ICU's en pattern once instead
+    // of hardcoding its invisible narrow no-break space before AM/PM.
+    String hourLabel(int h) =>
+        DateFormat.jm('en').format(DateTime(2000, 1, 1, h));
+
     setUp(() {
       fakeRepo.settings = SettingsBox();
     });
@@ -440,17 +446,17 @@ void main() {
       await tester.pumpAndSettle();
 
       // The start-hour picker (bottom sheet) should appear.
-      expect(find.text('22:00'), findsWidgets);
+      expect(find.text(hourLabel(22)), findsWidgets);
 
       // Tap the 22:00 hour in the bottom sheet.
-      await tester.ensureVisible(find.text('22:00').last);
-      await tester.tap(find.text('22:00').last);
+      await tester.ensureVisible(find.text(hourLabel(22)).last);
+      await tester.tap(find.text(hourLabel(22)).last);
       await tester.pumpAndSettle();
 
       // The end-hour picker should appear, showing hours.
-      expect(find.text('08:00'), findsWidgets);
-      await tester.ensureVisible(find.text('08:00').last);
-      await tester.tap(find.text('08:00').last);
+      expect(find.text(hourLabel(8)), findsWidgets);
+      await tester.ensureVisible(find.text(hourLabel(8)).last);
+      await tester.tap(find.text(hourLabel(8)).last);
       await tester.pumpAndSettle();
 
       // Quiet hours should now be set on the repository.
@@ -474,7 +480,7 @@ void main() {
       await tester.tap(find.text('Set quiet hours'));
       await tester.pumpAndSettle();
 
-      for (final hour in ['23:00', '07:00']) {
+      for (final hour in [hourLabel(23), hourLabel(7)]) {
         await tester.scrollUntilVisible(
           find.text(hour),
           200,
@@ -535,7 +541,7 @@ void main() {
 
       // Find the start-hour dropdown and change it to 23.
       final startDropdown = find.ancestor(
-        of: find.text('22:00'),
+        of: find.text(hourLabel(22)),
         matching: find.byType(DropdownButton<int>),
       );
       await tester.ensureVisible(startDropdown);
@@ -543,8 +549,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Select 23:00 from the dropdown menu.
-      await tester.ensureVisible(find.text('23:00').last);
-      await tester.tap(find.text('23:00').last);
+      await tester.ensureVisible(find.text(hourLabel(23)).last);
+      await tester.tap(find.text(hourLabel(23)).last);
       await tester.pumpAndSettle();
 
       expect(fakePrepRepo.current.quietHoursStart, 23);
@@ -564,15 +570,15 @@ void main() {
 
       // Find the end-hour dropdown and change it to 10.
       final endDropdown = find.ancestor(
-        of: find.text('08:00'),
+        of: find.text(hourLabel(8)),
         matching: find.byType(DropdownButton<int>),
       );
       await tester.ensureVisible(endDropdown);
       await tester.tap(endDropdown);
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('10:00').last);
-      await tester.tap(find.text('10:00').last);
+      await tester.ensureVisible(find.text(hourLabel(10)).last);
+      await tester.tap(find.text(hourLabel(10)).last);
       await tester.pumpAndSettle();
 
       expect(fakePrepRepo.current.quietHoursStart, 22);
@@ -591,8 +597,8 @@ void main() {
       await scrollToWidget(tester, find.text('Quiet Hours'));
       await tester.pumpAndSettle();
 
-      expect(find.text('23:00'), findsWidgets);
-      expect(find.text('06:00'), findsWidgets);
+      expect(find.text(hourLabel(23)), findsWidgets);
+      expect(find.text(hourLabel(6)), findsWidgets);
       expect(fakePrepRepo.current.quietHoursStart, 23);
       expect(fakePrepRepo.current.quietHoursEnd, 6);
     });
@@ -623,8 +629,8 @@ void main() {
             .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
             .toList();
         expect(dropdowns.map((d) => d.value), [23, 8]);
-        expect(find.text('23:00'), findsWidgets);
-        expect(find.text('08:00'), findsWidgets);
+        expect(find.text(hourLabel(23)), findsWidgets);
+        expect(find.text(hourLabel(8)), findsWidgets);
       },
     );
   });

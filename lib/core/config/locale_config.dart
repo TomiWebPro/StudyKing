@@ -22,6 +22,17 @@ enum AppLocale {
     return AppLocale.en;
   }
 
+  /// Resolves the best supported locale from the device's ordered
+  /// preference list. The previous single-locale callback only inspected the
+  /// first preference, so a device preferring `[fr, es]` fell back to `en`
+  /// instead of `es`; [basicLocaleListResolution] already implements the
+  /// correct list fallback (#2084).
+  static Locale? resolveLocaleList(
+    List<Locale>? locales,
+    Iterable<Locale> supportedLocales,
+  ) =>
+      basicLocaleListResolution(locales ?? const [], supportedLocales);
+
   static Locale? resolveLocale(Locale? locale, Iterable<Locale> supportedLocales) {
     if (locale == null) return supportedLocales.first;
     for (final supported in supportedLocales) {

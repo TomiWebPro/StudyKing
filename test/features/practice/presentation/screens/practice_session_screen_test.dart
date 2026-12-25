@@ -280,6 +280,43 @@ void main() {
     expect(topic().value, 'a');
   });
 
+  testWidgets('create question difficulty dropdown is localized in Spanish',
+      (tester) async {
+    const es = Locale('es');
+    final esL10n = lookupAppLocalizations(es);
+    await tester.pumpWidget(sessionAppWithRepo(
+      result: FakeQuestionRepository(Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ])),
+      topicRepo: _SessionTopics(),
+      locale: es,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(esL10n.createQuestion));
+    await tester.pumpAndSettle();
+
+    final difficultyField = find.byWidgetPredicate(
+      (w) =>
+          w is DropdownButton<String> &&
+          (w.items?.any((item) => item.value == 'medium') ?? false),
+    );
+    expect(difficultyField, findsOneWidget);
+    await tester.ensureVisible(difficultyField);
+    await tester.tap(difficultyField);
+    await tester.pumpAndSettle();
+
+    expect(find.text(esL10n.easy), findsWidgets);
+    expect(find.text(esL10n.difficultyMedium), findsOneWidget);
+    expect(find.text(esL10n.hard), findsOneWidget);
+  });
+
   testWidgets('the draft holds an answer before mastery is written (#3860)',
       (tester) async {
     final drafts = FakeSessionDraftRepository();
@@ -3201,6 +3238,7 @@ Widget sessionAppWithRepo({
   SessionRepository? sessionRepo,
   SpacedRepetitionService? srService,
   bool isSpacedRepetition = false,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -3222,7 +3260,7 @@ Widget sessionAppWithRepo({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: observer == null ? const [] : [observer],
       home: Scaffold(
         body: Builder(

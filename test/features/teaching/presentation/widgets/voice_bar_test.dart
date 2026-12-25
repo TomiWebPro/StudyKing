@@ -16,6 +16,7 @@ class FakeVoiceService extends VoiceService {
   bool requestPermissionCalled = false;
   String? lastLocaleName;
   bool _fakePermissionResult = true;
+  Result<void>? startResult;
 
   @override
   bool get isListening => _fakeIsListening;
@@ -28,9 +29,10 @@ class FakeVoiceService extends VoiceService {
 
   @override
   Future<Result<void>> startListening({String? localeName}) async {
-    _fakeIsListening = true;
     lastLocaleName = localeName;
-    return Result.success(null);
+    final result = startResult ?? Result.success(null);
+    if (result.isSuccess) _fakeIsListening = true;
+    return result;
   }
 
   @override
@@ -63,11 +65,11 @@ class FakeVoiceService extends VoiceService {
   }
 }
 
-Widget wrapApp(Widget child) {
+Widget wrapApp(Widget child, {Locale locale = const Locale('en')}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
+    locale: locale,
     home: Scaffold(
       body: child,
     ),
@@ -868,6 +870,43 @@ void main() {
       await tester.pump();
 
       expect(controller.lastLocaleName, 'en');
+    });
+
+    testWidgets('voice start failure shows localized message, not raw error',
+        (tester) async {
+      controller.startResult = Result.failure('raw plugin error');
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(l10n.voiceStartFailed), findsOneWidget);
+      expect(find.textContaining('raw plugin error'), findsNothing);
+    });
+
+    testWidgets('voice start failure is localized in Spanish', (tester) async {
+      controller.startResult = Result.failure('speech_engine_unavailable');
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+        locale: const Locale('es'),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final l10n = lookupAppLocalizations(const Locale('es'));
+      expect(find.text(l10n.voiceStartFailed), findsOneWidget);
     });
 
     testWidgets('WaveformPainter shouldRepaint behavior via repeated listening', (tester) async {

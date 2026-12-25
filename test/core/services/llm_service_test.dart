@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -8,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 
 void main() {
@@ -87,6 +89,31 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('API key is empty'));
+      });
+
+      test('reports the missing-key setup issue; the UI localizes it (#2440)',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        );
+        final service = LlmService(
+          config: config,
+          localeName: () => 'es',
+        );
+        final result = await service.chat(
+          message: 'Hello',
+          modelId: 'test-model',
+        );
+        expect(result.isFailure, isTrue);
+        // The service returns the canonical English message; no English is
+        // shown to the user because UI surfaces render the typed issue.
+        expect(result.error, contains('API key is empty'));
+        final es = lookupAppLocalizations(const ui.Locale('es'));
+        expect(
+          LlmProviderSetupIssue.missingApiKey.localizedMessage(es),
+          isNot(contains('API key')),
+        );
       });
 
       test('calls OpenRouter provider successfully', () async {

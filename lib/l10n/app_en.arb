@@ -9828,6 +9828,127 @@
       "failed": { "type": "int" }
     }
   },
+  "voiceStartFailed": "Could not start listening. Please try again.",
+  "@voiceStartFailed": {
+    "description": "Snackbar shown when voice recognition fails to start"
+  },
+  "llmNoModelSelected": "No model selected. Please go to Settings and select an AI model.",
+  "@llmNoModelSelected": {
+    "description": "LLM setup error: no model chosen"
+  },
+  "llmApiKeyInvalid": "API key is invalid or expired. Update in Settings.",
+  "@llmApiKeyInvalid": {
+    "description": "LLM HTTP 401 error"
+  },
+  "llmAccessForbidden": "Access forbidden. Check your API key permissions.",
+  "@llmAccessForbidden": {
+    "description": "LLM HTTP 403 error"
+  },
+  "llmModelNotFound": "Model not found. Check model name in Settings.",
+  "@llmModelNotFound": {
+    "description": "LLM HTTP 404 error"
+  },
+  "llmTooManyRequests": "Too many requests. Wait and try again.",
+  "@llmTooManyRequests": {
+    "description": "LLM HTTP 429 error"
+  },
+  "llmServerError": "{provider} server error (HTTP {code}). Try again later or switch providers.",
+  "@llmServerError": {
+    "description": "LLM provider 5xx error",
+    "placeholders": {
+      "provider": { "type": "String" },
+      "code": { "type": "String" }
+    }
+  },
+  "llmApiError": "{provider} API Error (HTTP {code})",
+  "@llmApiError": {
+    "description": "Generic LLM provider HTTP error",
+    "placeholders": {
+      "provider": { "type": "String" },
+      "code": { "type": "String" }
+    }
+  },
+  "llmRateLimitExceeded": "Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.",
+  "@llmRateLimitExceeded": {
+    "description": "Client-side token bucket limit exceeded"
+  },
+  "llmBaseUrlRequired": "Base URL required for custom provider",
+  "@llmBaseUrlRequired": {
+    "description": "Model listing error for a custom provider without a base URL"
+  },
+  "llmInsecureEndpoint": "Insecure or invalid provider endpoint",
+  "@llmInsecureEndpoint": {
+    "description": "Model listing error for an insecure provider endpoint"
+  },
+  "openAiKeyDescription": "Sent to OpenAI. Get your key from https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "API key description when the selected provider is OpenAI"
+  },
+  "fileSizeBytes": "{value} B",
+  "@fileSizeBytes": {
+    "description": "File size in bytes",
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "fileSizeKilobytes": "{value} KB",
+  "@fileSizeKilobytes": {
+    "description": "File size in kilobytes",
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "fileSizeMegabytes": "{value} MB",
+  "@fileSizeMegabytes": {
+    "description": "File size in megabytes",
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "practiceScoreSummary": "{correct} / {total} correct",
+  "@practiceScoreSummary": {
+    "description": "Inline practice completion score",
+    "placeholders": {
+      "correct": { "type": "String" },
+      "total": { "type": "String" }
+    }
+  },
+  "practiceTopicAccuracy": "{correct}/{total} ({percent})",
+  "@practiceTopicAccuracy": {
+    "description": "Per-topic accuracy line in the inline practice summary",
+    "placeholders": {
+      "correct": { "type": "String" },
+      "total": { "type": "String" },
+      "percent": { "type": "String" }
+    }
+  },
+  "inlinePracticeProgress": "{current} / {total}",
+  "@inlinePracticeProgress": {
+    "description": "Inline practice progress header",
+    "placeholders": {
+      "current": { "type": "String" },
+      "total": { "type": "String" }
+    }
+  },
+  "practiceCorrectCount": "{count, plural, =1{1 Correct} other{{count} Correct}}",
+  "@practiceCorrectCount": {
+    "description": "Running count of correct answers in inline practice",
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "backupNotFound": "Backup file not found",
+  "@backupNotFound": {
+    "description": "Restore error: the backup file does not exist"
+  },
+  "invalidBackupFormat": "The backup file has an invalid format",
+  "@invalidBackupFormat": {
+    "description": "Restore error: the backup file cannot be parsed"
+  },
+  "backupPasswordRequired": "This backup is protected. Enter its password.",
+  "@backupPasswordRequired": {
+    "description": "Restore error: an encrypted backup needs a password"
+  },
+  "backupDecryptionFailed": "Could not decrypt the backup. Check the password.",
+  "@backupDecryptionFailed": {
+    "description": "Restore error: the backup password is wrong"
+  },
+  "backupFromNewerSchema": "This backup was made by a newer app version. Update StudyKing and try again.",
+  "@backupFromNewerSchema": {
+    "description": "Restore error: backup schema is newer than the app"
+  },
   "questionTextRequired": "Question text is required",
   "@questionTextRequired": {
     "description": "Validation message shown when a question is saved with an empty stem"

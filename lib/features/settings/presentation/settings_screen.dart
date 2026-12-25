@@ -856,6 +856,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         currentModel: currentModel,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
+        localeName: l10n.localeName,
         onModelSelected: (modelId) async {
           final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
           if (saved) {
@@ -1742,12 +1743,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           sizeStr = '0 B';
         } else {
           final fileSize = await XFile(filePath).length();
-          final localeName = l10n.localeName;
-          sizeStr = fileSize > 1048576
-              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-              : fileSize > 1024
-                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                  : '$fileSize B';
+          sizeStr = _formatFileSize(fileSize, l10n);
         }
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
@@ -1905,7 +1901,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           final message = error == DataBackupService.invalidBackupFormat
               ? l10n.invalidBackupFile
               : l10n.invalidBackupFileWithError(
-                  error ?? l10n.somethingWentWrong);
+                  _localizedBackupError(
+                      l10n, error ?? l10n.somethingWentWrong));
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(message)),
           );
@@ -2478,6 +2475,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
   final String currentModel;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
+  final String localeName;
   final Future<bool> Function(String modelId) onModelSelected;
 
   const _AiModelLoadingSheet({
@@ -2485,6 +2483,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
     required this.currentModel,
     required this.llmProvider,
     this.apiBaseUrl = '',
+    required this.localeName,
     required this.onModelSelected,
   });
 
@@ -2527,6 +2526,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         apiKey: widget.apiKey,
         baseUrl: widget.apiBaseUrl,
         provider: widget.llmProvider,
+        localeName: widget.localeName,
       );
       final result = await modelService.fetchAvailableModels().timeout(
         const Duration(seconds: 10),
@@ -2972,12 +2972,12 @@ class _QuietHoursSection extends ConsumerWidget {
     final hasQuietHours =
         budget.quietHoursStart != null && budget.quietHoursEnd != null;
     final startHour = safeDropdown<int>(
-      items: _hourItems,
+      items: _hourItems(l10n),
       current: budget.quietHoursStart,
       fallback: (budget.quietHoursStart ?? 0).clamp(0, 23).toInt(),
     );
     final endHour = safeDropdown<int>(
-      items: _hourItems,
+      items: _hourItems(l10n),
       current: budget.quietHoursEnd,
       fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
     );
@@ -3066,10 +3066,15 @@ class _QuietHoursSection extends ConsumerWidget {
     );
   }
 
-  List<DropdownMenuItem<int>> get _hourItems => _hours
+  List<DropdownMenuItem<int>> _hourItems(AppLocalizations l10n) => _hours
       .map((h) => DropdownMenuItem(
-          value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
+          value: h, child: Text(_formatHour(h, l10n))))
       .toList();
+
+  /// Locale-aware hour label ("9:00 AM" in en, "9:00" in es), matching the
+  /// reminder tile instead of a fixed 24-hour format (#2084).
+  static String _formatHour(int hour, AppLocalizations l10n) =>
+      DateFormat.jm(l10n.localeName).format(DateTime(2000, 1, 1, hour));
 
   Future<void> _pickQuietHours(BuildContext context) async {
     final start = await _pickHour(context);
@@ -3082,15 +3087,18 @@ class _QuietHoursSection extends ConsumerWidget {
   /// A scrolling list: 24 rows do not fit a bottom sheet on a phone (#3367).
   Future<int?> _pickHour(BuildContext context) => showModalBottomSheet<int>(
         context: context,
-        builder: (sheetContext) => ListView(
-          shrinkWrap: true,
-          children: _hours
-              .map((h) => ListTile(
-                    title: Text('${h.toString().padLeft(2, '0')}:00'),
-                    onTap: () => Navigator.pop(sheetContext, h),
-                  ))
-              .toList(),
-        ),
+        builder: (sheetContext) {
+          final l10n = AppLocalizations.of(context)!;
+          return ListView(
+            shrinkWrap: true,
+            children: _hours
+                .map((h) => ListTile(
+                      title: Text(_formatHour(h, l10n)),
+                      onTap: () => Navigator.pop(sheetContext, h),
+                    ))
+                .toList(),
+          );
+        },
       );
 }
 
@@ -3270,5 +3278,42 @@ String _prepCategoryLabel(PrepCategory category, AppLocalizations l10n) {
       return l10n.prepCategoryEmbeddings;
     case PrepCategory.background:
       return l10n.prepCategoryBackground;
+  }
+}
+
+/// Locale-aware file size: the number uses the locale's separators and the
+/// unit comes from the ARB so translators can adjust it (#2084).
+String _formatFileSize(int bytes, AppLocalizations l10n) {
+  final localeName = l10n.localeName;
+  if (bytes > 1048576) {
+    return l10n.fileSizeMegabytes(
+      formatDecimal(bytes / 1048576, localeName, maxFractionDigits: 1),
+    );
+  }
+  if (bytes > 1024) {
+    return l10n.fileSizeKilobytes(
+      formatDecimal(bytes / 1024, localeName, maxFractionDigits: 0),
+    );
+  }
+  return l10n.fileSizeBytes(
+    formatDecimal(bytes.toDouble(), localeName, maxFractionDigits: 0),
+  );
+}
+
+/// Maps stable [DataBackupService] error codes to localized sentences so raw
+/// English codes never reach the user (#2084).
+String _localizedBackupError(AppLocalizations l10n, String error) {
+  if (error.startsWith('Backup_not_found')) return l10n.backupNotFound;
+  switch (error) {
+    case 'Invalid_backup_format':
+      return l10n.invalidBackupFormat;
+    case DataBackupService.passwordRequired:
+      return l10n.backupPasswordRequired;
+    case DataBackupService.decryptionFailed:
+      return l10n.backupDecryptionFailed;
+    case DataBackupService.newerSchema:
+      return l10n.backupFromNewerSchema;
+    default:
+      return error;
   }
 }
