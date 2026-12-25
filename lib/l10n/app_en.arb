@@ -1071,6 +1071,10 @@
   "@mentorInitFailedHint": {
     "description": "Hint text in the input field when mentor init failed"
   },
+  "mentorNudgesUnavailable": "Nudges unavailable",
+  "@mentorNudgesUnavailable": {
+    "description": "Banner shown when the nudge subsystem failed to initialize; the mentor chat stays usable"
+  },
   "tutorInitFailed": "Tutor initialization failed: {error}. Go to Settings to configure your AI provider, or retry.",
   "@tutorInitFailed": {
     "description": "Error message when tutor initialisation fails",

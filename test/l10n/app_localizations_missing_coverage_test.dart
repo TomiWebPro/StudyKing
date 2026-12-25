@@ -509,6 +509,7 @@ void main() {
       expect(l10n.mentorHelpTopicsHint, 'What should I study next?');
       expect(l10n.mentorInitFailedGeneric, 'Failed to initialize mentor. Please check your API configuration in Settings and try again.');
       expect(l10n.mentorInitFailedHint, 'Connectivity issue — configure AI provider in Settings');
+      expect(l10n.mentorNudgesUnavailable, 'Nudges unavailable');
       expect(l10n.mentorMessages, 'Mentor Messages');
       expect(l10n.mentorNewSessionAdded, 'Great! I\'ve added a new study session to your schedule. You can check your planner for details.');
       expect(l10n.mentorNoLessonsScheduled, 'You don\'t have any lessons scheduled yet. Would you like me to help you create a study plan? I can help you set up regular study sessions for your subjects.');
@@ -2273,6 +2274,7 @@ void main() {
       expect(l10n.mentorHelpTopicsHint, '¿Qué debería estudiar a continuación?');
       expect(l10n.mentorInitFailedGeneric, 'Error al iniciar el mentor. Verifique su configuración de API en Ajustes e intente de nuevo.');
       expect(l10n.mentorInitFailedHint, 'Problema de conexión — configura el proveedor de IA en Ajustes');
+      expect(l10n.mentorNudgesUnavailable, 'Avisos no disponibles');
       expect(l10n.mentorMessages, 'Mensajes del mentor');
       expect(l10n.mentorNewSessionAdded, '¡Genial! He agregado una nueva sesión de estudio a su horario. Puede revisar los detalles en su planificador.');
       expect(l10n.mentorNoLessonsScheduled, 'Aún no tiene lecciones programadas. ¿Le gustaría que le ayude a crear un plan de estudio? Puedo ayudarle a establecer sesiones de estudio regulares para sus materias.');

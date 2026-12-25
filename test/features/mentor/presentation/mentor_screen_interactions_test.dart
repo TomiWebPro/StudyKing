@@ -7,7 +7,9 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider, longTermMemoryProvider;
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
@@ -15,8 +17,6 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart' show 
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/routes/app_router.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'mentor_screen_test_helpers.dart';
 
 /// LLM fake whose failure mode can be flipped mid-test, so a failed send
@@ -49,98 +49,55 @@ class ToggleableFakeLlmService extends FakeLlmService {
 }
 
 void main() {
-  group('MentorScreen - Init Errors', () {
-    testWidgets('init error shows error card with retry and settings buttons', (tester) async {
-      final throwingRepo = ThrowingNudgeRepo();
-
-      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: throwingRepo));
+  group('MentorScreen - nudge init degradation', () {
+    testWidgets('nudge init failure shows nudges unavailable instead of the init error card', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: ThrowingNudgeRepo()));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.error_outline), findsOneWidget);
-      expect(find.text('Retry'), findsOneWidget);
-      expect(find.text('Go to Settings'), findsOneWidget);
-      expect(find.text('Could not start the mentor.'), findsOneWidget);
-      expect(find.textContaining('Init simulation failure'), findsNothing);
+      expect(find.text('Nudges unavailable'), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(find.text('Could not start the mentor.'), findsNothing);
     });
 
-    testWidgets('init error changes input hint text', (tester) async {
-      final throwingRepo = ThrowingNudgeRepo();
-
-      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: throwingRepo));
+    testWidgets('nudge init failure keeps the normal input hint', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: ThrowingNudgeRepo()));
       await tester.pumpAndSettle();
 
+      expect(find.text('Ask your mentor anything...'), findsOneWidget);
       expect(
         find.text('Connectivity issue — configure AI provider in Settings'),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
-    testWidgets('init error retry reinitializes and shows error again', (tester) async {
-      final throwingRepo = ThrowingNudgeRepo();
-
-      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: throwingRepo));
-      await tester.pumpAndSettle();
-
-      expect(find.byIcon(Icons.error_outline), findsOneWidget);
-
-      await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
-
-      expect(find.byIcon(Icons.error_outline), findsOneWidget);
-    });
-
-    testWidgets('init error settings button navigates to api config', (tester) async {
-      final throwingRepo = ThrowingNudgeRepo();
-      final navigatorRoutes = <String>[];
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            llmServiceProvider.overrideWithValue(FakeLlmService()),
-            settingsProvider.overrideWith(
-              (ref) => SettingsController(FakeSettingsRepo()),
-            ),
-            plannerServiceProvider.overrideWithValue(FakePlannerService()),
-            mentorEngagementNudgeRepoProvider.overrideWithValue(throwingRepo),
-            mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
-            masteryGraphServiceProvider.overrideWithValue(FakeMasteryGraphService()),
-            mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
-            llmAgentProvider.overrideWith((ref, studentId) => null),
-            longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: const MentorScreen(),
-            onGenerateRoute: (settings) {
-              if (settings.name == AppRoutes.apiConfig) {
-                navigatorRoutes.add(settings.name!);
-              }
-              return MaterialPageRoute(
-                builder: (_) => const SizedBox.shrink(),
-                settings: settings,
-              );
-            },
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Go to Settings'));
-      await tester.pumpAndSettle();
-
-      expect(navigatorRoutes, contains(AppRoutes.apiConfig));
-    });
-
-    testWidgets('conversation input is disabled during init error', (tester) async {
-      final throwingRepo = ThrowingNudgeRepo();
-
-      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: throwingRepo));
+    testWidgets('nudge init failure keeps the chat input enabled', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: ThrowingNudgeRepo()));
       await tester.pumpAndSettle();
 
       final textField = tester.widget<TextField>(find.byType(TextField));
-      expect(textField.enabled, isFalse);
+      expect(textField.enabled, isTrue);
+    });
+
+    testWidgets('nudge init failure does not offer a blocking settings detour', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: ThrowingNudgeRepo()));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(find.text('Go to Settings'), findsNothing);
+      expect(find.text('Nudges unavailable'), findsOneWidget);
+    });
+
+    testWidgets('nudge init failure still sends a message', (tester) async {
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: ThrowingNudgeRepo()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Hello mentor');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hello mentor'), findsOneWidget);
+      expect(find.text('Mentor response'), findsWidgets);
     });
 
     testWidgets('shows API key missing message when no API key configured', (tester) async {

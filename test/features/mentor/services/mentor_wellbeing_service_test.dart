@@ -663,21 +663,29 @@ void main() {
           await box.close();
         });
 
-        test('handles getTodayCount failure gracefully', () async {
-          Hive.init(Directory.systemTemp.path);
-          final box = await Hive.openBox(HiveBoxNames.settings);
-          await box.put('dailyCapMinutes', 60);
-
+        test('propagates getTodayCount failure instead of mapping it to an empty success', () async {
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
           final nudgeRepo = _FakeNudgeRepo();
           nudgeRepo.setThrowOnGetTodayCount();
 
-          final service = _createService(nudgeRepo: nudgeRepo);
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
 
           final result = await service.checkWellbeingAndGenerateNudges();
-          expect(result.data, isA<List<String>>());
-
-          await box.clear();
-          await box.close();
+          expect(result.isFailure, isTrue,
+              reason: 'a broken nudge repository must not look like '
+                  '"nothing to nudge" (#2560)');
+          expect(result.data, isNull);
+          expect(result.error, contains('Simulated error'));
         });
 
         test('creates no nudges when the count read fails (fail closed, #1347)',
@@ -706,8 +714,10 @@ void main() {
           );
 
           final result = await service.checkWellbeingAndGenerateNudges();
-          expect(result.isSuccess, isTrue);
-          expect(result.data, isEmpty);
+          // #2560 supersedes the empty-success shape: the failure is
+          // propagated, and #1347's guarantee still holds - a broken count
+          // read never creates nudges.
+          expect(result.isFailure, isTrue);
           expect(nudgeRepo.createdNudges, isEmpty);
 
           await box.clear();
