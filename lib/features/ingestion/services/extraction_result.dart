@@ -37,10 +37,12 @@ class ExtractionResult {
   /// large). Set when [truncated] is `true`.
   final String? truncationNote;
 
-  /// User-visible, non-fatal problems detected during extraction (e.g. PDF
-  /// text dropped because it had no Unicode mapping). Recorded in
-  /// [toMetaJson] so the ingestion pipeline and UI can warn the student
-  /// instead of silently completing with missing content (#2226).
+  /// Non-fatal problems that did not discard the extracted text (e.g. some
+  /// ASR chunks failed but the rest transcribed, or PDF text dropped because
+  /// it had no Unicode mapping). Unlike [errorMessage] these keep the result
+  /// successful; the pipeline persists them into `extractionMeta` and
+  /// surfaces them on [Source.errorMessage] so the student is told part of
+  /// the material failed (#2147, #2226).
   final List<String> warnings;
 
   ExtractionResult({
@@ -72,12 +74,12 @@ class ExtractionResult {
     if (durationSeconds != null) meta['durationSeconds'] = durationSeconds;
     if (mimeType != null) meta['mimeType'] = mimeType;
     if (errorMessage != null) meta['errorMessage'] = errorMessage;
+    if (warnings.isNotEmpty) meta['warnings'] = warnings;
     if (errorKind != null) meta['errorKind'] = errorKind!.name;
     if (truncated) {
       meta['truncated'] = true;
       if (truncationNote != null) meta['truncationNote'] = truncationNote;
     }
-    if (warnings.isNotEmpty) meta['warnings'] = warnings;
     // Vision integrity: record how many figures survived extraction so the
     // mentor pipeline and tests can audit figure retention (agent_must_read.md
     // §24 / Vision Next-Term §4.1).

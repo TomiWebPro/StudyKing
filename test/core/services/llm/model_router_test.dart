@@ -73,8 +73,8 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
-      expect(router.resolve(LlmTaskType.background), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+      expect(router.resolve(LlmTaskType.background), equals('google/gemma-3-4b-it'));
     });
 
     test('transcription uses a multimodal default', () {
@@ -83,7 +83,7 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.0-flash-001'));
+      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.5-flash-lite'));
     });
 
     test('falls back to provider default when fallback model is empty', () {
@@ -114,9 +114,43 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      // The main model is text-only too, so it cannot take over (#390).
+      // Neither the configured model nor the global fallback is multimodal
+      // (#1894); the main model is text-only too, so it cannot take over
+      // (#390): resolve must return the provider's multimodal default,
+      // never the text-only fallback.
       expect(router.resolve(LlmTaskType.transcription),
-          equals('google/gemini-2.0-flash-001'));
+          equals('google/gemini-2.5-flash-lite'));
+    });
+
+    test('transcription never returns a text-only fallback model (#1894)', () {
+      const openAiRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'deepseek-chat'),
+        fallbackModelId: 'deepseek-chat',
+        provider: LlmProvider.openAI,
+      );
+      expect(
+        openAiRouter.resolve(LlmTaskType.transcription),
+        equals('gpt-4o-mini'),
+      );
+
+      const ollamaRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'some-text-only-model',
+        provider: LlmProvider.ollama,
+      );
+      expect(ollamaRouter.resolve(LlmTaskType.transcription), equals('llava'));
+    });
+
+    test('transcription keeps a multimodal global fallback (#1894)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'openai/gpt-4o-mini',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('openai/gpt-4o-mini'),
+      );
     });
 
     test('transcription falls back to a multimodal selected model', () {
@@ -222,7 +256,7 @@ void main() {
       // text-only fallback are rejected in favour of the vision default.
       expect(
         router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
-        equals('google/gemini-2.0-flash-001'),
+        equals('google/gemini-2.5-flash-lite'),
       );
     });
   });
@@ -284,6 +318,10 @@ void main() {
 
   group('LlmTaskType.fromFeature', () {
     test('maps known feature strings', () {
+      expect(
+        LlmTaskType.fromFeature('conversation_intent'),
+        equals(LlmTaskType.classification),
+      );
       expect(LlmTaskType.fromFeature('mentor'), equals(LlmTaskType.mentor));
       expect(LlmTaskType.fromFeature('tutor'), equals(LlmTaskType.tutor));
       // Syllabus topic-extraction is a classification task (ContentPipeline
