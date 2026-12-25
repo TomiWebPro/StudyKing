@@ -1294,6 +1294,8 @@ class IdleExecutor with InitGate {
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
+          // Nested prep parents summarize calls already counted here.
+          if (t.isAggregatedParent) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
           childInputTokens += t.inputTokens;
