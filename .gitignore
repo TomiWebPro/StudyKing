@@ -6,7 +6,6 @@
 .flutter-plugins
 .flutter-plugins-dependencies
 .packages
-/pubspec.lock
 /.metadata
 
 # Generated paths
