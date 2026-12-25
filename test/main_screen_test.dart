@@ -214,10 +214,26 @@ class _RecordingTutorSessionRepository extends TutorSessionRepository {
 
 /// Settings repository stub that never touches Hive, so the settings box
 /// stays closed in tests that exercise the closed-box path (#2272).
+/// Auxiliary values (e.g. dismissed orphan-session ids, #4156) are kept in
+/// memory so their persistence can be asserted.
 class _FakeSettingsRepository extends SettingsRepository {
+  final Map<String, dynamic> auxiliary = {};
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
     return Result.success(SettingsBox());
+  }
+
+  @override
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
+    final stored = auxiliary[key];
+    return Result.success(stored is T ? stored : defaultValue);
+  }
+
+  @override
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async {
+    auxiliary[key] = value;
+    return Result.success(null);
   }
 }
 
@@ -380,11 +396,14 @@ Widget _buildTestApp({
   StudentIdService? studentIdService,
   PlannerService? plannerService,
   String? fixedStudentId = 'test-student',
+  Map<String, WidgetBuilder>? extraRoutes,
 }) {
+  final settingsRepo = settingsRepository ?? _FakeSettingsRepository();
   return ProviderScope(
     overrides: [
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
+      settingsRepositoryProvider.overrideWithValue(settingsRepo),
       if (studentIdService != null) ...[
         studentIdServiceProvider.overrideWithValue(studentIdService),
         // Resolve the id without the Hive-backed init: real box IO does not
@@ -420,15 +439,17 @@ Widget _buildTestApp({
             const DueReviewsData(totalDue: 0, subjectBreakdown: []),
       ),
       settingsProvider.overrideWith(
-        (ref) =>
-            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
+        (ref) => SettingsController(settingsRepo),
       ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      routes: {AppRoutes.settings: (_) => const SettingsScreen()},
+      routes: {
+        AppRoutes.settings: (_) => const SettingsScreen(),
+        ...?extraRoutes,
+      },
       home: MainScreen(fixedStudentId: fixedStudentId),
     ),
   );
@@ -1688,7 +1709,7 @@ void main() {
         expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
-          find.widgetWithText(FilledButton, l10n.discardAndExit),
+          find.widgetWithText(TextButton, l10n.discardAndExit),
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -1703,6 +1724,112 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(tutorRepo.saveSessionCalls, 2);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dismissing an orphaned session persists the id so it is not offered '
+      'again every launch (#4156)',
+      (tester) async {
+        final settingsRepo = _FakeSettingsRepository();
+        final tutorRepo = _OrphanedSessionTutorSessionRepository(
+          saveResult: Result<void>.success(null),
+        );
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            studentIdService: _StubStudentIdService(),
+            settingsRepository: settingsRepo,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+
+        await tester.tap(find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(TextButton, l10n.dismiss),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text(l10n.orphanedSessionFound), findsNothing);
+        expect(
+          settingsRepo.auxiliary['orphanedSessionDismissedIds'],
+          contains('orphan-session'),
+        );
+        // Dismiss keeps the lesson in progress; only the prompt is suppressed.
+        expect(tutorRepo.saveSessionCalls, 0);
+      },
+    );
+
+    testWidgets(
+      'resuming an orphaned session opens the tutor for the same session id '
+      '(#4156)',
+      (tester) async {
+        final tutorRepo = _OrphanedSessionTutorSessionRepository(
+          saveResult: Result<void>.success(null),
+        );
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        RouteSettings? captured;
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            studentIdService: _StubStudentIdService(),
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+            extraRoutes: {
+              AppRoutes.tutor: (context) {
+                captured = ModalRoute.of(context)!.settings;
+                return const Scaffold(body: Text('tutor-stub'));
+              },
+            },
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        await tester.tap(find.widgetWithText(FilledButton, l10n.resume));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('tutor-stub'), findsOneWidget);
+        final args = captured!.arguments as TutorArgs;
+        expect(args.resumeSessionId, 'orphan-session');
+        expect(args.topicId, 'topic-1');
+        expect(args.topicTitle, 'Fractions');
+        expect(args.subjectId, 'subject-1');
       },
     );
   });

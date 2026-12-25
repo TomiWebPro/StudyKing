@@ -84,6 +84,17 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
     return Result.success(null);
   }
 
+  /// Seeds a persisted session (e.g. an interrupted lesson to resume).
+  void seed(TutorSession session) => _sessions.add(session);
+
+  @override
+  Future<Result<TutorSession?>> getSession(String id) async {
+    for (final session in _sessions.reversed) {
+      if (session.id == id) return Result.success(session);
+    }
+    return Result.success(null);
+  }
+
   bool shouldFailGetStudentSessions = false;
 
   @override
@@ -1655,6 +1666,105 @@ void main() {
         expect(responses.join(), contains('Physics'));
         expect(manager.currentSyllabusId, equals('phys'));
         expect(manager.currentSyllabusTitle, equals('Physics'));
+      });
+    });
+
+    group('resumeSession (#4156)', () {
+      TutorSession interruptedSession({String lessonPlanJson = '{}'}) =>
+          TutorSession(
+            id: 'tutor_resume_1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            status: SessionStatus.inProgress,
+            startTime: DateTime(2026, 12, 20, 10),
+            plannedDurationMinutes: 45,
+            lessonPlanJson: lessonPlanJson,
+          );
+
+      test('reopens the persisted session id and reloads its messages',
+          () async {
+        tutorSessionRepo.seed(interruptedSession());
+        await conversationRepo.saveMessage(ConversationMessage(
+          id: 'msg-1',
+          sessionId: 'tutor_resume_1',
+          role: MessageRole.student,
+          type: MessageType.text,
+          content: 'What is a fraction?',
+          timestamp: DateTime(2026, 12, 20, 10, 1),
+        ));
+        await conversationRepo.saveMessage(ConversationMessage(
+          id: 'msg-2',
+          sessionId: 'tutor_resume_1',
+          role: MessageRole.tutor,
+          type: MessageType.text,
+          content: 'A fraction is a part of a whole.',
+          timestamp: DateTime(2026, 12, 20, 10, 2),
+        ));
+
+        final result = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+          resumeSessionId: 'tutor_resume_1',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final manager = result.data!;
+        expect(manager.sessionId, 'tutor_resume_1');
+        expect(
+          manager.messages.map((m) => m.content),
+          containsAll([
+            'What is a fraction?',
+            'A fraction is a part of a whole.',
+          ]),
+        );
+        // No second TutorSession row: every save targets the resumed id.
+        expect(tutorSessionRepo.savedSessions, isNotEmpty);
+        expect(
+          tutorSessionRepo.savedSessions.every((s) => s.id == 'tutor_resume_1'),
+          isTrue,
+        );
+      });
+
+      test('restores the persisted lesson plan without another LLM call',
+          () async {
+        tutorSessionRepo.seed(interruptedSession(
+          lessonPlanJson:
+              '{"goals":["Learn"],"sections":[{"title":"Intro","duration":10,"type":"explanation"}],"checkpoints":["ck"],"estimatedDifficulty":2}',
+        ));
+
+        final result = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+          resumeSessionId: 'tutor_resume_1',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(llmService.chatCalls, 0);
+      });
+
+      test('fails cleanly when the session id does not exist', () async {
+        final result = await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          localeName: 'en',
+          resumeSessionId: 'missing-session',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(tutorService.currentManager, isNull);
       });
     });
 

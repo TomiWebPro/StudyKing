@@ -293,6 +293,7 @@ class _FakeTutorService extends TutorService {
     int durationMinutes = 45,
     String? scheduledSessionId,
     String? openedLessonId,
+    String? resumeSessionId,
     required String localeName,
   }) async {
     final manager = ConversationManager(

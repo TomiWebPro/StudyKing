@@ -76,6 +76,12 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  /// Optional id of an interrupted tutor session to resume instead of
+  /// starting a new one (#4156). The service reopens the same session id and
+  /// reloads its persisted conversation; the initial greeting is skipped so
+  /// the student continues where they stopped.
+  final String? resumeSessionId;
+
   final bool byCall;
 
   const TutorScreen({
@@ -91,6 +97,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
+    this.resumeSessionId,
   });
 
   @override
@@ -311,6 +318,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         durationMinutes: widget.durationMinutes,
         scheduledSessionId: widget.scheduledSessionId,
         openedLessonId: widget.lessonId,
+        resumeSessionId: widget.resumeSessionId,
         localeName: l10n.localeName,
       );
       if (startResult.isFailure || startResult.data == null) {
@@ -384,7 +392,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
         if (widget.byCall) {
           unawaited(_openVoice(call: true));
-        } else {
+        } else if (widget.resumeSessionId == null || manager.messages.isEmpty) {
+          // A resumed lesson already has its persisted conversation; greeting
+          // again would append a duplicate opening turn (#4156).
           _sendInitialGreeting();
         }
       }
