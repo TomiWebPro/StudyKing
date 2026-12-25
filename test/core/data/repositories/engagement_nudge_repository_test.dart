@@ -411,6 +411,26 @@ void main() {
       expect(result.error, contains('Failed to delete'));
     });
 
+    test('deleteOld purges past a mid-loop failure and names the stuck id '
+        '(#2822)', () async {
+      final old = DateTime.now().subtract(const Duration(days: 10));
+      final repository = EngagementNudgeRepository()
+        ..attachBox(_FakeNudgeBox(
+          storage: {
+            'old1': createTestNudge(id: 'old1', studentId: 's1', sentAt: old),
+            'old2': createTestNudge(id: 'old2', studentId: 's1', sentAt: old),
+            'old3': createTestNudge(id: 'old3', studentId: 's1', sentAt: old),
+          },
+          failDeleteIds: {'old2'},
+        ));
+      final result = await repository.deleteOld(7);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('old2'));
+      // The failure of old2 must not stop old3 from being purged.
+      final remaining = (await repository.getByStudent('s1')).data!;
+      expect(remaining.map((n) => n.id), ['old2']);
+    });
+
     test('deleteOld removes old nudges and succeeds when writes succeed',
         () async {
       final repository = EngagementNudgeRepository()
@@ -601,6 +621,107 @@ void main() {
       expect((await repository.getTodayCount('s1')).data, 1);
     });
 
+    test('overwork alert keeps a reserved slot when the shared budget is spent',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        final result = await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+        expect(result.isSuccess, isTrue, reason: 'seed $i is within budget');
+      }
+
+      // The shared budget is spent, but the overwork safety alert has its
+      // own reserved slot: the record must persist before the warning is
+      // shown, and a morning batch cannot starve it (#2799).
+      final overwork = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+      expect(overwork.isSuccess, isTrue);
+
+      // Only one overwork alert per day: a second one is rejected, so a
+      // recurring check cannot stack warnings either.
+      final repeat = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch + 1}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        topicId: 'topic-b',
+        sentAt: now,
+      ));
+      expect(repeat.isFailure, isTrue);
+      expect(repeat.error, contains('Overwork'));
+      expect((await repository.getByStudent('s1')).data,
+          hasLength(EngagementNudgeRepository.maxPerStudentPerDay + 1));
+    });
+
+    test('the reserved overwork slot does not lift the shared budget for '
+        'other nudges', () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+      }
+      await repository.create(createTestNudge(
+        id: 'overwork_1000_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+
+      final another = await repository.create(createTestNudge(
+        id: 'weak_1000_s1', studentId: 's1', nudgeType: 'weakTopics', sentAt: now,
+      ));
+      expect(another.isFailure, isTrue);
+      expect(another.error, contains('cap'));
+    });
+
+    test('writeRejection is the single policy: duplicate, shared cap and '
+        'reserved overwork slot', () {
+      final now = DateTime.now();
+      final overwork = createTestNudge(
+        id: 'overwork_1_s1', studentId: 's1', nudgeType: 'overwork', sentAt: now,
+      );
+      final seeds = List.generate(
+        EngagementNudgeRepository.maxPerStudentPerDay,
+        (i) => createTestNudge(id: 'seed${i}_1_s1', studentId: 's1', sentAt: now),
+      );
+
+      expect(EngagementNudgeRepository.writeRejection([], overwork), isNull);
+      expect(
+        EngagementNudgeRepository.writeRejection(seeds, overwork),
+        isNull,
+        reason: 'the overwork alert owns a reserved slot',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection([overwork], overwork),
+        contains('Duplicate'),
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            [overwork], createTestNudge(
+              id: 'overwork_2_s1',
+              studentId: 's1',
+              nudgeType: 'overwork',
+              topicId: 'topic-b',
+              sentAt: now,
+            )),
+        contains('Overwork'),
+        reason: 'at most one overwork alert per day',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            seeds,
+            createTestNudge(id: 'weak_1_s1', studentId: 's1', sentAt: now)),
+        contains('cap'),
+      );
+    });
+
     test('create returns failure (does not throw) when box is not open',
         () async {
       final repository = EngagementNudgeRepository();
@@ -664,10 +785,12 @@ class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
 class _FakeNudgeBox implements Box<EngagementNudgeModel> {
   final Map<dynamic, EngagementNudgeModel> _storage;
   final bool failWrites;
+  final Set<dynamic> failDeleteIds;
 
   _FakeNudgeBox({
     Map<dynamic, EngagementNudgeModel>? storage,
     this.failWrites = false,
+    this.failDeleteIds = const {},
   }) : _storage = Map<dynamic, EngagementNudgeModel>.of(storage ?? {});
 
   @override
@@ -688,7 +811,7 @@ class _FakeNudgeBox implements Box<EngagementNudgeModel> {
 
   @override
   Future<void> delete(dynamic key) async {
-    if (failWrites) {
+    if (failWrites || failDeleteIds.contains(key)) {
       throw HiveError('simulated delete failure');
     }
     _storage.remove(key);

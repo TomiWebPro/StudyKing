@@ -12,16 +12,23 @@ class SourceRepository extends Repository<Source> {
 
   static final Logger _logger = const Logger('SourceRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.sources);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.sources);
+    }, context: 'SourceRepository.init');
   }
 
-  Future<void> _ensureReady() async {
-    if (!isOpen) await init();
+  Future<Result<void>> _ensureReady() async {
+    if (isOpen) return Result.success(null);
+    return init();
   }
 
   Future<Result<void>> create(Source source) async {
-    await _ensureReady();
+    final readyResult = await _ensureReady();
+    if (readyResult.isFailure) {
+      _logger.w('Failed to initialize sources box', readyResult.error);
+      return Result.failure(readyResult.error);
+    }
     final result = await save(source.id, source);
     if (result.isFailure) {
       _logger.w('Failed to create source ${source.id}', result.error);
@@ -31,7 +38,11 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
     try {
-      await _ensureReady();
+      final readyResult = await _ensureReady();
+      if (readyResult.isFailure) {
+        _logger.w('Failed to initialize sources box', readyResult.error);
+        return Result.failure(readyResult.error);
+      }
       return Result.success(filterBy((s) => s.subjectId, subjectId));
     } catch (e) {
       _logger.w('Failed to get sources by subject: $e', e);
@@ -41,7 +52,11 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByTopic(String topicId) async {
     try {
-      await _ensureReady();
+      final readyResult = await _ensureReady();
+      if (readyResult.isFailure) {
+        _logger.w('Failed to initialize sources box', readyResult.error);
+        return Result.failure(readyResult.error);
+      }
       return Result.success(filterBy((s) => s.topicId, topicId));
     } catch (e) {
       _logger.w('Failed to get sources by topic: $e', e);
@@ -51,7 +66,11 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     try {
-      await _ensureReady();
+      final readyResult = await _ensureReady();
+      if (readyResult.isFailure) {
+        _logger.w('Failed to initialize sources box', readyResult.error);
+        return Result.failure(readyResult.error);
+      }
       return Result.success(filterBy((s) => s.studentId, studentId));
     } catch (e) {
       _logger.w('Failed to get sources by student: $e', e);
@@ -61,7 +80,11 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByType(String sourceType) async {
     try {
-      await _ensureReady();
+      final readyResult = await _ensureReady();
+      if (readyResult.isFailure) {
+        _logger.w('Failed to initialize sources box', readyResult.error);
+        return Result.failure(readyResult.error);
+      }
       return Result.success(box.values.where((s) => s.type.name == sourceType).toList());
     } catch (e) {
       _logger.w('Failed to get sources by type: $e', e);
@@ -71,7 +94,11 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStatus(ProcessingStatus status) async {
     try {
-      await _ensureReady();
+      final readyResult = await _ensureReady();
+      if (readyResult.isFailure) {
+        _logger.w('Failed to initialize sources box', readyResult.error);
+        return Result.failure(readyResult.error);
+      }
       return Result.success(box.values.where((s) => s.statusEnum == status).toList());
     } catch (e) {
       _logger.w('Failed to get sources by status: $e', e);
@@ -177,7 +204,7 @@ class SourceChunkIndex {
     String? subjectId,
     int limit = 10,
   }) {
-    final normalizedQuery = query.normalized;
+    final normalizedQuery = query.searchFold;
     if (normalizedQuery.isEmpty) return const [];
     final matches = <SourceChunkSearchMatch>[];
     for (final source in _sources) {
@@ -192,7 +219,7 @@ class SourceChunkIndex {
       // so such sources stay findable instead of silently invisible (#2026).
       for (final chunk in _chunksFor(source)) {
         final text = chunk.text;
-        if (text.normalized.contains(normalizedQuery)) {
+        if (text.searchFold.contains(normalizedQuery)) {
           matches.add(SourceChunkSearchMatch(
             sourceId: source.id,
             sourceTitle: source.title,
@@ -217,6 +244,12 @@ class SourceChunkIndex {
   /// ellipsis so chunk excerpts stay digestible for the agent prompt.
   static String _boundedExcerpt(String text, int maxLength) {
     if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength).trimRight()}…';
+    if (maxLength <= 0) return '…';
+    var end = maxLength;
+    // Back off a trailing high surrogate so the cut never splits an
+    // astral (non-BMP) character into an unpaired surrogate (#2824).
+    final lastUnit = text.codeUnitAt(end - 1);
+    if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) end--;
+    return '${text.substring(0, end).trimRight()}…';
   }
 }

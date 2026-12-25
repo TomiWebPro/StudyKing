@@ -4,6 +4,7 @@ import 'package:meta/meta.dart' show protected;
 
 import '../../errors/result.dart';
 import '../../utils/logger.dart';
+import '../../utils/string_extensions.dart';
 import '../../utils/token_estimator.dart';
 import '../llm_task_manager.dart';
 import '../prep_budget.dart';
@@ -114,6 +115,42 @@ abstract class AgentTool {
         max: max,
         field: key,
       );
+
+  /// Tolerantly parse a string tool argument.
+  ///
+  /// LLMs routinely emit numbers for string ids (e.g. `{"subjectId": 42}`).
+  /// Accept a `String` or a `num` (converted via `toString()`); return null
+  /// when the argument is absent or of an unexpected type. Untrusted LLM
+  /// input must never be downcast with `as String?` - that throws on a num.
+  static String? stringArg(Map<String, dynamic> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is String) return value;
+    if (value is num) return value.toString();
+    return null;
+  }
+
+  /// Tolerantly parse a boolean tool argument.
+  ///
+  /// LLMs routinely emit `"false"` (string) or `0`/`1` (number) for boolean
+  /// parameters despite the `"type": "boolean"` schema. Accept a `bool`, a
+  /// `"true"`/`"false"` string (case-insensitive, trimmed), or a `num`
+  /// (`0` -> false, any other number -> true); return null when the argument
+  /// is absent or unparseable. Untrusted LLM input must never be downcast
+  /// with `as bool?` - that throws on a string.
+  static bool? boolArg(Map<String, dynamic> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final normalized = value.normalized;
+      if (normalized == 'true' || normalized == '1') return true;
+      if (normalized == 'false' || normalized == '0') return false;
+      return null;
+    }
+    return null;
+  }
 }
 
 /// The single decoder for LLM-emitted numeric values.
@@ -347,6 +384,8 @@ abstract class PrepTool extends AgentTool {
     var cost = 0.0;
     for (final task in taskManager.tasks) {
       if (task.id == taskId || preRunIds.contains(task.id)) continue;
+      // Nested prep parents summarize calls already counted here.
+      if (task.isAggregatedParent) continue;
       // Only this run's own children when the executor stamped an
       // attribution id; direct invocations have no session and keep the
       // window-based sum (documented tradeoff in #405).

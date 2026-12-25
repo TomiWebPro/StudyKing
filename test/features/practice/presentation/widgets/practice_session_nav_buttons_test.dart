@@ -174,11 +174,12 @@ void main() {
       expect(previousButton.onPressed, isNull);
     });
 
-    testWidgets('next button is always enabled', (tester) async {
+    testWidgets('next button is disabled when onNext is null (#1355)',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeSessionNavButtons(
           onPrevious: null,
-          onNext: () {},
+          onNext: null,
         ),
       ));
       await tester.pumpAndSettle();
@@ -186,7 +187,7 @@ void main() {
       final nextButton = tester.widget<ElevatedButton>(
         find.widgetWithText(ElevatedButton, 'Next'),
       );
-      expect(nextButton.onPressed, isNotNull);
+      expect(nextButton.onPressed, isNull);
     });
   });
 }

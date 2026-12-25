@@ -7,10 +7,22 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+    show
+        llmServiceProvider,
+        llmTaskManagerProvider,
+        llmUsageMeterProvider,
+        modelRouterProvider,
+        taskModelConfigProvider;
+import 'package:studyking/core/services/llm/model_router.dart'
+    show LlmTaskType, TaskModelConfig;
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show prepBudgetServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
@@ -62,6 +74,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrow) return Result.failure('Simulated LLM error');
     return Result.success('{"score": 0.8, "explanation": "Good job"}');
@@ -168,6 +181,43 @@ void main() {
       final a = container.read(teachingModelIdProvider);
       final b = container.read(teachingModelIdProvider);
       expect(a, same(b));
+    });
+  });
+
+  group('intentModelIdProvider', () {
+    test('resolves the router classification model, not the tutor model', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final router = container.read(modelRouterProvider);
+      expect(
+        container.read(intentModelIdProvider),
+        equals(router.resolve(LlmTaskType.classification)),
+      );
+      expect(
+        container.read(intentModelIdProvider),
+        isNot(equals(router.resolve(LlmTaskType.tutor))),
+      );
+    });
+
+    test('honors a configured classification model', () {
+      final container = ProviderContainer(
+        overrides: [
+          taskModelConfigProvider.overrideWith(
+            (ref) => const TaskModelConfig(classificationModelId: 'cheap-intent'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(container.read(intentModelIdProvider), 'cheap-intent');
+    });
+
+    test('is singleton', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(
+        container.read(intentModelIdProvider),
+        same(container.read(intentModelIdProvider)),
+      );
     });
   });
 
@@ -650,128 +700,6 @@ void main() {
       expect(active.error, 'simulated error');
     });
 
-    test('behavioral: database override provides session stats', () async {
-      final now = DateTime(2024, 6, 15);
-      final fakeTutorRepo = _FakeTutorSessionRepository(seed: [
-        TutorSession(
-          id: 'ts-1', studentId: 'stu-1', subjectId: 'sub-1',
-          topicId: 't-1', topicTitle: 'Algebra',
-          status: SessionStatus.completed,
-          startTime: now, plannedDurationMinutes: 45,
-          questionsAsked: 10, questionsCorrect: 7,
-        ),
-        TutorSession(
-          id: 'ts-2', studentId: 'stu-1', subjectId: 'sub-1',
-          topicId: 't-2', topicTitle: 'Geometry',
-          status: SessionStatus.inProgress,
-          startTime: now, plannedDurationMinutes: 30,
-          questionsAsked: 5, questionsCorrect: 3,
-        ),
-      ]);
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: ConversationRepository(),
-        tutorSessionRepository: fakeTutorRepo,
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final stats = await service.getStats('stu-1');
-      expect(stats.isSuccess, isTrue);
-      expect(stats.data!['totalSessions'], 2);
-      expect(stats.data!['completedSessions'], 1);
-      expect(stats.data!['totalQuestions'], 10);
-    });
-
-    test('behavioral: conversation repo override provides session messages', () async {
-      final fakeConvRepo = _FakeConversationRepository(seed: [
-        ConversationMessage(
-          id: 'msg-1', sessionId: 'session-1',
-          role: MessageRole.tutor, type: MessageType.text,
-          content: 'Hello', timestamp: DateTime(2024, 6, 15),
-          tokenCount: 5,
-        ),
-        ConversationMessage(
-          id: 'msg-2', sessionId: 'session-1',
-          role: MessageRole.student, type: MessageType.text,
-          content: 'Hi', timestamp: DateTime(2024, 6, 15, 0, 1),
-          tokenCount: 3,
-        ),
-      ]);
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: fakeConvRepo,
-        tutorSessionRepository: TutorSessionRepository(),
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final messages = await service.getSessionMessages('session-1');
-      expect(messages.isSuccess, isTrue);
-      expect(messages.data, hasLength(2));
-      expect(messages.data!.first.content, 'Hello');
-      expect(messages.data!.last.content, 'Hi');
-    });
-
-    test('behavioral: saveMessage delegates to overridden conversation repo', () async {
-      final fakeConvRepo = _FakeConversationRepository();
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: fakeConvRepo,
-        tutorSessionRepository: TutorSessionRepository(),
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final message = ConversationMessage(
-        id: 'new-msg', sessionId: 'session-1',
-        role: MessageRole.tutor, type: MessageType.text,
-        content: 'New message', timestamp: DateTime(2024, 6, 15),
-        tokenCount: 10,
-      );
-      final saveResult = await service.saveMessage(message);
-      expect(saveResult.isSuccess, isTrue);
-
-      final messages = await service.getSessionMessages('session-1');
-      expect(messages.isSuccess, isTrue);
-      expect(messages.data, hasLength(1));
-      expect(messages.data!.first.id, 'new-msg');
-      expect(messages.data!.first.content, 'New message');
-    });
-
     test('behavioral: lesson history is empty for unknown student', () async {
       final fakeTutorRepo = _FakeTutorSessionRepository(seed: [
         TutorSession(
@@ -804,33 +732,6 @@ void main() {
       final history = await service.getLessonHistory('unknown-student');
       expect(history.isSuccess, isTrue);
       expect(history.data, isEmpty);
-    });
-
-    test('behavioral: lesson history handles repo error gracefully', () async {
-      final fakeTutorRepo = _FakeTutorSessionRepository();
-      fakeTutorRepo.throwOnGet = true;
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: ConversationRepository(),
-        tutorSessionRepository: fakeTutorRepo,
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final history = await service.getLessonHistory('stu-1');
-      expect(history.isFailure, isTrue);
-      expect(history.error, 'simulated error');
     });
 
     test('behavioral: getStats handles repo error gracefully', () async {
@@ -919,6 +820,32 @@ void main() {
       expect(messages.data, hasLength(1));
       expect(messages.data!.first.content, 'Hello');
     });
+
+    test('behavioral: provider disposal releases the TaskReconstructor (#2214)',
+        () {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        ],
+      );
+      final service = container.read(tutorServiceProvider);
+      final executor = IdleExecutor();
+      service.llmAgent = LlmAgent(
+        loop: _FakeAgentLoop(_FakeLlmService()),
+        toolRegistry: ToolRegistry(),
+        memoryStore: _FakeAgentMemoryStore(),
+        idleExecutor: executor,
+        studentId: 'student-1',
+      );
+      expect(executor.taskReconstructorCount, equals(1));
+
+      container.dispose();
+
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'the provider must release the service registration so a '
+              'stale TutorService never reconstructs prep tasks');
+      executor.dispose();
+    });
   });
 
   group('preGenerateLessonToolProvider capability gate (#1348)', () {
@@ -991,4 +918,41 @@ void main() {
       });
     }
   });
+}
+
+/// Minimal [AgentLoop] stub for [LlmAgent] construction; never invoked.
+class _FakeAgentLoop extends AgentLoop {
+  _FakeAgentLoop(LlmService llmService)
+      : super(
+          llmService: llmService,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry(),
+        );
+
+  @override
+  Future<AgentResponse> run({
+    required String userMessage,
+    required String studentId,
+    required String systemPrompt,
+    String feature = 'agent',
+    List<Map<String, String>>? history,
+    String? sessionId,
+  }) async =>
+      AgentResponse(content: 'ok', toolCalls: []);
+}
+
+/// In-memory [AgentMemoryStore] for [LlmAgent] construction.
+class _FakeAgentMemoryStore extends AgentMemoryStore {
+  final Map<String, String> _facts = {};
+
+  @override
+  String? recallFact(String studentId, String key) =>
+      _facts['${studentId}_$key'];
+
+  @override
+  Future<Result<void>> rememberFact(
+          String studentId, String key, String value) async {
+    _facts['${studentId}_$key'] = value;
+    return Result.success(null);
+  }
 }

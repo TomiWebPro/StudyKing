@@ -80,15 +80,25 @@ abstract class ConversationIntentResolver {
   /// [phase] and [pendingExerciseQuestion] are context for the model: a reply
   /// that answers a pending exercise is an answer, not a request for a new
   /// exercise, even when it mentions exercise words.
+  ///
+  /// [previousTutorReply] folds the tutor-reply judgement into the same call
+  /// (#3471): when it is given, the decision may also carry
+  /// [ConversationIntent.posesExercise] if that reply actually posed an
+  /// exercise. One LLM decision per turn instead of two.
   Future<Result<ConversationIntentDecision>> classifyStudentMessage({
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   });
 
   /// Classifies the tutor's latest [reply]: does it actually pose an exercise
   /// the student must answer (as opposed to merely mentioning practice)?
+  ///
+  /// Used by the bounded deferred retry (#3473) when the folded judgement in
+  /// [classifyStudentMessage] could not be made.
   Future<Result<ConversationIntentDecision>> classifyTutorReply({
     required String reply,
     String localeName = 'en',
@@ -126,7 +136,9 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
     ConversationIntent.paceFaster,
   };
 
-  /// Intents the model may return for a tutor reply.
+  /// Intents the model may return for a tutor reply. Folded into the student
+  /// classification (#3471) when the previous tutor reply is in context, so
+  /// one LLM call decides both.
   static const Set<ConversationIntent> tutorIntents = {
     ConversationIntent.posesExercise,
   };
@@ -139,8 +151,8 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
   static const String toolDescription =
       'resolve_conversation_intent: Decide which intents the latest message '
       'in a live tutoring conversation expresses BY MEANING, and return ONLY '
-      'a JSON object with keys "intents" (array of strings) and "ambiguous" '
-      '(boolean).\n'
+      'a JSON object with keys "intents" (array of strings), "ambiguous" '
+      '(boolean) and, only when applicable, "syllabusIndex" (integer).\n'
       '\n'
       'Allowed intent values for a STUDENT message:\n'
       '- "continue": the student signals they understood or wants to move on '
@@ -156,7 +168,20 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       '- "pace_faster": the student asks the tutor to speed up ("too slow", '
       '"más rápido").\n'
       '\n'
-      'Allowed intent value for a TUTOR reply:\n'
+      'Changing the active syllabus (only when available syllabi are listed '
+      'in the request):\n'
+      '- If the student explicitly asks to switch to, change to or use one '
+      'of the listed syllabi ("switch to Math", "cambiar a Matemáticas"), '
+      'set "syllabusIndex" to its zero-based index.\n'
+      '- Set "syllabusIndex": -1 only when the student explicitly asks to '
+      'clear the active syllabus or use all syllabi.\n'
+      '- Never set it for a mere mention, a negation, a hypothetical, a '
+      'question about a syllabus, or a target that is not listed ("I have a '
+      'question about Math", "don\'t switch to Math", "what if I switched?" '
+      '→ no "syllabusIndex").\n'
+      '\n'
+      'Allowed intent value for the PREVIOUS TUTOR REPLY or TUTOR reply '
+      '(only when one is included in the prompt):\n'
       '- "poses_exercise": the tutor actually asks the student to solve or '
       'answer something (a concrete task or question addressed to the '
       'student).\n'
@@ -184,6 +209,9 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       '- "This is too fast" → {"intents":["pace_slower"]}\n'
       '- "I don\'t want a quiz right now" → {"intents":[]}\n'
       '- "Hablemos de práctica" → {"intents":[]}\n'
+      '- "cambiar a Matemáticas" (Matemáticas listed at index 1) → '
+      '{"intents":[],"syllabusIndex":1}\n'
+      '- "I have a question about Math" (Math listed) → {"intents":[]}\n'
       'Examples (tutor reply):\n'
       '- "Try this: solve 2x + 3 = 7" → {"intents":["poses_exercise"]}\n'
       '- "Practice makes perfect, does that make sense?" → {"intents":[]}';
@@ -198,6 +226,8 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
     final guard = _unavailableResult();
@@ -207,8 +237,20 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
             pendingExerciseQuestion.trim().isEmpty
         ? 'none'
         : '"""\n$pendingExerciseQuestion\n"""';
+    final hasPreviousReply = previousTutorReply != null &&
+        previousTutorReply.trim().isNotEmpty;
+    final previous = hasPreviousReply
+        ? 'Previous tutor reply (the student may be responding to it; also '
+            'decide whether it posed an exercise):\n'
+            '"""\n$previousTutorReply\n"""\n'
+            '\n'
+        : '';
+    final currentSyllabus = currentSyllabusTitle == null
+        ? 'none'
+        : jsonEncode(currentSyllabusTitle);
     final syllabus = syllabusTitles.isEmpty ? '' :
         'Available syllabi (zero-based): ${jsonEncode(syllabusTitles)}. '
+        'Current active syllabus: $currentSyllabus. '
         'Only for an explicit request to change active syllabus, include '
         'an integer "syllabusIndex" in the JSON (-1 to clear focus). Omit '
         'for mentions, negation, uncertainty or unknown targets.\n';
@@ -218,6 +260,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
         'or any other)\n'
         'Pending exercise question awaiting an answer: $pending\n'
         '\n'
+        '$previous'
         'If a pending exercise question is listed and the message attempts '
         'to answer it, do NOT emit "exercise_request" just because the answer '
         'mentions exercise words: it is an answer, not a request for a new '
@@ -226,7 +269,12 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
         'Student message:\n'
         '"""\n$message\n"""';
 
-    return _decide(prompt, studentIntents, 'student');
+    // poses_exercise is only allowed when there is a tutor reply to judge;
+    // otherwise a model that volunteers it is ignored by _parseDecision.
+    final allowed = hasPreviousReply
+        ? <ConversationIntent>{...studentIntents, ...tutorIntents}
+        : studentIntents;
+    return _decide(prompt, allowed, 'student');
   }
 
   @override

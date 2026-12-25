@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +44,28 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Counts discarded `init()` futures in [source] (#1156).
+///
+/// A discard is an `unawaited(x.init())` call or a bare `x.init();`
+/// statement: either way the returned future is dropped, so a failed init
+/// can only be noticed through the service's InitGate logging. `await
+/// x.init()`, `return x.init()` and `final f = x.init()` are not discards.
+///
+/// Line-based on purpose: a discard split across lines is not counted (the
+/// ratchet stops the common shape, not every possible one).
+int countDiscardedInitFutures(String source) {
+  final unawaitedInit =
+      RegExp(r'^unawaited\(\s*[\w.]+\.init\([^;]*\)\s*\);\s*$');
+  final bareInit = RegExp(r'^[\w.]+\.init\([^;]*\);\s*$');
+  var count = 0;
+  for (final rawLine in source.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('//')) continue;
+    if (unawaitedInit.hasMatch(line) || bareInit.hasMatch(line)) count++;
+  }
+  return count;
+}
+
 /// Returns the `expect(x.hashCode, x.hashCode)` tautologies in [content].
 ///
 /// Comparing an expression's hashCode with itself can never fail, so it
@@ -53,10 +76,11 @@ String? importedFeatureOf(String importingFile, String importUri) {
 List<String> tautologicalHashCodeAsserts(String content) {
   // A doc comment that quotes the anti-pattern is not a test assertion, so
   // comments are blanked before matching (strings are kept: a real assertion
-  // can never live inside a string literal).
-  final code = content
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .split('\n')
+  // can never live inside a string literal). LineSplitter also drops the `\r`
+  // of CRLF checkouts, which `.*$` cannot match past.
+  final code = LineSplitter.split(
+    content.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ''),
+  )
       .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
       .join('\n');
   final pattern = RegExp(
@@ -82,6 +106,9 @@ void main() {
       final allowlist = <String>[
         // Settings debug screen inspects feature providers for diagnostic display
         'lib/features/settings/presentation/settings_screen.dart',
+        // Shared account-boundary reset (#2639): one list of account-scoped
+        // providers serves sign-out, backup restore and delete-account.
+        'lib/features/settings/presentation/llm_config_reset.dart',
         // Backup restores models from the feature-owned Hive boxes.
         'lib/features/settings/services/data_backup_service.dart',
         // Provider and tool wiring invokes the corresponding feature APIs.
@@ -89,6 +116,9 @@ void main() {
         'lib/features/teaching/services/lesson_plan_context_builder.dart',
         'lib/features/mentor/services/tools/add_subject_to_plan_tool.dart',
         'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart',
+        // At-risk question scoping (#2062) needs the question bank to resolve
+        // each at-risk item's subject; wired in llm_agent_providers.
+        'lib/features/mentor/services/tools/get_weak_topics_tool.dart',
         'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart',
         'lib/features/mentor/services/tools/pre_generate_lesson_tool.dart',
         'lib/features/mentor/services/tools/read_source_content_tool.dart',
@@ -96,6 +126,9 @@ void main() {
         'lib/features/mentor/services/tools/revisit_sources_tool.dart',
         'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
         'lib/features/mentor/services/tools/search_sources_tool.dart',
+        // Validates LLM-supplied subject ids against the student's plan
+        // before persisting a syllabus focus (#2506).
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -252,11 +285,13 @@ void main() {
         'lib/core/services/handwriting_recognition_service.dart',
         'lib/core/services/conversation_memory.dart',
         'lib/core/services/plan_adherence_orchestrator.dart',
+        // Consumes the planner's Hive adherence rows for the shared
+        // missed-minutes walk (same reason as the orchestrator above).
+        'lib/core/services/missed_minutes_calculator.dart',
         'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
@@ -532,14 +567,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));
@@ -562,6 +597,11 @@ Future<void> f() async {
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
         'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
         'lib/features/practice/services/exam_session_service.dart': 0,
+        // Private element decoder for QuestionParser.parseWithOutcome: its
+        // only caller, decodeListElementWise, catches the FormatException and
+        // records it as a dropped-element error (#1637) - it never escapes as
+        // an unhandled throw.
+        'lib/features/ingestion/services/chunked_content_processor.dart': 1,
         // Private helpers whose every caller in this file converts the error
         // to Result.failure: _applyRestoreWrites throws _AtomicBatchException
         // (1) and _openBackupBox rethrows HiveError (1) into restore/collect
@@ -596,8 +636,6 @@ Future<void> f() async {
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
-        // Rethrow / Future.error after rolling back a failed lesson start.
-        'lib/features/teaching/services/tutor_service.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {
@@ -676,6 +714,33 @@ Future<void> f() async {
       });
     });
 
+    group('Adapter enum decode guards (#2578)', () {
+      test('no raw Enum.values[index] in Hive adapters', () {
+        final rawEnumIndex = RegExp(r'\.values\[');
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final normalized = entity.path.replaceAll(r'\', '/');
+          if (!normalized.contains('/adapters/')) continue;
+          final lines = entity.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (rawEnumIndex.hasMatch(lines[i])) {
+              offenders.add(
+                '${normalized.replaceAll('$projectRoot/', '')}:${i + 1}: '
+                '${lines[i].trim()}',
+              );
+            }
+          }
+        }
+        expect(
+          offenders,
+          isEmpty,
+          reason: 'Raw enum indexing throws a RangeError out of the whole box '
+              'read; use AdapterDecodeUtils.enumByIndex with a documented '
+              'fallback. Offenders:\n${offenders.join('\n')}',
+        );
+      });
+    });
     group('Tautological hashCode assertions (#471)', () {
       test('no test asserts an expression hashCode against itself', () {
         final testDir = Directory('$projectRoot/test');
@@ -719,6 +784,11 @@ Future<void> f() async {
         expect(
           tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
           isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);\r\n'),
+          isEmpty,
+          reason: 'comments must also be ignored in CRLF checkouts',
         );
       });
     });
@@ -796,6 +866,47 @@ Future<void> f() async {
         );
         expect(counts.studentIds, 2);
         expect(counts.paths, 1);
+      });
+    });
+
+    group('Discarded init futures in provider files (#1156)', () {
+      // A provider that fires a box-backed service's init and drops the
+      // future leaves an init failure observable only in logs. Await it at
+      // an async boundary instead (llmCoreServicesReadyProvider is the
+      // #1156 pattern). These pre-existing sites are kept safe by the
+      // services' InitGate (#2282): pre-init use is safe and failures are
+      // recorded. Lower the counts when a file is cleaned up; never raise
+      // them.
+      const baseline = <String, int>{
+        'lib/core/providers/llm_providers.dart': 3,
+        'lib/core/providers/idle_executor_providers.dart': 1,
+        'lib/features/ingestion/providers/ingestion_providers.dart': 1,
+      };
+
+      test('no new discarded init futures in provider files', () {
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          if (!relative.contains('/providers/')) continue;
+          final count = countDiscardedInitFutures(entity.readAsStringSync());
+          final allowed = baseline[relative] ?? 0;
+          if (count > allowed) offenders.add('$relative: $count > $allowed');
+        }
+        expect(offenders, isEmpty,
+            reason:
+                'Await init at a startup boundary instead of discarding the future');
+      });
+
+      test('seeded discarded-init fixture is detected', () {
+        expect(countDiscardedInitFutures('unawaited(manager.init());\n'), 1);
+        expect(countDiscardedInitFutures('  service.init();\n'), 1);
+        expect(countDiscardedInitFutures('await service.init();\n'), 0);
+        expect(countDiscardedInitFutures('final f = service.init();\n'), 0);
+        expect(countDiscardedInitFutures('return service.init();\n'), 0);
+        expect(countDiscardedInitFutures('// unawaited(old.init());\n'), 0);
       });
     });
   });

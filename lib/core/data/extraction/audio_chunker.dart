@@ -139,7 +139,7 @@ class AudioChunker {
         failure: AudioChunkFailure(AudioChunkErrorCode.emptyAudio),
       );
     }
-    final container = _detectContainer(bytes);
+    final container = detectContainer(bytes);
     switch (container) {
       case AudioContainer.mp3:
         return _chunkMp3(bytes);
@@ -453,7 +453,15 @@ class AudioChunker {
   // Container detection
   // ---------------------------------------------------------------------------
 
-  static AudioContainer _detectContainer(Uint8List b) {
+  /// Detects the container from (a prefix of) an audio buffer.
+  ///
+  /// Exposed so callers can sniff a bounded header prefix and reject
+  /// unsupported containers before reading a whole oversized file into
+  /// memory. A buffer truncated before the first MP3 frame may report
+  /// [AudioContainer.unknown]; callers sniffing a prefix of an ID3-tagged
+  /// file should re-sniff at the first-frame offset (see
+  /// `TranscriptionPipeline`).
+  static AudioContainer detectContainer(Uint8List b) {
     // Skip a leading ID3v2 tag (common on real MP3 files) so detection and
     // frame scanning start at the first real audio frame.
     int start = 0;
@@ -688,8 +696,13 @@ class AudioChunker {
   }
 
   Uint8List _slice(Uint8List b, int start, int end) {
-    final out = Uint8List(end - start);
-    out.setRange(0, out.length, b.sublist(start, end));
+    // Defensive clamp (#1911): every caller is expected to pass an in-range
+    // window, but a byte-slice helper must never throw a RangeError out of
+    // `chunk()` on malformed input.
+    final safeStart = start.clamp(0, b.length);
+    final safeEnd = end.clamp(safeStart, b.length);
+    final out = Uint8List(safeEnd - safeStart);
+    out.setRange(0, out.length, b.sublist(safeStart, safeEnd));
     return out;
   }
 

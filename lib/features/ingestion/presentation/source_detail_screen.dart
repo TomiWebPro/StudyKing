@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -279,17 +280,34 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         return;
       }
 
-      final updated = source.copyWith(generatedStudyGuideId: guide.id);
-      final saveResult = await _sourceRepo.save(source.id, updated);
-      if (saveResult.isFailure) {
-        // The guide itself is already persisted; only the back-link failed.
-        _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+      final updatedGuides = [guide, ..._studyGuides].take(3).toList();
+      // The source may have changed while the LLM call was in flight (topic
+      // edit, reprocess): re-read it and merge only the new guide id so the
+      // newer copy is not overwritten by the pre-generation snapshot (#1316).
+      final latestResult = await _sourceRepo.get(source.id);
+      final latest = latestResult.data;
+      if (latestResult.isFailure || latest == null) {
+        _logger.w(
+          'Failed to re-read source ${source.id} before linking study guide ${guide.id}',
+          latestResult.error,
+        );
+        if (!mounted) return;
+        setState(() => _studyGuides = updatedGuides);
+      } else {
+        final updated = latest.copyWith(generatedStudyGuideId: guide.id);
+        final saveResult = await _sourceRepo.save(source.id, updated);
+        if (saveResult.isFailure) {
+          // The guide itself is already persisted; only the back-link failed.
+          _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+        }
+        if (!mounted) return;
+        setState(() {
+          _studyGuides = updatedGuides;
+          // Only adopt the merged copy after a successful save: adopting it
+          // on failure would show a source state that was never persisted.
+          if (saveResult.isSuccess) _source = updated;
+        });
       }
-      if (!mounted) return;
-      setState(() {
-        _source = updated;
-        _studyGuides = [guide, ..._studyGuides].take(3).toList();
-      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideReady)),
       );
@@ -363,7 +381,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         router.resolve(LlmTaskType.summarization);
       final generationModelId =
         router.resolve(LlmTaskType.generation);
-      final oldIds = _keepOldQuestions ? <String>[] : List<String>.from(source.generatedQuestionIds);
       final result = await pipeline.reprocessSource(
         source,
         classificationModelId: classificationModelId,
@@ -372,12 +389,13 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         // Always regenerate questions on reprocess: a source whose
         // question stage failed (empty bank) must be able to retry it,
         // and an existing bank is regenerated too (keep-old only controls
-        // whether the old IDs are deleted via oldQuestionIds above).
+        // whether the existing bank stays linked).
         generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
-        oldQuestionIds: oldIds,
+        oldQuestionIds: List<String>.from(source.generatedQuestionIds),
+        keepOldQuestions: _keepOldQuestions,
       );
 
       if (!mounted) return;
@@ -559,6 +577,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// What there is to read. A source that was only saved has not been
+  /// processed, but text that was pasted is there as it came. A file or an
+  /// address is no text.
+  static String _textOf(Source source) {
+    if (source.extractedText.isNotEmpty) return source.extractedText;
+    final isAddress =
+        source.sourceUrl.isNotEmpty || source.content.startsWith('file://');
+    return isAddress ? '' : source.content;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -598,8 +626,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             )
             .toList()
         : chunks;
-    final extractedTextHasMatch =
-        source.extractedText.normalized.contains(searchQuery);
+    final text = _textOf(source);
+    final extractedTextHasMatch = text.normalized.contains(searchQuery);
 
     return Scaffold(
       appBar: AppBar(
@@ -638,7 +666,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -663,7 +700,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -719,7 +756,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -884,7 +921,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 ),
 
                 const SizedBox(height: 16),
-                _SectionHeader(title: l10n.extractedTextCount(source.extractedText.length)),
+                _SectionHeader(title: l10n.extractedTextCount(text.length)),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -898,7 +935,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             hintText: l10n.searchInText,
                             prefixIcon: const Icon(Icons.search, size: 20),
                             isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            border: OutlineInputBorder(borderRadius: AppRadius.circularSm),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           ),
                         ),
@@ -910,7 +947,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
-                              child: source.extractedText.isEmpty
+                              child: text.isEmpty
                                   ? Text(
                                       l10n.noExtractedText,
                                       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -923,10 +960,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                                       : isSearching
                                           ? _buildHighlightedText(
                                               context,
-                                              source.extractedText,
+                                              text,
                                               searchQuery,
                                             )
-                                          : Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+                                          : Text(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                             ),
                           ),
                         ),
@@ -949,7 +986,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1102,7 +1139,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: theme.colorScheme.tertiaryContainer.withValues(alpha: 0.5),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppRadius.circularSm,
                         ),
                         child: Row(
                           children: [
@@ -1190,8 +1227,21 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             Flexible(
               child: ListView(
                 children: [
+                  // #2484: allow clearing a wrong classification back to
+                  // "not yet classified" by persisting an empty topicId.
+                  ListTile(
+                    title: Text(l10n.none),
+                    trailing: (_source?.topicId.isEmpty ?? false)
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _updateTopic('');
+                    },
+                  ),
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
+                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1475,13 +1525,15 @@ class _FigureCard extends StatelessWidget {
         children: [
           if (figure.hasBytes)
             ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(12),
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppRadius.resolve(AppRadius.md)),
               ),
               child: Image.memory(
                 figure.bytes,
                 width: double.infinity,
                 fit: BoxFit.contain,
+                // The caption below names the figure (#3785).
+                excludeFromSemantics: true,
                 errorBuilder: (context, error, stackTrace) {
                   return Padding(
                     padding: const EdgeInsets.all(16),

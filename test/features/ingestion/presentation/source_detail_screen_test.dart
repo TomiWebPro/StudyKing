@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -40,7 +41,7 @@ class _FakeSourceRepo extends SourceRepository {
   set createShouldFail(bool v) => _createShouldFail = v;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Source?>> get(String key) async {
@@ -94,6 +95,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -110,7 +112,12 @@ class _FakeReprocessPipeline extends ContentPipeline {
   final List<String> cancelForSourceCalls = <String>[];
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
+  bool? lastKeepOldQuestions;
   Completer<Result<Source>>? gate;
+  /// Optional staged progress emissions (#3861 tests): each entry is
+  /// emitted through `onProgress` and then waits for the matching gate.
+  List<(ProcessingStatus, String)> stageEmissions = const [];
+  List<Completer<void>> stageGates = const [];
 
   _FakeReprocessPipeline(this._store)
       : super(
@@ -143,11 +150,17 @@ class _FakeReprocessPipeline extends ContentPipeline {
     ],
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
+    bool keepOldQuestions = false,
   }) async {
     reprocessCalls++;
+    lastKeepOldQuestions = keepOldQuestions;
     lastGenerateQuestions = generateQuestions;
     lastOldQuestionIds =
         oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
+    for (var i = 0; i < stageEmissions.length; i++) {
+      onProgress?.call(stageEmissions[i].$1, stageEmissions[i].$2);
+      if (i < stageGates.length) await stageGates[i].future;
+    }
     if (gate != null) {
       final gated = await gate!.future;
       if (gated.isSuccess && gated.data != null) {
@@ -188,7 +201,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   bool failOnGet = false;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
@@ -231,7 +244,7 @@ class _FakeQuestionRepo extends QuestionRepository {
       : _questions = {for (final q in questions) q.id: q};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
@@ -576,6 +589,51 @@ void main() {
 
       expect(find.text('Thermodynamics'), findsOneWidget);
       expect(find.text('Mechanics'), findsNothing);
+    });
+
+    // #2484: an assigned topic must be clearable back to unclassified.
+    testWidgets('clearing the topic via the picker persists empty topicId '
+        'and shows the source as unclassified', (tester) async {
+      final mechanics = Topic(
+        id: 't1',
+        subjectId: 'sub1',
+        title: 'Mechanics',
+        description: '',
+        syllabusText: '',
+      );
+      final sourceWithTopic = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        topicId: 't1',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithTopic});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo([mechanics]),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Mechanics'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('None'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not yet classified'), findsOneWidget);
+      expect(find.text('Mechanics'), findsNothing);
+      final stored = await sourceRepo.get('src1');
+      expect(stored.isSuccess, isTrue);
+      expect(stored.data!.topicId, '');
     });
 
     testWidgets(
@@ -1436,6 +1494,85 @@ void main() {
       expect(find.text('Reprocessed summary'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
     });
+
+    testWidgets('announces reprocess stage changes once via a live region (#3861)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store)
+        ..stageEmissions = [
+          (ProcessingStatus.summarizing, 'Summarizing source'),
+          (ProcessingStatus.generatingQuestions, 'Generating questions'),
+        ]
+        ..stageGates = [Completer<void>(), Completer<void>()];
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      // No pumpAndSettle: the run is gated on the fake pipeline, and the
+      // loading spinner animates forever while it is pending.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      List<String> liveRegionLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+            labels.add(node.getSemanticsData().label);
+          }
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!);
+        return labels;
+      }
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          hasLength(1),
+          reason: 'first stage announced exactly once');
+
+      pipeline.stageGates[0].complete();
+      await tester.pump();
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Generating questions')),
+          hasLength(1),
+          reason: 'second stage announced exactly once');
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          isEmpty,
+          reason: 'the previous stage must not stay announced');
+
+      pipeline.stageGates[1].complete();
+      await tester.pumpAndSettle();
+      handle.dispose();
+    });
   });
 
   group('SourceDetailScreen - reprocess regenerates questions (#1848)', () {
@@ -1479,54 +1616,60 @@ void main() {
       expect(pipeline.lastOldQuestionIds, isEmpty);
     });
 
-    testWidgets(
-        'source with an existing bank keeps regeneration and old-ID '
-        'semantics', (tester) async {
-      final sourceWithQuestions = Source(
-        id: 'src1',
-        title: 'Physics Textbook',
-        type: SourceType.pdf,
-        subjectId: 'sub1',
-        studentId: 'stu1',
-        processingStatus: 'completed',
-        generatedQuestionIds: ['sq1'],
-        createdAt: DateTime(2024, 1, 15),
-      );
-      final generatedQuestion = Question(
-        id: 'sq1',
-        text: 'What is Newton\'s first law?',
-        type: QuestionType.typedAnswer,
-        difficulty: 2,
-        subjectId: 'sub1',
-        topicId: '',
-        createdAt: DateTime(2024, 1, 15),
-        updatedAt: DateTime(2024, 1, 15),
-      );
-      final store = {'src1': sourceWithQuestions};
-      final pipeline = _FakeReprocessPipeline(store);
+    for (final keep in [false, true]) {
+      testWidgets(
+          'source with an existing bank keeps regeneration and old-ID '
+          'semantics (keep: $keep)', (tester) async {
+        final sourceWithQuestions = Source(
+          id: 'src1',
+          title: 'Physics Textbook',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          generatedQuestionIds: ['sq1'],
+          createdAt: DateTime(2024, 1, 15),
+        );
+        final generatedQuestion = Question(
+          id: 'sq1',
+          text: 'What is Newton\'s first law?',
+          type: QuestionType.typedAnswer,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: '',
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+        final store = {'src1': sourceWithQuestions};
+        final pipeline = _FakeReprocessPipeline(store);
 
-      await tester.pumpWidget(_buildWidget(
-        sourceId: 'src1',
-        sourceRepo: _FakeSourceRepo(store),
-        subjectRepo: _FakeSubjectRepo(),
-        topicRepo: _FakeTopicRepo(),
-        questionRepo: _FakeQuestionRepo([generatedQuestion]),
-        pipeline: pipeline,
-      ));
-      await tester.pump(const Duration(seconds: 1));
+        await tester.pumpWidget(_buildWidget(
+          sourceId: 'src1',
+          sourceRepo: _FakeSourceRepo(store),
+          subjectRepo: _FakeSubjectRepo(),
+          topicRepo: _FakeTopicRepo(),
+          questionRepo: _FakeQuestionRepo([generatedQuestion]),
+          pipeline: pipeline,
+        ));
+        await tester.pump(const Duration(seconds: 1));
 
-      final button = find.text('Reprocess');
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      // Keep-old unchecked (default): old IDs are passed for deletion.
-      await tester.tap(find.text('Continue Anyway'));
-      await tester.pumpAndSettle();
+        final button = find.text('Reprocess');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        if (keep) {
+          await tester.tap(find.text('Keep old questions'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pumpAndSettle();
 
-      expect(pipeline.reprocessCalls, 1);
-      expect(pipeline.lastGenerateQuestions, isTrue);
-      expect(pipeline.lastOldQuestionIds, ['sq1']);
-    });
+        expect(pipeline.reprocessCalls, 1);
+        expect(pipeline.lastGenerateQuestions, isTrue);
+        expect(pipeline.lastOldQuestionIds, ['sq1']);
+        expect(pipeline.lastKeepOldQuestions, keep);
+      });
+    }
   });
 
   group('SourceDetailScreen - delete failure (#701)', () {

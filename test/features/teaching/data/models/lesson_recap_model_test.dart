@@ -77,6 +77,19 @@ void main() {
       expect(restored.accuracy, 0.0);
     });
 
+    test('fromJson without generatedAt uses epoch sentinel, not now', () {
+      final restored = LessonRecapModel.fromJson({
+        'id': 'r-missing-ts',
+        'sessionId': 's2',
+        'studentId': 'st',
+        'subjectId': 'su',
+        'topicId': 't',
+        'topicTitle': 'T',
+      });
+      expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(restored.hasKnownGeneratedAt, isFalse);
+    });
+
     test('copyWith overrides and clears lessonId', () {
       final updated = base.copyWith(
         summary: 'new summary',

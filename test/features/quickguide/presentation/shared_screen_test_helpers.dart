@@ -15,11 +15,17 @@ class FakeLlmService extends LlmService {
   bool shouldThrow = false;
   final List<String> chunks = [];
   bool streamConsumed = false;
+  /// Number of times [chatStream] was entered. Unlike [streamConsumed]
+  /// (set only when the fake stream completes) this distinguishes
+  /// "never called" from "called and threw".
+  int chatStreamCalls = 0;
   Duration chunkDelay = Duration.zero;
   String? capturedSystemPrompt;
   String? capturedModelId;
   String? capturedFeature;
   ConversationMemory? capturedMemory;
+  String? capturedMessage;
+  List<Map<String, String>>? capturedSentMessages;
 
   FakeLlmService({
     String apiKey = 'fake-key-for-testing',
@@ -45,12 +51,25 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
+    chatStreamCalls++;
     if (shouldThrow) throw Exception('Simulated LLM error');
     capturedSystemPrompt = systemPrompt;
     capturedModelId = modelId;
     capturedFeature = feature;
     capturedMemory = memory;
+    capturedMessage = message;
+    // Snapshot the messages exactly as LlmService._buildMessages would
+    // assemble them at call time: history from memory/history, then the
+    // single `message` user turn appended last.
+    final historySnapshot = memory != null
+        ? ConversationMemory.fromConversationMessages(memory.getHistory())
+        : <Map<String, String>>[...?history];
+    capturedSentMessages = [
+      ...historySnapshot,
+      {'role': 'user', 'content': message},
+    ];
     for (final chunk in chunks) {
       await Future<void>.delayed(chunkDelay);
       yield chunk;
@@ -73,6 +92,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     return chatStream(
       message: message,

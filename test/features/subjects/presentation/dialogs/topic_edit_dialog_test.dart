@@ -76,7 +76,8 @@ void main() {
       expect(find.text('New Syllabus'), findsOneWidget);
     });
 
-    testWidgets('save button is disabled when title is empty', (tester) async {
+    testWidgets('save with empty title shows the required message, keeps the '
+        'dialog open and clears it once filled in', (tester) async {
       await tester.pumpWidget(buildTestApp(
         TopicEditDialog(
           title: 'Add Topic',
@@ -93,6 +94,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicEditDialog), findsOneWidget);
+      // The localized validator message is visible instead of the tap
+      // being silently ignored (#2599).
+      expect(find.text('Required field'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'A');
+      await tester.pumpAndSettle();
+      expect(find.text('Required field'), findsNothing);
     });
 
     testWidgets('save returns Topic via Navigator.pop', (tester) async {
@@ -309,6 +317,51 @@ void main() {
       expect(result!.sortOrder, 3);
     });
 
+    // #2477: the dialog edits fields only - the hierarchy mirror is
+    // derived from parentId by TopicRepository.saveWithHierarchy, never
+    // persisted from UI code (architect: denormalized-topic-hierarchy).
+    testWidgets('edit mode never writes the child mirror', (tester) async {
+      Topic? result;
+      final existingTopic = Topic(
+        id: 't-3',
+        subjectId: 'sub-1',
+        title: 'Trigonometry',
+        description: 'Angles',
+        syllabusText: 'Trig syllabus',
+        childTopicIds: const ['t-4', 't-5'],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Edit Topic',
+                  topic: existingTopic,
+                  existingTopics: existingTopics,
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.childTopicIds, isEmpty);
+    });
+
     testWidgets('parent topic dropdown selection sets parentId on save',
         (tester) async {
       Topic? result;
@@ -462,6 +515,43 @@ void main() {
       expect(result!.parentId, isNull);
     });
 
+    testWidgets('new topic defaults to empty subjectId when none provided',
+        (tester) async {
+      Topic? result;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Add Topic',
+                  existingTopics: [existingTopics.first],
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Calculus');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.subjectId, '');
+      expect(result!.parentId, isNull);
+    });
+
     testWidgets('new topic sort order defaults to existingTopics length',
         (tester) async {
       Topic? result;
@@ -533,6 +623,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicEditDialog), findsOneWidget);
+      expect(find.text('Required field'), findsOneWidget);
     });
 
     testWidgets('selecting root topic in dropdown sets null parentId on save',

@@ -1,6 +1,7 @@
 import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -42,15 +43,19 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart' show SettingsRepository;
 import 'package:studyking/core/utils/clock.dart';
 
-import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
+import '../../../helpers/fakes.dart' show FakePlanAdherenceOrchestrator, InMemoryMasteryGraphService;
 
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
 
-  FakeQuestionRepository(this.result);
+  /// Questions still present in the box but not in the current selection
+  /// (e.g. answered items the spaced-repetition reload no longer serves).
+  final List<Question> byIdExtra;
+
+  FakeQuestionRepository(this.result, {this.byIdExtra = const []});
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -60,7 +65,7 @@ class FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<Question?>> get(String key) async {
-    final list = result.data ?? [];
+    final list = [...?result.data, ...byIdExtra];
     try {
       return Result.success(list.firstWhere((q) => q.id == key));
     } catch (_) {
@@ -174,7 +179,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -187,7 +192,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);
@@ -317,6 +322,7 @@ Question question({
   required String text,
   required QuestionType type,
   required String markschemeText,
+  String subjectId = 'subject-a',
   String topicId = 'topic-a',
   List<String> options = const [],
   List<String> sourceIds = const [],
@@ -326,7 +332,7 @@ Question question({
     id: id,
     text: text,
     type: type,
-    subjectId: 'subject-a',
+    subjectId: subjectId,
     topicId: topicId,
     markscheme: Markscheme(questionId: id, correctAnswer: markschemeText),
     options: options,
@@ -357,10 +363,12 @@ Widget sessionApp({
   Clock? clock,
   LlmAnswerEvaluator? llmEvaluator,
   SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),
@@ -374,10 +382,16 @@ Widget sessionApp({
         variantService ?? FakeQuestionVariantService(),
       ),
       voiceServiceProvider.overrideWithValue(voiceService ?? FakeVoiceService()),
-      if (planOrchestrator != null)
-        planOrchestratorProvider.overrideWithValue(planOrchestrator),
+      // Default to a fake: the real orchestrator writes to Hive boxes that
+      // are not open under test, which would stall completion now that the
+      // adherence write is awaited before the results screen (#1354).
+      planOrchestratorProvider.overrideWithValue(
+        planOrchestrator ?? FakePlanAdherenceOrchestrator(),
+      ),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      if (capGuard != null)
+        studyCapGuardProvider.overrideWithValue(capGuard),
       sessionDraftRepositoryProvider
           .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
       if (clock != null) practiceClockProvider.overrideWithValue(clock),

@@ -101,6 +101,62 @@ class _ControlledSettingsRepository extends SettingsRepository {
   }
 }
 
+/// Repository whose write succeeds but whose follow-up read fails, so the
+/// controller must keep the saved values in state (#2679).
+class _WriteThenFailReadSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  bool _failNextRead = false;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    if (_failNextRead) return Result.failure('read failed after write');
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _settings = update.applyTo(_settings);
+    _failNextRead = true;
+    return Result.success(null);
+  }
+}
+
+/// Repository whose [getSettings] stays pending until the test completes it,
+/// while every write succeeds immediately: lets a test dispose a controller
+/// mid-operation and then complete the in-flight reload (#624).
+class _DisposalSettingsRepository extends SettingsRepository {
+  final Completer<SettingsBox> _completer = Completer<SettingsBox>();
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    return Result.success(await _completer.future);
+  }
+
+  void complete(SettingsBox settings) => _completer.complete(settings);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveApiKey(
+      {required String service, required String key}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateStats(
+      {int? sessionCount, int? studyTimeMs, int? questions}) async {
+    return Result.success(null);
+  }
+}
+
 void main() {
   group('shared_providers', () {
     group('localeProvider', () {
@@ -305,6 +361,84 @@ void main() {
         await controller.loadSettings();
         await controller.loadSettings();
         expect(repo.getSettingsCallCount, 1);
+      });
+    });
+
+    group('SettingsController update state (#2679)', () {
+      test('a failed reload after a successful write keeps the new value',
+          () async {
+        final repo = _WriteThenFailReadSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result =
+            await controller.updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // The write succeeded; the failed refresh must not snap back.
+        expect(controller.state.fontSize, 22.0);
+      });
+
+      test('a failed write leaves state unchanged', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result = await controller
+            .updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // _FakeSettingsRepository does not persist the update (it returns
+        // the unchanged box), so the refreshed state is the old value.
+        expect(controller.state.fontSize, 16.0);
+      });
+    });
+
+    group('SettingsController disposal safety (#624)', () {
+      late _DisposalSettingsRepository repo;
+
+      setUp(() {
+        repo = _DisposalSettingsRepository();
+      });
+
+      test('initial load completing after dispose does not throw', () async {
+        final controller = SettingsController(repo);
+        final load = controller.loadSettings();
+        controller.dispose();
+        repo.complete(SettingsBox(selectedModel: 'late'));
+        await expectLater(load, completes);
+      });
+
+      test('updateSettings reload completing after dispose does not throw',
+          () async {
+        final controller = SettingsController(repo, initialSettings: SettingsBox());
+        final update =
+            controller.updateSettings(const SettingsUpdate(apiKey: 'k'));
+        controller.dispose();
+        repo.complete(SettingsBox(apiKey: 'k'));
+        await expectLater(update, completes);
+      });
+
+      test('saveApiKey reload completing after dispose does not throw',
+          () async {
+        final controller = SettingsController(repo, initialSettings: SettingsBox());
+        final save = controller.saveApiKey('k');
+        controller.dispose();
+        repo.complete(SettingsBox(apiKey: 'k'));
+        await expectLater(save, completes);
+      });
+
+      test('updateStats reload completing after dispose does not throw',
+          () async {
+        final controller = SettingsController(repo, initialSettings: SettingsBox());
+        final stats = controller.updateStats(sessionCount: 1);
+        controller.dispose();
+        repo.complete(SettingsBox(totalSessionCount: 1));
+        await expectLater(stats, completes);
       });
     });
 
