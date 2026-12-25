@@ -137,6 +137,10 @@ void main() {
         // Intentional cross-feature imports accepted by the current architecture.
         'lib/features/ingestion/providers/ingestion_providers.dart',
         'lib/features/ingestion/services/content_pipeline.dart',
+        // Shared LLM question decoder (#2156): validates through the question
+        // feature's shared validator, the same intentional dependency as
+        // content_pipeline.dart above.
+        'lib/features/ingestion/data/models/generated_question.dart',
         'lib/features/ingestion/presentation/source_detail_screen.dart',
         'lib/features/ingestion/presentation/upload_screen.dart',
         'lib/features/ingestion/presentation/content_library_screen.dart',
