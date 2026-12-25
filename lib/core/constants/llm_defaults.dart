@@ -16,6 +16,7 @@ const String openRouterMultimodalModel = 'google/gemini-2.5-flash-lite';
 String defaultModelForProvider(LlmProvider provider) {
   switch (provider) {
     case LlmProvider.openRouter:
+      // OpenRouter only serves namespaced `author/model` ids (#581).
       return openRouterDefaultModel;
     case LlmProvider.ollama:
       return 'llama3';
