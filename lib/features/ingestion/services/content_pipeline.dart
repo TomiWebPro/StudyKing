@@ -871,6 +871,10 @@ class ContentPipeline {
       // #3982: tracks a requested syllabus extraction that could not run.
       var effectiveTopics = possibleTopics;
       var suggestedTopics = const <String>[];
+      // Per-chunk topic ids resolved from the chunked classification (#2232);
+      // questions generated from a chunk inherit its topic instead of the
+      // single source-level winner.
+      var chunkTopicIds = <String>[];
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       final wantsSyllabusExtraction =
@@ -953,6 +957,14 @@ class ContentPipeline {
         );
         if (runToken.isCancelled) return await _cancelledRunResult(updated);
         studyChunks = classificationResult.studyChunks ?? chunks;
+        // Per-chunk answers resolved to topic ids against the topics the
+        // classification actually ran with (#2232), so a question generated
+        // from a chunk inherits that chunk's topic.
+        chunkTopicIds = await _resolveChunkTopics(
+          classificationResult.chunkTopics,
+          effectiveTopics,
+          subjectId,
+        );
         var matchedTopicId = await _resolveClassifiedTopic(
           classificationResult.topicId,
           effectiveTopics,
@@ -1077,6 +1089,7 @@ class ContentPipeline {
             chunks: studyChunks,
             subjectId: subjectId,
             topicId: updated.topicId,
+            chunkTopicIds: chunkTopicIds,
             sourceId: sourceId,
             studentId: studentId,
             generationModelId: generationModelId,
@@ -1162,6 +1175,10 @@ class ContentPipeline {
           );
           final questionsSave = await _saveSource(updated);
           if (questionsSave.isFailure) {
+            // #2231: the questions are already in the bank with this source
+            // id, but the source failed to record their ids. Roll them back
+            // so the next run cannot regenerate and persist duplicates.
+            await _rollbackGeneratedQuestions(questionIds, oldQuestionIds);
             return Result.failure(questionsSave.error);
           }
           // Two-phase replacement (#338): the new bank is generated and
@@ -1843,6 +1860,26 @@ class ContentPipeline {
     return result;
   }
 
+  /// Best-effort rollback of questions persisted by the current run when the
+  /// source save that records their ids fails (#2231). Ids that were already
+  /// part of the previous bank are kept so the old bank survives untouched.
+  /// Failures are logged: the original save error is what the caller reports.
+  Future<void> _rollbackGeneratedQuestions(
+    List<String> createdIds,
+    List<String> previousIds,
+  ) async {
+    for (final id in createdIds) {
+      if (previousIds.contains(id)) continue;
+      final deleteResult = await _questionRepository.delete(id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to roll back unlinked question $id after source save failure',
+          deleteResult.error,
+        );
+      }
+    }
+  }
+
   /// Chunked-at-ingest embedding: embeds [source]'s chunks and persists the
   /// vectors. Best-effort — a missing index or embed failure only logs (never
   /// fails ingestion) so substring search still works as the fallback.
@@ -2039,10 +2076,44 @@ class ContentPipeline {
     );
   }
 
+  /// Resolves the per-chunk classification answers to topic ids (#2232).
+  /// Repeated titles are resolved once so a multi-chunk document does not
+  /// re-create or re-query the same topic per chunk. Unclassified chunks stay
+  /// empty so the caller falls back to the source-level topic.
+  Future<List<String>> _resolveChunkTopics(
+    List<String> chunkTopics,
+    List<String> possibleTopics,
+    String subjectId,
+  ) async {
+    if (chunkTopics.isEmpty) return const [];
+    final resolvedByTitle = <String, String>{};
+    final resolved = <String>[];
+    for (final title in chunkTopics) {
+      if (title.isEmpty) {
+        resolved.add('');
+        continue;
+      }
+      final cached = resolvedByTitle[title];
+      if (cached != null) {
+        resolved.add(cached);
+        continue;
+      }
+      final topicId = await _resolveClassifiedTopic(
+        title,
+        possibleTopics,
+        subjectId,
+      );
+      resolvedByTitle[title] = topicId;
+      resolved.add(topicId);
+    }
+    return resolved;
+  }
+
   Future<List<String>> _generateQuestionsChunked({
     required List<SourceChunk> chunks,
     required String subjectId,
     required String topicId,
+    List<String> chunkTopicIds = const [],
     required String sourceId,
     required String studentId,
     required String generationModelId,
@@ -2050,6 +2121,13 @@ class ContentPipeline {
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
+    // Map each chunk's own index to the topic id resolved for it, so a mixed
+    // document's questions are tagged with their chunk's topic and only fall
+    // back to the source-level topic when the chunk had none (#2232).
+    final chunkTopicById = <int, String>{
+      for (var i = 0; i < chunks.length && i < chunkTopicIds.length; i++)
+        if (chunkTopicIds[i].isNotEmpty) chunks[i].chunkIndex: chunkTopicIds[i],
+    };
     // Shared between the chunked pass and the single-call fallback so the
     // fallback cannot recreate a question the chunked pass already stored
     // (#936).
@@ -2089,10 +2167,13 @@ class ContentPipeline {
           }
 
           final qId = IdGenerator.generate('q');
+          final questionTopicId =
+              chunkTopicById[chunkResult.chunkIndex] ?? topicId;
+
           final question = generatedQuestion.toQuestion(
             id: qId,
             subjectId: subjectId,
-            topicId: topicId,
+            topicId: questionTopicId,
             sourceId: sourceId,
             // Truthful provenance so the Question Bank can distinguish
             // AI-generated content from student-authored questions

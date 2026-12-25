@@ -473,6 +473,107 @@ void main() {
       expect(processor.failedChunkCount, 9);
     });
 
+    test('keeps each chunk\'s own topic alongside the winning topic '
+        '(#2232)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'first bio chunk':
+              topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+          'chem chunk': topicChoiceAnswer(['Biology', 'Chemistry'], 'Chemistry'),
+          'second bio chunk':
+              topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'first bio chunk'),
+        SourceChunk(chunkIndex: 1, text: 'chem chunk'),
+        SourceChunk(chunkIndex: 2, text: 'second bio chunk'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(result.topicId, 'Biology');
+      // Per-chunk answers survive instead of collapsing to the winner, so
+      // the pipeline can tag each question with its chunk's topic.
+      expect(result.chunkTopics, ['Biology', 'Chemistry', 'Biology']);
+    });
+
+    test('per-chunk topics stay aligned with study chunks when boilerplate '
+        'is filtered (#2232)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({}),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final state = jsonDecode(request.body)['state'] as String;
+            final isBoilerplate = state == 'page footer';
+            final index = switch (state) {
+              'page footer' => 1,
+              'plant note' => 2,
+              _ => 0,
+            };
+            return http.Response(
+              jsonEncode({
+                'answers': {
+                  'topic': {
+                    'type': 'choice',
+                    'choice': 't$index',
+                    'confidence': .97,
+                    'probabilities': {
+                      't0': index == 0 ? .97 : .01,
+                      't1': index == 1 ? .97 : .01,
+                      't2': index == 2 ? .97 : .01,
+                      'unsure': .01,
+                    },
+                  },
+                  'material': {
+                    'type': 'choice',
+                    'choice': isBoilerplate ? 'boilerplate' : 'study',
+                    'confidence': 1,
+                    'probabilities': {
+                      'study': isBoilerplate ? 0 : 1,
+                      'boilerplate': isBoilerplate ? 1 : 0,
+                      'unsure': 0,
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'cell note'),
+        SourceChunk(chunkIndex: 1, text: 'page footer'),
+        SourceChunk(chunkIndex: 2, text: 'plant note'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Physics', 'Chemistry'],
+        modelId: 'm',
+        subjectId: 'science',
+      );
+
+      expect(result.studyChunks, [chunks[0], chunks[2]]);
+      // Positional over the retained chunks: chunk 0 is Biology, chunk 2 is
+      // Chemistry - the filtered boilerplate chunk never shifts their
+      // answers onto a neighbour.
+      expect(result.chunkTopics, ['Biology', 'Chemistry']);
+    });
+
     test(
       'boilerplate chunks neither vote nor dilute confidence (#3799)',
       () async {
