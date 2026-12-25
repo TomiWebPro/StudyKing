@@ -441,6 +441,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
       if (result.isFailure) {
+        // A repository failure (e.g. a closed Hive box) is not an empty
+        // question bank: log it and offer a retry instead of pointing the
+        // student at "Upload Materials" (#869).
         _logger.w('Failed to load exam questions', result.error);
         // Leave the pool untouched (#1951): a failed refresh must not
         // discard the questions a previous read already produced.
