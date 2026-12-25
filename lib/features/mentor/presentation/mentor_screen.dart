@@ -85,6 +85,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
+  /// The progress-report dialog route while it is on the navigator, so the
+  /// error handler can close exactly that route instead of blindly popping
+  /// the mentor screen itself (#2507).
+  Route<dynamic>? _progressReportDialogRoute;
+
   @override
   void initState() {
     super.initState();
@@ -1690,6 +1695,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         await showDialog<void>(
           context: context,
           builder: (ctx) {
+            _progressReportDialogRoute = ModalRoute.of(ctx);
             final theme = Theme.of(ctx);
             final l10n = _localizations(ctx);
             return AlertDialog(
@@ -1965,6 +1971,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
+      // Never pop blindly: when the failure happens before the dialog is
+      // pushed (or after it was already closed) a bare pop closed the mentor
+      // screen itself. Remove exactly the progress-report dialog route, and
+      // only while it is still active (#2507).
+      final dialogRoute = _progressReportDialogRoute;
+      _progressReportDialogRoute = null;
+      if (dialogRoute != null && dialogRoute.isActive) {
+        Navigator.of(context, rootNavigator: true).removeRoute(dialogRoute);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
