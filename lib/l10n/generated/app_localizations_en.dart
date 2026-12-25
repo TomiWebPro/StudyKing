@@ -5654,6 +5654,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reprocess => 'Reprocess';
 
   @override
+  String get sourceProcessingInterrupted =>
+      'Processing was interrupted by an app restart. Reprocess this source to continue.';
+
+  @override
   String sourcesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

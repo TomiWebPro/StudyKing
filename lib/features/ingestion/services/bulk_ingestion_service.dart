@@ -238,6 +238,32 @@ class BulkIngestionJob {
       orElse: () => BulkJobStatus.pending,
     );
   }
+
+  static final Logger _logger = const Logger('BulkIngestionJob');
+
+  /// Source ids still owned by a non-terminal persisted job entry (#3739).
+  ///
+  /// Startup source reconciliation must not mark these failed: the job is
+  /// restored and keeps working on them. Entries that cannot be decoded are
+  /// skipped (a single malformed record must not hide every other queued
+  /// job), so the returned keep-set errs on the side of keeping sources.
+  static Set<String> queuedSourceIds(Iterable<dynamic> persistedJobs) {
+    final ids = <String>{};
+    for (final entry in persistedJobs) {
+      if (entry is! Map) continue;
+      try {
+        final job = BulkIngestionJob.fromPersistJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (job.isCompleted || job.isFailed || job.isCancelled) continue;
+        final sourceId = job.sourceId;
+        if (sourceId != null && sourceId.isNotEmpty) ids.add(sourceId);
+      } catch (e) {
+        _logger.w('Skipping unreadable persisted bulk ingestion job', e);
+      }
+    }
+    return ids;
+  }
 }
 
 /// Manages bulk ingestion of study materials (PDFs, notes, etc.) through a

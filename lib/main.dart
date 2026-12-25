@@ -44,6 +44,9 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart'
+    show BulkIngestionJob;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -434,14 +437,18 @@ Future<Result<void>> _runAppInitialization({
     final secureApiKeyService = SecureApiKeyService();
 
 
-    // Load saved locale
+    // Load saved locale. Resolved outside the profile read so the #3739
+    // source reconciliation below can still render its reason in the user's
+    // language when the profile cannot be loaded.
+    final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
+    var initialLanguage = AppLocale.fromLocale(deviceLocale)
+        .locale
+        .languageCode;
     try {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
         final profile = initProfileResult.data;
-        final deviceLocale =
-            WidgetsBinding.instance.platformDispatcher.locale;
-        final initialLanguage = resolveInitialLanguageCode(
+        initialLanguage = resolveInitialLanguageCode(
           profile?.language,
           deviceLocale,
         );
@@ -468,6 +475,35 @@ Future<Result<void>> _runAppInitialization({
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Error loading profile locale', e, stackTrace);
+    }
+
+    // #3739: a source left mid-processing by a killed process would show
+    // "in progress" forever - no finally path runs on process death and
+    // nothing reads those rows on the next launch. Nothing can still be
+    // processing them at startup, so reconcile them once, here, before the
+    // shell (and any restored prep job) can run: they become failed, which
+    // is exactly the retry affordance the library already renders.
+    final l10n = lookupAppLocalizations(
+      AppLocale.resolveSupportedLocale(initialLanguage),
+    );
+    final interruptedSources = await SourceRepository()
+        .reconcileInterruptedSources(
+          keepSourceIds: Hive.isBoxOpen(HiveBoxNames.bulkIngestionJobs)
+              ? BulkIngestionJob.queuedSourceIds(
+                  Hive.box(HiveBoxNames.bulkIngestionJobs).values,
+                )
+              : const {},
+          reason: l10n.sourceProcessingInterrupted,
+        );
+    if (interruptedSources.isFailure) {
+      _mainLogger.w(
+        'Failed to reconcile interrupted sources: '
+        '${interruptedSources.error}',
+      );
+    } else if ((interruptedSources.data ?? 0) > 0) {
+      _mainLogger.i(
+        'Marked ${interruptedSources.data} interrupted source(s) as failed',
+      );
     }
 
     // Initialize student ID service. Deliberately NOT recording
