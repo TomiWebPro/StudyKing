@@ -1,9 +1,12 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_morph.dart';
 import 'package:studyking/core/widgets/r99/r99_nav.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 
@@ -76,9 +79,7 @@ void main() {
       // An animation shows where it begins for one frame.
       if (i != 22) path.add(left());
     }
-    final steps = [
-      for (var i = 1; i < path.length; i++) path[i] - path[i - 1],
-    ];
+    final steps = [for (var i = 1; i < path.length; i++) path[i] - path[i - 1]];
     final fastest = steps.map((s) => s.abs()).reduce(math.max);
     expect(fastest, greaterThan(4), reason: 'it does move');
     for (var i = 1; i < steps.length; i++) {
@@ -92,11 +93,100 @@ void main() {
     expect(left(), closeTo(start, 0.01));
   });
 
-  testWidgets('nothing moves when motion is not wanted', (tester) async {
-    await _pump(tester, still: true);
-    await tester.pumpAndSettle();
-    expect(tester.hasRunningAnimations, isFalse);
-  });
+  testWidgets(
+    'the room is seen from where the mouse is',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      Offset place() => tester.getTopLeft(find.byType(Image).first);
+      final middle = place();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(720, 450));
+      await mouse.moveTo(const Offset(1440, 0));
+      for (var i = 0; i < 90; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // The wall goes along with the eye, and no edge of it is ever seen.
+      expect(place().dx, greaterThan(middle.dx + 8));
+      expect(place().dy, lessThan(middle.dy - 4));
+      expect(place().dx, lessThanOrEqualTo(0));
+      expect(
+        tester.getBottomRight(find.byType(Image).first).dy,
+        greaterThanOrEqualTo(900),
+      );
+      // What stands before it is drawn anew.
+      expect(
+        find.descendant(
+          of: find.byType(R99Morph),
+          matching: find.byType(CustomPaint),
+        ),
+        findsOneWidget,
+      );
+      await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'the room runs out into the page, wherever the eye is',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      const size = Size(436, 579);
+      await _pump(tester, size: size);
+      await tester.pump(const Duration(seconds: 1));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(218, 290));
+      await mouse.moveTo(const Offset(218, 579));
+      for (var i = 0; i < 90; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final end = R99Room.frameIn(size).bottom;
+      expect(
+        tester.getBottomLeft(find.byType(Image).first).dy,
+        greaterThan(end + 4),
+        reason: 'the picture has come down',
+      );
+
+      final pixels = await tester.runAsync(() async {
+        final image = await captureImage(tester.element(find.byType(R99Room)));
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        return data!;
+      });
+      final ground = R99Style.night.background;
+      for (var y = end.ceil(); y < end + 40; y++) {
+        for (var x = 0; x < 436; x += 3) {
+          final at = (y * 436 + x) * 4;
+          expect(
+            [for (var i = 0; i < 3; i++) pixels!.getUint8(at + i)],
+            [
+              for (final part in [ground.r, ground.g, ground.b])
+                closeTo(part * 255, 1.5),
+            ],
+            reason: 'at $x, $y',
+          );
+        }
+      }
+      await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'nothing moves when motion is not wanted',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      await _pump(tester, still: true);
+      await tester.pumpAndSettle();
+      expect(tester.hasRunningAnimations, isFalse);
+      final place = tester.getTopLeft(find.byType(Image).first);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(720, 450));
+      await mouse.moveTo(const Offset(1440, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byType(Image).first), place);
+      await mouse.removePointer();
+    },
+  );
 
   testWidgets('is a picture only: no taps, nothing spoken', (tester) async {
     final handle = tester.ensureSemantics();
