@@ -1184,6 +1184,32 @@
   "@backupAndRestore": {
     "description": "Section title for backup & restore in settings"
   },
+  "storageRecoveryNeeded": "Some study records could not be read during the storage upgrade",
+  "@storageRecoveryNeeded": {
+    "description": "Title of the quarantine warning tile in settings"
+  },
+  "storageRecoveryDescription": "{count, plural, =1{1 record was preserved safely in encrypted quarantine.} other{{count} records were preserved safely in encrypted quarantine.}}",
+  "@storageRecoveryDescription": {
+    "description": "Subtitle of the quarantine warning tile, with the number of preserved records",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "storageRecoveryComplete": "All preserved records were recovered.",
+  "@storageRecoveryComplete": {
+    "description": "Snackbar when every quarantined record was moved back into its box"
+  },
+  "storageRecoveryPartial": "{count, plural, =0{The records could not be recovered yet and stay in quarantine.} =1{1 record was recovered; the rest stay in quarantine.} other{{count} records were recovered; the rest stay in quarantine.}}",
+  "@storageRecoveryPartial": {
+    "description": "Snackbar when only some quarantined records could be recovered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backupAndRestoreTooltip": "Backup & Restore",
   "@backupAndRestoreTooltip": {
     "description": "Semantic tooltip for backup and restore action"
@@ -2426,7 +2452,7 @@
       }
     }
   },
-  "weakAreasAccuracy": "Weak Areas (Accuracy < 60%)",
+  "weakAreasAccuracy": "Weak Areas (Accuracy < 70%)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },
@@ -2705,7 +2731,6 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
-  "dismiss": "Dismiss",
   "@dismiss": {
     "description": "Button to dismiss a nudge"
   },
@@ -5913,6 +5938,10 @@
   "dismissAllMissed": "Dismiss All Missed",
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
+  },
+  "dismissAllMissedConfirm": "Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.",
+  "@dismissAllMissedConfirm": {
+    "description": "Confirmation message before dismissing all missed lessons"
   },
   "dismissSession": "Dismiss session",
   "@dismissSession": {

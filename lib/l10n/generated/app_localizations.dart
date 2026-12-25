@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1748,6 +1745,30 @@ abstract class AppLocalizations {
   /// **'Backup & Restore'**
   String get backupAndRestore;
 
+  /// Title of the quarantine warning tile in settings
+  ///
+  /// In en, this message translates to:
+  /// **'Some study records could not be read during the storage upgrade'**
+  String get storageRecoveryNeeded;
+
+  /// Subtitle of the quarantine warning tile, with the number of preserved records
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 record was preserved safely in encrypted quarantine.} other{{count} records were preserved safely in encrypted quarantine.}}'**
+  String storageRecoveryDescription(int count);
+
+  /// Snackbar when every quarantined record was moved back into its box
+  ///
+  /// In en, this message translates to:
+  /// **'All preserved records were recovered.'**
+  String get storageRecoveryComplete;
+
+  /// Snackbar when only some quarantined records could be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{The records could not be recovered yet and stay in quarantine.} =1{1 record was recovered; the rest stay in quarantine.} other{{count} records were recovered; the rest stay in quarantine.}}'**
+  String storageRecoveryPartial(int count);
+
   /// Semantic tooltip for backup and restore action
   ///
   /// In en, this message translates to:
@@ -3361,7 +3382,7 @@ abstract class AppLocalizations {
   /// Section title for weak areas with accuracy threshold
   ///
   /// In en, this message translates to:
-  /// **'Weak Areas (Accuracy < 60%)'**
+  /// **'Weak Areas (Accuracy < 70%)'**
   String get weakAreasAccuracy;
 
   /// Title for upload screen
@@ -7616,6 +7637,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
+
+  /// Confirmation message before dismissing all missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.'**
+  String get dismissAllMissedConfirm;
 
   /// Row action to dismiss a single stale session
   ///

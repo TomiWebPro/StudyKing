@@ -32,6 +32,7 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/settings/presentation/backup_box_labels.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/migration_quarantine_tile.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -40,6 +41,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -505,7 +507,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: DirectionalChevron(),
+                // Dense navigation rows keep the fixed 24dp glyph (the
+                // documented DirectionalChevron.size opt-out): the page must
+                // not grow with text scale, only its text.
+                trailing: const DirectionalChevron(size: AppIconSize.action),
                 onTap: () async {
                   // The provider owns the single scheduler; sync the current
                   // settings as a side-effect-free snapshot so a manual run
@@ -609,6 +614,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onAutoBackup: _showAutoBackupDialog,
                 isImporting: _importInProgress,
               ),
+              const MigrationQuarantineTile(),
             ]),
             _section(l10n.aboutSection, [
               _tile(l10n.aboutStudyKing, l10n.versionInfo, Icons.info,
@@ -690,7 +696,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: onTap,
     );
   }
@@ -740,7 +746,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(healthIcon, color: healthColor),
       title: Text(l10n.connectionHealth),
       subtitle: Text(healthLabel),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
     );
   }
@@ -2720,7 +2726,7 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
       subtitle: Text(_failedCount > 0
           ? l10n.sourceCountFailed(_failedCount)
           : l10n.noFailedUploads),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }
@@ -2780,7 +2786,7 @@ class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
       subtitle: Text(_activeCount > 0 || _failedCount > 0
           ? l10n.viewActiveAiTasks
           : l10n.noActiveAiTasks),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.llmTasks),
     );
   }
