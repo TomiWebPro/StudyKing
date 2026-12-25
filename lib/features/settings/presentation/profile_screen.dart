@@ -653,6 +653,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               // sign-out flow purges (study data, secure API keys, the
               // settings box) plus the profile, before reporting success.
               final settingsRepository = ref.read(settingsRepositoryProvider);
+              final backupService = ref.read(dataBackupServiceProvider);
+              // The auto-backup file is an unencrypted copy of the profile
+              // and study data, and the settings box cleared below holds the
+              // only pointer to it: remove it first. This is best-effort; a
+              // failure is logged and must not abort the rest of the purge.
+              final backupPurge = await backupService.deleteAutoBackupFile();
+              if (backupPurge.isFailure) {
+                _logger.w(
+                  'Delete account purge could not remove the auto-backup file: '
+                  '${backupPurge.error}',
+                );
+              }
               final purgeSteps = <String, Future<Result<void>> Function()>{
                 'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),

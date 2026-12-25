@@ -6,7 +6,13 @@ part of 'user_profile_model.dart';
 // TypeAdapterGenerator
 // **************************************************************************
 
+// Hand-maintained decode contract (#2267): a record written by an older
+// version backfills the fields added later with the model's documented
+// defaults; a corrupt frame throws AdapterDecodeException and surfaces as
+// Result.failure at the repository boundary instead of a defaulted profile.
 class UserProfileAdapter extends TypeAdapter<UserProfile> {
+  static const String _adapter = 'UserProfile';
+
   @override
   final int typeId = 10;
 
@@ -17,15 +23,18 @@ class UserProfileAdapter extends TypeAdapter<UserProfile> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return UserProfile(
-      id: fields[0] as String,
-      name: fields[1] as String,
-      studentId: fields[2] as String?,
-      avatarIcon: fields[3] as String?,
-      learningGoal: fields[4] as String?,
-      preferredStudyTime: fields[5] as String?,
-      notificationsEnabled: fields[6] as bool,
-      language: fields[7] as String,
-      accessibilityPrefs: fields[8] as AccessibilityPreferences?,
+      id: AdapterDecodeUtils.required<String>(fields, 0, _adapter, 'id'),
+      name: AdapterDecodeUtils.required<String>(fields, 1, _adapter, 'name'),
+      studentId: AdapterDecodeUtils.optional<String>(fields, 2, _adapter, 'studentId'),
+      avatarIcon: AdapterDecodeUtils.optional<String>(fields, 3, _adapter, 'avatarIcon'),
+      learningGoal: AdapterDecodeUtils.optional<String>(fields, 4, _adapter, 'learningGoal'),
+      preferredStudyTime: AdapterDecodeUtils.optional<String>(fields, 5, _adapter, 'preferredStudyTime'),
+      notificationsEnabled: AdapterDecodeUtils.migrated<bool>(
+          fields, 6, true, _adapter, 'notificationsEnabled'),
+      language: AdapterDecodeUtils.migrated<String>(
+          fields, 7, '', _adapter, 'language'),
+      accessibilityPrefs: AdapterDecodeUtils.optional<AccessibilityPreferences>(
+          fields, 8, _adapter, 'accessibilityPrefs'),
     );
   }
 

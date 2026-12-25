@@ -116,7 +116,21 @@ class _FakeSettingsRepository extends SettingsRepository {
 /// Hand-written fake for the study-data purge step of delete-account (#763).
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
+  bool deleteAutoBackupCalled = false;
   bool shouldFail = false;
+  bool failDeleteAutoBackup = false;
+  bool Function()? isSettingsCleared;
+  bool? settingsAlreadyClearedWhenBackupDeleted;
+
+  @override
+  Future<Result<void>> deleteAutoBackupFile() async {
+    deleteAutoBackupCalled = true;
+    settingsAlreadyClearedWhenBackupDeleted = isSettingsCleared?.call();
+    if (failDeleteAutoBackup) {
+      return Result.failure('Simulated auto-backup delete error');
+    }
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> clearStudyData() async {
@@ -911,6 +925,64 @@ void main() {
         // Behavioural assertion: the service was rebuilt without the key, so
         // it cannot keep using the deleted credential until restart.
         expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
+      });
+
+      testWidgets('delete account removes the auto-backup before clearing settings (#2209)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'backup-purge-test',
+          name: 'Backup Purge Test',
+        ));
+        _fakeBackupService.isSettingsCleared = () => fakeRepo.clearSettingsCalled;
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(_fakeBackupService.deleteAutoBackupCalled, isTrue,
+            reason: 'the unencrypted auto-backup must be removed on delete account');
+        expect(_fakeBackupService.settingsAlreadyClearedWhenBackupDeleted, isFalse,
+            reason: 'the settings box holds the only pointer to the backup file, '
+                'so it must be cleared only after the file is handled');
+      });
+
+      testWidgets('a failed auto-backup delete is logged and does not abort the purge (#2209)', (tester) async {
+        _fakeBackupService.failDeleteAutoBackup = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'backup-fail-test',
+          name: 'Backup Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(_fakeBackupService.deleteAutoBackupCalled, isTrue);
+        expect(_fakeBackupService.clearStudyDataCalled, isTrue,
+            reason: 'the purge continues after the best-effort backup delete fails');
+        expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
+        expect(fakeRepo.clearSettingsCalled, isTrue);
+        expect(find.text('Profile deleted successfully'), findsOneWidget);
+        await tester.pumpAndSettle();
       });
 
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {

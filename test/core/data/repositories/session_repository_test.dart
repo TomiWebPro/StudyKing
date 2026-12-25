@@ -470,11 +470,99 @@ void main() {
           actualDurationMs: 0,
           status: SessionStatus.inProgress,
         ));
+        // This process started the session at 16:00 and is still running it.
+        eveningRepo.registerLiveSession('running', at: DateTime(2024, 6, 15, 16, 0));
 
         final result = await eveningRepo.getTodayDurationMs('stu1');
 
         expect(result.isSuccess, isTrue);
         expect(result.data, const Duration(hours: 5).inMilliseconds);
+      });
+
+      test('a crashed in-progress row never counts its downtime (#1884)', () async {
+        // Start 16:00, planned 30 min, crash, re-open 21:00: without live
+        // tracking the row credited 5h of app downtime as study time.
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('crashed', createSession(
+          id: 'crashed',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          plannedDurationMinutes: 30,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0,
+            reason: 'an in-progress row this process did not start is an '
+                'orphan; its downtime is not study time');
+      });
+
+      test('a crashed row with persisted studied time counts only that time (#1884)', () async {
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('crashed', createSession(
+          id: 'crashed',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          plannedDurationMinutes: 30,
+          actualDurationMs: const Duration(minutes: 20).inMilliseconds,
+          status: SessionStatus.inProgress,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.data, const Duration(minutes: 20).inMilliseconds);
+      });
+
+      test('paused time is not counted once actualDurationMs is persisted (#1884)', () async {
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('paused', createSession(
+          id: 'paused',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          plannedDurationMinutes: 60,
+          actualDurationMs: const Duration(minutes: 15).inMilliseconds,
+          status: SessionStatus.inProgress,
+        ));
+        // The row was unregistered on pause: 5h wall clock, 15min studied.
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.data, const Duration(minutes: 15).inMilliseconds,
+            reason: 'a paused row counts its persisted studied time, not '
+                'the wall-clock span including the pause');
+      });
+
+      test('a live session resumed after a pause excludes the pause gap (#1884)', () async {
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('live', createSession(
+          id: 'live',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          plannedDurationMinutes: 60,
+          actualDurationMs: const Duration(minutes: 15).inMilliseconds,
+          status: SessionStatus.inProgress,
+        ));
+        // Resumed at 20:50 with 15 studied minutes: count 15min + 10min.
+        eveningRepo.registerLiveSession(
+          'live',
+          baseElapsedMs: const Duration(minutes: 15).inMilliseconds,
+          at: DateTime(2024, 6, 15, 20, 50),
+        );
+
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.data, const Duration(minutes: 25).inMilliseconds,
+            reason: 'the 4h50 pause must not be credited');
       });
 
       test('splits a session spanning midnight between the two days', () async {
@@ -648,6 +736,9 @@ void main() {
           status: SessionStatus.inProgress,
           subjectId: 'physics',
         ));
+        // A running row counts up to "now" only when this process is
+        // actually running it (#1884): register it like the timer service.
+        repo.registerLiveSession('running', at: DateTime(2024, 6, 15, 10, 0));
         await repo.save('cross', createSession(
           id: 'cross',
           startTime: DateTime(2024, 6, 14, 23, 30),

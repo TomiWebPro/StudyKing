@@ -176,8 +176,15 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _questions.isEmpty) {
       return;
     }
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot persist exam draft: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     _draftId ??= 'exam_${_examService.examStartTime.millisecondsSinceEpoch}';
     final draft = SessionDraft(
@@ -235,8 +242,15 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   Future<void> _maybeOfferExamResume() async {
     if (_resumePromptShown || !mounted || _pool.isEmpty) return;
     _resumePromptShown = true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot offer exam resume: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     final draftsResult = await _draftRepo.getForStudent(
       studentId,
@@ -679,6 +693,20 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Refusing to record attempt: student identity unavailable',
+        studentIdResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
     final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
     if (!mounted) return;
     if (isCorrect == null) {
@@ -714,7 +742,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
-        studentId: _studentIdService.getStudentId().data ?? '',
+        studentId: studentIdResult.data!,
         questionId: question.id,
         subjectId: question.subjectId,
         topicId: question.topicId,

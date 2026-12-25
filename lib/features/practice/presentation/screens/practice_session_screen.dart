@@ -313,8 +313,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _persistDraft() async {
     if (_isRestoringDraft || _isSessionComplete || _questions.isEmpty) return;
     if (_answerRecords.isEmpty && _draftAnswerByQuestionId.isEmpty) return;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot persist practice draft: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     _draftId ??=
         'practice_${_sessionService.sessionStartTime.millisecondsSinceEpoch}';
@@ -356,8 +363,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _maybeOfferResume() async {
     if (_resumePromptShown || !mounted || _questions.isEmpty) return;
     _resumePromptShown = true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot offer resume: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     final draftsResult = await _draftRepo.getForStudent(
       studentId,
@@ -875,6 +889,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
 
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Refusing to record attempt: student identity unavailable',
+        studentIdResult.error,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+        setState(() => _isSubmitting = false);
+      }
+      return;
+    }
+
     final userAnswer = _currentAnswer!;
     final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
     if (!mounted) return;
@@ -916,7 +947,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     await _persistDraft();
 
     final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       questionId: question.id,
       subjectId: question.subjectId,
       topicId: question.topicId,
@@ -1164,8 +1195,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   Future<bool> _showMistakeReview() async {
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot review mistakes: student identity unavailable',
+        studentIdResult.error,
+      );
+      return false;
+    }
     final mistakesResult = await _mistakeReviewService.getMistakesFromSession(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
     );
@@ -1358,10 +1397,18 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot record adherence: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
     final elapsedMinutes = _sessionService.elapsed.inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       // Only questions actually answered: skipped/never-reached questions
       // must not be credited to adherence (#2180).
       actualQuestions: _answerRecords.length,

@@ -615,6 +615,9 @@ class FakeQuestionRepository extends QuestionRepository {
 class FakeStudentIdService extends StudentIdService {
   String _studentId = 'test-student';
   bool initCalled = false;
+  bool shouldFail = false;
+
+  void setShouldFail(bool value) => shouldFail = value;
 
   @override
   Future<Result<void>> init() async {
@@ -623,7 +626,9 @@ class FakeStudentIdService extends StudentIdService {
   }
 
   @override
-  Result<String> getStudentId() => Result.success(_studentId);
+  Result<String> getStudentId() => shouldFail
+      ? Result.failure('student id unavailable')
+      : Result.success(_studentId);
 
   @override
   void setStudentId(String id) {

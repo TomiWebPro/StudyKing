@@ -61,6 +61,23 @@ class StudentIdService {
     }, context: 'getStudentId');
   }
 
+  /// The current student id for call sites that must not proceed without
+  /// an identity (#2208).
+  ///
+  /// Unlike [getStudentId], which callers too often collapsed with
+  /// `.data ?? ''` into an empty owner, this never returns an empty id: an
+  /// unavailable id store or an empty id is an explicit [Result] failure
+  /// the caller must handle by aborting the write and surfacing the error.
+  Result<String> requireStudentId() {
+    final result = getStudentId();
+    if (result.isFailure) return Result.failure(result.error);
+    final id = result.data;
+    if (id == null || id.isEmpty) {
+      return Result.failure('Student id is empty');
+    }
+    return Result.success(id);
+  }
+
   void setStudentId(String id) {
     final box = _activeBox;
     _cachedId = id;

@@ -388,6 +388,29 @@ void main() {
         expect(svc.isPaused, isTrue);
         expect(svc.elapsedMs, 5000);
       });
+
+      test('pauseSession persists the studied time to the row (#1884)', () async {
+        // Deterministic clock: with the real clock, the running segment
+        // folded by reconcileElapsedMs/pauseSession adds real milliseconds,
+        // so the stored value was 60000+elapsed and the test failed when
+        // isolated (gate-3). The #1370 sibling below uses the same pattern.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        final started =
+            (await svc.startSession(plannedDurationMinutes: 25)).data!;
+        svc.reconcileElapsedMs(60000);
+
+        svc.pauseSession();
+        // The paused-row save is queued behind the service's persist chain.
+        await Future<void>.delayed(Duration.zero);
+
+        final stored = await repository.get(started.id);
+        expect(stored.data!.actualDurationMs, 60000,
+            reason: 'a paused row must carry its studied time so the '
+                'wall-clock pause gap never counts as study time');
+        expect(svc.isPaused, isTrue);
+      });
     });
 
     group('completeSession', () {

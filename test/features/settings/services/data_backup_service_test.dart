@@ -131,6 +131,15 @@ class _FailingRestoreService extends DataBackupService {
   }
 }
 
+/// Simulates a filesystem permission error when the auto-backup file is
+/// deleted, without depending on directory permissions in the test.
+class _FailingDeleteBackupService extends DataBackupService {
+  @override
+  Future<void> deleteBackupFile(File file) async {
+    throw FileSystemException('permission denied', file.path);
+  }
+}
+
 class _FailingClearService extends DataBackupService {
   _FailingClearService(this.failBox, {this.unrecoverable = false});
 
@@ -614,6 +623,48 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(await file.exists(), isTrue,
             reason: 'a failed share keeps the file so the user can retry');
+      });
+    });
+
+    group('deleteAutoBackupFile (#2209)', () {
+      Future<File> createBackupFile(String name) async {
+        final dir = await Directory.systemTemp.createTemp('auto_backup_');
+        addTearDown(() => dir.delete(recursive: true));
+        final backup = File('${dir.path}/$name');
+        await backup.writeAsString('{"boxes":{}}');
+        return backup;
+      }
+
+      test('deletes the auto-backup file recorded in the settings box', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        final backup = await createBackupFile('studyking_backup.skbak');
+        await settings.put('lastAutoBackupPath', backup.path);
+
+        final result = await service.deleteAutoBackupFile();
+
+        expect(result.isSuccess, isTrue);
+        expect(await backup.exists(), isFalse,
+            reason: 'the unencrypted auto-backup must not outlive '
+                'account deletion');
+      });
+
+      test('is a no-op when no auto-backup path is recorded', () async {
+        await Hive.openBox(HiveBoxNames.settings);
+
+        final result = await service.deleteAutoBackupFile();
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('reports a failed delete instead of throwing', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        final backup = await createBackupFile('locked.skbak');
+        await settings.put('lastAutoBackupPath', backup.path);
+
+        final result = await _FailingDeleteBackupService().deleteAutoBackupFile();
+
+        expect(result.isFailure, isTrue);
+        expect(await backup.exists(), isTrue);
       });
     });
 
