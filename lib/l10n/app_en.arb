@@ -2705,7 +2705,6 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
-  "dismiss": "Dismiss",
   "@dismiss": {
     "description": "Button to dismiss a nudge"
   },
@@ -5913,6 +5912,10 @@
   "dismissAllMissed": "Dismiss All Missed",
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
+  },
+  "dismissAllMissedConfirm": "Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.",
+  "@dismissAllMissedConfirm": {
+    "description": "Confirmation message before dismissing all missed lessons"
   },
   "dismissSession": "Dismiss session",
   "@dismissSession": {

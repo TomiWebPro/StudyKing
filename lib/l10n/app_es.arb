@@ -2306,11 +2306,9 @@
   "@thisWeek": {
     "description": "Label for this week stat"
   },
-  "lowAdherenceDays": "Días bajos",
   "@lowAdherenceDays": {
     "description": "Label for days with adherence below the low threshold on the plan adherence card"
   },
-  "adherenceWeeklyTrend": "Tendencia de 7 días",
   "@adherenceWeeklyTrend": {
     "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
@@ -2677,7 +2675,6 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
-  "dismiss": "Descartar",
   "@dismiss": {
     "description": "Button to dismiss a nudge"
   },
@@ -5823,6 +5820,10 @@
   "dismissAllMissed": "Descartar todas las perdidas",
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
+  },
+  "dismissAllMissedConfirm": "¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.",
+  "@dismissAllMissedConfirm": {
+    "description": "Mensaje de confirmación antes de descartar todas las lecciones perdidas"
   },
   "dismissSession": "Descartar sesión",
   "@dismissSession": {
