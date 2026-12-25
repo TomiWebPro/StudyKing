@@ -1610,4 +1610,31 @@ void main() {
       expect(result.data!['avgScore'], 70.0);
     });
   });
+
+  group('sessionCountsForCompletion', () {
+    Session row(String id, SessionStatus status, {int actualMs = 0}) => Session(
+          id: id,
+          studentId: 'stu1',
+          startTime: DateTime(2025, 6, 1),
+          status: status,
+          actualDurationMs: actualMs,
+        );
+
+    test('assigned but unheld lessons count, cancelled ones never do', () {
+      // Denomination companion of sessionActuallyHappened: a planned lesson
+      // is still "remaining" so it counts, while a cancelled one can neither
+      // complete nor remain (#1692).
+      expect(SessionRepository.sessionCountsForCompletion(row('p', SessionStatus.planned)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('r', SessionStatus.inProgress)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('c', SessionStatus.completed)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('x', SessionStatus.cancelled)), isFalse);
+    });
+
+    test('a cancelled lesson stays out even with recorded study time', () {
+      // The time is credited by creditedStudyDurationMs; completion is a
+      // different question and stays excluded.
+      final cancelledWithTime = row('x', SessionStatus.cancelled, actualMs: 120000);
+      expect(SessionRepository.sessionCountsForCompletion(cancelledWithTime), isFalse);
+    });
+  });
 }

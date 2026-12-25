@@ -2,6 +2,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/data/repositories/session_repository.dart';
 import '../../../core/utils/study_time.dart';
 
 class SessionQueryService {
@@ -56,7 +57,7 @@ class SessionQueryService {
   Future<Result<double>> getCompletionRate(String studentId) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
+    final lessons = lessonsResult.data!.where(SessionRepository.sessionCountsForCompletion).toList();
     if (lessons.isEmpty) return Result.success(0.0);
     final completed = lessons.where((s) => s.completed).length;
     return Result.success(completed / lessons.length);
@@ -70,7 +71,8 @@ class SessionQueryService {
     // canonical-study-time, folding in #2241): see
     // [creditedStudyDurationMs]. A dismissed never-started lesson credits
     // 0, a running session only its capped elapsed time, and planned
-    // minutes are never studied minutes.
+    // minutes are never studied minutes. A cancelled lesson with recorded
+    // time still credits that time here (#1692 rework).
     final now = DateTime.now();
     final totalMs = lessons.fold<int>(
         0, (sum, s) => sum + creditedStudyDurationMs(s, now));
@@ -82,7 +84,9 @@ class SessionQueryService {
     final result = await _database.sessionRepository.getByStudent(studentId);
     if (result.isFailure) return Result.failure(result.error);
     final lessons = result.data!;
-    final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
+    final subjectLessons = lessons
+        .where((s) => s.subjectId == subjectId)
+        .where(SessionRepository.sessionCountsForCompletion);
     final completed = subjectLessons.where((s) => s.completed).length;
     final total = subjectLessons.length;
     final remaining = total - completed;
@@ -97,7 +101,7 @@ class SessionQueryService {
     final subjectLessons = <String, List<Session>>{};
 
     for (final lesson in lessons) {
-      if (lesson.subjectId != null) {
+      if (lesson.subjectId != null && SessionRepository.sessionCountsForCompletion(lesson)) {
         subjectLessons.putIfAbsent(lesson.subjectId!, () => []);
         subjectLessons[lesson.subjectId!]!.add(lesson);
       }
@@ -122,7 +126,8 @@ class SessionQueryService {
     // cancelled one.
     final lessons = lessonsResult.data!
         .where((s) =>
-            !s.startTime.isAfter(now) && s.status != SessionStatus.cancelled)
+            !s.startTime.isAfter(now) &&
+            SessionRepository.sessionCountsForCompletion(s))
         .toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
@@ -135,7 +140,10 @@ class SessionQueryService {
     final now = DateTime.now();
     return Result.success(lessons
         .where((s) =>
-            s.startTime.isAfter(now) && !s.completed && s.endTime == null)
+            SessionRepository.sessionCountsForCompletion(s) &&
+            s.startTime.isAfter(now) &&
+            !s.completed &&
+            s.endTime == null)
         .toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime)));
   }

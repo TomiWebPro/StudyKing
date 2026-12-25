@@ -1854,6 +1854,46 @@ void main() {
       },
     );
 
+    testWidgets(
+      'does not re-arm the closing phase after the grace timer fired '
+      '(#2174)',
+      (tester) async {
+        // First save fails, so `_manager` stays alive; if the per-minute
+        // periodic timer kept running it would re-arm the grace timer and
+        // auto-retry `endLesson` a second time.
+        final tutorService = _FakeTutorService(endLessonFailures: 1);
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            durationMinutes: 1,
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.pump(const Duration(minutes: 1)); // closing begins
+        await tester.pump(const Duration(minutes: 3)); // grace fires
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(tutorService.endLessonCalls, 1);
+        expect(
+          find.text('Failed to save session: Simulated persistence failure'),
+          findsOneWidget,
+        );
+
+        // The periodic timer was cancelled on entering closing: no further
+        // ticks, no second grace timer, no second endLesson.
+        await tester.pump(const Duration(minutes: 5));
+        await tester.pump();
+        expect(tutorService.endLessonCalls, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('shows stats in lesson progress bar after initialization', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
