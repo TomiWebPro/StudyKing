@@ -255,7 +255,23 @@ class BulkIngestionJob {
 class BulkIngestionService extends ChangeNotifier {
   static final Logger _logger = const Logger('BulkIngestionService');
 
+  /// Pipeline used when no [pipelineResolver] is attached (tests and callers
+  /// that own a single pipeline).
   final ContentPipeline _pipeline;
+
+  /// Resolves the current pipeline for each queued job (#4066).
+  ///
+  /// The pipeline provider rebuilds when volatile inputs change (locale,
+  /// model router, OCR mode) and Riverpod disposes the previous extractors,
+  /// closing their HTTP clients. A long-lived service must therefore resolve
+  /// the live pipeline per job instead of capturing one for the container
+  /// lifetime - while the service itself stays stable (#1983).
+  final ContentPipeline Function()? _pipelineResolver;
+
+  /// The pipeline each in-flight job runs on, keyed by job id (#4066), so a
+  /// cancel signals the instance that owns the run even after a switch.
+  final Map<String, ContentPipeline> _runningPipelines = {};
+
   final IdleExecutor _idleExecutor;
 
   /// Maximum automatic retries per file before marking as permanently failed.
@@ -287,6 +303,21 @@ class BulkIngestionService extends ChangeNotifier {
   Future<void> _saveChain = Future<void>.value();
   bool _disposed = false;
 
+  /// Outcome of the most recent attempt to open the durable jobs box
+  /// (#4120); `null` until [init] completes.
+  ///
+  /// A failure means queued jobs still run from memory but will not survive
+  /// a restart. [BulkIngestionService] is a [ChangeNotifier], so the upload
+  /// screen can render a persistent warning with a retry action whenever
+  /// this is a failure.
+  Result<void>? _persistenceInitResult;
+  Result<void>? get persistenceInitResult => _persistenceInitResult;
+
+  /// Whether the idle-executor reconstructor/cancellation handlers have been
+  /// registered. Retries after a failed box open must not register them a
+  /// second time (#4120): registration is additive on the executor (#573).
+  bool _taskHandlersRegistered = false;
+
   /// Test seam for the box-open await in [init]: lets tests simulate a
   /// delayed box open while jobs are enqueued (issue #1899). Production
   /// callers omit it and get [HiveInitializer.box].
@@ -304,27 +335,73 @@ class BulkIngestionService extends ChangeNotifier {
 
   BulkIngestionService({
     required ContentPipeline pipeline,
+    ContentPipeline Function()? pipelineResolver,
     required IdleExecutor idleExecutor,
     Future<Box<dynamic>> Function(String name)? boxOpener,
   })  : _pipeline = pipeline,
+        _pipelineResolver = pipelineResolver,
         _idleExecutor = idleExecutor,
         _boxOpener = boxOpener ?? HiveInitializer.box<dynamic>;
+
+  /// The pipeline the next job will run on (#4066): the live resolved
+  /// instance when a resolver is attached, otherwise the captured one.
+  @visibleForTesting
+  ContentPipeline resolvePipelineForNextJob() =>
+      _pipelineResolver?.call() ?? _pipeline;
 
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
   /// jobs can be re-attached (and thus resumed) after a restart.
-  Future<void> init() async {
+  ///
+  /// Returns the box-open outcome (#4120). A failed open keeps the in-memory
+  /// queue usable but disables persistence; [persistenceInitResult] exposes
+  /// the failure to the UI and [retryPersistenceInit] retries the open.
+  Future<Result<void>> init() => _openJobsBox();
+
+  /// Retries the durable jobs box open after a failed [init] (#4120).
+  ///
+  /// On success the same restore-merge/flush/handler-registration path runs,
+  /// so jobs enqueued while persistence was unavailable reach disk and
+  /// handlers are still registered only once. On another failure the failure
+  /// state is kept and the retry remains available.
+  Future<Result<void>> retryPersistenceInit() => _openJobsBox();
+
+  Future<Result<void>> _openJobsBox() async {
+    final Box<dynamic> box;
     try {
-      _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
+      box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
-      return;
+      _persistenceInitResult =
+          Result.failure('Failed to open bulk ingestion jobs box: $e');
+      if (!_disposed) notifyListeners();
+      return _persistenceInitResult!;
     }
+    if (_disposed) {
+      // The box open resumed after the service was disposed (container
+      // teardown, locale-driven rebuild, app shutdown). Restoring jobs and
+      // registering executor handlers would touch a disposed owner, and
+      // notifying a disposed ChangeNotifier throws
+      // "Bad state: ... used after being disposed" (#4148).
+      _persistenceInitResult =
+          Result.failure('BulkIngestionService disposed during init');
+      return _persistenceInitResult!;
+    }
+    _box = box;
     _loadJobsFromBox();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
+    _registerTaskHandlersOnce();
+    _persistenceInitResult = Result.success(null);
+    notifyListeners();
+    return _persistenceInitResult!;
+  }
+
+  void _registerTaskHandlersOnce() {
+    if (_taskHandlersRegistered) return;
+    _taskHandlersRegistered = true;
     _registerTaskReconstructor();
     _registerTaskCancellationHandler();
   }
@@ -497,7 +574,7 @@ class BulkIngestionService extends ChangeNotifier {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
-      await _idleExecutor.enqueuePrepTool(
+      final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
         requiresHeavy: true,
@@ -508,6 +585,12 @@ class BulkIngestionService extends ChangeNotifier {
         estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
+      if (enqueued.isFailure) {
+        _logger.w(
+          'Ingestion job "${file.fileName}" was queued in memory but could '
+          'not be persisted; it is lost on restart: ${enqueued.error}',
+        );
+      }
     }
 
     _persistJobs();
@@ -531,8 +614,12 @@ class BulkIngestionService extends ChangeNotifier {
     // Each execution gets its own token (#484): a cancel aimed at this run
     // can never leak into a retry or into another job's run, and a run that
     // was cancelled stays cancelled.
+    // Resolve the live pipeline per job (#4066): the captured one may hold
+    // extractors whose HTTP clients were closed by a locale/model rebuild.
+    final pipeline = _pipelineResolver?.call() ?? _pipeline;
     final runToken = PipelineCancelToken();
     _runningRunTokens[job.id] = runToken;
+    _runningPipelines[job.id] = pipeline;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -542,7 +629,7 @@ class BulkIngestionService extends ChangeNotifier {
       final Result<Source> result;
 
       if (job.fullPipeline) {
-        result = await _pipeline.processFullPipeline(
+        result = await pipeline.processFullPipeline(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -566,7 +653,7 @@ class BulkIngestionService extends ChangeNotifier {
           cancelToken: runToken,
         );
       } else {
-        result = await _pipeline.processUpload(
+        result = await pipeline.processUpload(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -611,6 +698,7 @@ class BulkIngestionService extends ChangeNotifier {
       return {'success': true};
     } finally {
       _runningRunTokens.remove(job.id);
+      _runningPipelines.remove(job.id);
       notifyListeners();
       _persistJobs();
     }
@@ -650,7 +738,7 @@ class BulkIngestionService extends ChangeNotifier {
           // The retry closure must not resurrect a job cancelled during
           // the backoff window (issue #1900).
           if (job.isCancelled) return;
-          await _idleExecutor.enqueuePrepTool(
+          final enqueued = await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
             requiresHeavy: true,
@@ -661,6 +749,12 @@ class BulkIngestionService extends ChangeNotifier {
             estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
+          if (enqueued.isFailure) {
+            _logger.w(
+              'Retry task for "${job.fileName}" could not be persisted; '
+              'it is lost on restart: ${enqueued.error}',
+            );
+          }
         },
       );
     } else {
@@ -684,7 +778,7 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
+    final enqueued = await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
       requiresHeavy: true,
@@ -695,6 +789,12 @@ class BulkIngestionService extends ChangeNotifier {
       estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Retry task for "${job.fileName}" could not be persisted; '
+        'it is lost on restart: ${enqueued.error}',
+      );
+    }
     _persistJobs();
   }
 
@@ -722,7 +822,9 @@ class BulkIngestionService extends ChangeNotifier {
     // run at its next cancellation checkpoint (#484).
     final runToken = _runningRunTokens[job.id];
     if (runToken != null) {
-      _pipeline.cancelRun(runToken);
+      // Signal the instance that owns this run (#4066): after a locale/model
+      // switch it is the resolved pipeline, not the captured one.
+      (_runningPipelines[job.id] ?? _pipeline).cancelRun(runToken);
     }
     notifyListeners();
     _persistJobs();
@@ -746,6 +848,14 @@ class BulkIngestionService extends ChangeNotifier {
         lower.contains('connection') ||
         lower.contains('econnrefused') ||
         lower.contains('etimedout');
+  }
+
+  /// A run started before [dispose] may finish after it; there is nobody left
+  /// to tell then.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
   }
 
   @override

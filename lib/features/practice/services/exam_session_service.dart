@@ -412,7 +412,18 @@ class ExamSessionService {
         wasAutoSubmitted: autoSubmitted,
       );
 
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      // A failed read used to collapse to '' and persist the exam session
+      // under no student, hiding it from every per-student history/export
+      // query. Surface the failure instead of masking it.
+      final studentIdResult = _studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        _logger.w(
+          'Student id unavailable; not saving exam session or result',
+          studentIdResult.error,
+        );
+        return Result.failure(studentIdResult.error ?? 'Student id unavailable');
+      }
       final session = Session(
         id: 'exam_${_examStartTime.millisecondsSinceEpoch}',
         studentId: studentId,
@@ -421,7 +432,9 @@ class ExamSessionService {
         startTime: _examStartTime,
         endTime: endTime,
         actualDurationMs: endTime.difference(_examStartTime).inMilliseconds,
-        questionsAnswered: questionResults.length,
+        // Skipped questions were never answered: counting them inflates the
+        // denominator of getSubjectStats' average score (#2180).
+        questionsAnswered: questionResults.where((r) => !r.wasSkipped).length,
         correctAnswers: result.totalCorrect,
         completed: true,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
