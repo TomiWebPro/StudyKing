@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -110,7 +111,7 @@ class _FakeAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 
 class FakeNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
@@ -129,7 +130,10 @@ class ControllableNudgeRepo extends EngagementNudgeRepository {
   void completeInit() => _initCompleter.complete();
 
   @override
-  Future<void> init() => _initCompleter.future;
+  Future<Result<void>> init() async {
+    await _initCompleter.future;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
@@ -297,7 +301,7 @@ class FakeTopicRepoThrowing extends TopicRepository {
 
 class ThrowingNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async => throw Exception('Init simulation failure');
+  Future<Result<void>> init() async => Result.failure('Init simulation failure');
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
@@ -344,7 +348,7 @@ class NudgeReturningRepo extends EngagementNudgeRepository {
   final List<String> markedIds = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
@@ -591,7 +595,7 @@ class FakeControllableVoiceService extends VoiceService {
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
@@ -646,4 +650,24 @@ class FakeMentorAnalytics extends LearningMethodAnalyticsService {
 
   @override
   Future<Result<Map<String,dynamic>>> getLearningInsights(String studentId) async => Result.success({});
+}
+
+/// Pumps in bounded steps until [finder] matches, then asserts it did.
+///
+/// Bounded instead of `pumpAndSettle`: the mentor screens can keep an
+/// animation running, which makes settling time out or advance fake time
+/// too far. The final [expect] is unconditional, so a timeout fails the
+/// test instead of silently continuing.
+Future<void> pumpUntilFound(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 80,
+  Duration step = const Duration(milliseconds: 100),
+}) async {
+  var remaining = maxPumps;
+  while (remaining > 0 && finder.evaluate().isEmpty) {
+    remaining--;
+    await tester.pump(step);
+  }
+  expect(finder, findsWidgets, reason: 'never appeared after $maxPumps pumps');
 }

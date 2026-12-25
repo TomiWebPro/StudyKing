@@ -5,12 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../helpers/fakes.dart' show FakeSessionRepository;
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts;
@@ -77,6 +81,44 @@ void main() {
       expect(tracker, isA<StudyProgressTracker>());
     });
 
+    group('studyTotalsProvider', () {
+      Future<StudyTotals?> read(AttemptRepository attempts, String id) async {
+        final container = ProviderContainer(
+          overrides: [
+            attemptRepositoryProvider.overrideWithValue(attempts),
+            sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+            studentIdValueProvider.overrideWithValue(id),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.listen(studyTotalsProvider, (_, _) {});
+        return container.read(studyTotalsProvider.future);
+      }
+
+      test('counts what this student answered', () async {
+        final attempts = _FakeAttemptRepository([
+          for (final (id, student) in [('a', 'me'), ('b', 'me'), ('c', 'you')])
+            StudentAttempt(
+              id: id,
+              studentId: student,
+              questionId: 'q$id',
+              subjectId: 'sub1',
+              isCorrect: true,
+              timestamp: DateTime.now(),
+              timeSpentMs: 60000,
+            ),
+        ]);
+        final totals = await read(attempts, 'me');
+        expect(totals!.questions, 2);
+        expect(totals.time.inMinutes, closeTo(2, 1));
+      });
+
+      test('says nothing when it cannot know', () async {
+        expect(await read(_FailingAttemptRepository(), 'me'), isNull);
+        expect(await read(_FakeAttemptRepository([]), ''), isNull);
+      });
+    });
+
     group('behavioral: dependency wiring', () {
       test('uses overridden attemptRepository for getOverallStats', () async {
         final now = DateTime.now();
@@ -105,6 +147,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             attemptRepositoryProvider.overrideWithValue(fakeRepo),
+            sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
           ],
         );
         addTearDown(() => container.dispose());
@@ -153,14 +196,16 @@ void main() {
       final offenders = <String>[];
       for (final entity in Directory('lib').listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        if (entity.path.endsWith('core/services/study_progress_tracker.dart') ||
-            entity.path.endsWith('core/providers/study_progress_provider.dart')) {
+        // Windows lists paths with backslashes.
+        final path = entity.path.replaceAll(r'\', '/');
+        if (path.endsWith('core/services/study_progress_tracker.dart') ||
+            path.endsWith('core/providers/study_progress_provider.dart')) {
           continue;
         }
         final lines = entity.readAsLinesSync();
         for (var i = 0; i < lines.length; i++) {
           if (constructorCall.hasMatch(lines[i])) {
-            offenders.add('${entity.path}:${i + 1}');
+            offenders.add('$path:${i + 1}');
           }
         }
       }

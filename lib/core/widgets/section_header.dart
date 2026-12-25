@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
@@ -29,6 +33,23 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: spacing + 4),
+        child: R99Heading(
+          style: archive,
+          title: title,
+          headingLevel: headingLevel,
+          leading: Icon(
+            icon,
+            size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+            color: archive.textMuted,
+          ),
+          trailing: trailing,
+        ),
+      );
+    }
     final style = theme.textTheme.titleMedium!;
     final painter = TextPainter(
       text: TextSpan(style: style),
@@ -39,13 +60,27 @@ class SectionHeader extends StatelessWidget {
     final lineHeight = painter.preferredLineHeight;
     painter.dispose();
 
-    Widget firstLine(Widget child) => ConstrainedBox(
-      constraints: BoxConstraints(minHeight: lineHeight),
-      child: Center(widthFactor: 1, heightFactor: 1, child: child),
+    // A Material tap target is at least 48dp on each side. Hit testing is
+    // clipped by every ancestor box, so a 48dp action inside a one-line row
+    // would keep only the part that fits inside the row tappable. The row is
+    // therefore as tall as the action's target and the first line is centred
+    // against it; the bottom gap is reduced by the part the target already
+    // occupies so the visible spacing stays as close to [spacing] as possible.
+    final actionHeight = trailing == null
+        ? lineHeight
+        : math.max(lineHeight, kMinInteractiveDimension);
+    final firstLineInset = (actionHeight - lineHeight) / 2;
+
+    Widget firstLine(Widget child) => Padding(
+      padding: EdgeInsets.only(top: firstLineInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: lineHeight),
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      ),
     );
 
     return Padding(
-      padding: EdgeInsets.only(bottom: spacing),
+      padding: EdgeInsets.only(bottom: math.max(0, spacing - firstLineInset)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
@@ -58,12 +93,19 @@ class SectionHeader extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Semantics(
-              headingLevel: headingLevel,
-              child: Text(title, style: style),
+            child: Padding(
+              padding: EdgeInsets.only(top: firstLineInset),
+              child: Semantics(
+                headingLevel: headingLevel,
+                child: Text(title, style: style),
+              ),
             ),
           ),
-          if (trailing != null) firstLine(trailing!),
+          if (trailing != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: actionHeight),
+              child: Center(widthFactor: 1, heightFactor: 1, child: trailing),
+            ),
         ],
       ),
     );

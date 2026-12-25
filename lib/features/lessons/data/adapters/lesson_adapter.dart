@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -16,7 +17,12 @@ class LessonAdapter extends TypeAdapter<Lesson> {
     final rawGen = fields[6];
     final GeneratedBy gen;
     if (rawGen is int) {
-      gen = GeneratedBy.values[rawGen.clamp(0, GeneratedBy.values.length - 1)];
+      gen = AdapterDecodeUtils.enumByIndex(
+        GeneratedBy.values,
+        rawGen,
+        fallback: GeneratedBy.manual,
+        context: 'Lesson.generatedBy',
+      );
     } else if (rawGen is GeneratedBy) {
       gen = rawGen;
     } else {
@@ -27,7 +33,7 @@ class LessonAdapter extends TypeAdapter<Lesson> {
       subjectId: fields[1] as String,
       title: fields[2] as String,
       topicId: fields[3] as String,
-      blocks: (fields[4] as List?)?.cast<LessonBlock>() ?? [],
+      blocks: AdapterDecodeUtils.filterTypedList<LessonBlock>(fields[4], context: 'Lesson.blocks'),
       difficulty: fields[5] as int? ?? 1,
       generatedBy: gen,
       createdAt: fields[7] as DateTime,
@@ -38,8 +44,13 @@ class LessonAdapter extends TypeAdapter<Lesson> {
   }
 
   static ValidationStatus _parseValidationStatus(dynamic raw) {
-    if (raw is int && raw >= 0 && raw < ValidationStatus.values.length) {
-      return ValidationStatus.values[raw];
+    if (raw is int) {
+      return AdapterDecodeUtils.enumByIndex(
+        ValidationStatus.values,
+        raw,
+        fallback: ValidationStatus.pending,
+        context: 'Lesson.validationStatus',
+      );
     }
     // Fall back to pending for legacy data written before the field existed,
     // so older AI-generated lessons are flagged for review rather than

@@ -62,5 +62,25 @@ void main() {
       await host.ready; // completes normally, no unhandled error
       expect(host.initFailureMessage, contains('GateHost'));
     });
+
+    test('resetInitForRetry lets the next initOnce run again', () async {
+      final host = _GateHost()..error = StateError('box unavailable');
+      await host.start();
+      expect(host.bodiesRun, 1);
+      expect(host.initFailed, isTrue);
+
+      // Without a reset the gate keeps the failed attempt (never retries).
+      await host.start();
+      expect(host.bodiesRun, 1);
+
+      host.error = null;
+      host.resetInitForRetry();
+      expect(host.initStarted, isFalse);
+      expect(host.initFailed, isFalse);
+
+      await host.start();
+      expect(host.bodiesRun, 2, reason: 'the retry must run the body again');
+      expect(host.initFailed, isFalse);
+    });
   });
 }
