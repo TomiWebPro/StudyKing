@@ -2169,9 +2169,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get adjustPlan => 'Adjust Plan';
 
   @override
-  String get dismiss => 'Dismiss';
-
-  @override
   String get voiceInput => 'Voice Input';
 
   @override
@@ -4645,6 +4642,9 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get dismissStaleSessionConfirmation =>
       'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
+
+  @override
+  String get dismiss => 'Dismiss';
 
   @override
   String get keepSession => 'Keep session';
@@ -7790,6 +7790,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enterModelId => 'Enter model ID';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 
   @override
   String get acceptableAnswersLabel =>
