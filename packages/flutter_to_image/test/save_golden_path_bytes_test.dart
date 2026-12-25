@@ -93,7 +93,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -135,7 +137,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -163,7 +167,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -211,7 +217,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
   });
@@ -252,7 +260,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -286,7 +296,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
   });

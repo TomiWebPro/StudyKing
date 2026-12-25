@@ -130,6 +130,7 @@ class _ShowOverlayState extends ConsumerState<_ShowOverlay> {
             context,
             title: l10n.deleteAccount,
             message: l10n.deleteAccountConfirmation,
+            destructive: true,
           );
         case _Overlay.successSnackBar:
           showSuccessSnackBar(context, l10n.profileSavedSuccessfully);

@@ -27,6 +27,17 @@ class _SlideTypeAdapter extends TypeAdapter<SlideType> {
 
 late String _hivePath;
 
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
+
 /// Hand-written [BinaryReader] that replays a pre-built Hive field map.
 /// Needed because the normal writer cannot produce frames the adapter must
 /// still tolerate on read (e.g. an out-of-range slide type index).
@@ -221,6 +232,28 @@ void main() {
         _FieldMapReader(_blockFields(slideIndex: -1)),
       );
       expect(block.slideType, isNull);
+    });
+  });
+
+  group('malformed frames (#2825)', () {
+    LessonBlock readWithRawType(dynamic rawType) {
+      return LessonBlockAdapter().read(_frameReader({
+        0: 'b1',
+        1: 'sub1',
+        2: 'l1',
+        3: rawType,
+        4: 'Content',
+      }));
+    }
+
+    test('out-of-range type index falls back to text, not the last enum', () {
+      expect(readWithRawType(9999).type, LessonBlockType.text);
+      expect(readWithRawType(-5).type, LessonBlockType.text);
+    });
+
+    test('in-range type index still resolves', () {
+      expect(readWithRawType(LessonBlockType.quiz.index).type, LessonBlockType.quiz);
+      expect(readWithRawType(LessonBlockType.analogy.index).type, LessonBlockType.analogy);
     });
   });
 }

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -21,50 +24,157 @@ Widget _buildNameOptions(
 ) {
   final l10n = AppLocalizations.of(context)!;
   final colorScheme = Theme.of(context).colorScheme;
-  return Align(
-    alignment: Alignment.topLeft,
-    child: Material(
-      elevation: 4.0,
-      borderRadius: AppRadius.circularMd,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 250.0),
-        child: ListView.builder(
-          padding: EdgeInsets.zero,
-          shrinkWrap: true,
-          physics: const ClampingScrollPhysics(),
-          itemCount: options.length,
-          itemBuilder: (context, index) {
-            final option = options.elementAt(index);
-            final hasSeed = findSeedEntry(option) != null;
-            return InkWell(
-              onTap: () => onSelected(option),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0, vertical: 12.0),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(option)),
-                    if (hasSeed) ...[
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: l10n.curriculumTopicsAvailable,
-                        child: Icon(
-                          Icons.auto_awesome,
-                          size: 16,
-                          color: colorScheme.primary,
-                          semanticLabel: l10n.curriculumTopicsAvailable,
+  return _AutocompleteOptions(
+    options: options,
+    onSelected: onSelected,
+    trailingBuilder: (context, option) {
+      if (findSeedEntry(option) == null) {
+        return null;
+      }
+      return Tooltip(
+        message: l10n.curriculumTopicsAvailable,
+        child: Icon(
+          Icons.auto_awesome,
+          size: 16,
+          color: colorScheme.primary,
+          semanticLabel: l10n.curriculumTopicsAvailable,
+        ),
+      );
+    },
+  );
+}
+
+/// Keyboard-aware suggestion list shared by both autocomplete fields.
+///
+/// The framework owns the highlighted index ([AutocompleteHighlightedOption])
+/// and routes ArrowUp/ArrowDown to it, but a custom options view still has to
+/// draw the highlight, expose it to semantics and keep it scrolled into view -
+/// otherwise a keyboard-only student can open the list but never see or pick
+/// an entry (#4164).
+class _AutocompleteOptions extends StatefulWidget {
+  const _AutocompleteOptions({
+    required this.options,
+    required this.onSelected,
+    this.trailingBuilder,
+  });
+
+  final Iterable<String> options;
+  final AutocompleteOnSelected<String> onSelected;
+  final Widget? Function(BuildContext context, String option)? trailingBuilder;
+
+  @override
+  State<_AutocompleteOptions> createState() => _AutocompleteOptionsState();
+}
+
+class _AutocompleteOptionsState extends State<_AutocompleteOptions> {
+  final ScrollController _scrollController = ScrollController();
+
+  int _highlightedIndex = 0;
+  double _rowHeight = 48.0;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Reveals the highlighted row with the minimal scroll, like
+  /// [Scrollable.ensureVisible]. Rows have a fixed extent, so the target
+  /// offset is known even when the row is still outside the lazy viewport.
+  void _revealHighlightedOption() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final ScrollPosition position = _scrollController.position;
+    final double itemStart = _highlightedIndex * _rowHeight;
+    final double itemEnd = itemStart + _rowHeight;
+    final double? target;
+    if (itemStart < position.pixels) {
+      target = itemStart;
+    } else if (itemEnd > position.pixels + position.viewportDimension) {
+      target = itemEnd - position.viewportDimension;
+    } else {
+      target = null;
+    }
+    if (target == null) {
+      return;
+    }
+    unawaited(_scrollController.animateTo(
+      target.clamp(0.0, position.maxScrollExtent).toDouble(),
+      duration: const Duration(milliseconds: 100),
+      curve: Curves.easeOut,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final highlightedIndex = AutocompleteHighlightedOption.of(context);
+    if (highlightedIndex != _highlightedIndex) {
+      _highlightedIndex = highlightedIndex;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _revealHighlightedOption(),
+      );
+    }
+    // Keep the fixed row extent above the 48 px touch target and large enough
+    // for the scaled option text, so large-text users never overflow a row.
+    _rowHeight = math.max(
+      48.0,
+      MediaQuery.textScalerOf(context).scale(20.0) + 24.0,
+    );
+    final colorScheme = Theme.of(context).colorScheme;
+    final options = widget.options.toList(growable: false);
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Material(
+        elevation: 4.0,
+        borderRadius: AppRadius.circularMd,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 250.0),
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            physics: const ClampingScrollPhysics(),
+            itemCount: options.length,
+            itemExtent: _rowHeight,
+            itemBuilder: (context, index) {
+              final option = options[index];
+              final isHighlighted = index == highlightedIndex;
+              final trailing = widget.trailingBuilder?.call(context, option);
+              return Semantics(
+                button: true,
+                selected: isHighlighted,
+                child: InkWell(
+                  onTap: () => widget.onSelected(option),
+                  child: Container(
+                    color: isHighlighted
+                        ? colorScheme.primaryContainer
+                        : Colors.transparent,
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            option,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
+                        if (trailing != null) ...[
+                          const SizedBox(width: 8),
+                          trailing,
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class SubjectColorSelector extends StatelessWidget {
@@ -212,6 +322,7 @@ class SubjectFormFields extends StatelessWidget {
                   return null;
                 },
                 onChanged: (value) => nameController.text = value,
+                onFieldSubmitted: (_) => onSubmit(),
               );
             },
           ),
@@ -244,32 +355,9 @@ class SubjectFormFields extends StatelessWidget {
               );
             },
             optionsViewBuilder: (context, onSelected, options) {
-              return Align(
-                alignment: Alignment.topLeft,
-                child: Material(
-                  elevation: 4.0,
-                  borderRadius: AppRadius.circularMd,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 250.0),
-                    child: ListView.builder(
-                      padding: EdgeInsets.zero,
-                      shrinkWrap: true,
-                      physics: const ClampingScrollPhysics(),
-                      itemCount: options.length,
-                      itemBuilder: (context, index) {
-                        final option = options.elementAt(index);
-                        return InkWell(
-                          onTap: () => onSelected(option),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16.0, vertical: 12.0),
-                            child: Text(option),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
+              return _AutocompleteOptions(
+                options: options,
+                onSelected: onSelected,
               );
             },
             onSelected: (selection) => syllabusController.text = selection,
@@ -288,6 +376,7 @@ class SubjectFormFields extends StatelessWidget {
                 ),
                 maxLines: 3,
                 onChanged: (value) => syllabusController.text = value,
+                onFieldSubmitted: (_) => onSubmit(),
               );
             },
           ),

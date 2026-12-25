@@ -9,8 +9,15 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
 
   LessonRecapRepository() : super(boxName: HiveBoxNames.lessonRecaps);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessonRecaps);
+  Future<Result<void>> init() async {
+    final result = await Result.capture(
+      () => openBox(HiveBoxNames.lessonRecaps),
+      context: 'LessonRecapRepository.init',
+    );
+    if (result.isFailure) {
+      _logger.w('Failed to initialize lesson recaps box', result.error);
+    }
+    return result;
   }
 
   Future<Result<void>> create(LessonRecapModel recap) async {

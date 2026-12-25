@@ -5,6 +5,18 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/planner/data/adapters/plan_advisor_suggestion_adapter.dart';
 import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   group('PlanAdvisorSuggestionAdapter', () {
@@ -107,6 +119,28 @@ void main() {
       expect(a1.hashCode, isA<int>());
       expect(a2.hashCode, isA<int>());
       expect(a1 == Object(), isFalse);
+    });
+  });
+
+  group('malformed frames (#2821)', () {
+    test('non-map metadata falls back to empty map, not a raw TypeError', () {
+      final restored = PlanAdvisorSuggestionAdapter().read(_frameReader({
+        0: 'sug1',
+        1: 'stu1',
+        2: DateTime(2026, 1, 1),
+        7: ['corrupt'],
+      }));
+      expect(restored.metadata, isEmpty);
+    });
+
+    test('non-String-keyed metadata falls back to empty map', () {
+      final restored = PlanAdvisorSuggestionAdapter().read(_frameReader({
+        0: 'sug1',
+        1: 'stu1',
+        2: DateTime(2026, 1, 1),
+        7: {1: 'x'},
+      }));
+      expect(restored.metadata, isEmpty);
     });
   });
 }
