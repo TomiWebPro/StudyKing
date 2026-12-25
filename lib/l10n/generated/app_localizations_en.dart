@@ -7975,5 +7975,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
+
+  @override
   String get failedToLoadQuestions => 'Could not load questions.';
 }
