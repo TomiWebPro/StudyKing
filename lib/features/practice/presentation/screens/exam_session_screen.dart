@@ -601,6 +601,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _pendingSubmit = null;
         _isFinishingExam = false;
         _isFeedbackVisible = false;
+        // A fresh attempt starts from the neutral confidence (#635).
+        _currentConfidence = 3;
         _questionStartTime = DateTime.now();
         // A fresh exam is a fresh draft: never overwrite the previous one.
         _draftId = null;
@@ -1010,10 +1012,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  // The confidence must be chosen before submitting: the
-                  // mastery attempt is recorded with it at submit time, so
-                  // changing it afterwards could never reach the persisted
-                  // attempt (#2105).
+                  // Confidence is asked BEFORE the attempt is recorded: it
+                  // feeds the mastery grade, so collecting it after submit
+                  // always recorded the default 3 (#635). The mastery attempt
+                  // is recorded with it at submit time, so changing it
+                  // afterwards could never reach the persisted attempt
+                  // (#2105).
                   if (!_isSubmitted) ...[
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

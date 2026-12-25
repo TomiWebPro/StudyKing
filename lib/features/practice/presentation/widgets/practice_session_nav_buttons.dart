@@ -4,7 +4,10 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class PracticeSessionNavButtons extends StatelessWidget {
   final VoidCallback? onPrevious;
-  final VoidCallback onNext;
+
+  /// Null while a completion/save is in flight: the button stays visible
+  /// but disabled so a double tap cannot re-enter completion (#1355).
+  final VoidCallback? onNext;
 
   const PracticeSessionNavButtons({
     super.key,

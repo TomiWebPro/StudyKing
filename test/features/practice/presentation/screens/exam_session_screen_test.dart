@@ -1073,6 +1073,41 @@ void main() {
       expect(find.textContaining('Correct'), findsWidgets);
     });
 
+    testWidgets(
+        'confidence picked before submit reaches the recorded attempt (#635)',
+        (tester) async {
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The rating is asked before submitting, not after the attempt was
+      // already recorded with the default 3.
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
+      await tester.pump();
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordedConfidences, [5]);
+    });
+
     testWidgets('navigates to next question after submission', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [
         _typedQuestion(id: 'q1'),
@@ -1938,7 +1973,10 @@ void main() {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
+          await tester.pumpAndSettle();
 
+          // Asked before the attempt is recorded so the rating can feed
+          // the mastery grade (#635).
           expect(find.text('How confident are you?'), findsOneWidget);
 
           await _answerQuestion(tester, 'Answer q1');

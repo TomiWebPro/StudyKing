@@ -42,7 +42,7 @@ lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22
-lib/features/practice/presentation/screens/practice_session_screen.dart 13
+lib/features/practice/presentation/screens/practice_session_screen.dart 12
 lib/features/practice/presentation/widgets/practice_mode_grid.dart 1
 lib/features/practice/presentation/widgets/source_practice_sheet.dart 1
 lib/features/practice/presentation/widgets/spaced_repetition_sheet.dart 1
