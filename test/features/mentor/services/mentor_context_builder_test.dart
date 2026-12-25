@@ -20,7 +20,6 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
-import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
@@ -141,7 +140,7 @@ class _CountingSourceRepo extends _FakeSourceRepo {
   }
 
   @override
-  Future<Result<List<SourceChunkSearchMatch>>> searchChunks(
+  Future<Result<SourceChunkSearchResults>> searchChunks(
     String query,
     String studentId, {
     String? subjectId,

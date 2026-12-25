@@ -2131,5 +2131,8 @@
   "strokeWidthThick": "Dicke Strichstärke",
   "strokeWidthThin": "Dünne Strichstärke",
   "welcomeBackExtendedDays": "Willkommen zurück! Es sind {days} Tage vergangen – lass uns mit einer kurzen, fokussierten Einheit beginnen.",
-  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt."
+  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.",
+  "addAnswerBeforeSubmitting": "Füge vor dem Absenden eine Antwort hinzu.",
+  "includeSensitiveData": "Sensible Daten einschließen",
+  "recapUnavailable": "Die Zusammenfassung konnte nicht geladen werden."
 }

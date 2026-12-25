@@ -6,11 +6,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 void main() {
   group('IdleExecutor', () {
@@ -1152,6 +1154,145 @@ void main() {
       expect(parentTask.status, LlmTaskStatus.done);
       expect(parentTask.tokensUsed, 0);
       expect(parentTask.estimatedCost, 0.0);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor failure and deferral attribution (#2211)', () {
+    test('a deferred run attributes its spend exactly once', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'deferred prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 800, estimatedCost: 0.002);
+          // Simulate the per-call meter entry the LLM service records for
+          // the child under its own (non-prep) category.
+          meter.recordUsage(
+            id: childId,
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            inputTokens: 500,
+            outputTokens: 300,
+            taskType: 'lesson_agent',
+          );
+          return {'success': false, 'deferrable': true, 'error': 'budget low'};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      // Master's #1643 made _persist() complete synchronously when no box is
+      // attached, so the fire-and-forget run can outlive the enqueue future:
+      // drain it before asserting (same pattern as the rest of this file).
+      await pumpEventQueue();
+
+      // The run's parent is finished with the real spend even though the
+      // idle task itself stays queued for a later poll.
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.done);
+      expect(parent.tokensUsed, 800);
+      expect(parent.estimatedCost, closeTo(0.002, 0.0001));
+      expect(parent.isAggregatedParent, isTrue);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a deferrable result keeps the task queued');
+
+      // The meter entry was re-attributed, not duplicated (#1289): the
+      // category holds exactly the 800 tokens spent.
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], 800);
+      expect(byType['lesson_agent'], isNull);
+
+      executor.dispose();
+    });
+
+    test('a hard-failed run attributes its spend before failing', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'failing prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 600, estimatedCost: 0.001);
+          throw StateError('kaput');
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await pumpEventQueue();
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 600,
+          reason: 'the failed parent still carries the run totals');
+      expect(parent.isAggregatedParent, isTrue,
+          reason: 'portal totals must count the children once');
+      expect(meter.getTotalTokensPerTaskType()['lesson_prep'], 600);
+
+      executor.dispose();
+    });
+
+    test('an exception escaping the run body attributes its spend too',
+        () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      var defer = true;
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+        // Hold the fire-and-forget run started by enqueue so the action can
+        // be replaced with one that throws outside Result.capture.
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueue('prep body that throws', () async {});
+      defer = false;
+      // Force the executor's exception path: the action creates a per-call
+      // child and then throws instead of returning a Result.
+      executor.queue.first.taskFn = () async {
+        final childId = manager.createTask(
+          feature: 'lesson_prep',
+          modelId: 'test-model',
+          taskType: 'lesson_agent',
+        );
+        manager.startTask(childId);
+        manager.completeTask(childId, tokensUsed: 300, estimatedCost: 0.001);
+        throw StateError('kaput');
+      };
+
+      await executor.processNext();
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 300,
+          reason: 'the exception path attributes before failing');
+      expect(parent.isAggregatedParent, isTrue);
+      expect(meter.getTotalTokensPerTaskType()['background'], 300);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.error, contains('kaput'));
 
       executor.dispose();
     });
@@ -3911,6 +4052,8 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      // Master's #1643 made _persist() complete synchronously when no box is
+      // attached, so drain the fire-and-forget run before asserting.
       await pumpEventQueue();
 
       expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
@@ -4235,6 +4378,115 @@ void main() {
     });
   });
 
+  group('IdleExecutor single-owner prep reservation (#3442)', () {
+    test('prep tool through the executor reserves its estimate once and releases it', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      int? reservedDuringRun;
+      await executor.enqueuePrepTool(
+        'pdf ingestion through executor',
+        () async {
+          // This is what the prep tools do: adopt the enclosing lease.
+          final lease = reservePrepBudget(
+            budget,
+            PrepCategory.pdfIngestion,
+            10000,
+          );
+          expect(lease, isNotNull);
+          reservedDuringRun = budget.reservations
+              .reservedFor(PrepCategory.pdfIngestion.taskTypeKey);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      // Let the executor's finally-release settle.
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        reservedDuringRun,
+        10000,
+        reason: 'executor and tool must not reserve the same estimate twice',
+      );
+      expect(
+        budget.reservations.reservedFor('pdf_ingestion'),
+        0,
+        reason: 'the lease must be released when the run completes',
+      );
+
+      executor.dispose();
+    });
+
+    test('a prep run with a metered child grows the category total once (#3442)', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        prepBudgetService: budget,
+        usageMeter: meter,
+      );
+      final tool = _MeteringPrepTool(manager);
+
+      await executor.enqueuePrepTool(
+        'metered prep through executor',
+        () async {
+          final result = await tool.run(() async {
+            final childId = manager.createTask(
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              taskType: 'pdf_ingestion',
+            );
+            manager.startTask(childId);
+            meter.recordUsage(
+              id: childId,
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              inputTokens: 60,
+              outputTokens: 40,
+              taskType: 'pdf_ingestion',
+            );
+            manager.completeTask(childId, tokensUsed: 100);
+          });
+          expect(result.isSuccess, isTrue);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 60,
+        estimatedOutputTokens: 40,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        meter.getTotalTokensPerTaskType()['pdf_ingestion'],
+        100,
+        reason: 'the aggregated parent must not be booked as fresh meter '
+            'usage on top of its metered children',
+      );
+
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor portal cancellation of running prep (#3846)', () {
     test(
       'cancel ends the run, keeps the parent cancelled and frees the executor',
@@ -4488,8 +4740,8 @@ class _CancelOnCreateTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
-    String? sourceId,
     String? parentTaskId,
+    String? sourceId,
   }) {
     final id = super.createTask(
       feature: feature,
@@ -4497,8 +4749,8 @@ class _CancelOnCreateTaskManager extends LlmTaskManager {
       description: description,
       taskType: taskType,
       sessionId: sessionId,
-      sourceId: sourceId,
       parentTaskId: parentTaskId,
+      sourceId: sourceId,
     );
     cancelTask(id);
     return id;
@@ -4667,6 +4919,49 @@ class _GatedFakeBox implements Box<dynamic> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Minimal [PrepTool] exercising the real [PrepTool.runPrepTask] settlement
+/// path inside an IdleExecutor run (meter bridge test for #3442).
+class _MeteringPrepTool extends PrepTool {
+  _MeteringPrepTool(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  Future<Result<void>> run(Future<void> Function() body) => runPrepTask(
+        taskManager: taskManager,
+        feature: 'pdf_ingestion',
+        modelId: 'test_model',
+        body: () async {
+          await body();
+          return Result.success(null);
+        },
+      );
+
+  @override
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 60, output: 40);
+
+  @override
+  PrepCpuClass get cpuClass => PrepCpuClass.heavy;
+
+  @override
+  PrepCategory get prepCategory => PrepCategory.pdfIngestion;
+
+  @override
+  String get name => 'metering_prep';
+
+  @override
+  String get description => 'Metering preparation';
+
+  @override
+  Map<String, dynamic> get parameters => const {};
+
+  @override
+  Future<void> execute(Map<String, dynamic> args) async {}
 }
 
 /// Hand-written [Box] whose writes always fail, so persistence-failure paths

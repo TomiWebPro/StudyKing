@@ -1588,6 +1588,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
+  String get addAnswerBeforeSubmitting =>
+      'Agregue una respuesta antes de enviar.';
+
+  @override
   String get type => 'Tipo';
 
   @override
@@ -4761,9 +4765,6 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
 
   @override
-  String get dismiss => 'Descartar';
-
-  @override
   String get keepSession => 'Conservar sesión';
 
   @override
@@ -4999,6 +5000,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get recapNotAvailable =>
       'Aún no hay un resumen disponible para esta lección.';
+
+  @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
 
   @override
   String languageInstruction(String localeName) {
@@ -6305,6 +6309,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get excludeSensitiveData => 'Excluir datos sensibles';
+
+  @override
+  String get includeSensitiveData => 'Incluir datos sensibles';
 
   @override
   String get sensitiveDataWillBeExcluded =>
@@ -7930,6 +7937,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterModelId => 'Introduzca el ID del modelo';
 
   @override
+  String get secureEndpointRequired =>
+      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Respuestas aceptables (separadas por comas, opcional)';
 
@@ -8106,9 +8117,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 
   @override
-  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+  String get dismiss => 'Descartar';
 }

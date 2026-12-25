@@ -62,6 +62,7 @@ import 'package:studyking/features/practice/presentation/widgets/practice_sessio
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -120,6 +121,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   List<Topic> _topics = [];
   List<Source> _sources = [];
   List<Question> _questions = [];
+  /// Message of the last failed question load, or null. While it is set the
+  /// session body shows a persistent error with retry instead of the
+  /// loading spinner (#3353); it is cleared when a new attempt starts.
+  String? _loadError;
   /// Set when the lesson-topic filter left no due questions: the screen
   /// names the topic and offers an explicit whole-subject action instead of
   /// silently widening the pool.
@@ -516,6 +521,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
 
   Future<void> _loadQuestions() async {
     _isLoadingQuestions = true;
+    if (mounted && _loadError != null) {
+      // A retry repaints the spinner while the new attempt is in flight;
+      // a repeated failure sets the error again.
+      setState(() => _loadError = null);
+    }
     try {
       if (widget.args.orderedQuestionIds != null &&
           widget.args.orderedQuestionIds!.isNotEmpty) {
@@ -533,6 +543,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         // A failed read is not an empty bank (#1659): offer an error with
         // retry instead of the "No Questions Available" upload dialog.
         if (!mounted) return;
+        setState(() => _loadError = result.error ?? 'Questions Load failed');
         AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
             retry: true, retryCallback: _retryLoadQuestions);
         return;
@@ -591,9 +602,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
     } catch (e) {
       if (mounted) {
-        // Load finished with an error: leave the spinner for the
-        // terminal empty state (the snackbar's Retry also reloads).
-        setState(() => _isLoadingQuestions = false);
+        setState(() {
+          _loadError = e.toString();
+          _isLoadingQuestions = false;
+        });
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -622,6 +634,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         if (firstError != null) {
           // A failed read is not an empty bank (#1659): offer a retry
           // instead of the "No Questions Available" upload dialog.
+          setState(() => _loadError = firstError ?? 'Questions Load failed');
           AppErrorHandler.handleError(context, firstError, 'Questions Load',
               retry: true, retryCallback: _retryLoadQuestions);
           return;
@@ -640,9 +653,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
     } catch (e) {
       if (mounted) {
-        // Load finished with an error: leave the spinner for the
-        // terminal empty state (the snackbar's Retry also reloads).
-        setState(() => _isLoadingQuestions = false);
+        setState(() {
+          _loadError = e.toString();
+          _isLoadingQuestions = false;
+        });
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -653,6 +667,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
       if (result.isFailure) {
         if (!mounted) return;
+        setState(() => _loadError = result.error ?? 'Questions Load failed');
         AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
             retry: true, retryCallback: _retryLoadQuestions);
         return;
@@ -699,9 +714,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
     } catch (e) {
       if (mounted) {
-        // Load finished with an error: leave the spinner for the
-        // terminal empty state (the snackbar's Retry also reloads).
-        setState(() => _isLoadingQuestions = false);
+        setState(() {
+          _loadError = e.toString();
+          _isLoadingQuestions = false;
+        });
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -1717,9 +1733,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
               ? l10n.spacedRepetitionMode
               : l10n.practice),
         ),
-        body: _isLoadingQuestions
-            ? const LoadingIndicator()
-            : Center(
+        // A failed load must not look like slow loading forever (#3353):
+        // the error stays visible with a retry until a new attempt starts.
+        body: _loadError != null
+            ? ErrorRetryWidget(
+                title: l10n.practiceLoadFailed,
+                retryLabel: l10n.retry,
+                onRetry: _retryLoadQuestions,
+              )
+            : _isLoadingQuestions
+                ? const LoadingIndicator()
+                : Center(
                 child: Padding(
                   padding: ResponsiveUtils.screenPadding(context),
                   child: Column(
@@ -1878,7 +1902,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             Expanded(
               child: FocusTraversalGroup(
                 child: Padding(
-                  padding: ResponsiveUtils.screenPadding(context),
+                  // Keep the last row (Submit/Skip or Next) inside a
+                  // viewport that ends above the create-question FAB, as the
+                  // sibling practice screen does.
+                  padding: ResponsiveUtils.screenPadding(context)
+                      .add(const EdgeInsets.only(bottom: 80)),
                   child: ListView(
                     children: [
                       Consumer(

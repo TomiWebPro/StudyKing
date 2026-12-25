@@ -80,7 +80,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -88,7 +89,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -2632,6 +2635,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Got it'**
   String get gotIt;
+
+  /// Error message when answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Add an answer before submitting.'**
+  String get addAnswerBeforeSubmitting;
 
   /// Label for type field
   ///
@@ -7222,13 +7231,13 @@ abstract class AppLocalizations {
   /// **'Usage: {totalCost} over {totalTokens} tokens, avg: {avgCost} per 1k tokens'**
   String usageSummary(String totalCost, String totalTokens, String avgCost);
 
-  /// Semantic hint for expanding a card section
+  /// Tooltip for collapsed card header
   ///
   /// In en, this message translates to:
   /// **'Tap to expand'**
   String get tapToExpand;
 
-  /// Semantic hint for collapsing a card section
+  /// Tooltip for expanded card header
   ///
   /// In en, this message translates to:
   /// **'Tap to collapse'**
@@ -7714,12 +7723,6 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
 
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
-
   /// Negative button that keeps the stale session
   ///
   /// In en, this message translates to:
@@ -7744,7 +7747,7 @@ abstract class AppLocalizations {
   /// **'Lesson on \"{topic}\" scheduled for {time} (30 min). You can review or reschedule anytime.'**
   String mentorScheduleSuccess(String topic, String time);
 
-  /// Failure message when lesson cannot be scheduled
+  /// Message when scheduling a lesson fails
   ///
   /// In en, this message translates to:
   /// **'I was unable to schedule the lesson. Please try again or check your planner.'**
@@ -8053,6 +8056,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No recap is available for this lesson yet.'**
   String get recapNotAvailable;
+
+  /// Message shown when reading the lesson recap failed (retryable)
+  ///
+  /// In en, this message translates to:
+  /// **'The recap couldn\'t be loaded.'**
+  String get recapUnavailable;
 
   /// Instruction for LLM to respond in the student's language
   ///
@@ -8978,31 +8987,31 @@ abstract class AppLocalizations {
   /// **'Break Duration'**
   String get breakDuration;
 
-  /// Title for session tracking section
+  /// Section title for session tracking in settings
   ///
   /// In en, this message translates to:
   /// **'Session Tracking'**
   String get sessionTracking;
 
-  /// Title for manual session tracker
+  /// Tile title for manual session tracker
   ///
   /// In en, this message translates to:
   /// **'Manual Session Tracker'**
   String get manualSessionTracker;
 
-  /// Description for manual session tracking
+  /// Subtitle for manual session tracker tile
   ///
   /// In en, this message translates to:
   /// **'Track your study sessions manually'**
   String get manualSessionTrackerDescription;
 
-  /// Description for session history
+  /// Subtitle for session history navigation
   ///
   /// In en, this message translates to:
   /// **'View your session history'**
   String get sessionHistoryDescription;
 
-  /// Export progress as CSV
+  /// Button label to export progress as CSV
   ///
   /// In en, this message translates to:
   /// **'Export Progress CSV'**
@@ -10104,6 +10113,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exclude sensitive data'**
   String get excludeSensitiveData;
+
+  /// Explicit opt-in action to keep credentials in the backup export
+  ///
+  /// In en, this message translates to:
+  /// **'Include sensitive data'**
+  String get includeSensitiveData;
 
   /// Info about sensitive data exclusion
   ///
@@ -12629,6 +12644,12 @@ abstract class AppLocalizations {
   /// **'Enter model ID'**
   String get enterModelId;
 
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
+
   /// Label for the optional acceptable answers field for non-choice questions
   ///
   /// In en, this message translates to:
@@ -12899,17 +12920,17 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
-
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// Button to dismiss a nudge or a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
 }
 
 class _AppLocalizationsDelegate

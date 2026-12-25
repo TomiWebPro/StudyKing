@@ -309,11 +309,13 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
   Widget _buildSectionHeader(BuildContext context, String title) {
     return Row(
       children: [
-        Text(
-          title,
-          style: Theme.of(
-            context,
-          ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+          ),
         ),
       ],
     );

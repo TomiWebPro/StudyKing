@@ -1583,6 +1583,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get gotIt => 'Verstanden';
 
   @override
+  String get addAnswerBeforeSubmitting =>
+      'Füge vor dem Absenden eine Antwort hinzu.';
+
+  @override
   String get type => 'Typ';
 
   @override
@@ -4728,9 +4732,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Möchtest du diese Sitzung wirklich verwerfen? Sie wird mit der bisherigen Lernzeit als beendet markiert.';
 
   @override
-  String get dismiss => 'Schließen';
-
-  @override
   String get keepSession => 'Sitzung behalten';
 
   @override
@@ -4966,6 +4967,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get recapNotAvailable =>
       'Für diese Lektion gibt es noch keinen Rückblick.';
+
+  @override
+  String get recapUnavailable =>
+      'Die Zusammenfassung konnte nicht geladen werden.';
 
   @override
   String languageInstruction(String localeName) {
@@ -6263,6 +6268,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get excludeSensitiveData => 'Sensible Daten weglassen';
+
+  @override
+  String get includeSensitiveData => 'Sensible Daten einschließen';
 
   @override
   String get sensitiveDataWillBeExcluded =>
@@ -7885,6 +7893,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get enterModelId => 'Modell-ID eingeben';
 
   @override
+  String get secureEndpointRequired =>
+      'Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Zulässige Antworten (durch Kommas getrennt, optional)';
 
@@ -8062,9 +8074,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get mathSymbolNotEqual => 'ungleich';
 
   @override
-  String get secureEndpointRequired =>
-      'Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.';
+  String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
 
   @override
-  String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
+  String get dismiss => 'Schließen';
 }

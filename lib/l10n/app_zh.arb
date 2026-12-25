@@ -2131,5 +2131,8 @@
   "strokeWidthThick": "粗笔画",
   "strokeWidthThin": "细笔画",
   "welcomeBackExtendedDays": "欢迎回来！已经 {days} 天了——让我们从一次简短、专注的学习开始吧。",
-  "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。"
+  "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。",
+  "addAnswerBeforeSubmitting": "提交前请先填写答案。",
+  "includeSensitiveData": "包含敏感数据",
+  "recapUnavailable": "无法加载回顾。"
 }
