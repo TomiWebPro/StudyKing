@@ -3,7 +3,8 @@ import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
-import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show notificationServiceProvider, settingsProvider;
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
@@ -27,7 +28,11 @@ class FocusSessionRepositoryInitException implements Exception {
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  final service = StudyTimerService(repository: repository, notificationService: notificationService);
+  final service = StudyTimerService(
+    repository: repository,
+    notificationService: notificationService,
+    dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
+  );
   ref.onDispose(service.dispose);
   return service;
 });

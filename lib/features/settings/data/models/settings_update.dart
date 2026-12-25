@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 
+import 'settings_box.dart';
+
 class SettingsUpdate {
   final String? apiKey;
   final String? apiBaseUrl;
@@ -32,6 +34,11 @@ class SettingsUpdate {
   final String? backupBaseUrl;
   final String? backupModel;
   final String? ocrMode;
+  final int? srMinIntervalDays;
+  final int? srMaxIntervalDays;
+  final int? srDailyReviewLimit;
+  final int? dailyCapMinutes;
+  final int? autoBackupIntervalDays;
   final bool? weakTopicsEnabled;
   final bool? experimentalModeEnabled;
   final AppUiStyle? uiStyle;
@@ -67,6 +74,11 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.srMinIntervalDays,
+    this.srMaxIntervalDays,
+    this.srDailyReviewLimit,
+    this.dailyCapMinutes,
+    this.autoBackupIntervalDays,
     this.weakTopicsEnabled,
     this.experimentalModeEnabled,
     this.uiStyle,
@@ -103,6 +115,11 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    int? dailyCapMinutes,
+    int? autoBackupIntervalDays,
     bool? weakTopicsEnabled,
     bool? experimentalModeEnabled,
     AppUiStyle? uiStyle,
@@ -138,10 +155,62 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
+      autoBackupIntervalDays:
+          autoBackupIntervalDays ?? this.autoBackupIntervalDays,
       weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
+    );
+  }
+
+  /// Applies this update to [box], returning the updated settings.
+  ///
+  /// Single mapping shared by the repository (persistence) and the
+  /// controller (state), so a successful write and the in-memory state can
+  /// never drift apart (#2679).
+  SettingsBox applyTo(SettingsBox box) {
+    return box.copyWith(
+      apiBaseUrl: apiBaseUrl,
+      selectedModel: selectedModel,
+      llmProviderName: llmProviderName,
+      lastConnectionTestMs: lastConnectionTestMs,
+      lastLlmError: lastLlmError,
+      backupLlmProviderName: backupLlmProviderName,
+      backupBaseUrl: backupBaseUrl,
+      backupModel: backupModel,
+      themeModeEnum: themeMode,
+      fontSize: fontSize,
+      studyRemindersEnabled: studyRemindersEnabled,
+      requestTimeoutSeconds: requestTimeoutSeconds,
+      sessionDurationMinutes: sessionDurationMinutes,
+      highContrastEnabled: highContrastEnabled,
+      largeTouchTargets: largeTouchTargets,
+      reduceMotion: reduceMotion,
+      boldText: boldText,
+      revisionRemindersEnabled: revisionRemindersEnabled,
+      lessonNotificationsEnabled: lessonNotificationsEnabled,
+      overworkAlertsEnabled: overworkAlertsEnabled,
+      planAdjustmentNotificationsEnabled: planAdjustmentNotificationsEnabled,
+      weeklyDigestEnabled: weeklyDigestEnabled,
+      breakDurationSeconds: breakDurationSeconds,
+      dailyReminderHour: dailyReminderHour,
+      dailyReminderMinute: dailyReminderMinute,
+      firstFocusVisit: firstFocusVisit,
+      dailyReminderEnabled: dailyReminderEnabled,
+      ocrMode: ocrMode,
+      srMinIntervalDays: srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit,
+      dailyCapMinutes: dailyCapMinutes,
+      autoBackupIntervalDays: autoBackupIntervalDays,
+      weakTopicsEnabled: weakTopicsEnabled,
+      experimentalModeEnabled: experimentalModeEnabled,
+      uiStyle: uiStyle?.storageKey,
     );
   }
 
@@ -181,6 +250,11 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (srMinIntervalDays != null) map['srMinIntervalDays'] = srMinIntervalDays;
+    if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
+    if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
+    if (dailyCapMinutes != null) map['dailyCapMinutes'] = dailyCapMinutes;
+    if (autoBackupIntervalDays != null) map['autoBackupIntervalDays'] = autoBackupIntervalDays;
     if (weakTopicsEnabled != null) {
       map['weakTopicsEnabled'] = weakTopicsEnabled;
     }

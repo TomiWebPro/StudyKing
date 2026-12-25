@@ -280,17 +280,34 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         return;
       }
 
-      final updated = source.copyWith(generatedStudyGuideId: guide.id);
-      final saveResult = await _sourceRepo.save(source.id, updated);
-      if (saveResult.isFailure) {
-        // The guide itself is already persisted; only the back-link failed.
-        _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+      final updatedGuides = [guide, ..._studyGuides].take(3).toList();
+      // The source may have changed while the LLM call was in flight (topic
+      // edit, reprocess): re-read it and merge only the new guide id so the
+      // newer copy is not overwritten by the pre-generation snapshot (#1316).
+      final latestResult = await _sourceRepo.get(source.id);
+      final latest = latestResult.data;
+      if (latestResult.isFailure || latest == null) {
+        _logger.w(
+          'Failed to re-read source ${source.id} before linking study guide ${guide.id}',
+          latestResult.error,
+        );
+        if (!mounted) return;
+        setState(() => _studyGuides = updatedGuides);
+      } else {
+        final updated = latest.copyWith(generatedStudyGuideId: guide.id);
+        final saveResult = await _sourceRepo.save(source.id, updated);
+        if (saveResult.isFailure) {
+          // The guide itself is already persisted; only the back-link failed.
+          _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+        }
+        if (!mounted) return;
+        setState(() {
+          _studyGuides = updatedGuides;
+          // Only adopt the merged copy after a successful save: adopting it
+          // on failure would show a source state that was never persisted.
+          if (saveResult.isSuccess) _source = updated;
+        });
       }
-      if (!mounted) return;
-      setState(() {
-        _source = updated;
-        _studyGuides = [guide, ..._studyGuides].take(3).toList();
-      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideReady)),
       );
@@ -364,7 +381,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         router.resolve(LlmTaskType.summarization);
       final generationModelId =
         router.resolve(LlmTaskType.generation);
-      final oldIds = _keepOldQuestions ? <String>[] : List<String>.from(source.generatedQuestionIds);
       final result = await pipeline.reprocessSource(
         source,
         classificationModelId: classificationModelId,
@@ -373,12 +389,13 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         // Always regenerate questions on reprocess: a source whose
         // question stage failed (empty bank) must be able to retry it,
         // and an existing bank is regenerated too (keep-old only controls
-        // whether the old IDs are deleted via oldQuestionIds above).
+        // whether the existing bank stays linked).
         generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
-        oldQuestionIds: oldIds,
+        oldQuestionIds: List<String>.from(source.generatedQuestionIds),
+        keepOldQuestions: _keepOldQuestions,
       );
 
       if (!mounted) return;
@@ -1210,6 +1227,18 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             Flexible(
               child: ListView(
                 children: [
+                  // #2484: allow clearing a wrong classification back to
+                  // "not yet classified" by persisting an empty topicId.
+                  ListTile(
+                    title: Text(l10n.none),
+                    trailing: (_source?.topicId.isEmpty ?? false)
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _updateTopic('');
+                    },
+                  ),
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
                         selected: t.id == _source?.topicId,

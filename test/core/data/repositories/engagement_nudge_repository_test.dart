@@ -3,14 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/utils/prelesson_nudge_id.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
 class _FakeEngagementNudgeRepository extends EngagementNudgeRepository {
   final Map<String, EngagementNudgeModel> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
@@ -288,6 +290,17 @@ void main() {
     tearDown(() async {
       await repository.box.close();
       await Hive.deleteBoxFromDisk('engagement_nudges');
+    });
+
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await repository.box.close();
+      final wrongBox = await Hive.openBox(HiveBoxNames.engagementNudges);
+      final result = await repository.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repository.init()).isSuccess, isTrue);
     });
 
     test('init opens box and supports CRUD', () async {
@@ -597,6 +610,45 @@ void main() {
       expect((await repository.getByStudent('s1')).data, hasLength(4));
     });
 
+    test('pre-lesson nudges for distinct lessons on one topic both persist',
+        () async {
+      // #3753: pre-lesson reminders share the `proactive` cause, so the
+      // lesson id must discriminate them - while a repeat of the same lesson
+      // is still a duplicate.
+      final repository = repoWithBox();
+      final now = DateTime.now();
+
+      final first = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build('lesson-a', now),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+      final second = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build(
+            'lesson-b', now.add(const Duration(seconds: 1))),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+      final repeat = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build(
+            'lesson-a', now.add(const Duration(seconds: 2))),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(repeat.isFailure, isTrue);
+      expect(repeat.error, contains('already recorded today'));
+      expect((await repository.getByStudent('s1')).data, hasLength(2));
+    });
+
     test('the same cause on a different calendar day is not a duplicate',
         () async {
       final repository = repoWithBox();
@@ -619,6 +671,107 @@ void main() {
       );
       expect((await repository.getByStudent('s1')).data, hasLength(2));
       expect((await repository.getTodayCount('s1')).data, 1);
+    });
+
+    test('overwork alert keeps a reserved slot when the shared budget is spent',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        final result = await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+        expect(result.isSuccess, isTrue, reason: 'seed $i is within budget');
+      }
+
+      // The shared budget is spent, but the overwork safety alert has its
+      // own reserved slot: the record must persist before the warning is
+      // shown, and a morning batch cannot starve it (#2799).
+      final overwork = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+      expect(overwork.isSuccess, isTrue);
+
+      // Only one overwork alert per day: a second one is rejected, so a
+      // recurring check cannot stack warnings either.
+      final repeat = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch + 1}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        topicId: 'topic-b',
+        sentAt: now,
+      ));
+      expect(repeat.isFailure, isTrue);
+      expect(repeat.error, contains('Overwork'));
+      expect((await repository.getByStudent('s1')).data,
+          hasLength(EngagementNudgeRepository.maxPerStudentPerDay + 1));
+    });
+
+    test('the reserved overwork slot does not lift the shared budget for '
+        'other nudges', () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+      }
+      await repository.create(createTestNudge(
+        id: 'overwork_1000_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+
+      final another = await repository.create(createTestNudge(
+        id: 'weak_1000_s1', studentId: 's1', nudgeType: 'weakTopics', sentAt: now,
+      ));
+      expect(another.isFailure, isTrue);
+      expect(another.error, contains('cap'));
+    });
+
+    test('writeRejection is the single policy: duplicate, shared cap and '
+        'reserved overwork slot', () {
+      final now = DateTime.now();
+      final overwork = createTestNudge(
+        id: 'overwork_1_s1', studentId: 's1', nudgeType: 'overwork', sentAt: now,
+      );
+      final seeds = List.generate(
+        EngagementNudgeRepository.maxPerStudentPerDay,
+        (i) => createTestNudge(id: 'seed${i}_1_s1', studentId: 's1', sentAt: now),
+      );
+
+      expect(EngagementNudgeRepository.writeRejection([], overwork), isNull);
+      expect(
+        EngagementNudgeRepository.writeRejection(seeds, overwork),
+        isNull,
+        reason: 'the overwork alert owns a reserved slot',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection([overwork], overwork),
+        contains('Duplicate'),
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            [overwork], createTestNudge(
+              id: 'overwork_2_s1',
+              studentId: 's1',
+              nudgeType: 'overwork',
+              topicId: 'topic-b',
+              sentAt: now,
+            )),
+        contains('Overwork'),
+        reason: 'at most one overwork alert per day',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            seeds,
+            createTestNudge(id: 'weak_1_s1', studentId: 's1', sentAt: now)),
+        contains('cap'),
+      );
     });
 
     test('create returns failure (does not throw) when box is not open',

@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class PersonalLearningPlanAdapter extends TypeAdapter<PersonalLearningPlan> {
   @override
@@ -14,13 +15,13 @@ class PersonalLearningPlanAdapter extends TypeAdapter<PersonalLearningPlan> {
     return PersonalLearningPlan(
       studentId: fields[0] as String,
       generatedAt: fields[1] as DateTime,
-      dailyPlans: (fields[2] as List).cast<DailyPlan>(),
+      dailyPlans: AdapterDecodeUtils.filterTypedList<DailyPlan>(fields[2], context: 'PersonalLearningPlan.dailyPlans'),
       summary: fields[3] as PlanSummary,
-      recommendations: (fields[4] as List).cast<PlanRecommendation>(),
+      recommendations: AdapterDecodeUtils.filterTypedList<PlanRecommendation>(fields[4], context: 'PersonalLearningPlan.recommendations'),
       planDurationDays: fields[5] as int? ?? 7,
       targetMinutesPerDay: fields[6] as double? ?? 30.0,
       targetQuestionsPerDay: fields[7] as int? ?? 15,
-      metadata: fields[8] != null ? Map<String, dynamic>.from(fields[8] as Map) : null,
+      metadata: AdapterDecodeUtils.safeStringMap(fields[8], context: 'PersonalLearningPlan.metadata'),
       planId: fields[9] as String? ?? fields[0] as String,
       name: fields[10] as String? ?? '',
     );
@@ -78,9 +79,9 @@ class DailyPlanAdapter extends TypeAdapter<DailyPlan> {
     return DailyPlan(
       date: fields[0] as DateTime,
       dayNumber: fields[1] as int,
-      priorityTopics: (fields[2] as List).cast<PlannedTopic>(),
-      reviewQuestionIds: (fields[3] as List).cast<String>(),
-      stretchGoalQuestionIds: (fields[4] as List).cast<String>(),
+      priorityTopics: AdapterDecodeUtils.filterTypedList<PlannedTopic>(fields[2], context: 'DailyPlan.priorityTopics'),
+      reviewQuestionIds: AdapterDecodeUtils.filterTypedList<String>(fields[3], context: 'DailyPlan.reviewQuestionIds'),
+      stretchGoalQuestionIds: AdapterDecodeUtils.filterTypedList<String>(fields[4], context: 'DailyPlan.stretchGoalQuestionIds'),
       targetQuestions: fields[5] as int,
       targetMinutes: fields[6] as int,
       focus: fields[7] as String?,
@@ -142,7 +143,7 @@ class PlannedTopicAdapter extends TypeAdapter<PlannedTopic> {
       reviewUrgency: fields[5] as double,
       estimatedQuestions: fields[6] as int,
       estimatedMinutes: fields[7] as int,
-      reasons: (fields[8] as List).cast<String>(),
+      reasons: AdapterDecodeUtils.filterTypedList<String>(fields[8], context: 'PlannedTopic.reasons'),
       subjectId: fields[9] as String? ?? '',
     );
   }
@@ -200,8 +201,8 @@ class PlanSummaryAdapter extends TypeAdapter<PlanSummary> {
       newTopics: fields[2] as int? ?? 0,
       reviewTopics: fields[3] as int? ?? 0,
       estimatedCoverage: fields[4] as double,
-      focusAreas: (fields[5] as List).cast<String>(),
-      workloadDistribution: fields[6] != null ? Map<String, dynamic>.from(fields[6] as Map) : null,
+      focusAreas: AdapterDecodeUtils.filterTypedList<String>(fields[5], context: 'PlanSummary.focusAreas'),
+      workloadDistribution: AdapterDecodeUtils.safeStringMap(fields[6], context: 'PlanSummary.workloadDistribution'),
     );
   }
 
@@ -251,7 +252,7 @@ class PlanRecommendationAdapter extends TypeAdapter<PlanRecommendation> {
       reason: fields[1] as String,
       recommendationType: fields[2] as String,
       priority: fields[3] as double,
-      explanations: (fields[4] as List).cast<String>(),
+      explanations: AdapterDecodeUtils.filterTypedList<String>(fields[4], context: 'PlanRecommendation.explanations'),
       prerequisiteReason: fields[5] as String?,
       weaknessReason: fields[6] as String?,
       reviewReason: fields[7] as String?,
