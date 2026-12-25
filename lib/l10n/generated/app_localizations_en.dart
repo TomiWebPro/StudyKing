@@ -2437,6 +2437,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get suggestedPromptMath => 'Help with math problems';
 
   @override
+  String get quickGuideReplyNotSaved =>
+      'The reply couldn\'t be saved to the conversation memory, so it may be missing after you reopen the app.';
+
+  @override
   String get quickGuideHelpContent =>
       'Quick Guide is your AI study assistant. You can:\n\n• Ask questions about any subject\n• Request explanations for concepts\n• Get help with practice problems\n\nJust type your question and tap send!';
 

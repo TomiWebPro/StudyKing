@@ -3082,6 +3082,10 @@
   "@suggestedPromptMath": {
     "description": "Suggested prompt for math help"
   },
+  "quickGuideReplyNotSaved": "The reply couldn't be saved to the conversation memory, so it may be missing after you reopen the app.",
+  "@quickGuideReplyNotSaved": {
+    "description": "Warning shown when the assistant reply could not be persisted to conversation memory"
+  },
   "quickGuideHelpContent": "Quick Guide is your AI study assistant. You can:\n\n• Ask questions about any subject\n• Request explanations for concepts\n• Get help with practice problems\n\nJust type your question and tap send!",
   "@quickGuideHelpContent": {
     "description": "Help dialog content for Quick Guide"

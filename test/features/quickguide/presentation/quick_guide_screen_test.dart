@@ -287,6 +287,24 @@ class _ControllableStreamLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake memory whose assistant writes fail
+/// [remainingFailures] times before succeeding, simulating a persistence
+/// failure the screen must surface (#1615).
+class _FailingAssistantMemory extends ConversationMemory {
+  int remainingFailures = 1;
+  int assistantWriteAttempts = 0;
+
+  @override
+  Future<Result<void>> addAssistantMessage(String content) async {
+    assistantWriteAttempts++;
+    if (remainingFailures > 0) {
+      remainingFailures--;
+      return Result.failure('simulated memory write failure');
+    }
+    return super.addAssistantMessage(content);
+  }
+}
+
 void main() {
   group('QuickGuideScreen', () {
     testWidgets('renders the message list for the seeded welcome message',
@@ -2034,6 +2052,60 @@ void main() {
       expect(contents, isNot(contains('Response')));
     });
 
+    testWidgets('injected memory is cleared on conversation reset',
+        (tester) async {
+      // An embedder or test can inject a ConversationMemory. In that case
+      // _memory stays null, so Clear must clear the injected instance:
+      // clearing only _memory left the history in place and the next turn
+      // still sent the cleared turns to the LLM.
+      final llm = FakeLlmService();
+      llm.chunks.add('Response');
+      final injected = ConversationMemory(sessionId: 'injected-memory');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+            llmService: llm, memory: injected, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(injected.messages, isNotEmpty);
+      expect(llm.capturedMemory, same(injected));
+
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(injected.messages, isEmpty);
+
+      final llm2 = _RequestCapturingLlmService();
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+            llmService: llm2, memory: injected, showModeNavigation: false),
+        llmService: llm2,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'After clear');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm2.memoryContentsAtCall, isNot(contains('Hello')));
+      expect(llm2.memoryContentsAtCall, isNot(contains('Response')));
+    });
+
     testWidgets(
         'summarizer resolves the current LlmService after a provider change',
         (tester) async {
@@ -2087,6 +2159,46 @@ void main() {
 
       expect(first.chatCalls, 0);
       expect(second.chatCalls, 1);
+    });
+
+    testWidgets(
+        'failed assistant-message write is surfaced, not silently discarded '
+        '(#1615)', (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.add('Reply that cannot be persisted');
+      final memory = _FailingAssistantMemory();
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+          llmService: llm,
+          memory: memory,
+          showModeNavigation: false,
+        ),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(memory.assistantWriteAttempts, 1);
+      // The reply is still shown, but its failed persistence is visible
+      // instead of the user being told an unsaved reply is saved.
+      expect(find.text('Reply that cannot be persisted'), findsOneWidget);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(
+        find.textContaining('couldn\'t be saved to the conversation memory'),
+        findsOneWidget,
+      );
+
+      // Let the snack bar auto-dismiss so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 
@@ -2485,6 +2597,54 @@ void main() {
         find.textContaining('¡Hola! Soy la Guía Rápida de StudyKing'),
         findsNothing,
       );
+    });
+
+    testWidgets(
+        'clear after a locale switch rebuilds welcome message and prompt '
+        'chips in the new locale (#1614)', (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.add('Response');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+        locale: const Locale('en'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Locale switch while the conversation has content: the pristine
+      // regeneration is intentionally skipped for interacted content.
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+        locale: const Locale('es'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.textContaining('¡Hola! Soy la Guía Rápida de StudyKing'),
+        findsOneWidget,
+      );
+      expect(find.text('Explica la fotosíntesis'), findsOneWidget);
+      expect(find.text('Examíname de historia'), findsOneWidget);
+      expect(
+        find.text('Ayuda con problemas de matemáticas'),
+        findsOneWidget,
+      );
+      expect(find.text('Explain photosynthesis'), findsNothing);
     });
   });
 

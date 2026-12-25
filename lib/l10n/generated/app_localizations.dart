@@ -4117,6 +4117,12 @@ abstract class AppLocalizations {
   /// **'Help with math problems'**
   String get suggestedPromptMath;
 
+  /// Warning shown when the assistant reply could not be persisted to conversation memory
+  ///
+  /// In en, this message translates to:
+  /// **'The reply couldn\'t be saved to the conversation memory, so it may be missing after you reopen the app.'**
+  String get quickGuideReplyNotSaved;
+
   /// Help dialog content for Quick Guide
   ///
   /// In en, this message translates to:

@@ -229,20 +229,32 @@ class SettingsBox {
           : ApiConfig.openRouterBaseUrlString,
       selectedModel:
           json['selectedModel'] is String ? json['selectedModel'] as String : '',
-      themeMode: (json['themeMode'] as num?)?.toInt() ?? 0,
-      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? defaultFontSize)
+      themeMode: json['themeMode'] is num
+          ? (json['themeMode'] as num).toInt()
+          : 0,
+      fontSize: (json['fontSize'] is num
+              ? (json['fontSize'] as num).toDouble()
+              : defaultFontSize)
           .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
           .toDouble(),
-      totalSessionCount: (json['totalSessionCount'] as num?)?.toInt() ?? 0,
-      totalStudyTimeMs: (json['totalStudyTimeMs'] as num?)?.toInt() ?? 0,
-      totalQuestions: (json['totalQuestions'] as num?)?.toInt() ?? 0,
+      totalSessionCount: json['totalSessionCount'] is num
+          ? (json['totalSessionCount'] as num).toInt()
+          : 0,
+      totalStudyTimeMs: json['totalStudyTimeMs'] is num
+          ? (json['totalStudyTimeMs'] as num).toInt()
+          : 0,
+      totalQuestions: json['totalQuestions'] is num
+          ? (json['totalQuestions'] as num).toInt()
+          : 0,
       studyRemindersEnabled: json['studyRemindersEnabled'] is bool
           ? json['studyRemindersEnabled'] as bool
           : true,
-      requestTimeoutSeconds:
-          (json['requestTimeoutSeconds'] as num?)?.toInt() ?? defaultRequestTimeoutSeconds,
-      sessionDurationMinutes:
-          (json['sessionDurationMinutes'] as num?)?.toInt() ?? defaultSessionDurationMinutes,
+      requestTimeoutSeconds: json['requestTimeoutSeconds'] is num
+          ? (json['requestTimeoutSeconds'] as num).toInt()
+          : defaultRequestTimeoutSeconds,
+      sessionDurationMinutes: json['sessionDurationMinutes'] is num
+          ? (json['sessionDurationMinutes'] as num).toInt()
+          : defaultSessionDurationMinutes,
       highContrastEnabled: json['highContrastEnabled'] is bool
           ? json['highContrastEnabled'] as bool
           : false,
@@ -268,9 +280,15 @@ class SettingsBox {
           json['planAdjustmentNotificationsEnabled'] is bool
               ? json['planAdjustmentNotificationsEnabled'] as bool
               : true,
-      breakDurationSeconds: (json['breakDurationSeconds'] as num?)?.toInt() ?? defaultBreakDurationSeconds,
-      dailyReminderHour: (json['dailyReminderHour'] as num?)?.toInt() ?? defaultDailyReminderHour,
-      dailyReminderMinute: (json['dailyReminderMinute'] as num?)?.toInt() ?? 0,
+      breakDurationSeconds: json['breakDurationSeconds'] is num
+          ? (json['breakDurationSeconds'] as num).toInt()
+          : defaultBreakDurationSeconds,
+      dailyReminderHour: json['dailyReminderHour'] is num
+          ? (json['dailyReminderHour'] as num).toInt()
+          : defaultDailyReminderHour,
+      dailyReminderMinute: json['dailyReminderMinute'] is num
+          ? (json['dailyReminderMinute'] as num).toInt()
+          : 0,
       firstFocusVisit: json['firstFocusVisit'] is bool
           ? json['firstFocusVisit'] as bool
           : true,
@@ -280,7 +298,9 @@ class SettingsBox {
       llmProviderName: json['llmProviderName'] is String
           ? json['llmProviderName'] as String
           : 'openRouter',
-      lastConnectionTestMs: (json['lastConnectionTestMs'] as num?)?.toInt() ?? 0,
+      lastConnectionTestMs: json['lastConnectionTestMs'] is num
+          ? (json['lastConnectionTestMs'] as num).toInt()
+          : 0,
       lastLlmError: json['lastLlmError'] is String
           ? json['lastLlmError'] as String
           : '',

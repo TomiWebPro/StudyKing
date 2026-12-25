@@ -2890,6 +2890,28 @@ void main() {
       });
 
       test(
+          'decode tolerates malformed numeric settings values instead of '
+          'aborting the restore (#1611)', () {
+        final decoded = DataBackupService.decodeSettingsRecord(
+          {
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+            'fontSize': '16',
+            'themeMode': 'dark',
+            'dailyReminderHour': <String>[],
+            'selectedModel': 'model-x',
+          },
+          currentSettings: const {},
+        );
+
+        expect(decoded['fontSize'], SettingsBox.defaultFontSize);
+        expect(decoded['themeMode'], 0);
+        expect(decoded['dailyReminderHour'], SettingsBox.defaultDailyReminderHour);
+        // The rest of the record still restores.
+        expect(decoded['selectedModel'], 'model-x');
+      });
+
+      test(
           'restoring a partial settings backup keeps current values for '
           'missing keys', () async {
         ensureBackupAdapters();

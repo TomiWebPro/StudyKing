@@ -169,4 +169,71 @@ void main() {
     });
   });
 
+  group('SettingsBox.fromJson numeric tolerance (#1611)', () {
+    test('non-num numeric fields fall back to their defaults', () {
+      final restored = SettingsBox.fromJson(const {
+        'themeMode': 'dark',
+        'fontSize': '16',
+        'totalSessionCount': true,
+        'totalStudyTimeMs': 'lots',
+        'totalQuestions': <String>[],
+        'requestTimeoutSeconds': '120',
+        'sessionDurationMinutes': <String, dynamic>{},
+        'breakDurationSeconds': '300',
+        'dailyReminderHour': '9',
+        'dailyReminderMinute': null,
+        'lastConnectionTestMs': 'now',
+      });
+
+      expect(restored.themeMode, 0);
+      expect(restored.fontSize, SettingsBox.defaultFontSize);
+      expect(restored.totalSessionCount, 0);
+      expect(restored.totalStudyTimeMs, 0);
+      expect(restored.totalQuestions, 0);
+      expect(restored.requestTimeoutSeconds,
+          SettingsBox.defaultRequestTimeoutSeconds);
+      expect(restored.sessionDurationMinutes,
+          SettingsBox.defaultSessionDurationMinutes);
+      expect(restored.breakDurationSeconds,
+          SettingsBox.defaultBreakDurationSeconds);
+      expect(restored.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(restored.dailyReminderMinute, 0);
+      expect(restored.lastConnectionTestMs, 0);
+    });
+
+    test('malformed numeric fields do not abort restoring the rest', () {
+      final restored = SettingsBox.fromJson(const {
+        'fontSize': 'huge',
+        'apiBaseUrl': 'https://api.example.com',
+        'selectedModel': 'model-x',
+        'studyRemindersEnabled': false,
+        'weeklyDigestEnabled': false,
+        'ocrMode': 'fast',
+      });
+
+      expect(restored.fontSize, SettingsBox.defaultFontSize);
+      expect(restored.apiBaseUrl, 'https://api.example.com');
+      expect(restored.selectedModel, 'model-x');
+      expect(restored.studyRemindersEnabled, isFalse);
+      expect(restored.weeklyDigestEnabled, isFalse);
+      expect(restored.ocrMode, 'fast');
+    });
+
+    test('valid numeric values still round-trip', () {
+      final restored = SettingsBox.fromJson(const {
+        'themeMode': 2,
+        'fontSize': 18.5,
+        'totalSessionCount': 12,
+        'requestTimeoutSeconds': 60,
+        'dailyReminderHour': 7,
+      });
+
+      expect(restored.themeMode, 2);
+      expect(restored.fontSize, 18.5);
+      expect(restored.totalSessionCount, 12);
+      expect(restored.requestTimeoutSeconds, 60);
+      expect(restored.dailyReminderHour, 7);
+    });
+  });
+
 }
