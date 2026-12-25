@@ -6284,6 +6284,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
+  }
+
+  @override
   String scheduleTimeLabel(String time) {
     return 'Hora: $time';
   }

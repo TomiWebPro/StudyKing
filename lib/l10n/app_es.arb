@@ -7909,6 +7909,13 @@
       "error": { "type": "String" }
     }
   },
+  "legacyApiKeysNotPreserved": "La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: {error}",
+  "@legacyApiKeysNotPreserved": {
+    "description": "Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
   "scheduleTimeLabel": "Hora: {time}",
   "@scheduleTimeLabel": {
     "description": "Label for scheduled time",

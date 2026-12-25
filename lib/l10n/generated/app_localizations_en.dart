@@ -6211,6 +6211,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'The backup was restored, but its legacy API keys could not be saved: $error';
+  }
+
+  @override
   String scheduleTimeLabel(String time) {
     return 'Time: $time';
   }
