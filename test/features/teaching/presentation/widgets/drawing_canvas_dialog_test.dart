@@ -89,6 +89,8 @@ void main() {
         reason: 'second stroke must not submit the dialog',
       );
 
+      await tester.ensureVisible(find.text(l10n.submitText));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(l10n.submitText));
       await tester.pumpAndSettle();
 
