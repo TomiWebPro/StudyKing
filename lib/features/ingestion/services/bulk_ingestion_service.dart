@@ -482,6 +482,19 @@ class BulkIngestionService extends ChangeNotifier {
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
   }
 
+  /// Schedules an ordered box save and completes once it has finished.
+  ///
+  /// [enqueueBulk] awaits this before persisting the matching idle task: the
+  /// executor writes its queue immediately, so saving the job afterwards
+  /// would leave a crash window with a persisted task whose job is missing
+  /// (#2474).
+  Future<void> _persistJobsNow() {
+    if (_disposed) return Future<void>.value();
+    final save = _saveChain.then((_) => _saveJobsToBox());
+    _saveChain = save;
+    return save;
+  }
+
   /// Registers a [TaskReconstructor] that re-attaches a `_processJob(job)`
   /// closure for restored `pdf_ingestion` idle tasks whose owning job is still
   /// pending/deferred. This is what lets a deferred bulk upload resume after
@@ -500,7 +513,18 @@ class BulkIngestionService extends ChangeNotifier {
           break;
         }
       }
-      if (job == null) return null;
+      if (job == null) {
+        // Orphaned task: its job was never persisted (a crash between the
+        // idle-task write and the job write, #2474) or was removed. No owner
+        // can ever resume it, and the executor always picks the first
+        // eligible task, so leaving it queued would starve every later prep
+        // task. Return a no-op closure so it completes and the queue moves on.
+        _logger.w(
+          'Dropping orphaned pdf_ingestion idle task ${task.id}: '
+          'jobId=$jobId has no persisted job',
+        );
+        return () async => Result.success(null);
+      }
       // Only reattach a closure for jobs that are still awaiting execution.
       if (!job.isPending) return null;
       final jobToProcess = job;
@@ -572,6 +596,11 @@ class BulkIngestionService extends ChangeNotifier {
       created.add(job);
       notifyListeners();
 
+      // Persist the job BEFORE its idle task (#2474): `enqueuePrepTool`
+      // writes the executor queue immediately, so a crash in between would
+      // restore a task whose `jobId` has no saved job, starving the queue.
+      await _persistJobsNow();
+
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
       final enqueued = await _idleExecutor.enqueuePrepTool(
@@ -593,7 +622,6 @@ class BulkIngestionService extends ChangeNotifier {
       }
     }
 
-    _persistJobs();
     return created;
   }
 

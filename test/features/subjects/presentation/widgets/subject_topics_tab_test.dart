@@ -30,6 +30,13 @@ class _FakeTopicRepository extends TopicRepository {
   int _activeCreates = 0;
   int maxConcurrentCreates = 0;
 
+  /// Total [create] calls, including rollback writes.
+  int createCalls = 0;
+
+  /// 1-based create call that fails exactly once (later calls succeed), so a
+  /// rollback write can be observed after a partially applied save (#2472).
+  int? failOnCreateCall;
+
   void seed(Topic topic) => _storage[topic.id] = topic;
   bool hasKey(String id) => _storage.containsKey(id);
 
@@ -44,6 +51,7 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<void>> create(Topic topic) async {
+    createCalls++;
     _activeCreates++;
     if (_activeCreates > maxConcurrentCreates) {
       maxConcurrentCreates = _activeCreates;
@@ -53,13 +61,14 @@ class _FakeTopicRepository extends TopicRepository {
         await Future<void>.delayed(createDelay);
       }
       if (throwOnCreate) throw Exception('Create failed');
-      if (createReturnsFailure) return Result.failure('write failed');
+      if (createReturnsFailure || createCalls == failOnCreateCall) {
+        return Result.failure('write failed');
+      }
       _storage[topic.id] = topic;
       return Result.success(null);
     } finally {
       _activeCreates--;
-    }
-  }
+    }  }
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -1089,11 +1098,12 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
 
-      // Per-parent counters: Calculus 0 (null parent), Algebra 1 (null
-      // parent), Geometry 0 (parent p-1) — not flat indices 0,1,2.
+      // Per-group counters: Calculus 0 (null parent), Algebra 1 (null
+      // parent), Geometry 0 from #716... but its `p-1` parent is not part of
+      // the list, so #2472 orders it as a root: Geometry 2.
       expect((await fakeTopicRepo.get('t-3')).data?.sortOrder, 0);
       expect((await fakeTopicRepo.get('t-1')).data?.sortOrder, 1);
-      expect((await fakeTopicRepo.get('t-2')).data?.sortOrder, 0);
+      expect((await fakeTopicRepo.get('t-2')).data?.sortOrder, 2);
 
       // Re-opening (fresh widget) reads back the persisted order for the
       // parentless group: Calculus above Algebra.
@@ -1106,6 +1116,201 @@ void main() {
       final calculusY = tester.getTopLeft(find.text('Calculus')).dy;
       final algebraY = tester.getTopLeft(find.text('Algebra')).dy;
       expect(calculusY, lessThan(algebraY));
+    });
+
+    testWidgets('never interleaves sibling groups in the rendered list (#2472)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-a',
+          subjectId: 'sub-1',
+          title: 'RootA',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-a1',
+          subjectId: 'sub-1',
+          title: 'ChildA1',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-a',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-b',
+          subjectId: 'sub-1',
+          title: 'RootB',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 1,
+        ),
+        Topic(
+          id: 't-a2',
+          subjectId: 'sub-1',
+          title: 'ChildA2',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-a',
+          sortOrder: 1,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      final y = {
+        for (final title in ['RootA', 'ChildA1', 'ChildA2', 'RootB'])
+          title: tester.getTopLeft(find.text(title)).dy,
+      };
+      // A flat sortOrder sort would render RootA, ChildA1, RootB, ChildA2.
+      expect(y['RootA']!, lessThan(y['ChildA1']!));
+      expect(y['ChildA1']!, lessThan(y['ChildA2']!));
+      expect(y['ChildA2']!, lessThan(y['RootB']!));
+    });
+
+    testWidgets('a cross-group drag round-trips across reload (#2472)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-a',
+          subjectId: 'sub-1',
+          title: 'RootA',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-a1',
+          subjectId: 'sub-1',
+          title: 'ChildA1',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-a',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-a2',
+          subjectId: 'sub-1',
+          title: 'ChildA2',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          parentId: 't-a',
+          sortOrder: 1,
+        ),
+        Topic(
+          id: 't-b',
+          subjectId: 'sub-1',
+          title: 'RootB',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 1,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // Drag RootB (last row) above RootA: a cross-group drop. A per-sibling
+      // counter alone would let ChildA1 pop above RootA on reload.
+      final handle = find.byIcon(Icons.drag_handle).last;
+      final gesture = await tester.startGesture(tester.getRect(handle).center);
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -320));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // RootB is now the first root; A's children keep their group order.
+      expect((await fakeTopicRepo.get('t-b')).data?.sortOrder, 0);
+      expect((await fakeTopicRepo.get('t-a')).data?.sortOrder, 1);
+      expect((await fakeTopicRepo.get('t-a1')).data?.sortOrder, 0);
+      expect((await fakeTopicRepo.get('t-a2')).data?.sortOrder, 1);
+
+      // Reload (fresh widget) renders exactly what was dropped: RootB first,
+      // then RootA with its children together, never interleaved.
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+      final y = {
+        for (final title in ['RootB', 'RootA', 'ChildA1', 'ChildA2'])
+          title: tester.getTopLeft(find.text(title)).dy,
+      };
+      expect(y['RootB']!, lessThan(y['RootA']!));
+      expect(y['RootA']!, lessThan(y['ChildA1']!));
+      expect(y['ChildA1']!, lessThan(y['ChildA2']!));
+    });
+
+    testWidgets('a write failure rolls back a half-applied reorder (#2472)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 0,
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 1,
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+          sortOrder: 2,
+        ),
+      ]);
+      // The second write fails: Calculus' new order was already written.
+      fakeTopicRepo.failOnCreateCall = 2;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      final handle = find.byIcon(Icons.drag_handle).last;
+      final gesture = await tester.startGesture(tester.getRect(handle).center);
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -260));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Failed to update topic'), findsOneWidget);
+      // The already-written Calculus order was rolled back, so no gap or
+      // half-applied sequence remains.
+      expect((await fakeTopicRepo.get('t-3')).data?.sortOrder, 2);
+      expect((await fakeTopicRepo.get('t-1')).data?.sortOrder, 0);
+      expect((await fakeTopicRepo.get('t-2')).data?.sortOrder, 1);
+      // And the rendered list is restored to the persisted order.
+      final algebraY = tester.getTopLeft(find.text('Algebra')).dy;
+      final geometryY = tester.getTopLeft(find.text('Geometry')).dy;
+      final calculusY = tester.getTopLeft(find.text('Calculus')).dy;
+      expect(algebraY, lessThan(geometryY));
+      expect(geometryY, lessThan(calculusY));
     });
 
     testWidgets(

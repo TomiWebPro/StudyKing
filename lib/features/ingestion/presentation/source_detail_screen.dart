@@ -536,7 +536,11 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     if (start < text.length) {
       spans.add(TextSpan(text: text.substring(start), style: baseStyle));
     }
-    return RichText(text: TextSpan(style: baseStyle, children: spans));
+    // #2470: `RichText` does not inherit `DefaultTextStyle` (so unhighlighted
+    // spans painted black in dark theme) nor `MediaQuery.textScaler` (so
+    // accessibility text scaling was ignored). `Text.rich` merges both, just
+    // like the non-search `Text` branch above.
+    return Text.rich(TextSpan(children: spans), style: baseStyle);
   }
 
   /// Renders the figures (charts, diagrams, images) discovered during
