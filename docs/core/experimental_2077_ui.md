@@ -80,6 +80,46 @@ Off at once and there at once: a relay, not a feather. The curve is `N77Motion.c
 
 If a plate or the shader cannot be loaded, the pages stand on a plain ground and everything still works.
 
+## Rendering load and baseline hardware (estimated)
+
+The figures below are derived from the shaders (`shaders/n77_scene.frag`, `shaders/r99_lamp.frag`, `shaders/r99_outside.frag`) and decoded RGBA8 texture sizes. They have not yet been benchmarked on physical devices; treat them as a baseline reference until on-device frame timings are measured.
+
+### Decoded texture footprint (RGBA8)
+
+- **2077** (`n77_scene.frag`, 8 samplers resident at once): ~**104.2 MB** (`room_light`/`room_more`/`room_even` at 2560×1415 = 41.5 MB; `city_light`/`city_lamps`/`city_more` at 1560×3120 = 55.7 MB; `city_tower` at 640×2784 = 6.8 MB; `city_glow` at 390×195 = 0.3 MB), plus ~1.3 MB for `objects.body` / `objects.scan`.
+- **1999** (`r99_outside.frag`, `r99_lamp.frag`, per active tab): ~**30 MB** (`town.png` + `town_glow.png` ~13.5 MB; active plate 1920×1080 ~7.9 MB; active `lamp/*.jpg` 1280×1830 ~8.9 MB).
+
+### Main shader cost
+
+All three fragment shaders run in `precision highp float` (FP32) at native physical pixels with no DPR cap. The 2077 room dominates the frame budget:
+
+- **2077 wet-floor reflection (`mirror()`):** a 4×4 nested loop sampling 2 city textures per tap (**32+ texture fetches per pixel** on top of room/city shading).
+- **2077 city window:** 4 depth layers × 3 textures plus procedural `cars()`, `flyers()`, and `clock()`.
+- **1999:** roughly 1/3–1/4 of 2077's cost (`r99_outside.frag` covers only the window; `r99_lamp.frag` runs only at night and exits early on unlit wall pixels).
+
+### Mobile baseline for steady 60 fps
+
+Using **Apple A-series** chips as the primary reference baseline (for sustained **60 fps** without noticeable drops while the scene animates or tilts), with rough **Snapdragon** and **Dimensity** GPU-tier equivalents in parentheses:
+
+| Mode | Tier | **1080p @ 60 fps** (`~156M px/s`) | **2K @ 60 fps** (`~276M px/s`) |
+|---|---|---|---|
+| **1999** | Minimum | **A11** (≈ Snapdragon 730G / 750G · Dimensity 800 / 810), 4 GB RAM | **A12** (≈ Snapdragon 778G / 855 · Dimensity 1100 / 1200), 4 GB RAM |
+| **1999** | Recommended | **A12** (≈ Snapdragon 778G / 855 · Dimensity 1100 / 1200), 4 GB RAM | **A13** (≈ Snapdragon 865 / 870 · Dimensity 1200 / 8000), 4–6 GB RAM |
+| **2077** | Minimum | **A13** (≈ Snapdragon 865 / 870 · Dimensity 1200 / 8000), 4–6 GB RAM | **A15** (≈ Snapdragon 8+ Gen 1 / 8 Gen 2 · Dimensity 9000 / 9200), 6 GB+ RAM |
+| **2077** | Recommended | **A14** (≈ Snapdragon 888 / 7+ Gen 2 · Dimensity 8100 / 8200), 6 GB+ RAM | **A16** (≈ Snapdragon 8 Gen 2 / 8 Gen 3 · Dimensity 9200+ / 9300), 6–8 GB+ RAM |
+
+*Notes:* Chip mappings compare rough sustained GPU shader/bandwidth class only, not CPU or single-core scores. Older entry-level chips (e.g., Snapdragon 4xx, Helio G-series, <4 GB RAM) will likely drop frames in 2077. High-refresh **120 fps** modes double the pixel throughput requirement.
+
+### Desktop / PC baseline for steady 60 fps (Native & Web)
+
+| Tier | **1080p @ 60 fps** (`~124M px/s`) | **2K @ 60 fps** (`~221M px/s`) | **4K @ 60 fps** (`~498M px/s`) |
+|---|---|---|---|
+| **Minimum (2077)** | Intel **UHD 620 / 630** or AMD **Vega 8** (1080p windowed; expect ~30–60 fps fullscreen), 8 GB RAM | Intel **Iris Xe** or AMD **Radeon 660M / 680M**, 8–16 GB RAM | **Apple M1 Pro** or discrete **GTX 1650 / RTX 3050**, 16 GB RAM |
+| **Recommended (2077)** | **Apple M1** · Intel **Iris Xe / Arc** · AMD **Radeon 680M / 780M** · **GTX 1050 Ti / 1650+**, 8–16 GB RAM | **Apple M1 / M2** · **GTX 1650 / RTX 2060+**, 16 GB RAM | **Apple M1 Pro / M2 Pro+** · **RTX 2060 / 3060+**, 16 GB RAM |
+
+- **1999 on desktop** runs smoothly at 60 fps on essentially any modern integrated GPU (Intel UHD 620 / Vega 8 / Apple M1 and newer) at 1080p–2K.
+- **Web overhead:** CanvasKit + WebGL/ANGLE typically adds ~**25–40%** GPU/CPU overhead compared with a native build. On 4K monitors, shrinking the browser window to ~1280–1920 px wide or enabling reduced motion cuts the sustained load by 3–4×.
+
 ## Making the assets again
 
 ```sh
