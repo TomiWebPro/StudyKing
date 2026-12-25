@@ -574,7 +574,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1');
-        final excerpt = result.data![0].excerpt;
+        final excerpt = result.data!.matches[0].excerpt;
         expect(excerpt, endsWith('…'));
         final units = excerpt.codeUnits;
         for (var i = 0; i < units.length; i++) {
