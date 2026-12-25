@@ -4,6 +4,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 
 part 'settings_box.g.dart';
 
@@ -127,6 +128,27 @@ class SettingsBox {
   @HiveField(35)
   late String uiStyle;
 
+  // SR / focus configuration used to live as untyped raw Hive keys
+  // ('srMinIntervalDays', 'dailyCapMinutes', ...) read by static
+  // SettingsService getters. They are typed fields now so one channel
+  // (SettingsBox via SettingsController) owns every setting; the repository
+  // migrates legacy raw keys on first read. New HiveField ids with defaults
+  // are read-compatible with older boxes.
+  @HiveField(36)
+  late int srMinIntervalDays;
+
+  @HiveField(37)
+  late int srMaxIntervalDays;
+
+  @HiveField(38)
+  late int srDailyReviewLimit;
+
+  @HiveField(39)
+  late int dailyCapMinutes;
+
+  @HiveField(40)
+  late int autoBackupIntervalDays;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -164,6 +186,11 @@ class SettingsBox {
     this.weakTopicsEnabled = true,
     this.experimentalModeEnabled = false,
     this.uiStyle = defaultUiStyle,
+    this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
+    this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
+    this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
+    this.dailyCapMinutes = 0,
+    this.autoBackupIntervalDays = 0,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -176,6 +203,49 @@ class SettingsBox {
   }
 
   OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
+
+  /// The single per-category nudge gate (#2800): every nudge writer and
+  /// renderer (engagement scheduler, mentor wellbeing service, mentor
+  /// screen) asks here instead of keeping its own type-to-switch copy.
+  ///
+  /// [nudgeType] is the nudge's `nudgeType` string. Pass [nudgeId] whenever
+  /// the record is at hand: the leading id segment is the *cause*, and one
+  /// nudge type covers several unrelated causes - `wellbeing_` (late-night)
+  /// and `inactive_` share the `overwork` type with the real `overwork_`
+  /// warning, and `streak_` shares `planAdjustment` with actual plan
+  /// adjustments. Gating by type alone would silence late-night
+  /// wellbeing messages when "overwork alerts" is turned off.
+  bool allowsNudge(String nudgeType, {String? nudgeId}) {
+    // Master switch: no study reminder of any kind while this is off.
+    if (!studyRemindersEnabled) return false;
+    if (nudgeId != null) {
+      bool causeIs(String prefix) =>
+          nudgeId == prefix || nudgeId.startsWith('${prefix}_');
+      // The real overwork warning only. Late-night (`wellbeing_`) and
+      // inactivity (`inactive_`) keep their own identity.
+      if (causeIs('overwork')) return overworkAlertsEnabled;
+      if (causeIs('revision') || causeIs('proactive_revision')) {
+        return revisionRemindersEnabled;
+      }
+      if (causeIs('plan') || causeIs('adp_reg')) {
+        return planAdjustmentNotificationsEnabled;
+      }
+      if (causeIs('lesson')) return lessonNotificationsEnabled;
+      if (causeIs('weak')) return weakTopicsEnabled;
+      // Causes with no dedicated switch (late-night, streak, inactivity,
+      // welcome-back, proactive streak).
+      return true;
+    }
+    return switch (nudgeType) {
+      'overwork' => overworkAlertsEnabled,
+      'revision' => revisionRemindersEnabled,
+      'planAdjustment' => planAdjustmentNotificationsEnabled,
+      'lessonReminder' => lessonNotificationsEnabled,
+      'weeklyDigest' => weeklyDigestEnabled,
+      'weakTopics' => weakTopicsEnabled,
+      _ => true,
+    };
+  }
 
   AppUiStyle get uiStyleEnum => AppUiStyle.fromStorage(uiStyle);
 
@@ -219,6 +289,11 @@ class SettingsBox {
       'weakTopicsEnabled': weakTopicsEnabled,
       'experimentalModeEnabled': experimentalModeEnabled,
       'uiStyle': uiStyle,
+      'srMinIntervalDays': srMinIntervalDays,
+      'srMaxIntervalDays': srMaxIntervalDays,
+      'srDailyReviewLimit': srDailyReviewLimit,
+      'dailyCapMinutes': dailyCapMinutes,
+      'autoBackupIntervalDays': autoBackupIntervalDays,
     };
   }
 
@@ -306,6 +381,15 @@ class SettingsBox {
           ? json['experimentalModeEnabled'] as bool
           : false,
       uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
+      srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMinIntervalDays,
+      srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMaxIntervalDays,
+      srDailyReviewLimit: (json['srDailyReviewLimit'] as num?)?.toInt() ??
+          SrConfig.defaultDailyReviewLimit,
+      dailyCapMinutes: (json['dailyCapMinutes'] as num?)?.toInt() ?? 0,
+      autoBackupIntervalDays:
+          (json['autoBackupIntervalDays'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -346,6 +430,11 @@ class SettingsBox {
     bool? weakTopicsEnabled,
     bool? experimentalModeEnabled,
     String? uiStyle,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    int? dailyCapMinutes,
+    int? autoBackupIntervalDays,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -385,6 +474,12 @@ class SettingsBox {
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
+      autoBackupIntervalDays:
+          autoBackupIntervalDays ?? this.autoBackupIntervalDays,
     );
   }
 

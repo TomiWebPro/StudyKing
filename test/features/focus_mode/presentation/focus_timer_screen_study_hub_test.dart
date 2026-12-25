@@ -332,6 +332,22 @@ class _SecondCallGatedMasteryGraphService extends MasteryGraphService {
   }
 }
 
+/// Returns the scripted responses in order (the last one repeats), so a
+/// test can drive capture/completion calls independently (#619).
+class _ScriptedMasteryGraphService extends MasteryGraphService {
+  final List<Result<List<MasteryState>>> _responses;
+  int callCount = 0;
+
+  _ScriptedMasteryGraphService(this._responses);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    final index = callCount < _responses.length ? callCount : _responses.length - 1;
+    callCount++;
+    return _responses[index];
+  }
+}
+
 // ── Fake PlanAdherenceOrchestrator ───────────────────────────────────────────────────
 
 class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
@@ -368,6 +384,10 @@ class _FakeStudyTimerService extends StudyTimerService {
   final int _dailyCapMin;
   final int _remainingCap;
 
+  /// Counts summary-stat reads so tests can assert a route return
+  /// refreshes them (#622).
+  int todayStatsCalls = 0;
+
   _FakeStudyTimerService({
     int dailyCapMinutes = 0,
     int remainingCapMinutes = 0,
@@ -398,12 +418,15 @@ class _FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(_dailyCapMin);
 
   @override
-  Future<Result<int>> getRemainingDailyCapMinutes() async => Result.success(_remainingCap);
+  Future<Result<int?>> getRemainingDailyCapMinutes() async => Result.success(_remainingCap);
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
+    todayStatsCalls++;
+    return Result.success({
     'totalMs': 0, 'totalSeconds': 0, 'completedSessions': 0, 'totalSessions': 0,
   });
+  }
 
   @override
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
@@ -511,6 +534,7 @@ Widget _buildApp({
   required Widget child,
   required SubjectRepository subjectRepo,
   SubjectsRepositoryNotifier? subjectsNotifier,
+  SubjectsRepositoryNotifier Function()? subjectsNotifierFactory,
   SpacedRepetitionService? srService,
   MasteryGraphService? masteryGraphService,
   QuestionRepository? questionRepo,
@@ -527,7 +551,8 @@ Widget _buildApp({
     overrides: [
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
       studyTimerServiceProvider.overrideWithValue(timerService ?? _FakeStudyTimerService()),
-      subjectsRepositoryProvider.overrideWith(() => subjectsNotifier ?? _TestSubjectsNotifier(subjectRepo)),
+      subjectsRepositoryProvider.overrideWith(
+          subjectsNotifierFactory ?? () => subjectsNotifier ?? _TestSubjectsNotifier(subjectRepo)),
       spacedRepetitionServiceProvider.overrideWithValue(srService ?? _FakeSpacedRepetitionService([])),
       questionRepositoryProvider.overrideWithValue(questionRepo ?? _FakeQuestionRepository([])),
       if (focusPracticeService != null)
@@ -670,6 +695,29 @@ class _FlakyInitFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> save(FocusSession session) async => Result.success(null);
 }
 
+/// Fails the first save and succeeds on retry (#1165).
+class _RetryOnceFocusSessionRepository extends FocusSessionRepository {
+  int saveAttempts = 0;
+  FocusSession? saved;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(const PartialResult(null));
+
+  @override
+  Future<Result<void>> save(FocusSession session) async {
+    saveAttempts++;
+    if (saveAttempts == 1) return Result.failure('Hive write failed');
+    saved = session;
+    return Result.success(null);
+  }
+}
+
 class _FakeBadgeService extends BadgeService {
   _FakeBadgeService() : super();
 
@@ -708,6 +756,30 @@ class _GrowingSubjectRepository extends SubjectRepository {
       Result.success(List.from(_subjects));
 }
 
+/// Subjects notifier whose build() waits on the next gate in [gates].
+/// Used to keep subjectsRepositoryProvider in AsyncLoading while the Study
+/// Hub renders, reproducing the first-read race (#1701).
+class _GatedSubjectsNotifier extends SubjectsRepositoryNotifier {
+  _GatedSubjectsNotifier(this.repoFactory, this.gates);
+
+  final SubjectRepository Function() repoFactory;
+  final List<Completer<void>> gates;
+
+  @override
+  Future<SubjectRepository> build() async {
+    if (gates.isNotEmpty) {
+      await gates.removeAt(0).future;
+    }
+    return repoFactory();
+  }
+}
+
+class _FailingSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('hive read failed');
+}
+
 /// Fails the first subject read, then succeeds: exercises error → retry.
 class _FlakySubjectRepository extends SubjectRepository {
   final List<Subject> subjects;
@@ -722,7 +794,6 @@ class _FlakySubjectRepository extends SubjectRepository {
     return Result.success(List.from(subjects));
   }
 }
-
 void main() {
   setUp(() async {
     _now;
@@ -985,7 +1056,7 @@ void main() {
       questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
       await tester.tap(find.text('Math'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ListTile, l10n.fullPracticeSubtitle), findsOneWidget);
+      expect(find.widgetWithText(ListTile, l10n.dueForReviewSubtitle), findsOneWidget);
     });
 
     testWidgets('weak areas button asks for answers before it praises', (tester) async {
@@ -1219,6 +1290,82 @@ void main() {
     });
   });
 
+  group('FocusTimerScreen - Practice route returns (#622, #1281)', () {
+    testWidgets('returning from a practice route reloads the summary stats (#622)',
+        (tester) async {
+      final timerService = _FakeStudyTimerService();
+      final question = _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1');
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FakeSpacedRepetitionService([question]),
+        timerService: timerService,
+      ));
+      final statsCallsBefore = timerService.todayStatsCalls;
+      expect(statsCallsBefore, greaterThan(0));
+
+      final srButton = find.widgetWithText(OutlinedButton, 'Spaced Repetition');
+      await tester.ensureVisible(srButton);
+      await tester.tap(srButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Routed'), findsOneWidget);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(timerService.todayStatsCalls, greaterThan(statsCallsBefore));
+    });
+
+    testWidgets('spaced repetition tile and button both open spaced repetition sessions (#1281)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final question = _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1');
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FakeSpacedRepetitionService([question]),
+        navigatorObserver: observer,
+      ));
+      observer.reset();
+
+      List<PracticeSessionArgs> practiceArgs() => observer.pushedRoutes
+          .map((route) => route.settings.arguments)
+          .whereType<PracticeSessionArgs>()
+          .toList();
+
+      // Subject sheet tile.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final srTile = find.widgetWithText(ListTile, 'Spaced Repetition');
+      await tester.ensureVisible(srTile);
+      await tester.tap(srTile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(practiceArgs(), hasLength(1));
+      expect(practiceArgs().single.isSpacedRepetition, isTrue);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+
+      // Bottom button.
+      final srButton = find.widgetWithText(OutlinedButton, 'Spaced Repetition');
+      await tester.ensureVisible(srButton);
+      await tester.tap(srButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(practiceArgs(), hasLength(2));
+      expect(practiceArgs()[1].isSpacedRepetition, isTrue);
+    });
+  });
+
   group('FocusTimerScreen - Daily Cap', () {
     testWidgets('shows daily cap warning with cancel and continue', (tester) async {
       final timerService = _FakeStudyTimerService(
@@ -1276,6 +1423,55 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.byType(FocusTimerWidget), findsOneWidget);
+      expect(timerService.hasActiveSession, isTrue);
+    });
+
+    testWidgets('warns when the student is already over the cap', (tester) async {
+      // Cap 60 with 70 min already studied/planned: remaining is
+      // negative, and the warning must still show (#1457).
+      final timerService = _FakeStudyTimerService(
+        dailyCapMinutes: 60,
+        remainingCapMinutes: -10,
+      );
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsOneWidget);
+      expect(timerService.hasActiveSession, isFalse);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('shows no warning when no cap is configured', (tester) async {
+      final timerService = _FakeStudyTimerService(dailyCapMinutes: 0);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsNothing);
       expect(timerService.hasActiveSession, isTrue);
     });
   });
@@ -1677,6 +1873,121 @@ void main() {
       expect(find.text('t1: +80.0%'), findsNothing);
     });
 
+    testWidgets('a topic that only appears after practice produces no mastery delta (#619)',
+        (tester) async {
+      final weakTopics = <MasteryState>[];
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _MutableMasteryGraphService(weakTopics),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      // Nothing is weak when practice starts: the before-snapshot is empty.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The topic becomes weak during the session: it was never measured
+      // before, so its absolute accuracy must not be reported as a gain.
+      weakTopics.add(MasteryState(
+        studentId: 'test-student',
+        topicId: 't1',
+        accuracy: 0.65,
+        lastAttempt: _now,
+        lastUpdated: _now,
+      ));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges.containsKey('t1'), isFalse);
+      expect(find.textContaining('t1: '), findsNothing);
+    });
+
+    testWidgets('closing inline practice early drops the captured baseline (#619)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      final mastery = _ScriptedMasteryGraphService([
+        // Baseline capture for the first practice.
+        Result.success([halfAccuracyTopic()]),
+        // Baseline capture for the second practice fails: the stale
+        // baseline from the first must not be reused.
+        Result.failure('mastery unavailable'),
+        // Completion of the second practice.
+        Result.success([
+          MasteryState(
+            studentId: 'test-student',
+            topicId: 't1',
+            accuracy: 0.2,
+            lastAttempt: _now,
+            lastUpdated: _now,
+          ),
+        ]),
+      ]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: mastery,
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+        // No onboarding card: its close button would make the inline
+        // practice close ambiguous.
+        settings: SettingsBox(sessionDurationMinutes: 25, firstFocusVisit: false),
+      ));
+
+      // First practice captures 0.5, then is closed early.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump();
+      expect(find.byType(InlinePracticeWidget), findsNothing);
+
+      // Second practice: capture fails, completion sees 0.2. The dropped
+      // baseline means no delta, not 0.2 - 0.5.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+      await answerAndCompleteInlinePractice(tester);
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges.containsKey('t1'), isFalse);
+    });
+
     testWidgets('inline practice completion surfaces session save failure',
         (tester) async {
       final focusSessionRepo = _FailingFocusSessionRepository();
@@ -1707,6 +2018,44 @@ void main() {
       // A failed save must never be published as the latest practice in
       // the summary card (#2018).
       expect(find.byType(PracticePerformanceCard), findsNothing);
+    });
+
+    testWidgets('failed save offers a retry that publishes the session once it persists (#1165)',
+        (tester) async {
+      final focusSessionRepo = _RetryOnceFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      // Start inline practice and complete it: the first save fails.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await answerAndCompleteInlinePractice(tester);
+
+      expect(focusSessionRepo.saveAttempts, 1);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.byType(PracticePerformanceCard), findsNothing);
+
+      // The failure is retryable; a successful retry publishes it.
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveAttempts, 2);
+      expect(focusSessionRepo.saved, isNotNull);
+      expect(find.byType(PracticePerformanceCard), findsOneWidget);
     });
 
     testWidgets('inline practice completion saves the real elapsed window and subject ids',
@@ -2327,6 +2676,92 @@ void main() {
       await tester.pump();
       expect(tester.getRect(retry).right, lessThanOrEqualTo(360));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('FocusTimerScreen - subjects provider async (#1701)', () {
+    testWidgets('lists persisted subjects when the provider resolves after first open',
+        (tester) async {
+      final gate = Completer<void>();
+      final repo =
+          _FakeSubjectRepository([Subject(id: 's1', name: 'Mathematics')]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: repo,
+        subjectsNotifierFactory: () => _GatedSubjectsNotifier(() => repo, [gate]),
+      ));
+
+      // subjectsRepositoryProvider is still AsyncLoading on first read.
+      expect(find.text('Mathematics'), findsNothing);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Once it resolves, the persisted subject is listed - the hub must
+      // not stay on "No subjects yet" forever.
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('shows subjects again after the provider is invalidated',
+        (tester) async {
+      // The real notifier creates a new SubjectRepository on every build,
+      // so the rebuild after invalidate must resolve a fresh instance
+      // instead of reusing the stale one.
+      final firstRepo = _FakeSubjectRepository([]);
+      final rebuildRepo =
+          _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]);
+      var builds = 0;
+      final gates = <Completer<void>>[Completer<void>()..complete()];
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: firstRepo,
+        subjectsNotifierFactory: () => _GatedSubjectsNotifier(
+          () => builds++ == 0 ? firstRepo : rebuildRepo,
+          gates,
+        ),
+      ));
+      expect(find.text('No subjects yet'), findsOneWidget);
+
+      // The provider was invalidated (subject_list_screen retry/mutation
+      // paths) and its rebuild is gated.
+      final rebuildGate = Completer<void>();
+      gates.add(rebuildGate);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FocusTimerScreen)),
+        listen: false,
+      );
+      container.invalidate(subjectsRepositoryProvider);
+
+      // Returning from subject selection reloads the hub.
+      await tester.tap(find.widgetWithText(FilledButton, 'Add Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      rebuildGate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('failed getAll shows the error state instead of the empty state',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FailingSubjectRepository(),
+      ));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      // A failed read must never masquerade as "you have no subjects".
+      expect(find.text('No subjects yet'), findsNothing);
     });
   });
 

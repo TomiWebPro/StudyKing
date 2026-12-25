@@ -194,6 +194,47 @@ void main() {
       expect(find.text('Mathematics Syllabus'), findsOneWidget);
       expect(find.byIcon(Icons.menu_book), findsOneWidget);
     });
+
+    testWidgets(
+        'embedded renders no inner Card and no repeated subject header',
+        (tester) async {
+      final now = DateTime.now();
+      final states = [
+        MasteryState(
+          studentId: 'student-1',
+          topicId: 'topic-1',
+          masteryLevel: MasteryLevel.proficient,
+          lastAttempt: now,
+          lastUpdated: now,
+        ),
+        MasteryState(
+          studentId: 'student-1',
+          topicId: 'topic-2',
+          masteryLevel: MasteryLevel.novice,
+          lastAttempt: now,
+          lastUpdated: now,
+        ),
+      ];
+
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          embedded: true,
+          masteryStatesOverride: states,
+          totalTopicsOverride: 2,
+        ),
+      ));
+
+      // The parent provides the card surface and padding: no nested Card.
+      expect(find.byType(Card), findsNothing);
+      expect(find.text('Mathematics Syllabus'), findsNothing);
+      // Icon, mastered count and percent stay visible.
+      expect(find.byIcon(Icons.menu_book), findsOneWidget);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
   });
 
   group('SyllabusProgressCard action chips (#971)', () {

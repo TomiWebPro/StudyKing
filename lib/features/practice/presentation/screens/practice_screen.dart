@@ -1626,12 +1626,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _metrics(List<MetricCard> tiles) {
     if (tiles.isEmpty) return const SizedBox.shrink();
     final archive = R99Style.maybeOf(context);
-    // Figures without a frame need less room than cards.
-    final columns =
-        ResponsiveUtils.breakpointOf(context).isLg ||
-            archive != null && MediaQuery.textScalerOf(context).scale(16) < 21
-        ? 3
-        : 2;
+    final breakpoint = ResponsiveUtils.breakpointOf(context);
+    // Phones stay 2-up; from sm up every KPI group is one row of equal
+    // cards, matching the density of the Practice Modes grid below (#228).
+    // Figures without a frame (R99 archive) need less room than cards, so
+    // that path keeps its text-scale guard unchanged.
+    final columns = archive != null
+        ? (breakpoint.isLg ||
+                  MediaQuery.textScalerOf(context).scale(16) < 21
+              ? 3
+              : 2)
+        : (breakpoint.isXs ? 2 : 3);
     final gap = ResponsiveUtils.verticalSpacing(context);
     final valueStyle = archive == null
         ? AppTheme.kpiStyle(context)

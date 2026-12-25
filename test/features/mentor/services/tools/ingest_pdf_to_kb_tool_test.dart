@@ -734,7 +734,7 @@ void main() {
         final result = await tool.execute({'textContent': 'Organic chemistry'});
 
         expect(result['success'], isFalse);
-        expect(result['error'], contains('studentId'));
+        expect(result['error'], contains('student id'));
         expect(repo.saved, isEmpty);
       });
 
