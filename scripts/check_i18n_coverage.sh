@@ -13,8 +13,16 @@ if [ ! -f "$TEMPLATE" ]; then
   exit 1
 fi
 
-# Extract all key names from the template (excluding @@locale and @metadata keys)
-TEMPLATE_KEYS=$(grep -oP '^\s{2}"\K[^"]+' "$TEMPLATE" | grep -v '^@\|^@@' || true)
+if ! command -v jq >/dev/null 2>&1; then
+  echo "ERROR: jq is required to parse ARB files. Install it first (e.g. apt install jq)."
+  exit 1
+fi
+
+# Extract all key names from the template by parsing the ARB as JSON
+# (excluding @@locale and @metadata keys). Parsing instead of matching
+# indentation means keys are seen regardless of how the file is formatted
+# (#2663: 159 keys were indented with 3-4 spaces and silently skipped).
+TEMPLATE_KEYS=$(jq -r 'keys[] | select(startswith("@") | not)' "$TEMPLATE")
 
 HAD_ERROR=false
 
@@ -26,7 +34,7 @@ for locale_file in "$ARB_DIR"/app_*.arb; do
   fi
 
   BASENAME=$(basename "$locale_file")
-  LOCALE_KEYS=$(grep -oP '^\s{2}"\K[^"]+' "$locale_file" | grep -v '^@\|^@@' || true)
+  LOCALE_KEYS=$(jq -r 'keys[] | select(startswith("@") | not)' "$locale_file")
 
   MISSING=0
   while IFS= read -r key; do
