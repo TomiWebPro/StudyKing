@@ -1146,6 +1146,53 @@ void main() {
       pipeline.dispose();
     });
 
+    test('chunked ASR surfaces a timed-out chunk as a failure, not a hang',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_timeout_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444)); // ~90s -> 3 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_timeout',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrException,
+            technicalDetail:
+                'Whisper transcription timed out after 120s without a response',
+          ),
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final outcome = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_failed');
+      expect(
+        result.failure?.params['chunkFailureCodes'],
+        contains(TranscriptionErrorCode.asrException),
+      );
+      pipeline.dispose();
+    });
+
     test(
       'small-file ASR error is returned as-is: no retry, no LLM (#1634)',
       () async {
