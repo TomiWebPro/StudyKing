@@ -116,6 +116,12 @@ class _Drop {
   /// How far it runs down before everything stops.
   final double runs;
   final double shape;
+
+  /// Where it stands on a pane of [size] when everything has stopped.
+  Offset rest(Size size) => Offset(x * size.width, _y(size.height, 1));
+
+  double _y(double height, double fallen) =>
+      (y * 1.04 + runs * fallen * 0.2) * height;
 }
 
 /// The rain in the air and the drops on the glass between the viewer and the
@@ -125,13 +131,48 @@ class _Drop {
 /// rain that stops hangs in the air as points. Every drop on the glass shows
 /// what is behind it, upside down, as a lens does.
 class R99Pane {
-  R99Pane({required this.brightness, required Size size, int seed = 99}) {
+  /// No drop that shows a picture gets in front of the [free] part of the
+  /// screen, on its way either.
+  R99Pane({
+    required this.brightness,
+    required Size size,
+    Rect? free,
+    int seed = 99,
+  }) {
     final random = math.Random(seed);
     final area = (size.width * size.height / 1.296e6).clamp(0.3, 1.5);
     _rain = [for (var i = 0; i < 340 * math.sqrt(area); i++) _Rain(random)];
+    // They leave upwards, so none may stand below it.
+    bool clear(_Drop drop) {
+      if (free == null || drop.radius < _lensFrom) return true;
+      final at = drop.rest(size), near = free.inflate(drop.radius * 1.3);
+      return at.dy < near.top || at.dx < near.left || at.dx > near.right;
+    }
+
+    final large = <_Drop>[];
+    // Water that touches is one drop, so none of them may.
+    bool fits(_Drop drop) {
+      final at = drop.rest(size);
+      return clear(drop) &&
+          large.every(
+            (other) =>
+                (other.rest(size) - at).distance >
+                (other.radius + drop.radius) * 1.15 + 4,
+          );
+    }
+
+    for (var i = 0; i < 46 * area; i++) {
+      for (var tries = 0; tries < 12; tries++) {
+        final drop = _Drop(random, large: true);
+        if (!fits(drop)) continue;
+        large.add(drop);
+        break;
+      }
+    }
     _drops = [
-      for (var i = 0; i < 130 * area; i++) _Drop(random, large: false),
-      for (var i = 0; i < 46 * area; i++) _Drop(random, large: true),
+      for (var i = 0; i < 78 * area; i++)
+        if (_Drop(random, large: false) case final drop when clear(drop)) drop,
+      ...large,
     ];
     _streaks = _Specks(_rain.length * 2);
     _glints = _Specks(_drops.length * 3);
@@ -166,6 +207,9 @@ class R99Pane {
 
   bool get _night => brightness == Brightness.dark;
 
+  /// A drop smaller than this is a spark and shows no picture.
+  static const double _lensFrom = 3;
+
   /// Sideways drift for each step down, the same as in the window of the room.
   static const double _slant = 0.18;
 
@@ -176,7 +220,8 @@ class R99Pane {
   /// fallen, in heights of the screen, and [speed] how fast it does.
   ///
   /// [lamp] is the middle of the dial and [reach] its radius: the nearer to it,
-  /// the more light a drop has to pass on.
+  /// the more light a drop has to pass on. [scale] is less than 1 for rain that
+  /// is farther away.
   void paintRain(
     Canvas canvas,
     Size size, {
@@ -185,6 +230,7 @@ class R99Pane {
     required double strength,
     required Offset lamp,
     required double reach,
+    double scale = 1,
   }) {
     if (strength <= 0) return;
     final norm = math.sqrt(1 + _slant * _slant);
@@ -198,8 +244,8 @@ class R99Pane {
       final x = drop.x * (size.width + size.height * _slant) - y * _slant;
       final at = Offset(x, y);
       // Near ones are out of focus: broad and faint.
-      final broad = 1.7 + 5.5 * drop.near * drop.near;
-      final long = broad + speed.abs() * pace * size.height * _exposure;
+      final broad = (1.7 + 5.5 * drop.near * drop.near) * scale;
+      final long = broad + speed.abs() * pace * size.height * _exposure * scale;
       final d = (at - lamp).distance / (reach * 2.1);
       final lit = _night ? 0.75 + 1.1 * math.exp(-d * d) : 1.2;
       // The same light, spread over the length of the streak.
@@ -235,7 +281,7 @@ class R99Pane {
 
   // One point in the middle and three rings; the last ring is clear, which
   // makes the edge soft.
-  static const int _around = 12, _points = 1 + _around * 3;
+  static const int _around = 18, _points = 1 + _around * 3;
   static final List<int> _lens = [
     for (var i = 0; i < _around; i++) ...[
       0,
@@ -264,7 +310,8 @@ class R99Pane {
   ///
   /// [view] is a picture of the scene, [span] radii of the dial wide, which is
   /// at [lamp] and [reach] large. [place] moves the pane with the camera, and
-  /// [soft] is how far the drops are out of focus, from 0 to 1.
+  /// [soft] is how far the drops are out of focus, from 0 to 1. [light] is what
+  /// there is of the scene.
   void paintDrops(
     Canvas canvas,
     Size size, {
@@ -279,6 +326,7 @@ class R99Pane {
     double scale = 1,
     double soft = 0,
     double strength = 1,
+    double light = 1,
   }) {
     if (strength <= 0) return;
     final shader = _view ??= ImageShader(
@@ -299,7 +347,7 @@ class R99Pane {
           ? math.sin(math.min(1, age / 90) * math.pi / 2) *
                 (1 + 0.28 * math.sin(math.min(1, age / 150) * math.pi))
           : 1.0;
-      var y = drop.y * h * 1.04 + drop.runs * fallen * h * 0.2;
+      var y = drop._y(h, fallen);
       // The heavy ones let go first. None of them glides: water sticks.
       final since =
           (ms - turn) / 1000 -
@@ -330,7 +378,7 @@ class R99Pane {
         radius * 1.5,
         const Color(
           0xFF000000,
-        ).withValues(alpha: clear * (_night ? 0.3 : 0.16)),
+        ).withValues(alpha: clear * (_night ? 0.24 : 0.14)),
       );
       if (rush > 0.05) {
         _glints.add(
@@ -343,10 +391,24 @@ class R99Pane {
         );
       }
 
+      if (drop.radius < _lensFrom) {
+        // Too small for a picture: a spark of the sky.
+        _glints.add(
+          at,
+          const Offset(0, 1),
+          radius * 0.9,
+          radius * 0.8,
+          (_night ? const Color(0xFFD9D2C2) : const Color(0xFFFFFFFF))
+              .withValues(alpha: clear * light * 0.42),
+        );
+        continue;
+      }
+
       final base = count * _points;
       final sag = 0.1 + 0.22 * rush;
-      // What a lens shows is the whole scene, a little from its own side.
-      final from = Offset(span / 2, span / 2) + (at - lamp) / reach * 0.3;
+      // What a lens shows is the whole scene, seen from its own place: in the
+      // middle what is behind it, and the lamp on the side away from the lamp.
+      final from = Offset(span / 2, span / 2) + (at - lamp) / reach * 0.85;
       void point(int i, double dx, double dy, double r, Color color) {
         final wave = 1 + 0.07 * math.sin(2 * math.atan2(dy, dx) + drop.shape);
         final v = base + i;
@@ -354,7 +416,7 @@ class R99Pane {
         // Heavier below, and drawn out behind when it runs.
         _places[v * 2 + 1] =
             at.dy + dy * r * radius * (dy > 0 ? 1.1 + sag : 1.0 - sag * 0.2);
-        final bend = 2.2 * r * r * (0.4 + 0.6 * r) + 0.62 * r;
+        final bend = 1.9 * r * r * (0.4 + 0.6 * r) + 0.5 * r;
         _pixels[v * 2] = ((from.dx - dx * bend) * unit).clamp(
           1,
           view.width - 1,
@@ -366,25 +428,36 @@ class R99Pane {
         _colors[v] = color.toARGB32();
       }
 
-      Color grey(double light, double alpha) {
-        final l = (light.clamp(0.0, 1.0) * 255).round();
+      // By night a drop has no more light than the scene behind it. By day it
+      // stands before a bright page, and is only clearer the more there is to
+      // see in it.
+      Color grey(double shade, double alpha) {
+        final lit = _night ? shade * light : shade;
+        final l = (lit.clamp(0.0, 1.0) * 255).round();
         return Color.fromARGB((alpha * 255).round(), l, l, l);
       }
 
       // The rim of a small one is too thin to be seen.
       final thin = r99Ramp(radius, 5, 2);
       final inner = 0.56 - 0.3 * soft, rim = 0.87 - 0.45 * soft;
-      point(0, 0, 0, 0, grey(1, clear));
+      final body = clear * (_night ? 0.72 : 0.66 * light);
+      point(0, 0, 0, 0, grey(1, body));
       for (var i = 0; i < _around; i++) {
         final (dx, dy) = _turns[i];
         // Dark above and bright below: it gathers the light of the sky.
         final edge = ui.lerpDouble(
-          _night ? 0.42 + 0.3 * dy : 0.66 + 0.24 * dy,
+          _night ? 0.42 + 0.3 * dy : 0.76 + 0.2 * dy,
           0.9,
           thin,
         )!;
-        point(1 + i, dx, dy, inner, grey(1, clear));
-        point(1 + _around + i, dx, dy, rim, grey(edge, clear));
+        point(1 + i, dx, dy, inner, grey(1, body));
+        point(
+          1 + _around + i,
+          dx,
+          dy,
+          rim,
+          grey(edge, math.min(1, body * 1.2)),
+        );
         point(1 + _around * 2 + i, dx, dy, 1.03, grey(edge * 0.6, 0));
       }
       count++;
@@ -416,9 +489,9 @@ class R99Pane {
           const Offset(0.8, -0.6),
           radius * 0.34,
           radius * 0.2,
-          const Color(
-            0xFFFFFFFF,
-          ).withValues(alpha: strength * (1 - soft) * (_night ? 0.7 : 0.9)),
+          const Color(0xFFFFFFFF).withValues(
+            alpha: strength * light * (1 - soft) * (_night ? 0.7 : 0.9),
+          ),
         );
       }
       _glints.paint(canvas, _speck);
