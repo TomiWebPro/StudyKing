@@ -692,4 +692,56 @@ void main() {
       expect(stored.data?.acceptableAnswers, isEmpty);
     });
   });
+
+  group('MasteryGraphRepository init failure (#659)', () {
+    late MasteryGraphRepository repository;
+
+    setUpAll(() {
+      // The group above may already have registered these adapters.
+      if (!Hive.isAdapterRegistered(16)) Hive.registerAdapter(MasteryStateAdapter());
+      if (!Hive.isAdapterRegistered(18)) Hive.registerAdapter(QuestionMasteryStateAdapter());
+      if (!Hive.isAdapterRegistered(17)) Hive.registerAdapter(TopicDependencyAdapter());
+      if (!Hive.isAdapterRegistered(14)) Hive.registerAdapter(QuestionEvaluationAdapter());
+      if (!Hive.isAdapterRegistered(15)) Hive.registerAdapter(EvaluationStepAdapter());
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('mg_repo_init_failure_');
+      Hive.init(dir.path);
+      // Already open under the evaluation name, but with another type: the
+      // evaluation repository's open must fail, not be swallowed.
+      await Hive.openBox<int>('question_evaluations');
+      repository = MasteryGraphRepository();
+    });
+
+    tearDown(() async {
+      if (Hive.isBoxOpen('question_evaluations')) {
+        await Hive.box<int>('question_evaluations').close();
+      }
+      if (Hive.isBoxOpen('mastery_states')) {
+        await Hive.box<MasteryState>('mastery_states').close();
+      }
+      if (Hive.isBoxOpen('question_mastery_states')) {
+        await Hive.box<QuestionMasteryState>('question_mastery_states').close();
+      }
+      if (Hive.isBoxOpen('topic_dependencies')) {
+        await Hive.box<TopicDependency>('topic_dependencies').close();
+      }
+      for (final name in [
+        'mastery_states',
+        'question_mastery_states',
+        'topic_dependencies',
+        'question_evaluations',
+      ]) {
+        await Hive.deleteBoxFromDisk(name);
+      }
+    });
+
+    test('reports a failed evaluation box open instead of success', () async {
+      final result = await repository.init();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('question_evaluations'));
+    });
+  });
 }

@@ -47,7 +47,10 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _topicRepository.init();
+      final topicInit = await _topicRepository.init();
+      if (topicInit.isFailure) {
+        return Result.failure(topicInit.error, errorKind: topicInit.errorKind);
+      }
       final topicsResult = await _topicRepository.getBySubject(subjectId);
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {

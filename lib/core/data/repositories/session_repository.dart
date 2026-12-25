@@ -25,10 +25,8 @@ class SessionRepository extends Repository<Session> {
 
   SessionRepository({Clock? clock}) : _clock = clock ?? SystemClock(), super(boxName: HiveBoxNames.sessionsTyped);
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.sessionsTyped);
-    }, context: 'SessionRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.sessionsTyped);
   }
 
   @override

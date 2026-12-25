@@ -735,7 +735,7 @@ class _FakeBadgeRepository implements BadgeRepository {
   bool get isOpen => true;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<BadgeModel>>> getByStudent(String studentId) async =>
@@ -761,7 +761,7 @@ class _FakeBadgeRepository implements BadgeRepository {
       Result.success(_badges.length);
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<BadgeModel> box) {}
@@ -967,7 +967,7 @@ class _SchedulerNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {

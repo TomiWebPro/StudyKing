@@ -412,15 +412,19 @@ class TutorService {
       Lesson? openedLesson;
       if (openedLessonId != null) {
         try {
-          await _lessonRepository.init();
-          final openedResult = await _lessonRepository.get(openedLessonId);
-          if (openedResult.isSuccess && openedResult.data != null) {
-            openedLesson = openedResult.data;
+          final lessonInit = await _lessonRepository.init();
+          if (lessonInit.isFailure) {
+            _logger.w('Failed to open lessons box: ${lessonInit.error}');
           } else {
-            _logger.w(
-              'Opened lesson $openedLessonId not found; falling back to plan generation',
-              openedResult.error,
-            );
+            final openedResult = await _lessonRepository.get(openedLessonId);
+            if (openedResult.isSuccess && openedResult.data != null) {
+              openedLesson = openedResult.data;
+            } else {
+              _logger.w(
+                'Opened lesson $openedLessonId not found; falling back to plan generation',
+                openedResult.error,
+              );
+            }
           }
         } catch (e) {
           _logger.w('Failed to load opened lesson $openedLessonId', e);

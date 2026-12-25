@@ -54,7 +54,10 @@ final dashboardInitProvider = FutureProvider<void>((ref) async {
       'engagementAdherenceRepo',
       () => ref.watch(engagementAdherenceRepoProvider).init(),
     );
-    await ref.watch(engagementNudgeRepoProvider).init();
+    await runResultStep(
+      'engagementNudgeRepo',
+      () => ref.watch(engagementNudgeRepoProvider).init(),
+    );
   } catch (e, st) {
     _dashboardLogger.w('Dashboard init failed; surfacing error state', e, st);
     rethrow;

@@ -179,9 +179,20 @@ class MentorService {
   void clearPendingReschedule() => _pendingRescheduleSessionId = null;
 
   Future<Result<void>> initialize() async {
+    final memoryResult = await Result.capture(
+      () => _memory.loadFromRepository(),
+      context: 'MentorService.initialize',
+    );
+    if (memoryResult.isFailure) {
+      _logger.w('MentorService.initialize failed: ${memoryResult.error}');
+      return memoryResult;
+    }
+    final nudgeInit = await _nudgeRepo.init();
+    if (nudgeInit.isFailure) {
+      _logger.w('MentorService.initialize failed: ${nudgeInit.error}');
+      return nudgeInit;
+    }
     final result = await Result.capture(() async {
-      await _memory.loadFromRepository();
-      await _nudgeRepo.init();
       final ltmInitResult = await _longTermMemory?.init();
       if (ltmInitResult != null && ltmInitResult.isFailure) {
         _logger.w(

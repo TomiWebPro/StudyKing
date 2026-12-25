@@ -48,10 +48,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   static bool isDayCompleted(double? dayScore) =>
       dayScore != null && dayScore >= lowAdherenceThreshold;
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.planAdherence);
-    }, context: 'init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.planAdherence);
   }
 
   Future<Result<void>> create(PlanAdherenceModel model) async {

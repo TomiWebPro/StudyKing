@@ -18,7 +18,10 @@ class FakeLessonRecapRepository extends LessonRecapRepository {
   bool get isOpen => open;
 
   @override
-  Future<void> openBox(String boxName) async => open = true;
+  Future<Result<void>> openBox(String boxName) async {
+    open = true;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> saveRecap(LessonRecapModel recap) async {

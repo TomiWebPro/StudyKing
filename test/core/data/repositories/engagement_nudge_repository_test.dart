@@ -10,7 +10,7 @@ class _FakeEngagementNudgeRepository extends EngagementNudgeRepository {
   final Map<String, EngagementNudgeModel> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {

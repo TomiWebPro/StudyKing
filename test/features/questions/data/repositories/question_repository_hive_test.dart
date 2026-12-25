@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 
@@ -42,8 +43,8 @@ Question _createTestQuestion({
 
 class _FailingOpenBoxQuestionRepository extends QuestionRepository {
   @override
-  Future<void> openBox(String boxName) async {
-    throw Exception('Failed to open box');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('Failed to open box');
   }
 }
 

@@ -718,8 +718,8 @@ void main() {
 
 class _FailingOpenPendingActionRepository extends PendingActionRepository {
   @override
-  Future<void> openBox(String boxName) async =>
-      throw Exception('simulated open failure');
+  Future<Result<void>> openBox(String boxName) async =>
+      Result.failure('Failed to open box "$boxName": simulated open failure');
 }
 
 class _ThrowingPendingActionBox implements Box<PendingActionModel> {

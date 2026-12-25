@@ -9,8 +9,8 @@ class BadgeRepository extends Repository<BadgeModel> {
 
   BadgeRepository() : super(boxName: HiveBoxNames.badges);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.badges);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.badges);
   }
 
   Future<Result<void>> create(BadgeModel badge) async {

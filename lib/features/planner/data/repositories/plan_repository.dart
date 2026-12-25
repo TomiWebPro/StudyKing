@@ -24,11 +24,8 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
       : _planContextRepo = planContextRepo ?? PlanContextRepository(),
         super(boxName: HiveBoxNames.learningPlans);
 
-  Future<Result<void>> init() async {
-    return Result.capture(
-      () async => openBox(HiveBoxNames.learningPlans),
-      context: 'PlanRepository.init',
-    );
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.learningPlans);
   }
 
   Future<Result<void>> create(PersonalLearningPlan plan) async {

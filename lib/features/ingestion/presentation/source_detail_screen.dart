@@ -111,10 +111,27 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       _error = null;
     });
     try {
-      await _sourceRepo.init();
-      await _subjectRepo.init();
-      await _topicRepo.init();
-      await _questionRepo.init();
+      // Every box open reports through Result; an ignored failure would let
+      // the reads below run against a closed box and surface later as a
+      // confusing StateError (#659).
+      final failedInits = [
+        ('sources', await _sourceRepo.init()),
+        ('subjects', await _subjectRepo.init()),
+        ('topics', await _topicRepo.init()),
+        ('questions', await _questionRepo.init()),
+      ].where((entry) => entry.$2.isFailure).toList();
+      if (failedInits.isNotEmpty) {
+        for (final entry in failedInits) {
+          _logger.w('Failed to open ${entry.$1} box: ${entry.$2.error}');
+        }
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _error = _SourceLoadError.somethingWentWrong;
+          });
+        }
+        return;
+      }
 
       final sourceResult = await _sourceRepo.get(widget.sourceId);
       if (sourceResult.isFailure) {

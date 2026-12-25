@@ -100,10 +100,24 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       _loadFailed = false;
     });
     try {
-      await _sourceRepo.init();
-      await _questionRepo.init();
       final subjectsRepo = ref.read(subjectRepositoryProvider);
-      await subjectsRepo.init();
+      final failedInits = [
+        ('sources', await _sourceRepo.init()),
+        ('questions', await _questionRepo.init()),
+        ('subjects', await subjectsRepo.init()),
+      ].where((entry) => entry.$2.isFailure).toList();
+      if (failedInits.isNotEmpty) {
+        for (final entry in failedInits) {
+          _logger.w('Failed to open ${entry.$1} box: ${entry.$2.error}');
+        }
+        if (mounted) {
+          setState(() {
+            _loadFailed = true;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
       final subjectsResult = await subjectsRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
       // Repository.getAll reports Hive failures as Result.failure instead of

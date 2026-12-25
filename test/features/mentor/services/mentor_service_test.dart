@@ -494,7 +494,7 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {

@@ -17,8 +17,8 @@ class TutorSessionRepository extends Repository<TutorSession> {
       : _clock = clock ?? SystemClock(),
         super(boxName: HiveBoxNames.tutorSessions);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.tutorSessions);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.tutorSessions);
   }
 
   Future<Result<void>> create(TutorSession session) async {

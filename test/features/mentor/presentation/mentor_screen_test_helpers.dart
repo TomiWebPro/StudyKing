@@ -111,7 +111,7 @@ class _FakeAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 
 class FakeNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
@@ -130,7 +130,10 @@ class ControllableNudgeRepo extends EngagementNudgeRepository {
   void completeInit() => _initCompleter.complete();
 
   @override
-  Future<void> init() => _initCompleter.future;
+  Future<Result<void>> init() async {
+    await _initCompleter.future;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
@@ -298,7 +301,7 @@ class FakeTopicRepoThrowing extends TopicRepository {
 
 class ThrowingNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async => throw Exception('Init simulation failure');
+  Future<Result<void>> init() async => Result.failure('Init simulation failure');
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
@@ -345,7 +348,7 @@ class NudgeReturningRepo extends EngagementNudgeRepository {
   final List<String> markedIds = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
@@ -592,7 +595,7 @@ class FakeControllableVoiceService extends VoiceService {
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
   @override
