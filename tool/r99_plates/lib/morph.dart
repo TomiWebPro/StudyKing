@@ -10,17 +10,139 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'moves.dart';
+import 'outside.dart';
 import 'scenes.dart';
 import 'tracer.dart';
 
 typedef _Fn = double Function(double x, double y, double z);
+
+/// How far a point is outside a surface that fills the cube from -1 to 1. A
+/// class for each kind, as they are asked far too often to be closures.
+abstract class _Unit {
+  double at(double x, double y, double z);
+}
+
+class _Cube extends _Unit {
+  @override
+  double at(double x, double y, double z) =>
+      math.max(x.abs(), math.max(y.abs(), z.abs())) - 1;
+}
+
+class _Sphere extends _Unit {
+  @override
+  double at(double x, double y, double z) =>
+      math.sqrt(x * x + y * y + z * z) - 1;
+}
+
+class _Turned extends _Unit {
+  _Turned(this.a, this.b);
+
+  /// The radii below and above.
+  final double a, b;
+
+  @override
+  double at(double x, double y, double z) => math.max(
+    (math.sqrt(x * x + z * z) - a - (b - a) * (y + 1) / 2) * 0.8,
+    y.abs() - 1,
+  );
+}
+
+/// One that is only known by its distance function.
+class _Solid extends _Unit {
+  _Solid(this.f, _V half, _V off, this.big)
+    : hx = half[0],
+      hy = half[1],
+      hz = half[2],
+      x0 = off[0],
+      y0 = off[1],
+      z0 = off[2];
+  final _Fn f;
+  final double hx, hy, hz, x0, y0, z0, big;
+
+  @override
+  double at(double x, double y, double z) =>
+      f(x * hx + x0, y * hy + y0, z * hz + z0) / big;
+}
+
+/// Between [a] and [b], which is turned by [m].
+class _Between extends _Unit {
+  _Between(this.a, this.b, _V m, this.s)
+    : m0 = m[0],
+      m1 = m[1],
+      m2 = m[2],
+      m3 = m[3],
+      m4 = m[4],
+      m5 = m[5],
+      m6 = m[6],
+      m7 = m[7],
+      m8 = m[8];
+  final _Unit a, b;
+  final double s, m0, m1, m2, m3, m4, m5, m6, m7, m8;
+
+  @override
+  double at(double x, double y, double z) {
+    final p = a.at(x, y, z);
+    final q = b.at(
+      m0 * x + m1 * y + m2 * z,
+      m3 * x + m4 * y + m5 * z,
+      m6 * x + m7 * y + m8 * z,
+    );
+    return p + (q - p) * s;
+  }
+}
+
 typedef _V = List<double>;
+
+/// What a shape on its way is made of, for a renderer that cannot call its
+/// texture. See `gpu.dart`.
+class Mixed {
+  Mixed(
+    this.a,
+    this.b,
+    this.turn,
+    this.half,
+    this.s,
+    this.seed,
+    this.glowA,
+    this.glowB,
+  );
+
+  /// The mix of a shape that has one.
+  static final Expando<Mixed> of = Expando();
+
+  /// What it was and what it becomes, as in [Morph.parts].
+  final PartFacts a, b;
+
+  /// From its own axes to those of [b], and its half sizes.
+  final List<double> turn, half;
+
+  /// How far it is, and what decides how the new stuff runs over it.
+  final double s;
+  final int seed;
+
+  /// What is left of the light both parts give.
+  final double glowA, glowB;
+}
+
+/// A part that stays what it is: its surface fills a box of the size [half]
+/// around the point [off] of [shape].
+abstract interface class PartFacts {
+  Placed get shape;
+  List<double> get half;
+  List<double> get off;
+
+  /// How far a point is outside, when the box is the cube from -1 to 1.
+  double outside(double x, double y, double z);
+}
+
+/// What is known of [shape].
+PartFacts factsOf(Placed shape) => _partOf(shape);
 
 enum _Kind { box, turned, other }
 
 /// A part in its own frame: a surface inside the cube from -1 to 1, stretched
 /// by [half].
-class _Part {
+class _Part implements PartFacts {
   _Part(this.shape, this.kind, this.half, this.off, this.unit)
     : axes = [
         for (var i = 0; i < 3; i++)
@@ -37,10 +159,12 @@ class _Part {
     ];
   }
 
+  @override
   final Placed shape;
   final _Kind kind;
+  @override
   final _V half, off;
-  final _Fn unit;
+  final _Unit unit;
 
   /// Local to world, row by row.
   final _V axes;
@@ -49,6 +173,9 @@ class _Part {
   final _V at;
 
   double get volume => half[0] * half[1] * half[2];
+
+  @override
+  double outside(double x, double y, double z) => unit.at(x, y, z);
 
   void paint(double x, double y, double z, Surf o) {
     var face = 0;
@@ -122,13 +249,7 @@ class _Part {
 _Part _partOf(Placed s) {
   switch (s) {
     case Box():
-      return _Part(
-        s,
-        _Kind.box,
-        [s.hx, s.hy, s.hz],
-        const [0, 0, 0],
-        (x, y, z) => math.max(x.abs(), math.max(y.abs(), z.abs())) - 1,
-      );
+      return _Part(s, _Kind.box, [s.hx, s.hy, s.hz], const [0, 0, 0], _Cube());
     case Frustum():
       final r = math.max(s.r0, s.r1), a = s.r0 / r, b = s.r1 / r;
       return _Part(
@@ -136,19 +257,10 @@ _Part _partOf(Placed s) {
         _Kind.turned,
         [r, s.h2, r],
         const [0, 0, 0],
-        (x, y, z) => math.max(
-          (math.sqrt(x * x + z * z) - a - (b - a) * (y + 1) / 2) * 0.8,
-          y.abs() - 1,
-        ),
+        _Turned(a, b),
       );
     case Ball():
-      return _Part(
-        s,
-        _Kind.other,
-        [s.r, s.r, s.r],
-        const [0, 0, 0],
-        (x, y, z) => math.sqrt(x * x + y * y + z * z) - 1,
-      );
+      return _Part(s, _Kind.other, [s.r, s.r, s.r], const [0, 0, 0], _Sphere());
     default:
       final _Fn f = switch (s) {
         Convex() => s.distance,
@@ -157,26 +269,15 @@ _Part _partOf(Placed s) {
       };
       final (half, off) = _bounds(f, s.radius);
       final big = half.reduce(math.max);
-      return _Part(
-        s,
-        _Kind.other,
-        half,
-        off,
-        (x, y, z) =>
-            f(
-              x * half[0] + off[0],
-              y * half[1] + off[1],
-              z * half[2] + off[2],
-            ) /
-            big,
-      );
+      return _Part(s, _Kind.other, half, off, _Solid(f, half, off, big));
   }
 }
 
-Iterable<Placed> _flat(List<Shape> shapes) sync* {
+/// All shapes, also those in groups.
+Iterable<Placed> flat(List<Shape> shapes) sync* {
   for (final s in shapes) {
     if (s is Group) {
-      yield* _flat(s.shapes);
+      yield* flat(s.shapes);
     } else if (s is Placed) {
       yield s;
     }
@@ -529,10 +630,12 @@ class _Piece {
       if (k <= 0) {
         o
           ..rgb(sa.r, sa.g, sa.b)
+          ..shine(sa.rough, spec: sa.spec, metal: sa.metal)
           ..glow(sa.er, sa.eg, sa.eb);
       } else if (k >= 1) {
         o
           ..rgb(sb.r, sb.g, sb.b)
+          ..shine(sb.rough, spec: sb.spec, metal: sb.metal)
           ..glow(sb.er, sb.eg, sb.eb);
       } else {
         o
@@ -540,6 +643,11 @@ class _Piece {
             _mixd(sa.r, sb.r, k),
             _mixd(sa.g, sb.g, k),
             _mixd(sa.b, sb.b, k),
+          )
+          ..shine(
+            _mixd(sa.rough, sb.rough, k),
+            spec: _mixd(sa.spec, sb.spec, k),
+            metal: _mixd(sa.metal, sb.metal, k),
           )
           ..glow(
             _mixd(sa.er, sb.er, k),
@@ -552,7 +660,8 @@ class _Piece {
     final Placed shape;
     final fa = a.unit, fb = b.unit;
     if (a.kind == _Kind.box && b.kind == _Kind.box) {
-      shape = Box(tex, x, y, z, half[0], half[1], half[2], rot: rot);
+      // The parts bring their worn edges with them.
+      shape = Box(tex, x, y, z, half[0], half[1], half[2], rot: rot, wear: 0);
     } else {
       shape = _Blend(
         tex,
@@ -560,21 +669,22 @@ class _Piece {
         y,
         z,
         half,
-        s <= 0
-            ? fa
-            : (u, v, w) => _mixd(
-                fa(u, v, w),
-                fb(
-                  m[0] * u + m[1] * v + m[2] * w,
-                  m[3] * u + m[4] * v + m[5] * w,
-                  m[6] * u + m[7] * v + m[8] * w,
-                ),
-                s,
-              ),
+        s <= 0 ? fa : _Between(fa, fb, m, s),
         rot: rot,
       );
     }
+    shape.relief = _mixd(a.shape.relief, b.shape.relief, s);
     shape.castsShadow = (dice < _ease(0.25, 0.75, s) ? b : a).shape.castsShadow;
+    Mixed.of[shape] = Mixed(
+      a,
+      b,
+      m,
+      half,
+      s,
+      seed,
+      wholeA ? glowA : 0,
+      wholeB ? glowB : 0,
+    );
     return shape;
   }
 }
@@ -667,7 +777,7 @@ class _Blend extends Placed {
        );
 
   final _V half;
-  final _Fn f;
+  final _Unit f;
 
   @override
   void local(
@@ -700,22 +810,32 @@ class _Blend extends Placed {
     }
     final speed = math.sqrt(vx * vx + vy * vy + vz * vz);
     var t = tn;
-    if (side >= 0 && f(ux + vx * t, uy + vy * t, uz + vz * t) < 0) {
+    final f = this.f;
+    final first = f.at(ux + vx * t, uy + vy * t, uz + vz * t);
+    if (side >= 0 && first < 0) {
       // It fills the cube up to this side, which is its surface then.
       double n(int i, double d) => i != side ? 0 : (d > 0 ? -1 : 1);
       final x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
       put(h, t, x, y, z, n(0, vx), n(1, vy), n(2, vz), 0);
       return;
     }
-    final sign = f(ux + vx * t, uy + vy * t, uz + vz * t) < 0 ? -1.0 : 1.0;
+    final sign = first < 0 ? -1.0 : 1.0;
     for (var i = 0; i < 90 && t < tf; i++) {
       final x = ux + vx * t, y = uy + vy * t, z = uz + vz * t;
-      final d = f(x, y, z) * sign;
+      final d = (i == 0 ? first : f.at(x, y, z)) * sign;
       if (d < 1.5e-3 && t > 2e-3) {
-        const e = 2e-3;
-        var nx = (f(x + e, y, z) - f(x - e, y, z)) / hx;
-        var ny = (f(x, y + e, z) - f(x, y - e, z)) / hy;
-        var nz = (f(x, y, z + e) - f(x, y, z - e)) / hz;
+        if (h.shadow) {
+          h.shape = this;
+          return;
+        }
+        // As wide as the edges of the plates are round.
+        final e = math.min(0.010, 0.4 * math.min(hx, math.min(hy, hz)));
+        final ex = math.max(2e-3, e / hx),
+            ey = math.max(2e-3, e / hy),
+            ez = math.max(2e-3, e / hz);
+        var nx = (f.at(x + ex, y, z) - f.at(x - ex, y, z)) / (ex * hx);
+        var ny = (f.at(x, y + ey, z) - f.at(x, y - ey, z)) / (ey * hy);
+        var nz = (f.at(x, y, z + ez) - f.at(x, y, z - ez)) / (ez * hz);
         final l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12;
         nx = nx / l * sign;
         ny = ny / l * sign;
@@ -741,12 +861,10 @@ Look _between(Look a, Look b, double t) {
     spot: mix(a.spot, b.spot),
     spotCos: _mixd(a.spotCos, b.spotCos, t),
     spotEdge: _mixd(a.spotEdge, b.spotEdge, t),
-    city: (x, y, o) {
-      a.city(x, y, o);
-      final r = o.r, g = o.g, c = o.b;
-      b.city(x, y, o);
-      o.rgb(_mixd(r, o.r, t), _mixd(g, o.g, t), _mixd(c, o.b, t));
-    },
+    hour: Hour.lerp(a.hour, b.hour, t),
+    pane: _mixd(a.pane, b.pane, t),
+    spotSize: _mixd(a.spotSize, b.spotSize, t),
+    fall: _mixd(a.fall, b.fall, t),
   );
 }
 
@@ -826,8 +944,8 @@ class Morph {
     : _from = buildScene(from, day),
       _to = buildScene(to, day),
       moves = _movesOf(from, to) {
-    final shapesA = _flat(props(from, day, cut: true).shapes).toList(),
-        shapesB = _flat(props(to, day, cut: true).shapes).toList();
+    final shapesA = flat(props(from, day, cut: true).shapes).toList(),
+        shapesB = flat(props(to, day, cut: true).shapes).toList();
     final a = [
       for (final s in shapesA)
         if (s is! Glass) _partOf(s),
@@ -836,6 +954,7 @@ class Morph {
       for (final s in shapesB)
         if (s is! Glass) _partOf(s),
     ];
+    parts = [...a, ...b];
     var seed = 1;
     final seenA = <int>{}, seenB = <int>{};
     (_V, _V) box(Iterable<_Part> parts) {
@@ -911,6 +1030,9 @@ class Morph {
   final bool day;
   final Moves moves;
   final Scene _from, _to;
+
+  /// Every part of both objects.
+  late final List<PartFacts> parts;
   late final List<_Thing> _things;
   late final List<Glass> _glassFrom, _glassTo;
   late final _Lamp _lampFrom, _lampTo;
@@ -921,14 +1043,17 @@ class Morph {
   static const double done = 0.985;
 
   /// Glass that is filled in from below.
-  Glass _risen(Glass g, double k) => Glass(
-    g.cx,
-    g.cy,
-    g.cz,
-    g.radius,
-    (x, y, z) =>
-        math.max(g.sdf(x, y, z), y - (_mixd(-1.02, 1.02, k) * g.radius)),
-  );
+  Glass _risen(Glass g, double k) {
+    final top = _mixd(-1.02, 1.02, k) * g.radius;
+    return Glass(
+      g.cx,
+      g.cy,
+      g.cz,
+      g.radius,
+      (x, y, z) => math.max(g.sdf(x, y, z), y - top),
+      top: top,
+    );
+  }
 
   /// How far everything is, and where that carries what stands on it.
   (List<double>, List<_V>) _stateAt(double now) {
