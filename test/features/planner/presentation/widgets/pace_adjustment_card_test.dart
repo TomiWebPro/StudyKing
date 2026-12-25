@@ -14,6 +14,8 @@ import 'package:studyking/features/planner/presentation/widgets/pace_adjustment_
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import '../../../../helpers/fakes.dart' show FakePlanAdherenceOrchestrator;
+
 /// True when the local zone observes the 2026-03-08 US
 /// spring-forward (a 23h day), e.g. America/New_York. The
 /// estimated-finish DST regression below can only reproduce the
@@ -31,6 +33,9 @@ class _FakePlannerService extends PlannerService {
           lessonAgentService: null,
           localeName: 'en',
           fixedStudentId: 'student-1',
+          // switchActivePlan reloads plan-scoped data (#3759), which reads
+          // adherence; keep the widget test off the real Hive-backed service.
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
         );
 
   final PersonalLearningPlan? _plan;
@@ -235,6 +240,26 @@ void main() {
       await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), _FakePlannerService()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('single-subject slider uses the shared pace range constants',
+        (tester) async {
+      await tester.pumpWidget(
+        buildApp(
+          const PaceAdjustmentCard(),
+          _FakePlannerService(plan: _singleSubjectPlan()),
+        ),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.min, PlannerService.minPaceMinutesPerDay / 60.0);
+      expect(slider.max, PlannerService.maxPaceMinutesPerDay / 60.0);
     });
 
     testWidgets('renders one slider per syllabus goal for multi-subject plans',

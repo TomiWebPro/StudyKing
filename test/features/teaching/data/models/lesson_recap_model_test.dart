@@ -87,6 +87,7 @@ void main() {
         'topicTitle': 'T',
       });
       expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(restored.hasKnownGeneratedAt, isFalse);
     });
 
     test('copyWith overrides and clears lessonId', () {
