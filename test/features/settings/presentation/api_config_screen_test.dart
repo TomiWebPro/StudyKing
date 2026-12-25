@@ -68,6 +68,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (failUpdateSettings) return Result.failure('Simulated update failure');
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
     }
@@ -2886,6 +2887,28 @@ void main() {
 
         // With current http mock, either success or failure snackbar is acceptable – just verify some snackbar appears
         expect(find.byType(SnackBar), findsOneWidget);
+      });
+
+      testWidgets('a failed timestamp write is surfaced instead of reported as success', (tester) async {
+        HttpOverrides.global = _FakeHttpSuccess();
+        addTearDown(() => HttpOverrides.global = null);
+        fakeApiRepo.failUpdateSettings = true;
+        addTearDown(() => fakeApiRepo.failUpdateSettings = false);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test-key', initialSelectedModel: 'gpt-4o-mini'));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Connection successful'), findsNothing);
+        expect(find.text('Something went wrong'), findsOneWidget);
       });
     });
 

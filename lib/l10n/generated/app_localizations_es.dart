@@ -5325,6 +5325,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Reciba un recordatorio diario para estudiar a su hora preferida';
 
   @override
+  String get notificationsBlockedBySystem =>
+      'El sistema bloquea las notificaciones';
+
+  @override
+  String get notificationsBlockedBySystemHint =>
+      'Permita las notificaciones de StudyKing en los ajustes del dispositivo para recibir recordatorios';
+
+  @override
   String get reminderTime => 'Hora del recordatorio';
 
   @override

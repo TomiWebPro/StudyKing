@@ -273,6 +273,37 @@ void main() {
       expect(find.text('Model request timed out. Please try again.'), findsOneWidget);
     });
 
+    testWidgets('timeout branch leaves a diagnostic log', (tester) async {
+      HttpOverrides.global = TimeoutSettingsHttpOverride();
+      addTearDown(() => HttpOverrides.global = null);
+
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+        await scrollToWidget(tester, find.text('AI Model'));
+        await tester.tap(find.text('AI Model'));
+        await tester.pump();
+
+        await tester.pump(const Duration(seconds: 16));
+        await tester.pumpAndSettle();
+      } finally {
+        // The framework asserts foundation debug variables are restored by
+        // the end of the test body, before tear-down callbacks run.
+        debugPrint = originalDebugPrint;
+      }
+
+      expect(
+        logs.any((line) => line.contains('Timed out loading model list')),
+        isTrue,
+        reason: 'the TimeoutException branch must log like the sibling catch',
+      );
+    });
+
     testWidgets('shows generic error on malformed response', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,

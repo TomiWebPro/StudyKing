@@ -719,6 +719,45 @@ void main() {
       expect(parseGradingResponse('{not json'), isNull);
     });
 
+    test('rejects a response missing the required feedback field', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": true, "score": 0.9, "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects a non-string feedback field instead of defaulting to empty',
+        () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": true, "score": 0.9, "feedback": 42, "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('accepts the same payload once feedback is a string', () {
+      final evaluation = parseGradingResponse(
+        '{"isCorrect": true, "score": 0.9, "feedback": "Well done", "confidence": 0.9}',
+      );
+
+      expect(evaluation, isNotNull);
+      expect(evaluation!.feedback, 'Well done');
+    });
+
+    test('accepts a markdown-fenced JSON object via the shared decoder', () {
+      final evaluation = parseGradingResponse(
+        '```json\n'
+        '{"isCorrect": true, "score": 0.9, "feedback": "ok", "confidence": 0.9}'
+        '\n```',
+      );
+
+      expect(evaluation, isNotNull);
+      expect(evaluation!.feedback, 'ok');
+    });
+
     test('accepts numeric booleans and string-encoded numbers', () {
       final evaluation = parseGradingResponse(
         '{"isCorrect": 1, "score": "0.5", "feedback": "ok", "confidence": "0.75"}',

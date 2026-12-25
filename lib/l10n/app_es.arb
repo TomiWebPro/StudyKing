@@ -6680,6 +6680,14 @@
   "@dailyReminderDescription": {
     "description": "Subtitle for daily reminder toggle"
   },
+  "notificationsBlockedBySystem": "El sistema bloquea las notificaciones",
+  "@notificationsBlockedBySystem": {
+    "description": "Warning shown in reminder settings when the OS denies notification permission"
+  },
+  "notificationsBlockedBySystemHint": "Permita las notificaciones de StudyKing en los ajustes del dispositivo para recibir recordatorios",
+  "@notificationsBlockedBySystemHint": {
+    "description": "Hint explaining how to re-enable notifications after an OS denial"
+  },
   "reminderTime": "Hora del recordatorio",
   "@reminderTime": {
     "description": "Tile title for daily reminder time setting"

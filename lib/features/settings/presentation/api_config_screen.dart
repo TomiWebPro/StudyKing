@@ -411,7 +411,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   /// Persists the outcome of a connection test so the Settings health tile can
   /// show the real latency or the failure reason instead of always claiming a
   /// 0ms success (#1372). A null [latencyMs]/[error] keeps the previous value.
-  Future<void> _recordConnectionTestResult({int? latencyMs, String? error}) async {
+  Future<bool> _recordConnectionTestResult({int? latencyMs, String? error}) async {
     try {
       final result = await ref.read(settingsProvider.notifier).updateSettings(
             SettingsUpdate(
@@ -421,9 +421,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           );
       if (result.isFailure) {
         _logger.w('Failed to record connection test result', result.error);
+        return false;
       }
+      return true;
     } catch (e) {
       _logger.w('Failed to record connection test result', e);
+      return false;
     }
   }
 
@@ -514,18 +517,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        // Store the measured latency; '' clears a previous failure so the
-        // health tile flips back to the success state.
-        await _recordConnectionTestResult(
+        final persisted = await _recordConnectionTestResult(
           latencyMs: stopwatch.elapsedMilliseconds,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
-            backgroundColor: successColor,
-          ),
-        );
+        if (!persisted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: errorColor,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
+              backgroundColor: successColor,
+            ),
+          );
+        }
       } else {
         await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
         if (!mounted) return;

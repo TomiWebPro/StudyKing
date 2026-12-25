@@ -87,6 +87,71 @@ void main() {
     );
 
     testWidgets(
+      'shows a warning when the OS blocks notifications',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'areNotificationsEnabled':
+                return false;
+              default:
+                return null;
+            }
+          },
+        );
+
+        await pumpWithSettings(tester, initialSettings: SettingsBox());
+
+        final warning = find.text('Notifications are blocked by the system');
+        await scrollToWidget(tester, warning);
+        await tester.pumpAndSettle();
+
+        expect(warning, findsOneWidget);
+        expect(
+          find.text(
+            'Allow notifications for StudyKing in your device settings to receive reminders',
+          ),
+          findsOneWidget,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'hides the warning when notifications are allowed',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'areNotificationsEnabled':
+                return true;
+              default:
+                return null;
+            }
+          },
+        );
+
+        await pumpWithSettings(tester, initialSettings: SettingsBox());
+
+        expect(
+          find.text('Notifications are blocked by the system'),
+          findsNothing,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
       'a failed settings write shows an error and does not arm the alarm',
       (tester) async {
         fakeRepo.failUpdateSettings = true;
