@@ -1028,7 +1028,8 @@ void main() {
         expect(notifier.currentState.successMessage, isNotNull);
       });
 
-      test('sets error when service returns null', () async {
+      test('surfaces the service failure message instead of the generic text',
+          () async {
         fakePlanService.returnsNull = true;
 
         await notifier.generatePlan(
@@ -1039,7 +1040,8 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGeneratePlan);
+        expect(notifier.currentState.error, 'no plan generated');
+        expect(notifier.currentState.error, isNot(l10n.failedToGeneratePlan));
       });
 
       test('sets error when service throws', () async {
@@ -1053,7 +1055,7 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGeneratePlan);
+        expect(notifier.currentState.error, contains('plan generation error'));
       });
     });
 
@@ -1108,7 +1110,8 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
       });
 
-      test('sets error when service returns null', () async {
+      test('surfaces the service failure message instead of the generic text',
+          () async {
         fakePlanService.returnsNull = true;
 
         await notifier.generatePlanFromSyllabus(
@@ -1126,7 +1129,11 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGenerateSyllabusPlan);
+        expect(notifier.currentState.error, 'no plan generated');
+        expect(
+          notifier.currentState.error,
+          isNot(l10n.failedToGenerateSyllabusPlan),
+        );
       });
 
       test('sets error when service throws', () async {
@@ -1147,7 +1154,7 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGenerateSyllabusPlan);
+        expect(notifier.currentState.error, contains('syllabus generation error'));
       });
 
       test('multi-create 12-subject mixed-duration uses max days and unclamped sum hours', () async {
