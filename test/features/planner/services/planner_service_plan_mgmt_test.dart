@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/services/personal_learning_plan_servi
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -1525,7 +1526,7 @@ void main() {
       await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
 
       final target = DateTime(2026, 1, 12);
-      final result = await service.markRestDay(target, l10n: l10n);
+      final result = await service.markRestDay(target);
       expect(result.isSuccess, isTrue);
       expect(result.data, isTrue);
 
@@ -1535,7 +1536,7 @@ void main() {
       expect(day.isRestDay, isTrue);
       expect(day.targetMinutes, 0);
       expect(day.targetQuestions, 0);
-      expect(day.focus, l10n.planFocusRestAndReview);
+      expect(PlanText.resolve(day.focus, l10n), l10n.planFocusRestAndReview);
     });
 
     test('matches by calendar day, ignoring time-of-day', () async {
@@ -1543,7 +1544,6 @@ void main() {
 
       final result = await service.markRestDay(
         DateTime(2026, 1, 11, 23, 59),
-        l10n: l10n,
       );
       expect(result.isSuccess, isTrue);
       expect(result.data, isTrue);
@@ -1560,7 +1560,6 @@ void main() {
 
       final result = await service.markRestDay(
         DateTime(2026, 1, 12),
-        l10n: l10n,
       );
       expect(result.data, isTrue);
 
@@ -1580,21 +1579,21 @@ void main() {
     });
 
     test('returns failure when no plan exists', () async {
-      final result = await service.markRestDay(DateTime(2026, 1, 11), l10n: l10n);
+      final result = await service.markRestDay(DateTime(2026, 1, 11));
       expect(result.isFailure, isTrue);
     });
 
     test('returns success false when the date is not in the plan', () async {
       await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
 
-      final result = await service.markRestDay(DateTime(2026, 6, 1), l10n: l10n);
+      final result = await service.markRestDay(DateTime(2026, 6, 1));
       expect(result.isSuccess, isTrue);
       expect(result.data, isFalse);
     });
 
     test('returns failure when planRepo throws', () async {
       planRepo.throwOnLoad = true;
-      final result = await service.markRestDay(DateTime(2026, 1, 11), l10n: l10n);
+      final result = await service.markRestDay(DateTime(2026, 1, 11));
       expect(result.isFailure, isTrue);
     });
 
@@ -1607,7 +1606,7 @@ void main() {
       planRepo.failOnSave = true;
 
       final target = DateTime(2026, 1, 12);
-      final result = await service.markRestDay(target, l10n: l10n);
+      final result = await service.markRestDay(target);
       expect(result.isFailure, isTrue);
       expect(result.error, contains('save plan failure'));
 

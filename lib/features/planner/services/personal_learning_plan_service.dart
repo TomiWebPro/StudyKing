@@ -1,7 +1,7 @@
 import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/utils/localization_helpers.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
@@ -579,7 +579,7 @@ class PersonalLearningPlanService {
           stretchGoalQuestionIds: [],
           targetQuestions: 0,
           targetMinutes: 0,
-          focus: 'Rest and review',
+          focus: PlanText.planRestAndReview(),
           isRestDay: true,
         ));
         continue;
@@ -688,19 +688,19 @@ class PersonalLearningPlanService {
 
       final explanations = <String>[];
       if (state.accuracy < 0.6) {
-        explanations.add(_l10n?.planAccuracyLow ?? 'Accuracy is below 60% — needs focused practice');
+        explanations.add(PlanText.planAccuracyLow());
       }
       if (state.reviewUrgency > 0.7) {
-        explanations.add(_l10n?.planReviewOverdue ?? 'Review is overdue — forgetting risk is high');
+        explanations.add(PlanText.planReviewOverdue());
       }
       if (state.currentStreak < 3) {
-        explanations.add(_l10n?.planStreakLow ?? 'Streak is low — consistency needed');
+        explanations.add(PlanText.planStreakLow());
       }
       if (isPrereq) {
-        explanations.add(_l10n?.planPrerequisite ?? 'Prerequisite for upcoming topics — must master first');
+        explanations.add(PlanText.planPrerequisite());
       }
       if (downstreamCount > 0) {
-        explanations.add(_l10n?.planBlocksDownstream(downstreamCount) ?? 'Blocks $downstreamCount downstream topic(s)');
+        explanations.add(PlanText.planBlocksDownstream(downstreamCount));
       }
 
       return PlanRecommendation(
@@ -709,9 +709,9 @@ class PersonalLearningPlanService {
         recommendationType: _classifyRecommendation(state),
         priority: priority,
         explanations: explanations,
-        prerequisiteReason: isPrereq ? (_l10n?.planRequiredForDependent ?? 'Required for dependent topics') : null,
-        weaknessReason: state.accuracy < 0.6 ? (_l10n?.planWeakPerformance ?? 'Weak performance') : null,
-        reviewReason: state.reviewUrgency > 0.7 ? (_l10n?.planHighForgettingRisk ?? 'High forgetting risk') : null,
+        prerequisiteReason: isPrereq ? PlanText.planRequiredForDependent() : null,
+        weaknessReason: state.accuracy < 0.6 ? PlanText.planWeakPerformance() : null,
+        reviewReason: state.reviewUrgency > 0.7 ? PlanText.planHighForgettingRisk() : null,
       );
     }).toList();
   }
@@ -724,10 +724,10 @@ class PersonalLearningPlanService {
       if (!recommendations.any((r) => r.topicId == topicId)) {
         recommendations.add(PlanRecommendation(
           topicId: topicId,
-          reason: _l10n?.planNewSyllabusTopic ?? 'New syllabus topic',
+          reason: PlanText.planNewSyllabusTopic(),
           recommendationType: 'syllabus',
           priority: 1.0,
-          explanations: [_l10n?.planPartOfSyllabusGoal ?? 'Part of syllabus goal'],
+          explanations: [PlanText.planPartOfSyllabusGoal()],
         ));
       }
     }
@@ -1435,7 +1435,7 @@ class PersonalLearningPlanService {
           stretchGoalQuestionIds: [],
           targetQuestions: 0,
           targetMinutes: 0,
-          focus: _l10n?.planRestAndReview ?? 'Rest and review',
+          focus: PlanText.planRestAndReview(),
           isRestDay: true,
         ));
         continue;
@@ -1544,7 +1544,7 @@ class PersonalLearningPlanService {
           stretchGoalQuestionIds: [],
           targetQuestions: 0,
           targetMinutes: 0,
-          focus: _l10n?.planRestAndReview ?? 'Rest and review',
+          focus: PlanText.planRestAndReview(),
           isRestDay: true,
         ));
         continue;
@@ -1570,7 +1570,10 @@ class PersonalLearningPlanService {
   }
 
   String _generateRecommendationReason(MasteryState state) {
-    return planRecommendationReason(state.accuracy, state.reviewUrgency, _l10n);
+    return PlanText.recommendationReason(
+      accuracy: state.accuracy,
+      reviewUrgency: state.reviewUrgency,
+    );
   }
 
   String _classifyRecommendation(MasteryState state) {
@@ -1626,13 +1629,12 @@ class PersonalLearningPlanService {
   String _getStudentId() => StudentIdService.shared.getStudentId().data ?? '';
 
   String _generateFocus(List<PlannedTopic> topics, {String courseName = ''}) {
-    final l10n = _l10n;
     final prefix = courseName.isNotEmpty ? '$courseName: ' : '';
     if (topics.isEmpty) {
-      return '$prefix${planFocusLabel(isEmpty: true, weakRatio: 0, l10n: l10n)}';
+      return '$prefix${PlanText.focusLabel(isEmpty: true, weakRatio: 0)}';
     }
     final weakCount = topics.where((t) => t.reviewUrgency > 0.6).length;
-    return '$prefix${planFocusLabel(isEmpty: false, weakRatio: weakCount / topics.length, l10n: l10n)}';
+    return '$prefix${PlanText.focusLabel(isEmpty: false, weakRatio: weakCount / topics.length)}';
   }
 
   /// Recomputes the stored summary totals from [dailyPlans] after a

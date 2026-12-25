@@ -6,6 +6,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -176,7 +177,7 @@ class RoadmapCard extends StatelessWidget {
                   child: CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      milestone.title,
+                      PlanText.resolve(milestone.title, l10n),
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: milestone.isCompleted
                             ? AppWeight.medium
