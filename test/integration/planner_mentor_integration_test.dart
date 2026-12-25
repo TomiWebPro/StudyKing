@@ -22,7 +22,7 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 void main() {

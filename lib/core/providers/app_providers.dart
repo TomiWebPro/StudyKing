@@ -51,8 +51,6 @@ final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
   (ref) => null,
 );
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
-
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBaseUrlString);

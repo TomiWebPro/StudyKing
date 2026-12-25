@@ -1176,6 +1176,39 @@ void main() {
       expect(task.estimatedInputTokens, greaterThan(0));
     });
 
+    test('still reports booked when the not-ready prep-state save fails '
+        'on the IdleExecutor path (#515)', () async {
+      repo.failSaveFromCall = 2;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService(
+          (s, t, tt, l, f) async => Result.success(buildLesson()),
+        ),
+        idleExecutor: executor,
+      );
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      // The session was persisted before the prep-state write failed, so
+      // the booking must report success(true) and stay listed (#515).
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      expect((await svc.getScheduledLessons()).data, hasLength(1));
+      // Enqueue stays gated on the prep-state save that just failed.
+      expect(executor.prepTasks, isEmpty);
+    });
+
     test('enqueued task links the lesson and marks the session ready', () async {
       String? recordedFeature;
       final svc = createPlannerService(
