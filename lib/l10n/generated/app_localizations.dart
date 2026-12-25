@@ -2662,6 +2662,12 @@ abstract class AppLocalizations {
   /// **'Syllabus'**
   String get syllabusLabel;
 
+  /// Title of the syllabus progress card, combining the subject name with the syllabus label
+  ///
+  /// In en, this message translates to:
+  /// **'{subject} syllabus'**
+  String subjectSyllabus(String subject);
+
   /// Label for textbook source type
   ///
   /// In en, this message translates to:

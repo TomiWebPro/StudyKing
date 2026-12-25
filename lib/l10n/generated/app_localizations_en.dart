@@ -1584,6 +1584,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syllabusLabel => 'Syllabus';
 
   @override
+  String subjectSyllabus(String subject) {
+    return '$subject syllabus';
+  }
+
+  @override
   String get textbookLabel => 'Textbook';
 
   @override
