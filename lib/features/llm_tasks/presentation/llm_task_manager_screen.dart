@@ -448,10 +448,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Icon(Icons.monetization_on,
                   size: 18, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 8),
-              Text(
-                l10n.tokenUsageSummary,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: AppWeight.title,
+              Expanded(
+                child: Text(
+                  l10n.tokenUsageSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
             ],
@@ -546,17 +550,29 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // #3458: no flexible child meant the title plus the dominance badge
+        // overflowed at large text scales; the badge wraps to its own line.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
-            Icon(Icons.pie_chart, size: 18, color: cs.primary),
-            const SizedBox(width: 8),
-            Text(
-              l10n.tokenAllocation,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: AppWeight.title,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.pie_chart, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    l10n.tokenAllocation,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: AppWeight.title,
+                        ),
                   ),
+                ),
+              ],
             ),
-            const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -835,18 +851,29 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // #3458: the pause icon wraps under the title at large text scales.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Icon(Icons.account_tree,
-                  size: 18, color: cs.primary),
-              const SizedBox(width: 8),
-              Text(
-                l10n.preparationBudget,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.account_tree,
+                      size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      l10n.preparationBudget,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: AppWeight.title,
+                          ),
                     ),
+                  ),
+                ],
               ),
-              const Spacer(),
               if (!budget.enabled)
                 Icon(Icons.pause, size: 16, color: cs.onSurfaceVariant),
             ],
@@ -1071,8 +1098,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               children: [
                 Icon(Icons.access_time, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(l10n.startedLabel(_formatTime(task.startTime)),
-                    style: Theme.of(context).textTheme.bodySmall),
+                Expanded(
+                  child: Text(l10n.startedLabel(_formatTime(task.startTime)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
               ],
             ),
             if (task.endTime != null) ...[
@@ -1082,8 +1113,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   Icon(Icons.access_time_filled, size: 14,
                       color: Theme.of(context).colorScheme.onSurfaceVariant),
                   const SizedBox(width: 4),
-                  Text(l10n.endedLabel(_formatTime(task.endTime!)),
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Expanded(
+                    child: Text(l10n.endedLabel(_formatTime(task.endTime!)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
                 ],
               ),
             ],
