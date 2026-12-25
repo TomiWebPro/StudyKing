@@ -307,6 +307,17 @@ void main() {
 
       expect(find.text('All caught up!'), findsNothing);
       expect(find.byType(LoadingIndicator), findsOneWidget);
+      // #4126: the dashboard skeleton already announces once (#260) - the
+      // card placeholder must not queue a second "Loading" live region.
+      final placeholderLiveRegions = tester
+          .widgetList<Semantics>(
+            find.descendant(
+              of: find.byType(LoadingIndicator),
+              matching: find.byType(Semantics),
+            ),
+          )
+          .where((s) => s.properties.liveRegion == true);
+      expect(placeholderLiveRegions, isEmpty);
 
       gate.complete(DueReviewsData(totalDue: 0, subjectBreakdown: const []));
       await tester.pump();
@@ -464,6 +475,49 @@ void main() {
         final args = pushes.single.settings.arguments as PracticeSessionArgs;
         expect(args.subjectId, 's2');
         expect(args.topicId, 't2');
+      },
+    );
+
+    testWidgets(
+      'weak topic picker re-reads topic titles after the cache is invalidated',
+      (tester) async {
+        final titles = <String, String>{'t1': 'Algebra', 't2': 'Cells'};
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [
+              Subject(id: 's1', name: 'Math', topicIds: []),
+              Subject(id: 's2', name: 'Science', topicIds: []),
+            ],
+            weakTopics: [
+              _weakTopic(topicId: 't1', subjectId: 's1'),
+              _weakTopic(topicId: 't2', subjectId: 's2', accuracy: 0.3),
+            ],
+            topicTitles: titles,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra'), findsOneWidget);
+
+        // Close the picker, rename the topic elsewhere and invalidate the
+        // session cache: the card must hand the fresh map to the next
+        // picker instead of keeping the stale title.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        titles['t1'] = 'Algebra II';
+        ProviderScope.containerOf(
+          tester.element(find.byType(NextUpCard)),
+          listen: false,
+        ).invalidate(topicTitlesProvider);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra II'), findsOneWidget);
+        expect(find.text('Algebra'), findsNothing);
       },
     );
 

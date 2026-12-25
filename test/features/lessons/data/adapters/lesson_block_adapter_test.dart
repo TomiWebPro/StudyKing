@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -25,6 +26,17 @@ class _SlideTypeAdapter extends TypeAdapter<SlideType> {
 }
 
 late String _hivePath;
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 /// Hand-written [BinaryReader] that replays a pre-built Hive field map.
 /// Needed because the normal writer cannot produce frames the adapter must
@@ -130,6 +142,30 @@ void main() {
       await box.close();
     });
 
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(6); // number of fields
+      writer.writeByte(0);
+      writer.write('b1');
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('l1');
+      writer.writeByte(3);
+      writer.write(99); // out-of-range LessonBlockType index
+      writer.writeByte(4);
+      writer.write('content');
+      writer.writeByte(11);
+      writer.write(99); // out-of-range SlideType index
+
+      final restored = LessonBlockAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'b1');
+      expect(restored.type, LessonBlockType.text);
+      expect(restored.slideType, isNull);
+    });
+
     test('write/read round-trip preserves options', () async {
       final box = await Hive.openBox<LessonBlock>('lb_options_rt');
       final block = LessonBlock(
@@ -196,6 +232,28 @@ void main() {
         _FieldMapReader(_blockFields(slideIndex: -1)),
       );
       expect(block.slideType, isNull);
+    });
+  });
+
+  group('malformed frames (#2825)', () {
+    LessonBlock readWithRawType(dynamic rawType) {
+      return LessonBlockAdapter().read(_frameReader({
+        0: 'b1',
+        1: 'sub1',
+        2: 'l1',
+        3: rawType,
+        4: 'Content',
+      }));
+    }
+
+    test('out-of-range type index falls back to text, not the last enum', () {
+      expect(readWithRawType(9999).type, LessonBlockType.text);
+      expect(readWithRawType(-5).type, LessonBlockType.text);
+    });
+
+    test('in-range type index still resolves', () {
+      expect(readWithRawType(LessonBlockType.quiz.index).type, LessonBlockType.quiz);
+      expect(readWithRawType(LessonBlockType.analogy.index).type, LessonBlockType.analogy);
     });
   });
 }

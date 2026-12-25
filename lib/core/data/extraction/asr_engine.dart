@@ -3,7 +3,8 @@ import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/utils/http_body_decoding.dart';
+import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -17,11 +18,15 @@ abstract class AsrEngine {
 }
 
 class WhisperApiAsrEngine implements AsrEngine {
+  /// Model name sent to OpenAI-compatible transcription servers by default.
+  static const String defaultModel = 'whisper-1';
+
   final String? _apiKey;
   final Uri _apiUrl;
 
   /// Whether a plaintext endpoint on the local network may be used.
   final bool _allowLocalHttp;
+  final String _model;
   final http.Client _httpClient;
 
   /// Whether [_httpClient] was created internally (and must be closed by
@@ -29,14 +34,22 @@ class WhisperApiAsrEngine implements AsrEngine {
   final bool _ownsClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
 
+  /// Sends may wait on server-side transcription of long audio; the body
+  /// read is separately bounded by [readBoundedBody].
+  static const Duration _sendTimeout = Timeouts.fiveMinutes;
+
   WhisperApiAsrEngine({
     String? apiKey,
     String? baseUrl,
+    String? model,
     http.Client? httpClient,
     bool allowLocalHttp = true,
   })  : _apiKey = apiKey,
         _allowLocalHttp = allowLocalHttp,
         _apiUrl = _resolveApiUrl(baseUrl),
+        _model = (model == null || model.trim().isEmpty)
+            ? defaultModel
+            : model.trim(),
         _httpClient = httpClient ?? http.Client(),
         _ownsClient = httpClient == null;
 
@@ -91,7 +104,7 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
       final request = http.MultipartRequest('POST', _apiUrl)
         ..headers['Authorization'] = 'Bearer $_apiKey'
-        ..fields['model'] = 'whisper-1'
+        ..fields['model'] = _model
         ..fields['response_format'] = 'verbose_json'
         ..files.add(http.MultipartFile.fromBytes(
           'file',
@@ -103,26 +116,42 @@ class WhisperApiAsrEngine implements AsrEngine {
         request.fields['language'] = language;
       }
 
-      final streamedResponse = await _httpClient.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
-
-      if (response.statusCode != 200) {
-        _logger.w(
-          'Whisper API returned status ${response.statusCode}: '
-          '${decodeHttpResponseBody(response)}',
+      final streamedResponse =
+          await _httpClient.send(request).timeout(_sendTimeout);
+      // Bound the body (#3764): a self-hosted Whisper server must not be
+      // able to buffer an unbounded response.
+      final bodyResult = await readBoundedBody(
+        streamedResponse,
+        chunkTimeout: Timeouts.apiCall,
+        deadline: _sendTimeout,
+      );
+      if (bodyResult.isFailure) {
+        _logger.w('Whisper API response rejected: ${bodyResult.error}');
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrException,
+            technicalDetail: bodyResult.error,
+          ),
         );
+      }
+      final responseBody = bodyResult.data!;
+
+      if (streamedResponse.statusCode != 200) {
+        _logger.w('Whisper API returned status ${streamedResponse.statusCode}: $responseBody');
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
           failure: TranscriptionFailure(
             TranscriptionErrorCode.asrHttpError,
-            params: {'statusCode': response.statusCode},
-            technicalDetail: response.body,
+            params: {'statusCode': streamedResponse.statusCode},
+            technicalDetail: responseBody,
           ),
         );
       }
 
-      return _parseWhisperResponse(decodeHttpResponseBody(response));
+      return _parseWhisperResponse(responseBody);
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(

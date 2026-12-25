@@ -127,7 +127,7 @@ class TopicBreakdownCard extends StatelessWidget {
                   onTap: onTopicTap != null
                       ? () => onTopicTap!(state.topicId)
                       : null,
-                  borderRadius: BorderRadius.circular(AppRadius.xs),
+                  borderRadius: AppRadius.circularXs,
                   child: Text(
                     resolveTopicName(state.topicId),
                     style: Theme.of(context).textTheme.bodyMedium,

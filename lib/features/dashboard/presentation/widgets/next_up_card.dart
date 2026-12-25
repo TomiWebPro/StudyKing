@@ -77,7 +77,11 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: const Center(child: LoadingIndicator(strokeWidth: 2)),
+          // The dashboard loading skeleton already announces once (#260);
+          // the card placeholder must not queue a second announcement.
+          child: const Center(
+            child: LoadingIndicator(strokeWidth: 2, announce: false),
+          ),
         ),
       );
     }

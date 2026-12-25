@@ -252,6 +252,32 @@ void main() {
       expect(find.text('Next Step'), findsOneWidget);
     });
 
+    for (final (sources, questions, hint) in const [
+      (false, false, 'Upload Study Material'),
+      (true, false, 'No questions yet. Create some first.'),
+      (true, true, null),
+    ]) {
+      testWidgets('practice names what is missing: $sources, $questions', (tester) async {
+        await tester.pumpWidget(_buildTestApp(EmptyDashboardChecklist(
+          progress: ChecklistProgress(
+            hasSubjects: true,
+            hasSources: sources,
+            hasQuestions: questions,
+          ),
+        )));
+        await tester.pumpAndSettle();
+
+        final info = find.byIcon(Icons.info_outline);
+        // Without material the step before is the next one, with its own hint.
+        if (hint == null) {
+          expect(info, findsNothing);
+        } else {
+          expect(info, findsOneWidget);
+          expect(find.text(hint), findsOneWidget);
+        }
+      });
+    }
+
     testWidgets('does not show completed count when all empty', (tester) async {
       await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist()));
       await tester.pumpAndSettle();
@@ -298,12 +324,12 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(EmptyDashboardChecklist)),
       );
-      expect(container.read(shellTabProvider), ShellTab.home);
+      expect(container.read(shellTabRequestProvider), isNull);
 
       await tester.tap(find.text('Start Practicing'));
       await tester.pumpAndSettle();
 
-      expect(container.read(shellTabProvider), ShellTab.practice);
+      expect(container.read(shellTabRequestProvider)?.tab, ShellTab.practice);
     });
   });
 }
