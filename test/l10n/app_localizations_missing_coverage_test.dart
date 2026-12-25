@@ -49,6 +49,8 @@ void main() {
       expect(l10n.apiKeyNeeded, 'StudyKing needs an API key to use AI features. Configure one now.');
       expect(l10n.apiKeyPlaintextWarning, 'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.');
       expect(l10n.apiKeyRequired, 'API Key Required');
+      expect(l10n.apiKeyRequiredForUpload, 'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?');
+      expect(l10n.apiKeyRequiredForUploadTitle, 'API Key Required');
       expect(l10n.apiKeys, 'API Keys');
       expect(l10n.apiKeysSavedSuccessfully, 'API keys saved successfully');
       expect(l10n.modelRequestTimedOut, 'Model request timed out. Please try again.');
@@ -60,6 +62,7 @@ void main() {
       expect(l10n.audioRecording, 'Audio Recording');
       expect(l10n.micPermissionDenied, 'Microphone access denied. Please enable it in Settings to use voice input.');
       expect(l10n.microphonePermissionRequired, 'Microphone Permission Required');
+      expect(l10n.recordAudio, 'Record audio');
       expect(l10n.recordingComplete, 'Recording complete');
       expect(l10n.recordingInProgress, 'Recording in progress');
       expect(l10n.voiceInput, 'Voice Input');
@@ -1136,6 +1139,7 @@ void main() {
     test('firstPracticeBanner', () => expect(l10n.firstPracticeBanner, 'First time practicing? Quick Practice is a great place to start!'));
     test('forgettingRisk', () => expect(l10n.forgettingRisk, 'Forgetting Risk'));
     test('fullName', () => expect(l10n.fullName, 'Full Name'));
+    test('fullPracticeSubtitle', () => expect(l10n.fullPracticeSubtitle, 'Navigate to full practice session screen'));
     test('generatePlan', () => expect(l10n.generatePlan, 'Generate Plan'));
     test('generateQuestionSystemPrompt', () => expect(l10n.generateQuestionSystemPrompt, 'You are a question generator. Return only valid JSON array.'));
     test('generateQuestionTypes', () => expect(l10n.generateQuestionTypes, 'Generate Question Types'));
@@ -1200,6 +1204,7 @@ void main() {
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Track your study sessions manually'));
     test('markComplete', () => expect(l10n.markComplete, 'Mark Complete'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No markscheme available'));
+    test('maybeLater', () => expect(l10n.maybeLater, 'Maybe Later'));
     test('mediumQuestions', () => expect(l10n.mediumQuestions, 'Medium'));
     test('messageFailedRetry', () => expect(l10n.messageFailedRetry, 'Message failed. Tap to retry.'));
     test('messageInputHint', () => expect(l10n.messageInputHint, 'Type your question here'));
@@ -1801,6 +1806,8 @@ void main() {
       expect(l10n.apiKeyNeeded, 'StudyKing necesita una clave API para usar funciones de IA. Configúrala ahora.');
       expect(l10n.apiKeyPlaintextWarning, 'Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.');
       expect(l10n.apiKeyRequired, 'Clave API requerida');
+      expect(l10n.apiKeyRequiredForUpload, 'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?');
+      expect(l10n.apiKeyRequiredForUploadTitle, 'Clave API requerida');
       expect(l10n.apiKeys, 'Claves API');
       expect(l10n.apiKeysSavedSuccessfully, 'Claves API guardadas exitosamente');
       expect(l10n.modelRequestTimedOut, 'La solicitud del modelo superó el tiempo de espera. Intente de nuevo.');
@@ -1812,6 +1819,7 @@ void main() {
       expect(l10n.audioRecording, 'Grabación de audio');
       expect(l10n.micPermissionDenied, 'Acceso al micrófono denegado. Actívalo en Ajustes para usar la entrada de voz.');
       expect(l10n.microphonePermissionRequired, 'Permiso de micrófono requerido');
+      expect(l10n.recordAudio, 'Grabar audio');
       expect(l10n.recordingComplete, 'Grabación completa');
       expect(l10n.recordingInProgress, 'Grabación en curso');
       expect(l10n.voiceInput, 'Entrada de voz');
@@ -2888,6 +2896,7 @@ void main() {
     test('firstPracticeBanner', () => expect(l10n.firstPracticeBanner, '¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!'));
     test('forgettingRisk', () => expect(l10n.forgettingRisk, 'Riesgo de olvido'));
     test('fullName', () => expect(l10n.fullName, 'Nombre completo'));
+    test('fullPracticeSubtitle', () => expect(l10n.fullPracticeSubtitle, 'Navegar a la pantalla de práctica completa'));
     test('generatePlan', () => expect(l10n.generatePlan, 'Generar plan'));
     test('generateQuestionSystemPrompt', () => expect(l10n.generateQuestionSystemPrompt, 'Usted es un generador de preguntas. Devuelva solo un array JSON válido.'));
     test('generateQuestionTypes', () => expect(l10n.generateQuestionTypes, 'Generar tipos de preguntas'));
@@ -2952,6 +2961,7 @@ void main() {
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Seguimiento manual del tiempo de estudio'));
     test('markComplete', () => expect(l10n.markComplete, 'Marcar como completado'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No hay esquema de calificación disponible'));
+    test('maybeLater', () => expect(l10n.maybeLater, 'Quizás después'));
     test('mediumQuestions', () => expect(l10n.mediumQuestions, 'Media'));
     test('messageFailedRetry', () => expect(l10n.messageFailedRetry, 'Mensaje fallido. Toque para reintentar.'));
     test('messageInputHint', () => expect(l10n.messageInputHint, 'Escriba su pregunta aquí'));
