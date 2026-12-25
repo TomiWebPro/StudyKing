@@ -192,7 +192,8 @@ class SecureApiKeyService {
       if (existing.isFailure) {
         return Result.failure(existing.error, errorKind: existing.errorKind);
       }
-      if ((existing.data ?? '').isNotEmpty) continue;
+      final existingValue = existing.data;
+      if (existingValue != null && existingValue.isNotEmpty) continue;
       final written = await Result.capture(
         () => _write(entry.key, entry.value),
         context: 'migrateApiKeys',

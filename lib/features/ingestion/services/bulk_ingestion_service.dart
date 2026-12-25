@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -389,6 +391,11 @@ class BulkIngestionService extends ChangeNotifier {
   /// queue usable but disables persistence; [persistenceInitResult] exposes
   /// the failure to the UI and [retryPersistenceInit] retries the open.
   Future<Result<void>> init() => _openJobsBox();
+
+  /// Starts [init] without blocking the synchronous provider that owns this
+  /// service (#4120). Failures are not dropped: [_openJobsBox] records them
+  /// in [persistenceInitResult] and notifies listeners so the UI can retry.
+  void startInit() => unawaited(init());
 
   /// Retries the durable jobs box open after a failed [init] (#4120).
   ///

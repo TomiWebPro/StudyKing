@@ -3658,6 +3658,12 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
+  /// Button to dismiss a nudge or a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
   /// Tooltip for voice input button
   ///
   /// In en, this message translates to:
@@ -3687,6 +3693,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to save session: {error}'**
   String failedToSaveSession(String error);
+
+  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
+  ///
+  /// In en, this message translates to:
+  /// **'Mastery changes unavailable for this session'**
+  String get masteryChangesUnavailable;
 
   /// Metric card label for average session time
   ///
@@ -7634,12 +7646,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
-
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
 
   /// Negative button that keeps the stale session
   ///
@@ -12832,23 +12838,17 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
-  /// Warning shown when the persisted LLM provider name cannot be decoded
-  ///
-  /// In en, this message translates to:
-  /// **'Stored AI provider is not recognized'**
-  String get unknownLlmProvider;
-
-  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
-  ///
-  /// In en, this message translates to:
-  /// **'Mastery changes unavailable for this session'**
-  String get masteryChangesUnavailable;
-
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
 }
 
 class _AppLocalizationsDelegate

@@ -2584,7 +2584,7 @@ class PlannerService {
           recordsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final records = recordsResult.data ?? [];
+      final records = recordsResult.data!;
       final now = DateTime.now();
       final todayStart = now.dateOnly;
 

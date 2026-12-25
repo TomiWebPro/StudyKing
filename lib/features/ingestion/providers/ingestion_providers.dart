@@ -222,6 +222,6 @@ final bulkIngestionServiceProvider =
   // Fire-and-forget (#4120): this provider is synchronous, so `init`'s
   // box-open outcome is exposed on the service (`persistenceInitResult`)
   // instead; the upload screen shows a retryable warning on failure.
-  service.init();
+  service.startInit();
   return service;
 });

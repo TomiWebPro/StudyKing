@@ -1938,10 +1938,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get thisWeek => 'Esta semana';
 
   @override
-  String get lowAdherenceDays => 'Días bajos';
+  String get lowAdherenceDays => 'Low Days';
 
   @override
-  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
+  String get adherenceWeeklyTrend => '7-Day Trend';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -2209,6 +2209,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get adjustPlan => 'Ajustar plan';
 
   @override
+  String get dismiss => 'Descartar';
+
+  @override
   String get voiceInput => 'Entrada de voz';
 
   @override
@@ -2226,6 +2229,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String failedToSaveSession(String error) {
     return 'Error al guardar la sesión: $error';
   }
+
+  @override
+  String get masteryChangesUnavailable =>
+      'Cambios de dominio no disponibles para esta sesión';
 
   @override
   String get avgSession => 'Sesión Prom.';
@@ -4715,9 +4722,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get dismissStaleSessionConfirmation =>
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
-
-  @override
-  String get dismiss => 'Descartar';
 
   @override
   String get keepSession => 'Conservar sesión';
@@ -8068,13 +8072,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
-  String get unknownLlmProvider =>
-      'El proveedor de IA guardado no se reconoce';
-
-  @override
-  String get masteryChangesUnavailable =>
-      'Cambios de dominio no disponibles para esta sesión';
-
-  @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+
+  @override
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
 }

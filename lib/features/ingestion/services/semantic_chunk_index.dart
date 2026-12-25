@@ -482,8 +482,8 @@ class SemanticChunkIndex {
         }
         return Result.failure(result.error ?? 'Embedding request failed');
       }
-      final vector = result.data ?? const [];
-      if (vector.isEmpty) {
+      final vector = result.data;
+      if (vector == null || vector.isEmpty) {
         if (taskId.isNotEmpty) {
           _taskManager?.failTask(taskId, 'Embedding response was empty');
         }
