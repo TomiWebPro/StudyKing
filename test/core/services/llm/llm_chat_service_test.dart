@@ -6058,6 +6058,94 @@ void main() {
     });
   });
 
+  group('custom provider without base URL fails closed (#1893)', () {
+    LlmService customService(_FakeHttpClient client, {String baseUrl = ''}) {
+      return LlmService(
+        config: LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'custom-secret-key',
+          baseUrl: baseUrl,
+        ),
+        httpClient: client,
+      );
+    }
+
+    test('chat performs no HTTP request and returns an explanatory failure',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0,
+          reason: 'the custom key must never be sent to a default host');
+      expect(client.lastUrl, isNull);
+    });
+
+    test('chatWithImage performs no HTTP request without a base URL',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chatWithImage(
+        message: 'Describe this',
+        modelId: 'my-model',
+        imageDataUrl: 'data:image/png;base64,AAAA',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('chatStream performs no HTTP request without a base URL', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final events = await service
+          .chatStream(message: 'Hello', modelId: 'my-model')
+          .toList();
+
+      // Master's plain-text view localizes the typed setup error; the
+      // missing custom host is reported without any HTTP request.
+      expect(
+        events,
+        [
+          lookupAppLocalizations(const Locale('en'))
+              .llmSetupMissingCustomBaseUrl,
+        ],
+      );
+      expect(client.callCount, 0);
+      expect(client.lastUrl, isNull);
+    });
+
+    test('whitespace-only base URL also fails closed', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client, baseUrl: '   ');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('custom provider with a base URL uses only that endpoint', () async {
+      final client = _FakeHttpClient();
+      final service =
+          customService(client, baseUrl: 'https://custom.example.com/v1');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isSuccess, isTrue);
+      expect(client.callCount, 1);
+      expect(client.lastUrl, contains('custom.example.com'));
+      expect(client.lastUrl, isNot(contains('api.openai.com')));
+    });
+  });
+
   group('malformed SSE chunks fail the stream (#1679)', () {
     test('OpenRouter non-text content chunk fails, is not cached', () async {
       final client = _FakeHttpClient();
@@ -6248,6 +6336,7 @@ void main() {
           ),
         ),
       );
+
     });
   });
 

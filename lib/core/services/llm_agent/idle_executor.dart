@@ -606,7 +606,9 @@ class IdleExecutor with InitGate {
   /// Used by owning services (e.g. [BulkIngestionService]) to drop stale tasks
   /// they re-own before re-enqueuing fresh ones after a restart.
   void removeTasksWhere(bool Function(IdleTask task) test) {
-    _queue.removeWhere(test);
+    // Never evict the in-flight task (#1895): its finally block updates the
+    // same object, and dropping it here loses its persisted state/outcome.
+    _queue.removeWhere((task) => !task.isRunning && test(task));
     unawaited(_persist());
     _notify();
   }

@@ -307,7 +307,11 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      // The selected model only qualifies when it is multimodal too (#390).
+      // Capability-based fallback (#1894): resolveMultimodal only reuses the
+      // configured or selected model when it is multimodal; for a custom
+      // provider it still returns the selected model (a hardcoded id would
+      // 404 there, #892). The selected model only qualifies when it is
+      // multimodal too (#390).
       return Result.success(resolveMultimodal(preferredModelId: candidate));
     }
 
