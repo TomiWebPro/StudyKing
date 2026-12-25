@@ -1392,6 +1392,8 @@ void main() {
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               settingsProvider.overrideWith(
                 (ref) => SettingsController(_FakeSettingsRepository()),
               ),

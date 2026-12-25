@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:fake_async/fake_async.dart';
@@ -1698,6 +1699,7 @@ class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
   }) async {
     calls.add(_RecordedActivity(
       studentId: studentId,

@@ -35,6 +35,7 @@ import 'package:studyking/features/practice/data/repositories/topic_dependency_r
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class FakePlanRepository extends PlanRepository {
   FakePlanRepository({PersonalLearningPlan? plan}) {
@@ -375,7 +376,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 

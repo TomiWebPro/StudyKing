@@ -24,6 +24,8 @@ class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
   int generateCalls = 0;
+  int generatePlanCalls = 0;
+  int? lastDaysValue;
 
   @override
   Future<Result<PersonalLearningPlan?>> generatePlan({
@@ -33,6 +35,8 @@ class _FakePlannerService extends PlannerService {
     String? name,
   }) async {
     generateCalls++;
+    generatePlanCalls++;
+    lastDaysValue = daysValue;
     return Result.success(null);
   }
 
@@ -71,7 +75,23 @@ class _FakePlannerService extends PlannerService {
     return Result.success([]);
   }
 
+}
 
+class _TopicList extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success([
+        Topic(
+          id: 't1',
+          subjectId: subjectId,
+          title: 'Topic 1',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
 }
 
 class _DismissFailingPlannerService extends _FakePlannerService {
@@ -270,6 +290,39 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('rejects plan lengths above the cap, accepts the boundary', (
+      tester,
+    ) async {
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: _TopicList(),
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '366');
+      await tester.enterText(fields.last, '2');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCalls, 0);
+      expect(find.text('Enter at most 365 days'), findsOneWidget);
+
+      await tester.enterText(fields.first, '365');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCalls, 1);
+      expect(planner.lastDaysValue, 365);
     });
 
     testWidgets('duplicate subject ids are deduplicated in the dropdown', (

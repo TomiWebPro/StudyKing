@@ -23,6 +23,7 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
@@ -615,6 +616,22 @@ void main() {
       expect(config.maxQuestionsPerTopic, equals(15));
       expect(config.includeRestDays, isTrue);
       expect(config.restDayFrequency, equals(3));
+    });
+
+    test('clamps planDurationDays to the supported range', () {
+      // One DailyPlan is built and persisted per day, so a huge value must
+      // never reach generation (#2128).
+      final oversized = PlanGenerationConfig(planDurationDays: 100000);
+      expect(
+        oversized.planDurationDays,
+        equals(PlanGenerationConfig.maxPlanDurationDays),
+      );
+
+      final nonPositive = PlanGenerationConfig(planDurationDays: 0);
+      expect(nonPositive.planDurationDays, equals(1));
+
+      final inRange = PlanGenerationConfig(planDurationDays: 30);
+      expect(inRange.planDurationDays, equals(30));
     });
   });
 
@@ -2083,6 +2100,65 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(adherenceRepo.records, hasLength(1));
           expect(adherenceRepo.records.first.adherenceScore, greaterThanOrEqualTo(0.5));
+        });
+
+        test('keeps a reported zero distinct from an unobserved dimension',
+            () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 30,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          // A focus session observes minutes only: the unanswered questions
+          // are unknown, not zero (#1938).
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 30,
+            reportedDimensions: {AdherenceDimension.minutes},
+          );
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            adherenceRepo.records.first.reportedDimensions,
+            {AdherenceDimension.minutes},
+          );
+          expect(adherenceRepo.records.first.adherenceScore, 1.0);
+
+          // A later quiz observes questions: the day now reports both, and
+          // its zero answered questions is a real zero, so the merged score
+          // drops instead of staying perfect.
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 0,
+            reportedDimensions: {AdherenceDimension.questions},
+          );
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            adherenceRepo.records.first.reportedDimensions,
+            AdherenceDimension.values.toSet(),
+          );
+          expect(adherenceRepo.records.first.adherenceScore, lessThan(1.0));
         });
 
         test('a half-adhered day does not complete milestones for its topics',
