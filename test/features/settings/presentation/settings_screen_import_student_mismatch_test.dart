@@ -70,8 +70,9 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  setUp(() {
-    StudentIdService.shared.setStudentId('current-student');
+  setUp(() async {
+    final result = await StudentIdService.shared.setStudentId('current-student');
+    expect(result.isSuccess, isTrue);
   });
 
   Future<void> startImport(WidgetTester tester) async {

@@ -108,11 +108,13 @@ class StudentIdService {
   /// carries the old id, so the student-id mismatch dialog is shown instead
   /// of the deleted account's data being silently merged into the next one.
   Future<Result<void>> reset() => Result.capture(() async {
+    // Do not call [init] before deleting: it would read the existing id back
+    // into the cache and re-persist it. Clear the cache after the deletes so
+    // the next getStudentId mints a fresh UUID instead of reusing the old one.
+    final box = _activeBox ?? await HiveInitializer.box<dynamic>(_boxName);
+    await box.delete(_idKey);
+    await box.delete(_lastActivityKey);
     _cachedId = null;
-    await init();
-    final box = _activeBox;
-    await box?.delete(_idKey);
-    await box?.delete(_lastActivityKey);
   }, context: 'resetStudentId');
 
   DateTime? getLastActivityAt() {

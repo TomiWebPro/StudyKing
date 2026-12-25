@@ -65,7 +65,7 @@ void main() {
       final executor = ActionExecutor(plannerService: fake);
       final result = await executor.execute(_rescheduleAction());
       expect(result.isSuccess, isTrue);
-      expect(result.data, isTrue);
+      expect(result.data, ActionExecutionOutcome.executed);
       // In-place move: no separate booking + cancel that could lose the
       // original or duplicate the lesson on retry.
       expect(fake.calls, ['reschedule:old-1']);
