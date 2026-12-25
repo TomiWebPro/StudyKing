@@ -34,6 +34,29 @@ void main() {
     const validator = QuestionValidator();
 
     group('validateData (generation-time rules)', () {
+      test('rejects malformed generated options without throwing', () {
+        for (final options in [
+          [1, 2],
+          ['1', '2', null],
+          '1,2',
+        ]) {
+          expect(
+            validator.validateData({
+              'text': 't',
+              'type': 'singleChoice',
+              'options': options,
+              'correctAnswer': '1',
+              'explanation': 'e',
+            }),
+            contains('invalid options'),
+          );
+        }
+        expect(
+          validator.validateData({'correctAnswer': 1}),
+          contains('invalid correctAnswer'),
+        );
+      });
+
       test('valid single-choice data passes', () {
         expect(
           validator.validateData({
