@@ -508,6 +508,12 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<void>> restorePlan(PersonalLearningPlan planToRestore) async {
+    plan = planToRestore;
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
 

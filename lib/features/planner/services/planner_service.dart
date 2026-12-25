@@ -36,6 +36,15 @@ import 'planner_advisor_strategy.dart';
 class PlannerService {
   static final Logger _logger = const Logger('PlannerService');
 
+  /// The daily pace range the pace UI can represent (0.5-8 h/day).
+  ///
+  /// This is the single declaration of the pace bound: the `modify_plan`
+  /// tool's JSON schema and boundary validation, [adjustPace]'s defensive
+  /// guard, [updateSyllabusGoalHours] and the pace slider all consume these
+  /// constants. Never re-declare the bound as a literal elsewhere (#2850).
+  static const int minPaceMinutesPerDay = 30;
+  static const int maxPaceMinutesPerDay = 480;
+
   /// Computes the plan duration (longest goal's `targetDays`) and total
   /// daily hours (sum of per-subject `targetHoursPerDay`) from a list of
   /// `SyllabusGoal`s.
@@ -2334,9 +2343,21 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
-      if (newTargetMinutesPerDay <= 0) {
-        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
-        return Result.failure('newTargetMinutesPerDay must be positive');
+      // Single defensive guard against the shared pace bound (#2850): the
+      // tool schema and its requireRange already reject out-of-range values,
+      // but every caller funnels through here, so the bound is enforced once
+      // against the same constants instead of per-surface literals.
+      if (newTargetMinutesPerDay < minPaceMinutesPerDay ||
+          newTargetMinutesPerDay > maxPaceMinutesPerDay) {
+        _logger.w(
+          'adjustPace rejected out-of-range target: $newTargetMinutesPerDay '
+          '(allowed $minPaceMinutesPerDay-$maxPaceMinutesPerDay min/day)',
+        );
+        return Result.failure(
+          'newTargetMinutesPerDay must be between $minPaceMinutesPerDay and '
+          '$maxPaceMinutesPerDay minutes per day '
+          '(got ${newTargetMinutesPerDay.round()})',
+        );
       }
       // Daily-cap gate (#814): pacing the plan above the student's
       // configured daily cap is blocked before anything is written.
@@ -2524,6 +2545,29 @@ class PlannerService {
     }
   }
 
+  /// Restores [plan] as the persisted active plan (#2844).
+  ///
+  /// Used to roll back a multi-write change whose later write failed, so the
+  /// student is never left with half a change while being told it failed.
+  /// The caller decides what to report when this rollback itself fails.
+  Future<Result<void>> restorePlan(PersonalLearningPlan plan) async {
+    try {
+      await planRepo.init();
+      final saveResult = await planRepo.savePlan(plan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'restorePlan failed to save plan ${plan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('restorePlan failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Updates a single [SyllabusGoal.targetHoursPerDay] for [subjectId] and
   /// recomputes the plan's global daily target as the sum of all per-subject
   /// goals (the same convention used at plan creation), rescaling daily plans
@@ -2568,6 +2612,25 @@ class PlannerService {
         0,
         (sum, goal) => sum + goal.targetHoursPerDay * 60,
       );
+
+      // Shared pace bound (#2850): the summed per-subject target is the
+      // plan-wide pace [adjustPace] will receive below, so validate it here
+      // BEFORE persisting the goals. Otherwise adjustPace would reject the
+      // total after the goals were already written, leaving the stored goals
+      // and the pace out of sync.
+      if (totalMinutes < minPaceMinutesPerDay ||
+          totalMinutes > maxPaceMinutesPerDay) {
+        _logger.w(
+          'updateSyllabusGoalHours blocked by the pace range: summed target '
+          '${totalMinutes.round()}min/day is outside '
+          '$minPaceMinutesPerDay-${maxPaceMinutesPerDay}min/day',
+        );
+        return Result.failure(
+          'Syllabus goals totalling ${totalMinutes.round()} minutes per day '
+          'are outside the supported pace range of $minPaceMinutesPerDay to '
+          '$maxPaceMinutesPerDay minutes per day',
+        );
+      }
 
       // Daily-cap gate (#814): the summed per-subject target must not exceed
       // the cap. Checked before any write so a blocked change leaves both
