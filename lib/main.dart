@@ -29,6 +29,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
+import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
@@ -395,6 +396,15 @@ Future<Result<void>> _runAppInitialization({
       );
     }
     initSettingsRepository(initSettingsRepo);
+
+    // Restore the model prices learned from catalogs in earlier runs: the
+    // pricing table is process-local, so without this every launch forgot
+    // them and non-built-in models fell back to the meter's default price
+    // (#393). Best-effort: a missing or unreadable entry keeps the defaults.
+    final restoredModelPrices = ModelPricingStore.restore();
+    if (restoredModelPrices > 0) {
+      _mainLogger.d('Restored $restoredModelPrices learned model prices');
+    }
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();

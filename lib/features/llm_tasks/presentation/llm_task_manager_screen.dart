@@ -1179,7 +1179,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 
   void _retryTask(LlmTask task, LlmTaskManager taskManager) {
-    taskManager.retryTask(task.id);
+    final newTaskId = taskManager.retryTask(task.id);
+    if (newTaskId.isEmpty) {
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n?.retryNotAllowed ?? 'Cannot retry this task')),
+      );
+    }
   }
 
   String _formatTime(DateTime dt) {

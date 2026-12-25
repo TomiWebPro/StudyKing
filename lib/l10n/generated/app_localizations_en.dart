@@ -953,6 +953,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
+  String get retryNotAllowed =>
+      'Cannot retry this task — only failed tasks can be retried';
+
+  @override
   String get signOutConfirmation => 'Are you sure you want to sign out?';
 
   @override

@@ -2550,8 +2550,16 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models
-          .where((m) => m.isChatCapable)
+      // Only chat models can be chosen as the AI model (#2580); the sheet is
+      // still the picker most students use, so the listing fetched here must
+      // teach the pricing table like the api-config path does. Discarding it
+      // left every model on the meter's default price: equal token counts
+      // cost the same for a cheap and a flagship model (#393). Persisting
+      // keeps the learned prices across restarts.
+      final chatModels = models.where((m) => m.isChatCapable).toList();
+      await learnCatalogPricing(chatModels);
+      if (!mounted) return;
+      final items = chatModels
           .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
           .toList();
       setState(() {
