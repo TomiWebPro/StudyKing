@@ -35,6 +35,7 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
@@ -1276,6 +1277,10 @@ void main() {
         expect(find.text(_l10n.errorUnexpected), findsWidgets);
         final retryButton = find.text(_l10n.retry);
         expect(retryButton, findsWidgets);
+        // #3353: the failure persists as an error view, not only a
+        // four-second snackbar over an endless spinner.
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
 
         await tester.tap(retryButton.last);
         await tester.pump();
@@ -1283,6 +1288,48 @@ void main() {
 
         expect(repo.calls, 2);
         expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
+      });
+
+      testWidgets('keeps the load-error view after a repeated failure, then recovers', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 2,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // First retry fails again: the error view returns, never a bare
+        // spinner.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(repo.calls, 2);
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // Second retry succeeds and restores the question flow.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(repo.calls, 3);
+        expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
       });
 
       // #1730: the dialog is not barrier-dismissible, and the body behind
