@@ -1,3 +1,4 @@
+import '../errors/data_failure.dart';
 import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -41,12 +42,14 @@ class DatabaseService {
       final result = await future;
       if (result.isFailure) {
         _logger.w('DatabaseService.init.$name failed', result.error);
-        return Result.failure(result.error);
+        return Result.propagate(result);
       }
       return Result.success(null);
     } catch (e) {
       _logger.w('DatabaseService.init.$name failed', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.storageInit, technicalDetail: e.toString()),
+      );
     }
   }
 
@@ -56,7 +59,9 @@ class DatabaseService {
       return Result.success(null);
     } catch (e) {
       _logger.w('DatabaseService.init.$name failed', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.storageInit, technicalDetail: e.toString()),
+      );
     }
   }
 

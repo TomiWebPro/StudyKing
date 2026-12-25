@@ -239,7 +239,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(
-        result.data!.any((b) => b.id == 'first_attempt_s1'),
+        result.data!.any((b) => b.definitionId == 'first_attempt'),
         isTrue,
       );
       expect(repo.badges, isNotEmpty);

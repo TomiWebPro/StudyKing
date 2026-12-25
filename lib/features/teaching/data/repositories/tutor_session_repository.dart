@@ -36,10 +36,8 @@ class TutorSessionRepository extends Repository<TutorSession> {
   Future<Result<List<TutorSession>>> getAllSessions() async {
     final getAllResult = await getAll();
     if (getAllResult.isFailure) {
-      _logger.w('Failed to load tutor sessions: ${getAllResult.error}');
-      return Result.failure(
-        getAllResult.error ?? 'Failed to load tutor sessions',
-      );
+      _logger.w('Failed to load tutor sessions: ${getAllResult.errorMessage}');
+      return Result.propagate(getAllResult);
     }
     final all = getAllResult.data ?? [];
     all.sort((a, b) => b.startTime.compareTo(a.startTime));

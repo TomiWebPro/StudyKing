@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
@@ -15,6 +16,33 @@ class _InvalidFormatBackupService extends FakeDataBackupService {
   }) async => Result.failure(DataBackupService.invalidBackupFormat);
 }
 
+/// Restore fake for an encrypted backup: the first call (no password) fails,
+/// the second one echoes back the password the dialog supplied.
+class _PasswordRequiredBackupService extends FakeDataBackupService {
+  _PasswordRequiredBackupService({required this.structured});
+
+  /// True mimics the magic format (structured [DataFailure]); false the
+  /// legacy CBC format that still returns the stable sentinel.
+  final bool structured;
+  final List<String?> passwords = [];
+
+  @override
+  Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
+    String filePath, {
+    String? encryptionPassword,
+  }) async {
+    passwords.add(encryptionPassword);
+    if (encryptionPassword == null) {
+      return structured
+          ? Result.dataFailure(
+              DataFailure(DataFailureCode.backupPasswordRequired),
+            )
+          : Result.failure(DataBackupService.passwordRequired);
+    }
+    return Result.success(<String, List<Map<String, dynamic>>>{});
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pickerChannel = MethodChannel(
@@ -22,15 +50,16 @@ void main() {
     StandardMethodCodec(),
   );
 
-  Future<void> importInvalidBackup(
-    WidgetTester tester, {
+  Future<void> importBackup(
+    WidgetTester tester,
+    FakeDataBackupService backupService, {
     Locale locale = const Locale('en'),
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       pickerChannel,
       (call) => call.method == 'custom'
           ? Future.value([
-              {'name': 'backup.json', 'path': '/tmp/backup.json', 'size': 1},
+              {'name': 'backup.skbak', 'path': '/tmp/backup.skbak', 'size': 1},
             ])
           : null,
     );
@@ -42,7 +71,7 @@ void main() {
     );
     await pumpWithSettings(
       tester,
-      backupService: _InvalidFormatBackupService(),
+      backupService: backupService,
       locale: locale,
       openBackupImport: true,
     );
@@ -51,7 +80,7 @@ void main() {
   testWidgets('an invalid backup format shows the localized en message', (
     tester,
   ) async {
-    await importInvalidBackup(tester);
+    await importBackup(tester, _InvalidFormatBackupService());
 
     expect(find.text('Invalid backup file'), findsOneWidget);
     expect(
@@ -64,9 +93,53 @@ void main() {
   testWidgets('an invalid backup format shows the localized es message', (
     tester,
   ) async {
-    await importInvalidBackup(tester, locale: const Locale('es'));
+    await importBackup(
+      tester,
+      _InvalidFormatBackupService(),
+      locale: const Locale('es'),
+    );
 
     expect(find.text('Archivo de copia no válido'), findsOneWidget);
     expect(find.textContaining('Invalid_backup_format'), findsNothing);
+  });
+
+  group('encrypted restore re-prompts for both failure shapes (#2954)', () {
+    Future<void> expectPromptAndRetry(
+      WidgetTester tester,
+      _PasswordRequiredBackupService backup,
+    ) async {
+      await importBackup(tester, backup);
+
+      expect(
+        find.byType(AlertDialog),
+        findsOneWidget,
+        reason: 'the password dialog must open for this failure shape',
+      );
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'secret',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Import Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backup.passwords, [null, 'secret']);
+    }
+
+    testWidgets('legacy passwordRequired sentinel', (tester) async {
+      await expectPromptAndRetry(
+        tester,
+        _PasswordRequiredBackupService(structured: false),
+      );
+    });
+
+    testWidgets('structured backupPasswordRequired failure', (tester) async {
+      await expectPromptAndRetry(
+        tester,
+        _PasswordRequiredBackupService(structured: true),
+      );
+    });
   });
 }

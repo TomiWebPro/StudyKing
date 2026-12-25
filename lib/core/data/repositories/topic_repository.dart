@@ -4,6 +4,7 @@ import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -18,7 +19,11 @@ class TopicRepository extends Repository<Topic> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to initialize topics box', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageInit,
+        params: {'box': HiveBoxNames.topics},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -54,12 +59,18 @@ class TopicRepository extends Repository<Topic> {
       ]);
       if (failure != null) {
         // runAtomicBoxBatch already logged the underlying write error.
-        return Result.failure(failure.message);
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.storagePut,
+          technicalDetail: failure.message,
+        ));
       }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to prepare the topics box for an atomic write', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -88,17 +99,23 @@ class TopicRepository extends Repository<Topic> {
   Future<Result<void>> addParent(Topic topic, String parentId) async {
     try {
       final getResult = await get(parentId);
-      if (getResult.isFailure) return Result.failure(getResult.error);
+      if (getResult.isFailure) return Result.propagate(getResult);
       final parent = getResult.data;
       if (parent == null) {
-        return Result.failure('Parent topic not found: $parentId');
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.parentTopicNotFound,
+          params: {'parentId': parentId},
+        ));
       }
       return await create(
         topic.copyWith(parentId: parentId, subjectId: parent.subjectId),
       );
     } catch (e) {
       _logger.w('Failed to add parent $parentId to topic ${topic.id}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

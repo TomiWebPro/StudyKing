@@ -9742,6 +9742,17 @@
       "failed": { "type": "int" }
     }
   },
+  "dataFailureStorage": "El almacenamiento local no está disponible. Reinicie la aplicación.",
+  "dataFailureInvalidData": "Los datos guardados no son válidos o no se pudieron leer.",
+  "dataFailureFileUnreadable": "No se pudo leer el archivo.",
+  "dataFailureInvalidFile": "El formato del archivo no es compatible.",
+  "dataFailureNoText": "No se pudo extraer texto.",
+  "dataFailureServiceUnavailable": "Un servicio necesario no está disponible. Inténtelo de nuevo.",
+  "dataFailureServiceFailed": "La operación falló. Inténtelo de nuevo.",
+  "dataFailureNudgeCap": "Se alcanzó el límite diario de {cap} recordatorios.",
+  "dataFailureBackupInvalid": "El archivo de copia de seguridad no es válido.",
+  "dataFailureBackupFailed": "No se pudo restaurar la copia de seguridad.",
+  "dataFailureUnknown": "Algo salió mal.",
   "questionTextRequired": "El texto de la pregunta es obligatorio",
   "optionCannotBeEmpty": "La opción no puede estar vacía",
   "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",

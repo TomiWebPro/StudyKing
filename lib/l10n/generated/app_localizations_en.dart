@@ -7718,6 +7718,44 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dataFailureStorage =>
+      'Local storage is unavailable. Please restart the app.';
+
+  @override
+  String get dataFailureInvalidData =>
+      'The saved data is invalid or could not be read.';
+
+  @override
+  String get dataFailureFileUnreadable => 'The file could not be read.';
+
+  @override
+  String get dataFailureInvalidFile => 'The file format is not supported.';
+
+  @override
+  String get dataFailureNoText => 'No text could be extracted.';
+
+  @override
+  String get dataFailureServiceUnavailable =>
+      'A required service is unavailable. Try again.';
+
+  @override
+  String get dataFailureServiceFailed => 'The operation failed. Try again.';
+
+  @override
+  String dataFailureNudgeCap(int cap) {
+    return 'Daily limit of $cap nudges reached.';
+  }
+
+  @override
+  String get dataFailureBackupInvalid => 'The backup file is invalid.';
+
+  @override
+  String get dataFailureBackupFailed => 'The backup could not be restored.';
+
+  @override
+  String get dataFailureUnknown => 'Something went wrong.';
+
+  @override
   String get questionTextRequired => 'Question text is required';
 
   @override

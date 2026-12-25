@@ -1,6 +1,7 @@
 import 'dart:async' show TimeoutException;
 
 import '../utils/logger.dart';
+import 'data_failure.dart';
 
 /// Structured classification of a failure, decided from the raw (pre-
 /// localization) error. Carried on [Result] so downstream retry logic never
@@ -103,7 +104,15 @@ sealed class Result<T> {
   /// read into an empty/default value. Prefer [when] (or [fold]) when the
   /// failure has no meaningful fallback.
   final T? data;
+
+  /// Legacy string failure, kept for callers that still build one.
+  ///
+  /// New data-layer code must return [failure] instead of an English
+  /// literal; see [DataFailure].
   final String? error;
+
+  /// Structured data-layer failure (code + params), localized only by the UI.
+  final DataFailure? failure;
 
   /// Structured kind of this failure, when it was classified before
   /// localization. `null` for failures that carry only a raw message.
@@ -111,20 +120,40 @@ sealed class Result<T> {
 
   static final Logger _logger = const Logger('Result');
 
-  const Result({this.data, this.error, this.errorKind});
+  const Result({this.data, this.error, this.failure, this.errorKind});
 
   factory Result.success(T data) = SuccessResult<T>;
   factory Result.failure(String? error, {ResultErrorKind? errorKind}) =
       FailureResult<T>;
+  factory Result.dataFailure(
+    DataFailure failure, {
+    ResultErrorKind? errorKind,
+  }) = DataFailureResult<T>;
 
   bool get isSuccess => this is SuccessResult<T>;
-  bool get isFailure => this is FailureResult<T>;
+  bool get isFailure => !isSuccess;
+
+  /// Legacy string view of the failure. For a structured failure this is the
+  /// machine code, never English prose; UI must prefer [failure] and
+  /// localize it. Technical detail stays in [DataFailure.technicalDetail].
+  String get errorMessage => error ?? failure?.code.name ?? 'Unknown error';
+
+  /// Re-wraps a failure from another [Result] without flattening its
+  /// structure (a structured failure stays structured).
+  static Result<T> propagate<T>(Result<Object?> source) {
+    assert(source.isFailure, 'propagate() requires a failed Result');
+    final failure = source.failure;
+    if (failure != null) {
+      return Result.dataFailure(failure, errorKind: source.errorKind);
+    }
+    return Result.failure(source.error, errorKind: source.errorKind);
+  }
 
   S fold<S>(S Function(T data) onSuccess, S Function(String error) onFailure) {
     if (this is SuccessResult<T>) {
       return onSuccess(data as T);
     }
-    return onFailure(error ?? 'Unknown error');
+    return onFailure(errorMessage);
   }
 
   /// Handles both outcomes explicitly.
@@ -145,17 +174,23 @@ sealed class Result<T> {
     if (this is SuccessResult<T>) {
       return Result.success(transform(data as T));
     }
-    return Result.failure(error, errorKind: errorKind);
+    return Result.propagate<S>(this);
   }
 
-  static Future<Result<T>> capture<T>(Future<T> Function() block, {String? context}) async {
+  static Future<Result<T>> capture<T>(
+    Future<T> Function() block, {
+    String? context,
+  }) async {
     try {
       return Result.success(await block());
     } catch (e) {
       if (context != null) {
         _logger.w('capture failed ($context): $e');
       }
-      return Result.failure(e.toString(), errorKind: classifyResultError(e));
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()),
+        errorKind: classifyResultError(e),
+      );
     }
   }
 
@@ -166,7 +201,10 @@ sealed class Result<T> {
       if (context != null) {
         _logger.w('capture sync failed ($context): $e');
       }
-      return Result.failure(e.toString(), errorKind: classifyResultError(e));
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()),
+        errorKind: classifyResultError(e),
+      );
     }
   }
 }
@@ -176,8 +214,7 @@ class SuccessResult<T> extends Result<T> {
 }
 
 class FailureResult<T> extends Result<T> {
-  const FailureResult(String? error, {super.errorKind})
-      : super(error: error);
+  const FailureResult(String? error, {super.errorKind}) : super(error: error);
 }
 
 /// Resolves a repository read without collapsing its failure into a domain
@@ -261,4 +298,10 @@ class PartialResult<T> {
 
   bool get isComplete => failedKeys.isEmpty;
   bool get isPartial => failedKeys.isNotEmpty;
+}
+
+/// A failure carrying a structured [DataFailure] instead of English prose.
+class DataFailureResult<T> extends Result<T> {
+  const DataFailureResult(DataFailure failure, {super.errorKind})
+    : super(failure: failure);
 }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
 
@@ -329,8 +330,7 @@ Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
     '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
         '/Resources << /Font << /F1 5 0 R >> >> >>',
     _streamBody('', content.codeUnits),
-    fontBody ??
-        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    fontBody ?? '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }
 
@@ -462,6 +462,7 @@ void main() {
         final bytes = _buildPdfWithoutText();
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
+        expect(result.failure?.code, DataFailureCode.noTextFound);
         expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
@@ -469,6 +470,7 @@ void main() {
         final bytes = Uint8List.fromList('just some plain text'.codeUnits);
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
+        expect(result.failure?.code, DataFailureCode.invalidDocument);
         expect(result.errorKind, ResultErrorKind.unreadableFile);
       });
     });
@@ -749,6 +751,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
+        expect(result.failure?.code, DataFailureCode.noTextFound);
         expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
@@ -884,9 +887,22 @@ void main() {
           // from [/ICCBased <profile>] (/N 3), else rowSize is 2 not 6.
           // Row 1: filter None, pixels [10,20,30,40,50,60].
           // Row 2: filter Up, deltas [1..6] -> [11,22,33,44,55,66].
-          final encoded = const ZLibEncoder().encode(
-            const [0, 10, 20, 30, 40, 50, 60, 2, 1, 2, 3, 4, 5, 6],
-          );
+          final encoded = const ZLibEncoder().encode(const [
+            0,
+            10,
+            20,
+            30,
+            40,
+            50,
+            60,
+            2,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+          ]);
           final pdf = _wrapPdf([
             '<< /Type /Catalog /Pages 2 0 R >>',
             '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -922,9 +938,22 @@ void main() {
       test(
         'PNG predictor resolves CalRGB array /ColorSpace to 3 components',
         () async {
-          final encoded = const ZLibEncoder().encode(
-            const [0, 1, 2, 3, 4, 5, 6, 2, 1, 1, 1, 1, 1, 1],
-          );
+          final encoded = const ZLibEncoder().encode(const [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            2,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+          ]);
           final result = await extractor.extractFromBytes(
             _buildPdfWithImage(
               resourcesMode: 'direct',
@@ -938,7 +967,20 @@ void main() {
           );
           final data = result.fold((d) => d, (_) => null);
           expect(data!.images, hasLength(1));
-          expect(data.images!.single.bytes, [1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7]);
+          expect(data.images!.single.bytes, [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+          ]);
         },
       );
     });
@@ -978,6 +1020,7 @@ void main() {
           _buildPdfWithIndirectContentsArray(cyclic: true),
         );
         expect(result.isFailure, isTrue);
+        expect(result.failure?.code, DataFailureCode.noTextFound);
         expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
@@ -986,6 +1029,7 @@ void main() {
           _buildPdfWithMissingContents(),
         );
         expect(result.isFailure, isTrue);
+        expect(result.failure?.code, DataFailureCode.noTextFound);
         expect(result.errorKind, ResultErrorKind.noTextFound);
       });
     });
@@ -1059,6 +1103,7 @@ void main() {
             _buildPdfWithCidText(withToUnicode: false),
           );
           expect(result.isFailure, isTrue);
+          expect(result.failure?.code, DataFailureCode.noTextFound);
           expect(result.errorKind, ResultErrorKind.noTextFound);
         },
       );
@@ -1166,26 +1211,30 @@ void main() {
         expect(data!.text.trim(), 'B');
       });
 
-      test('/Encoding as an indirect dictionary applies its /Differences',
-          () async {
-        final result = await extractor.extractFromBytes(
-          _buildPdfWithIndirectEncoding('<< /Differences [65 /B] >>'),
-        );
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        expect(data!.text.trim(), 'B');
-      });
+      test(
+        '/Encoding as an indirect dictionary applies its /Differences',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectEncoding('<< /Differences [65 /B] >>'),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text.trim(), 'B');
+        },
+      );
 
-      test('missing /Differences object logs and keeps default decoding',
-          () async {
-        final result = await extractor.extractFromBytes(
-          _buildPdfWithIndirectEncoding('<< /Differences 99 0 R >>'),
-        );
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        // No glyph names applied; 0x41 decodes through the default table.
-        expect(data!.text.trim(), 'A');
-      });
+      test(
+        'missing /Differences object logs and keeps default decoding',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectEncoding('<< /Differences 99 0 R >>'),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          // No glyph names applied; 0x41 decodes through the default table.
+          expect(data!.text.trim(), 'A');
+        },
+      );
     });
 
     group('indirect /Kids array (#2316)', () {
@@ -1356,23 +1405,29 @@ void main() {
         },
       );
 
-      test('endobj inside a literal string does not truncate the object', () async {
-        // Object 1 carries a literal string containing both `endobj` and a
-        // fake `2 0 obj` header before its real /Pages entry. A scan that
-        // trusts the first `endobj` loses the catalog and the page tree.
-        final bytes = _wrapPdf([
-          '<< /Type /Catalog /Title (ignore endobj 2 0 obj) /Pages 2 0 R >>',
-          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-              '/Resources << /Font << /F1 5 0 R >> >> >>',
-          _streamBody('', 'BT /F1 12 Tf 72 720 Td (String kept) Tj ET'.codeUnits),
-          '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-        ]);
-        final result = await extractor.extractFromBytes(bytes);
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        expect(data!.text, contains('String kept'));
-      });
+      test(
+        'endobj inside a literal string does not truncate the object',
+        () async {
+          // Object 1 carries a literal string containing both `endobj` and a
+          // fake `2 0 obj` header before its real /Pages entry. A scan that
+          // trusts the first `endobj` loses the catalog and the page tree.
+          final bytes = _wrapPdf([
+            '<< /Type /Catalog /Title (ignore endobj 2 0 obj) /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+                '/Resources << /Font << /F1 5 0 R >> >> >>',
+            _streamBody(
+              '',
+              'BT /F1 12 Tf 72 720 Td (String kept) Tj ET'.codeUnits,
+            ),
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+          ]);
+          final result = await extractor.extractFromBytes(bytes);
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('String kept'));
+        },
+      );
 
       test(
         'nested strings, comments and hex strings in a body are opaque',
@@ -1401,8 +1456,7 @@ void main() {
       );
 
       test('stream with an indirect /Length is still indexed', () async {
-        const content =
-            'BT /F1 12 Tf 72 720 Td (Indirect length kept) Tj ET';
+        const content = 'BT /F1 12 Tf 72 720 Td (Indirect length kept) Tj ET';
         final bytes = _wrapPdf([
           '<< /Type /Catalog /Pages 2 0 R >>',
           '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -1498,24 +1552,25 @@ void main() {
       });
     });
 
-
     group('content scanner scope (#2222)', () {
-      test('only the array preceding TJ is its operand, font applies to all',
-          () async {
-        final pdf = _buildPdfWithContent(
-          '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
-          fontBody:
-              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
-              '/Encoding << /Differences [65 /X] >> >>',
-        );
+      test(
+        'only the array preceding TJ is its operand, font applies to all',
+        () async {
+          final pdf = _buildPdfWithContent(
+            '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
+            fontBody:
+                '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+                '/Encoding << /Differences [65 /X] >> >>',
+          );
 
-        final result = await extractor.extractFromBytes(pdf);
+          final result = await extractor.extractFromBytes(pdf);
 
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
-        expect(collapsed, contains('HiXB'));
-      });
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
+          expect(collapsed, contains('HiXB'));
+        },
+      );
 
       test('inline image payload contributes no text', () async {
         final pdf = _buildPdfWithContent(
@@ -1552,28 +1607,30 @@ void main() {
         expect(data.text, contains('TypedAnswer'));
       });
 
-      test('paints widget /AP /N without duplicating the field value',
-          () async {
-        final pdf = _wrapPdf([
-          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
-          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
-          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
-          '<< /Fields [6 0 R] >>',
-          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
-              '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
-          _streamBody(
-            '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
-            'BT (PaintedAnswer) Tj ET'.codeUnits,
-          ),
-        ]);
+      test(
+        'paints widget /AP /N without duplicating the field value',
+        () async {
+          final pdf = _wrapPdf([
+            '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+            _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+            '<< /Fields [6 0 R] >>',
+            '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+                '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
+            _streamBody(
+              '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
+              'BT (PaintedAnswer) Tj ET'.codeUnits,
+            ),
+          ]);
 
-        final result = await extractor.extractFromBytes(pdf);
+          final result = await extractor.extractFromBytes(pdf);
 
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        expect('PaintedAnswer'.allMatches(data!.text).length, 1);
-      });
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect('PaintedAnswer'.allMatches(data!.text).length, 1);
+        },
+      );
     });
 
     group('extractFromFile', () {
@@ -1612,10 +1669,7 @@ void main() {
 
           final result = await extractor.extractFromFile(file.path);
           expect(result.isFailure, isTrue);
-          expect(
-            result.fold((_) => '', (e) => e),
-            contains('file_too_large'),
-          );
+          expect(result.failure?.params['reason'], 'file_too_large');
         } finally {
           dir.deleteSync(recursive: true);
         }
@@ -1626,7 +1680,7 @@ void main() {
           Uint8List(PdfExtractor.maxFileBytes + 1),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('file_too_large'));
+        expect(result.failure?.params['reason'], 'file_too_large');
       });
 
       test('skips a decoded image above the size ceiling (#1514)', () async {
@@ -1656,17 +1710,20 @@ void main() {
     late PdfExtractor extractor;
     setUp(() => extractor = PdfExtractor());
 
-    test('trailer /Encrypt fails with encryptedFile kind, not no_text',
-        () async {
-      final result = await extractor.extractFromBytes(_buildEncryptedPdf());
-      expect(result.isFailure, isTrue);
-      expect(result.errorKind, ResultErrorKind.encryptedFile);
-      expect(result.error, contains('encrypted'));
-    });
+    test(
+      'trailer /Encrypt fails with encryptedFile kind, not no_text',
+      () async {
+        final result = await extractor.extractFromBytes(_buildEncryptedPdf());
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.encryptedFile);
+        expect(result.failure?.params['reason'], 'encrypted');
+      },
+    );
 
     test('xref-stream /Encrypt fails with encryptedFile kind', () async {
-      final result =
-          await extractor.extractFromBytes(_buildPdfWithXrefEncrypt());
+      final result = await extractor.extractFromBytes(
+        _buildPdfWithXrefEncrypt(),
+      );
       expect(result.isFailure, isTrue);
       expect(result.errorKind, ResultErrorKind.encryptedFile);
     });
@@ -1683,15 +1740,17 @@ void main() {
     setUp(() => extractor = PdfExtractor());
 
     Future<String> extractText(String content) async {
-      final result =
-          await extractor.extractFromBytes(_buildPdfWithContent(content));
+      final result = await extractor.extractFromBytes(
+        _buildPdfWithContent(content),
+      );
       expect(result.isSuccess, isTrue);
       return result.fold((d) => d.text, (_) => '');
     }
 
     test('large negative TJ adjustment inserts a word space', () async {
-      final text =
-          await extractText('BT /F1 12 Tf [(Hello) -300 (World)] TJ ET');
+      final text = await extractText(
+        'BT /F1 12 Tf [(Hello) -300 (World)] TJ ET',
+      );
       expect(text, contains('Hello World'));
     });
 
@@ -2309,7 +2368,6 @@ Uint8List _buildPdfWithIndirectDifferences() {
     '[65 /B]',
   ]);
 }
-
 
 /// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
 /// with ciphertext-like content bytes (#1087).

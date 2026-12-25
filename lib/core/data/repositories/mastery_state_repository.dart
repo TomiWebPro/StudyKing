@@ -1,6 +1,8 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/data/storage_key.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -27,10 +29,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
     String? subjectId,
   }) async {
     try {
-      final key = '${studentId}_$topicId';
+      final key = buildStorageKey([studentId, topicId]);
       final stateResult = await get(key);
       if (stateResult.isFailure) {
-        return Result.failure(stateResult.error);
+        return Result.propagate(stateResult);
       }
       final state = stateResult.data;
       if (state != null) {
@@ -40,7 +42,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
           final repaired = state.copyWith(subjectId: subjectId);
           final saved = await save(key, repaired);
           if (saved.isFailure) {
-            return Result.failure(saved.error);
+            return Result.propagate(saved);
           }
           return Result.success(repaired);
         }
@@ -48,50 +50,69 @@ class MasteryStateRepository extends Repository<MasteryState> {
       }
       // A read miss must not materialize durable state (#793): callers that
       // want to keep the record go through updateMasteryState.
-      return Result.success(MasteryState.initial(
-        studentId: studentId,
-        topicId: topicId,
-        subjectId: subjectId ?? '',
-      ));
+      return Result.success(
+        MasteryState.initial(
+          studentId: studentId,
+          topicId: topicId,
+          subjectId: subjectId ?? '',
+        ),
+      );
     } catch (e) {
       _logger.w('Error getting mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.storageGet, technicalDetail: e.toString()),
+      );
     }
   }
 
   Future<Result<void>> updateMasteryState(MasteryState state) async {
     try {
-      final key = '${state.studentId}_${state.topicId}';
+      final key = buildStorageKey([state.studentId, state.topicId]);
       final saved = await save(key, state);
       return saved;
     } catch (e) {
       _logger.w('Error updating mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.storagePut, technicalDetail: e.toString()),
+      );
     }
   }
 
   Future<Result<List<MasteryState>>> getAllMasteryStates(
-      String studentId) async {
+    String studentId,
+  ) async {
     try {
       final states = filterBy((s) => s.studentId, studentId);
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting all mastery states', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) async {
+    String studentId,
+  ) async {
     try {
-      final states = filterBy((s) => s.studentId, studentId)
-          .where((s) => s.reviewUrgency > 0.5)
-          .toList();
+      final states = filterBy(
+        (s) => s.studentId,
+        studentId,
+      ).where((s) => s.reviewUrgency > 0.5).toList();
       states.sort((a, b) => b.reviewUrgency.compareTo(a.reviewUrgency));
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting topics needing review', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -108,7 +129,12 @@ class MasteryStateRepository extends Repository<MasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting weak topics', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -119,29 +145,34 @@ class MasteryStateRepository extends Repository<MasteryState> {
       s.totalAttempts > 0 && s.accuracy < weakTopicAccuracyThreshold;
 
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(
-      String studentId) async {
+    String studentId,
+  ) async {
     try {
       final statesResult = await getAllMasteryStates(studentId);
-      if (statesResult.isFailure) return Result.failure(statesResult.error);
+      if (statesResult.isFailure) return Result.propagate(statesResult);
 
       final topicStates = statesResult.data!;
       final avgAccuracy = topicStates.isEmpty
           ? 0.0
           : topicStates.map((s) => s.accuracy).reduce((a, b) => a + b) /
-              topicStates.length;
+                topicStates.length;
 
-      final masteredTopics =
-          topicStates.where((s) => s.masteryLevel.index >= 3).length;
+      final masteredTopics = topicStates
+          .where((s) => s.masteryLevel.index >= 3)
+          .length;
       final weakTopics = topicStates.where(_isWeakTopic).length;
-      final totalAttempts =
-          topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
+      final totalAttempts = topicStates.fold<int>(
+        0,
+        (sum, s) => sum + s.totalAttempts,
+      );
       // Derive the snapshot age from the states (#532): stamping DateTime.now()
       // here made every snapshot look fresh, so the stale-topic warning could
       // never fire. Null when there is nothing to report.
       DateTime? lastUpdated;
       for (final s in topicStates) {
-        final stateUpdate =
-            s.lastUpdated.isAfter(s.lastAttempt) ? s.lastUpdated : s.lastAttempt;
+        final stateUpdate = s.lastUpdated.isAfter(s.lastAttempt)
+            ? s.lastUpdated
+            : s.lastAttempt;
         if (lastUpdated == null || stateUpdate.isAfter(lastUpdated)) {
           lastUpdated = stateUpdate;
         }
@@ -155,21 +186,22 @@ class MasteryStateRepository extends Repository<MasteryState> {
         'totalAttempts': totalAttempts,
         'avgReadiness': topicStates.isEmpty
             ? 0.0
-            : topicStates
-                    .map((s) => s.readinessScore)
-                    .reduce((a, b) => a + b) /
-                topicStates.length,
+            : topicStates.map((s) => s.readinessScore).reduce((a, b) => a + b) /
+                  topicStates.length,
         'avgReviewUrgency': topicStates.isEmpty
             ? 0.0
-            : topicStates
-                    .map((s) => s.reviewUrgency)
-                    .reduce((a, b) => a + b) /
-                topicStates.length,
+            : topicStates.map((s) => s.reviewUrgency).reduce((a, b) => a + b) /
+                  topicStates.length,
         'lastUpdated': lastUpdated?.toIso8601String(),
       });
     } catch (e) {
       _logger.w('Error getting mastery snapshot', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 }

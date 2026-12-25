@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 
@@ -23,7 +24,7 @@ void main() {
         getSystemTempDirectory: () =>
             throw UnsupportedError('no file system'),
       );
-      expect(result.error, contains('ml_kit_unavailable'));
+      expect(result.failure?.code, DataFailureCode.ocrEngineUnavailable);
     });
 
     test('returns a failure result on unsupported platforms without throwing',
@@ -34,7 +35,7 @@ void main() {
       expect(result.isFailure, isTrue);
       // On non-mobile hosts ML Kit cannot run, so the engine degrades
       // gracefully and lets the caller fall back to the LLM engine.
-      expect(result.error, contains('ml_kit_unavailable'));
+      expect(result.failure?.code, DataFailureCode.ocrEngineUnavailable);
     });
 
     test('deletes the materialised temp image after OCR completes (#1298)',

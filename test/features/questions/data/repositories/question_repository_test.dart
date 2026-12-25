@@ -6,6 +6,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 
 /// Fake Box`<Question>` with in-memory storage for happy-path testing.
 class _FakeQuestionBox implements Box<Question> {
@@ -270,7 +271,8 @@ void main() {
         repo.attachBox(_ThrowingBox());
         final result = await repo.create(createTestQuestion());
         expect(result.isFailure, isTrue);
-        expect(result.error, 'Failed to put: Exception: Box put error');
+        expect(result.failure?.code, DataFailureCode.storagePut);
+        expect(result.failure?.technicalDetail, contains('Box put error'));
       });
     });
 

@@ -196,7 +196,7 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
-      expect(result.error, 'no_image_data');
+      expect(result.failure?.params['reason'], 'no_image_data');
       expect(llm.chatCalled, isFalse);
       expect(llm.lastImageDataUrl, isNull);
       expect(llm.lastMessage, isNull);

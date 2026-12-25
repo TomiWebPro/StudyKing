@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -10,6 +11,8 @@ import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/transcription_failure_message.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
     [InternetAddress('93.184.216.34')];
@@ -1372,6 +1375,42 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'asr_file_too_large');
       expect(result.failure?.code, TranscriptionErrorCode.fileTooLarge);
+      pipeline.dispose();
+    });
+
+    test('renders the user-visible size limit with the caller\'s locale', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_locale_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      // ~600 KB, above the 512 KiB ceiling below.
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1500));
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'es',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: NoopAsrEngine(),
+        maxFileSizeBytes: 512 * 1024,
+        localeName: 'es',
+      );
+
+      final result = (await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      ))
+          .data!;
+
+      expect(result.extractionMethod, 'asr_file_too_large');
+      // 512 KiB = 0,5 MB with the Spanish decimal separator.
+      final message = transcriptionFailureMessage(
+        result.failure!,
+        lookupAppLocalizations(const Locale('es')),
+      );
+      expect(message, contains('0,5'));
+      expect(message, isNot(contains('0.5')));
       pipeline.dispose();
     });
 

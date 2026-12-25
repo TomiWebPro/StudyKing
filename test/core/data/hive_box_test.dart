@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/repository.dart';
 
@@ -84,14 +85,16 @@ void main() {
     test('get returns Result.failure when box is not open', () async {
       final result = await repo.get('missing');
       expect(result.isFailure, isTrue);
-      expect(result.error, isNotNull);
+      expect(result.failure?.code, DataFailureCode.storageGet);
+      expect(result.failure?.technicalDetail, contains('not initialized'));
       expect(result.data, isNull);
     });
 
     test('put (safePut) returns Result.failure when box is not open', () async {
       final result = await repo.put('k', _BoxItem('1', 'a'));
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('not initialized'));
+      expect(result.failure?.code, DataFailureCode.storagePut);
+      expect(result.failure?.technicalDetail, contains('not initialized'));
     });
 
     test('save (safePut alias) returns Result.failure when box is not open',

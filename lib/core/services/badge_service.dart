@@ -1,4 +1,5 @@
 import 'package:studyking/core/constants/notification_ids.dart';
+import 'package:studyking/core/data/storage_key.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -79,11 +80,16 @@ class BadgeService {
       final newlyUnlocked = <BadgeModel>[];
 
       for (final definition in BadgeDefinitions.all) {
-        if (existing.containsKey('${definition.id}_$studentId')) continue;
+        if (existing.values.any(
+          (b) => b.studentId == studentId && b.definitionId == definition.id,
+        )) {
+          continue;
+        }
 
         if (definition.isSatisfiedBy(stats)) {
           final badge = BadgeModel(
-            id: '${definition.id}_$studentId',
+            id: buildStorageKey([definition.id, studentId]),
+            definitionId: definition.id,
             studentId: studentId,
             name: definition.name,
             description: definition.description,
@@ -191,7 +197,9 @@ class BadgeService {
       }
       final existing = existingResult.data!;
       return Result.success(BadgeDefinitions.all
-          .where((d) => !existing.containsKey('${d.id}_$studentId'))
+          .where((d) => !existing.values.any(
+                (b) => b.studentId == studentId && b.definitionId == d.id,
+              ))
           .toList());
     } catch (e) {
       _logger.w('getLockedBadges failed', e);

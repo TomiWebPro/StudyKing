@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/data/storage_key.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import '../errors/result.dart';
 import '../utils/study_utils.dart';
@@ -58,7 +59,7 @@ class MasteryImprovementTracker {
     required MasteryState currentState,
     required String studentId,
   }) async {
-    final key = '${studentId}_${currentState.topicId}';
+    final key = buildStorageKey([studentId, currentState.topicId]);
     final previousState = _previousStates[key];
 
     if (previousState != null && previousState.accuracy != currentState.accuracy) {
@@ -124,7 +125,7 @@ class MasteryImprovementTracker {
   }
 
   MasteryState? getPreviousState(String studentId, String topicId) {
-    return _previousStates['${studentId}_$topicId'];
+    return _previousStates[buildStorageKey([studentId, topicId])];
   }
 }
 

@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/storage_key.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
@@ -43,26 +45,28 @@ void main() {
       expect(box.get('version'), 99);
     });
 
-    test('downgrade exception carries a user-facing explanation (#2417)',
-        () async {
-      final box = await Hive.openBox<int>('db_version');
-      final stored = DatabaseMigration.currentVersionNum + 1;
-      await box.put('version', stored);
+    test(
+      'downgrade exception carries a user-facing explanation (#2417)',
+      () async {
+        final box = await Hive.openBox<int>('db_version');
+        final stored = DatabaseMigration.currentVersionNum + 1;
+        await box.put('version', stored);
 
-      try {
-        await DatabaseMigration.runMigrations();
-        fail('expected UnsupportedDatabaseVersionException');
-      } on UnsupportedDatabaseVersionException catch (e) {
-        expect(e.storedVersion, stored);
-        expect(e.supportedVersion, DatabaseMigration.currentVersionNum);
-        expect(e.message, contains('newer version of StudyKing'));
-        expect(e.message, contains('Downgrading is not supported'));
-        expect(e.message, contains('data has not been changed'));
-      }
+        try {
+          await DatabaseMigration.runMigrations();
+          fail('expected UnsupportedDatabaseVersionException');
+        } on UnsupportedDatabaseVersionException catch (e) {
+          expect(e.storedVersion, stored);
+          expect(e.supportedVersion, DatabaseMigration.currentVersionNum);
+          expect(e.message, contains('newer version of StudyKing'));
+          expect(e.message, contains('Downgrading is not supported'));
+          expect(e.message, contains('data has not been changed'));
+        }
 
-      // The newer database must be left untouched, never rewritten.
-      expect(box.get('version'), stored);
-    });
+        // The newer database must be left untouched, never rewritten.
+        expect(box.get('version'), stored);
+      },
+    );
 
     test('runMigrations is idempotent', () async {
       await DatabaseMigration.runMigrations();
@@ -72,35 +76,61 @@ void main() {
       expect(box.get('version'), DatabaseMigration.currentVersionNum);
     });
 
-    test('resumeSessionMigrationAfterRestore migrates legacy rows once',
-        () async {
-      HiveInitializer.registerAdapters();
-      final versions = await Hive.openBox<int>(DatabaseMigration.versionBoxName);
-      await versions.put('version', DatabaseMigration.currentVersionNum);
-      await versions.put(SessionMigrationService.flag, 1);
-      final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
-      await Hive.openBox<String>(HiveBoxNames.focusSessions);
-      final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
-      await legacy.put(
-        's1',
-        jsonEncode({
-          'id': 's1',
-          'startTime': '2025-01-01T10:00:00.000Z',
-          'plannedDurationMinutes': 25,
-        }),
+    test('re-keys legacy mastery rows from their typed fields', () async {
+      await HiveInitializer.initialize();
+      final mastery = Hive.box<MasteryState>(HiveBoxNames.masteryStates);
+      const legacyKey = 'stu1_topic1';
+      await mastery.put(
+        legacyKey,
+        MasteryState.initial(studentId: 'stu1', topicId: 'topic1'),
       );
+      // Simulate an install that predates the length-prefixed keys.
+      await Hive.box<int>(HiveBoxNames.dbVersion).put('version', 2);
 
-      final first = await DatabaseMigration.resumeSessionMigrationAfterRestore();
-      expect(first.isSuccess, isTrue);
-      expect(typed.get('s1'), isA<Session>());
-      expect(legacy.containsKey('s1'), isFalse);
+      await DatabaseMigration.runMigrations();
 
-      // Running it again must not duplicate or lose anything.
-      final second = await DatabaseMigration.resumeSessionMigrationAfterRestore();
-      expect(second.isSuccess, isTrue);
-      expect(typed.length, 1);
-      expect(versions.get('version'), DatabaseMigration.currentVersionNum);
+      final migratedKey = buildStorageKey(['stu1', 'topic1']);
+      expect(mastery.get(legacyKey), isNull);
+      expect(mastery.get(migratedKey), isNotNull);
+      expect(mastery.get(migratedKey)!.topicId, 'topic1');
+      expect(mastery.get(migratedKey)!.studentId, 'stu1');
     });
+
+    test(
+      'resumeSessionMigrationAfterRestore migrates legacy rows once',
+      () async {
+        HiveInitializer.registerAdapters();
+        final versions = await Hive.openBox<int>(
+          DatabaseMigration.versionBoxName,
+        );
+        await versions.put('version', DatabaseMigration.currentVersionNum);
+        await versions.put(SessionMigrationService.flag, 1);
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await legacy.put(
+          's1',
+          jsonEncode({
+            'id': 's1',
+            'startTime': '2025-01-01T10:00:00.000Z',
+            'plannedDurationMinutes': 25,
+          }),
+        );
+
+        final first =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+        expect(first.isSuccess, isTrue);
+        expect(typed.get('s1'), isA<Session>());
+        expect(legacy.containsKey('s1'), isFalse);
+
+        // Running it again must not duplicate or lose anything.
+        final second =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+        expect(second.isSuccess, isTrue);
+        expect(typed.length, 1);
+        expect(versions.get('version'), DatabaseMigration.currentVersionNum);
+      },
+    );
 
     test(
       'resumeSessionMigrationAfterRestore is a no-op without the version box',

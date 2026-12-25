@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/adapters/conversation_message_adapter.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -698,7 +699,8 @@ void main() {
         );
         final result = await repository.saveMessage(msg);
         expect(result.isFailure, true);
-        expect(result.error, contains('Failed to put'));
+        expect(result.failure?.code, DataFailureCode.storagePut);
+        expect(result.failure?.technicalDetail, contains('put error'));
       });
     });
 
@@ -715,7 +717,8 @@ void main() {
         );
         final result = await repository.create(msg);
         expect(result.isFailure, true);
-        expect(result.error, contains('Failed to put'));
+        expect(result.failure?.code, DataFailureCode.storagePut);
+        expect(result.failure?.technicalDetail, contains('put error'));
       });
     });
 
@@ -724,7 +727,8 @@ void main() {
         errorBox.throwOnGet = true;
         final result = await repository.getMessage('any');
         expect(result.isFailure, true);
-        expect(result.error, contains('Failed to get'));
+        expect(result.failure?.code, DataFailureCode.storageGet);
+        expect(result.failure?.technicalDetail, contains('get error'));
       });
     });
 
@@ -733,7 +737,8 @@ void main() {
         errorBox.throwOnDelete = true;
         final result = await repository.deleteMessage('any');
         expect(result.isFailure, true);
-        expect(result.error, contains('Failed to delete'));
+        expect(result.failure?.code, DataFailureCode.storageDelete);
+        expect(result.failure?.technicalDetail, contains('delete error'));
       });
     });
 

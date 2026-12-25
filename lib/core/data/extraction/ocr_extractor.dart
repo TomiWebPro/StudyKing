@@ -153,8 +153,12 @@ class OcrExtractor {
       final result = await engine.recognize(input);
 
       if (result.isFailure) {
-        lastEngineError = '${engine.name}: ${result.error ?? 'unknown error'}';
-        _logger.w('OCR engine ${engine.name} failed: ${result.error}');
+        lastEngineError =
+            '${engine.name}: ${result.failure?.debugDescription ?? result.error ?? 'unknown error'}';
+        _logger.w(
+          'OCR engine ${engine.name} failed: '
+          '${result.failure?.debugDescription ?? result.error}',
+        );
         continue;
       }
       anyEngineSucceeded = true;

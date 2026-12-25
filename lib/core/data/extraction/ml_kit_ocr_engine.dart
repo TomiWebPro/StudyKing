@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -47,9 +48,10 @@ class MlKitOcrEngine implements OcrEngine {
   @override
   Future<Result<OcrEngineResult>> recognize(OcrImageInput input) async {
     if (!_isSupported) {
-      return Result.failure(
-        'ml_kit_unavailable: on-device OCR requires Android or iOS',
-      );
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.ocrEngineUnavailable,
+        params: {'engine': 'ml_kit'},
+      ));
     }
 
     final recognizer = TextRecognizer(script: script);
@@ -107,7 +109,11 @@ class MlKitOcrEngine implements OcrEngine {
       );
     } catch (e) {
       _logger.w('ML Kit OCR failed: $e');
-      return Result.failure('ml_kit_error: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.ocrEngineFailed,
+        params: {'engine': 'ml_kit'},
+        technicalDetail: e.toString(),
+      ));
     } finally {
       try {
         await recognizer.close();

@@ -500,7 +500,7 @@ void main() {
 
         final stored = await scoped.loadPlan('student-1');
         expect(stored.isFailure, isTrue);
-        expect(stored.error, isNotNull);
+        expect(stored.failure, isNotNull);
       });
     });
 

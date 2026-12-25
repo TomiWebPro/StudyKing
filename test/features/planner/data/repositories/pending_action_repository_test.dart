@@ -562,7 +562,7 @@ void main() {
       final repo = _FailingOpenPendingActionRepository();
       final result = await repo.init();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('simulated open failure'));
+      expect(result.failure?.technicalDetail, contains('simulated open failure'));
     });
 
     test('resetStaleExecutingActions succeeds when nothing is stale', () async {

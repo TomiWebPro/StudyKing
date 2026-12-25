@@ -789,7 +789,7 @@ void main() {
       final repo = _FailingOpenBoxSourceRepository();
       final result = await repo.init();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to open box'));
+      expect(result.failure?.technicalDetail, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {

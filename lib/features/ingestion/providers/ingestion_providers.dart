@@ -4,11 +4,16 @@ import 'package:hive/hive.dart' show Box;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show localeProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show whisperAsrEngineProvider, jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
+    show
+        whisperAsrEngineProvider,
+        jevDocumentServiceProvider,
+        llmServiceProvider,
+        modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
@@ -17,13 +22,15 @@ import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider, slideDeckGeneratorProvider;
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show lessonAgentServiceProvider, slideDeckGeneratorProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 
-export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
+export 'package:studyking/core/providers/llm_providers.dart'
+    show whisperAsrEngineProvider;
 
 final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final llmService = ref.watch(llmServiceProvider);
@@ -31,8 +38,9 @@ final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   // Transcription LLM fallback resolves through the model router so a
   // per-task `transcriptionModelId` (multimodal-capable) is honored
   // instead of always using the globally selected model.
-  final modelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final modelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final extractor = TranscriptionExtractor(
     llmService: llmService,
@@ -48,10 +56,12 @@ final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
+  final locale = ref.watch(localeProvider);
   final pipeline = TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
+    localeName: locale.languageCode,
   );
   ref.onDispose(pipeline.dispose);
   return pipeline;
@@ -63,8 +73,9 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   // OCR/transcription extraction resolves through the model router so a
   // per-task `transcriptionModelId` is honored instead of always using
   // the globally selected model.
-  final modelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final modelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final transcriptionPipeline = ref.watch(transcriptionPipelineProvider);
   final ocrMode = ref.watch(ocrModeProvider);
@@ -135,8 +146,9 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   // the model router so the per-task `transcriptionModelId` is honored.
   // Classification/summarization/generation models are resolved per call
   // by the screens via `modelRouterProvider`.
-  final transcriptionModelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final transcriptionModelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   return ContentPipeline(
     jev: ref.watch(jevDocumentServiceProvider),
     llmService: llmService,
@@ -158,8 +170,8 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
 /// failure path (#4120).
 final bulkIngestionBoxOpenerProvider =
     Provider<Future<Box<dynamic>> Function(String name)>(
-  (ref) => HiveInitializer.box<dynamic>,
-);
+      (ref) => HiveInitializer.box<dynamic>,
+    );
 
 /// Service that manages bulk ingestion of study materials through the shared
 /// off-period idle-executor queue (from
@@ -168,8 +180,9 @@ final bulkIngestionBoxOpenerProvider =
 /// §4.2). The student can multi-select many files, leave the upload screen,
 /// and the queue continues processing in the background with per-file
 /// progress tracking and retry on transient errors.
-final bulkIngestionServiceProvider =
-    ChangeNotifierProvider<BulkIngestionService>((ref) {
+final bulkIngestionServiceProvider = ChangeNotifierProvider<BulkIngestionService>((
+  ref,
+) {
   // Capture the pipeline ONCE instead of watching it: contentPipelineProvider
   // transitively watches volatile providers (localeProvider, modelRouterProvider),
   // so watching it here rebuilt this provider - and disposed the old service

@@ -9828,6 +9828,53 @@
       "failed": { "type": "int" }
     }
   },
+  "dataFailureStorage": "Local storage is unavailable. Please restart the app.",
+  "@dataFailureStorage": {
+    "description": "Data-layer failure: a Hive/local storage operation failed"
+  },
+  "dataFailureInvalidData": "The saved data is invalid or could not be read.",
+  "@dataFailureInvalidData": {
+    "description": "Data-layer failure: stored data could not be parsed"
+  },
+  "dataFailureFileUnreadable": "The file could not be read.",
+  "@dataFailureFileUnreadable": {
+    "description": "Data-layer failure: a file could not be read"
+  },
+  "dataFailureInvalidFile": "The file format is not supported.",
+  "@dataFailureInvalidFile": {
+    "description": "Data-layer failure: the document is invalid or unsupported"
+  },
+  "dataFailureNoText": "No text could be extracted.",
+  "@dataFailureNoText": {
+    "description": "Data-layer failure: extraction produced no text"
+  },
+  "dataFailureServiceUnavailable": "A required service is unavailable. Try again.",
+  "@dataFailureServiceUnavailable": {
+    "description": "Data-layer failure: an LLM/OCR engine is not configured or unavailable"
+  },
+  "dataFailureServiceFailed": "The operation failed. Try again.",
+  "@dataFailureServiceFailed": {
+    "description": "Data-layer failure: an LLM/OCR engine failed"
+  },
+  "dataFailureNudgeCap": "Daily limit of {cap} nudges reached.",
+  "@dataFailureNudgeCap": {
+    "description": "Data-layer failure: the per-student daily nudge cap was reached",
+    "placeholders": {
+      "cap": { "type": "int" }
+    }
+  },
+  "dataFailureBackupInvalid": "The backup file is invalid.",
+  "@dataFailureBackupInvalid": {
+    "description": "Data-layer failure: the backup payload is malformed"
+  },
+  "dataFailureBackupFailed": "The backup could not be restored.",
+  "@dataFailureBackupFailed": {
+    "description": "Data-layer failure: applying a restore failed"
+  },
+  "dataFailureUnknown": "Something went wrong.",
+  "@dataFailureUnknown": {
+    "description": "Data-layer failure: unexpected exception"
+  },
   "questionTextRequired": "Question text is required",
   "@questionTextRequired": {
     "description": "Validation message shown when a question is saved with an empty stem"

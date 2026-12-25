@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -362,7 +363,7 @@ void main() {
         ));
       final result = await repository.markActedUpon('n1');
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to put'));
+      expect(result.failure?.code, DataFailureCode.storagePut);
     });
 
     test('markActedUpon persists acted-upon flag when write succeeds',
@@ -408,7 +409,7 @@ void main() {
         ));
       final result = await repository.deleteOld(7);
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to delete'));
+      expect(result.failure?.code, DataFailureCode.storageDelete);
     });
 
     test('deleteOld purges past a mid-loop failure and names the stuck id '
@@ -425,7 +426,7 @@ void main() {
         ));
       final result = await repository.deleteOld(7);
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('old2'));
+      expect(result.failure?.technicalDetail, contains('old2'));
       // The failure of old2 must not stop old3 from being purged.
       final remaining = (await repository.getByStudent('s1')).data!;
       expect(remaining.map((n) => n.id), ['old2']);
@@ -494,7 +495,7 @@ void main() {
       ));
 
       expect(overCap.isFailure, isTrue);
-      expect(overCap.error, contains('cap'));
+      expect(overCap.failure?.code, DataFailureCode.nudgeDailyCapReached);
       expect((await repository.getByStudent('s1')).data,
           hasLength(EngagementNudgeRepository.maxPerStudentPerDay));
       expect((await repository.getTodayCount('s1')).data,
@@ -520,7 +521,7 @@ void main() {
 
       expect(first.isSuccess, isTrue);
       expect(second.isFailure, isTrue);
-      expect(second.error, contains('already recorded today'));
+      expect(second.failure?.code, DataFailureCode.duplicateNudge);
       expect((await repository.getByStudent('s1')).data, hasLength(1));
     });
 

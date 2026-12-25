@@ -2,6 +2,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -23,7 +24,9 @@ class SessionRepository extends Repository<Session> {
   static final Logger _logger = const Logger('SessionRepository');
   final Clock _clock;
 
-  SessionRepository({Clock? clock}) : _clock = clock ?? SystemClock(), super(boxName: HiveBoxNames.sessionsTyped);
+  SessionRepository({Clock? clock})
+    : _clock = clock ?? SystemClock(),
+      super(boxName: HiveBoxNames.sessionsTyped);
 
   Future<Result<void>> init() async {
     return Result.capture(() async {
@@ -48,17 +51,24 @@ class SessionRepository extends Repository<Session> {
   }
 
   /// One student's sessions starting on [date]'s local calendar day.
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+  Future<Result<List<Session>>> getByDate(
+    String studentId,
+    DateTime date,
+  ) async {
     return Result.capture(() async {
       final start = date.dateOnly;
       // Calendar-day bound: DST-transition days are 23h/25h long, so a fixed
       // 24h span (`start.add(Timeouts.day)`) is not the next local midnight.
       final end = DateTime(start.year, start.month, start.day + 1);
       final all = box.values.toList();
-      final filtered = all.where((s) =>
-          s.studentId == studentId &&
-          !s.startTime.isBefore(start) &&
-          s.startTime.isBefore(end)).toList();
+      final filtered = all
+          .where(
+            (s) =>
+                s.studentId == studentId &&
+                !s.startTime.isBefore(start) &&
+                s.startTime.isBefore(end),
+          )
+          .toList();
       return filtered;
     }, context: 'getByDate');
   }
@@ -98,7 +108,9 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<List<Session>>> getByStudentAndSubject(
-      String studentId, String subjectId) async {
+    String studentId,
+    String subjectId,
+  ) async {
     return Result.capture(() async {
       final all = box.values.toList();
       return all
@@ -109,14 +121,18 @@ class SessionRepository extends Repository<Session> {
 
   /// Subject-scoped (a subject id belongs to one profile's subject), like
   /// [getBySubject]; no student filter is needed at this boundary.
-  Future<Result<List<Session>>> getRecentSessionsForSubject(String subjectId,
-      {int limit = 10}) async {
+  Future<Result<List<Session>>> getRecentSessionsForSubject(
+    String subjectId, {
+    int limit = 10,
+  }) async {
     return Result.capture(() async {
       final all = box.values.toList();
       final filtered = all.where((s) => s.subjectId == subjectId).toList();
-      filtered.sort((a, b) =>
-          b.startTime.millisecondsSinceEpoch
-              .compareTo(a.startTime.millisecondsSinceEpoch));
+      filtered.sort(
+        (a, b) => b.startTime.millisecondsSinceEpoch.compareTo(
+          a.startTime.millisecondsSinceEpoch,
+        ),
+      );
       return filtered.take(limit).toList();
     }, context: 'getRecentSessionsForSubject');
   }
@@ -152,7 +168,7 @@ class SessionRepository extends Repository<Session> {
   /// duration is scaled into the day-overlap so paused time stays excluded.
   Future<Result<int>> getTodayDurationMs(String studentId) async {
     final allResult = await getAll();
-    if (allResult.isFailure) return Result.failure(allResult.error);
+    if (allResult.isFailure) return Result.propagate(allResult);
     final now = _clock.now();
     final dayStart = now.dateOnly;
     final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
@@ -187,9 +203,10 @@ class SessionRepository extends Repository<Session> {
   /// a running session contributes its elapsed time and a midnight-spanning
   /// session only the share inside today.
   Future<Result<Map<String, int>>> getTodayDurationBySubject(
-      String studentId) async {
+    String studentId,
+  ) async {
     final allResult = await getAll();
-    if (allResult.isFailure) return Result.failure(allResult.error);
+    if (allResult.isFailure) return Result.propagate(allResult);
     final now = _clock.now();
     final dayStart = now.dateOnly;
     final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
@@ -198,7 +215,8 @@ class SessionRepository extends Repository<Session> {
       if (s.studentId != studentId) continue;
       final subjectId = s.subjectId;
       if (subjectId == null || subjectId.isEmpty) continue;
-      bySubject[subjectId] = (bySubject[subjectId] ?? 0) +
+      bySubject[subjectId] =
+          (bySubject[subjectId] ?? 0) +
           creditedStudyMsInWindow(s, dayStart, dayEnd, now);
     }
     return Result.success(bySubject);
@@ -214,7 +232,8 @@ class SessionRepository extends Repository<Session> {
       final all = box.values.toList();
       for (final s in all) {
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
-        final sEnd = s.endTime ??
+        final sEnd =
+            s.endTime ??
             (s.plannedDurationMinutes != null
                 ? s.startTime.add(Duration(minutes: s.plannedDurationMinutes!))
                 : null);
@@ -226,7 +245,12 @@ class SessionRepository extends Repository<Session> {
       return Result.success(false);
     } catch (e) {
       _logger.w('Error checking time conflict', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -234,25 +258,34 @@ class SessionRepository extends Repository<Session> {
   Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
     try {
       final all = box.values.toList();
-      return Result.success(all
-          .where((s) =>
-              s.studentId == studentId && s.status == SessionStatus.planned)
-          .toList());
+      return Result.success(
+        all
+            .where(
+              (s) =>
+                  s.studentId == studentId && s.status == SessionStatus.planned,
+            )
+            .toList(),
+      );
     } catch (e) {
       _logger.w('Error getting scheduled lessons', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.storageGetAll,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
   Future<Result<int>> getTodaySessionCount(String studentId) async {
     final todayResult = await getByDate(studentId, _clock.now());
-    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    if (todayResult.isFailure) return Result.propagate(todayResult);
     return Result.success(todayResult.data!.length);
   }
 
   Future<Result<int>> getTodayCompletedSessionCount(String studentId) async {
     final todayResult = await getByDate(studentId, _clock.now());
-    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    if (todayResult.isFailure) return Result.propagate(todayResult);
     return Result.success(todayResult.data!.where((s) => s.completed).length);
   }
 
@@ -265,8 +298,10 @@ class SessionRepository extends Repository<Session> {
   /// a focus summary, or an explicit `type: null` for an all-types total
   /// such as the daily study cap — so a new summary screen cannot
   /// silently mix session types by forgetting the argument.
-  Future<Result<int>> getWeeklyDurationMs(
-      {required String studentId, required SessionType? type}) async {
+  Future<Result<int>> getWeeklyDurationMs({
+    required String studentId,
+    required SessionType? type,
+  }) async {
     return Result.capture(() async {
       // Calendar week (Monday midnight to Monday midnight) from the canonical
       // helpers: a rolling 7×24h window drifts by an hour across DST and
@@ -276,11 +311,13 @@ class SessionRepository extends Repository<Session> {
       final weekEnd = startOfNextWeek(now);
       final all = box.values.toList();
       return all
-          .where((s) =>
-              s.studentId == studentId &&
-              !s.startTime.isBefore(weekStart) &&
-              s.startTime.isBefore(weekEnd) &&
-              (type == null || s.type == type))
+          .where(
+            (s) =>
+                s.studentId == studentId &&
+                !s.startTime.isBefore(weekStart) &&
+                s.startTime.isBefore(weekEnd) &&
+                (type == null || s.type == type),
+          )
           .fold<int>(0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     }, context: 'getWeeklyDurationMs');
   }
@@ -288,19 +325,25 @@ class SessionRepository extends Repository<Session> {
   /// Today's stats for one student's sessions of one explicit [type], or
   /// for every type when [type] is null. See [getWeeklyDurationMs] for why
   /// the type is required with no default (#2686).
-  Future<Result<Map<String, dynamic>>> getTodayStats(
-      {required String studentId, required SessionType? type}) async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({
+    required String studentId,
+    required SessionType? type,
+  }) async {
     final now = _clock.now();
     final sessionsResult = await getByDate(studentId, now);
-    if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
+    if (sessionsResult.isFailure) return Result.propagate(sessionsResult);
     final sessions = type == null
         ? sessionsResult.data!
         : sessionsResult.data!.where((s) => s.type == type).toList();
     final totalMs = sessions.fold<int>(
-        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
+      0,
+      (sum, s) => sum + creditedStudyDurationMs(s, now),
+    );
     final completed = sessions.where((s) => s.completed).length;
-    final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
-        sum + (s.plannedDurationMinutes ?? 0));
+    final plannedMinutes = sessions.fold<int>(
+      0,
+      (sum, s) => sum + (s.plannedDurationMinutes ?? 0),
+    );
 
     return Result.success({
       'totalMs': totalMs,
@@ -312,23 +355,35 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<Map<String, dynamic>>> getSubjectStats(
-      String studentId, String subjectId) async {
+    String studentId,
+    String subjectId,
+  ) async {
     final sessionsResult = await getBySubject(subjectId);
-    if (sessionsResult.isFailure) return Result.failure(sessionsResult.error);
+    if (sessionsResult.isFailure) return Result.propagate(sessionsResult);
     final sessions = sessionsResult.data!
         .where((s) => s.studentId == studentId)
         .toList();
     final now = _clock.now();
     final totalMs = sessions.fold<int>(
-        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
-    final totalQuestions = sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered);
-    final totalCorrect = sessions.fold<int>(0, (sum, s) => sum + s.correctAnswers);
+      0,
+      (sum, s) => sum + creditedStudyDurationMs(s, now),
+    );
+    final totalQuestions = sessions.fold<int>(
+      0,
+      (sum, s) => sum + s.questionsAnswered,
+    );
+    final totalCorrect = sessions.fold<int>(
+      0,
+      (sum, s) => sum + s.correctAnswers,
+    );
     return Result.success({
       'totalSessions': sessions.length,
       'totalDurationMs': totalMs,
       'totalQuestions': totalQuestions,
       'totalCorrect': totalCorrect,
-      'avgScore': totalQuestions > 0 ? (totalCorrect / totalQuestions * 100) : 0.0,
+      'avgScore': totalQuestions > 0
+          ? (totalCorrect / totalQuestions * 100)
+          : 0.0,
     });
   }
 
@@ -339,10 +394,14 @@ class SessionRepository extends Repository<Session> {
       final now = DateTime.now();
       final all = box.values.toList();
       return all
-          .where((s) =>
-              s.endTime == null &&
-              !s.completed &&
-              s.startTime.isBefore(now.subtract(Timeouts.recentSessionWindow)))
+          .where(
+            (s) =>
+                s.endTime == null &&
+                !s.completed &&
+                s.startTime.isBefore(
+                  now.subtract(Timeouts.recentSessionWindow),
+                ),
+          )
           .toList();
     }, context: 'getStaleOrphaned');
   }
@@ -357,12 +416,11 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getStudentStudyStreak(
     String studentId, {
     Set<DateTime> restDays = const {},
-  }) async =>
-      currentStreakLengthFromSessionsResult(
-        await getByStudent(studentId),
-        _clock.now(),
-        restDays: restDays,
-      );
+  }) async => currentStreakLengthFromSessionsResult(
+    await getByStudent(studentId),
+    _clock.now(),
+    restDays: restDays,
+  );
 
   /// The student's current study streak in days.
   ///

@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../errors/data_failure.dart';
 import '../errors/result.dart';
 import '../utils/logger.dart';
 
@@ -56,7 +57,11 @@ class Repository<T> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to put: $e', e);
-      return Result.failure('Failed to put: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -66,7 +71,11 @@ class Repository<T> {
       return Result.success(item);
     } catch (e) {
       _logger.w('Failed to get: $e', e);
-      return Result.failure('Failed to get: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -76,7 +85,11 @@ class Repository<T> {
       return Result.success(items);
     } catch (e) {
       _logger.w('Failed to get all: $e', e);
-      return Result.failure('Failed to get all: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -86,7 +99,11 @@ class Repository<T> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to delete: $e', e);
-      return Result.failure('Failed to delete: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

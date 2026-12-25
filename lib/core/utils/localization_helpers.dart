@@ -1,4 +1,5 @@
 import '../../l10n/generated/app_localizations.dart';
+import '../errors/data_failure.dart';
 
 String badgeName(String badgeId, AppLocalizations l10n) {
   return switch (badgeId) {
@@ -57,4 +58,54 @@ String planFocusLabel({
     return l10n?.planFocusWeakAreas ?? 'Focus on weak areas';
   }
   return l10n?.planPracticeAndReview ?? 'Practice and review';
+}
+
+/// Renders a structured data-layer [failure] in the user's language.
+///
+/// The data layer only returns codes and parameters; this is the UI
+/// boundary where they become text. Sizes are formatted with the active
+/// locale so comma-decimal languages read `25,0MB`.
+String dataFailureMessage(DataFailure failure, AppLocalizations l10n) {
+  return switch (failure.code) {
+    DataFailureCode.storageNotOpen ||
+    DataFailureCode.storageInit ||
+    DataFailureCode.storagePut ||
+    DataFailureCode.storageGet ||
+    DataFailureCode.storageGetAll ||
+    DataFailureCode.storageDelete ||
+    DataFailureCode.storageMigrationFailed =>
+      l10n.dataFailureStorage,
+    DataFailureCode.duplicateNudge ||
+    DataFailureCode.adherenceReadFailed ||
+    DataFailureCode.parentTopicNotFound =>
+      l10n.dataFailureInvalidData,
+    DataFailureCode.nudgeDailyCapReached =>
+      l10n.dataFailureNudgeCap(failure.params['cap'] as int? ?? 0),
+    DataFailureCode.fileReadFailed => l10n.dataFailureFileUnreadable,
+    DataFailureCode.invalidDocument => l10n.dataFailureInvalidFile,
+    DataFailureCode.noTextFound => l10n.dataFailureNoText,
+    DataFailureCode.ocrEngineUnavailable ||
+    DataFailureCode.llmUnavailable =>
+      l10n.dataFailureServiceUnavailable,
+    DataFailureCode.ocrEngineFailed ||
+    DataFailureCode.llmFailed ||
+    DataFailureCode.audioChunkFailed =>
+      l10n.dataFailureServiceFailed,
+    DataFailureCode.unsupportedBackupBox ||
+    DataFailureCode.missingBackupKey ||
+    DataFailureCode.invalidBackupKey ||
+    DataFailureCode.duplicateBackupKey ||
+    DataFailureCode.invalidBackupRecord ||
+    DataFailureCode.invalidBackupFormat ||
+    DataFailureCode.backupFileNotFound ||
+    DataFailureCode.backupPasswordRequired ||
+    DataFailureCode.backupDecryptionFailed ||
+    DataFailureCode.invalidBackupFilename =>
+      l10n.dataFailureBackupInvalid,
+    DataFailureCode.backupRestoreFailed ||
+    DataFailureCode.exportFailed ||
+    DataFailureCode.backupNotSupportedOnWeb =>
+      l10n.dataFailureBackupFailed,
+    DataFailureCode.unknown => l10n.dataFailureUnknown,
+  };
 }
