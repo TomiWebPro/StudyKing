@@ -16,7 +16,15 @@ import 'drawing_capture.dart';
 class CanvasDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
+
+  /// Intermediate recognition updates (after every stroke). Consumers should
+  /// update their answer preview, not treat this as a submission.
   final ValueChanged<String>? onTextRecognized;
+
+  /// Explicit submission of the recognized text (the Submit button in a
+  /// handwriting mode). Falls back to [onTextRecognized] when not provided.
+  final ValueChanged<String>? onTextSubmitted;
+
   final CanvasInputMode? inputMode;
   final ValueChanged<CanvasInputMode>? onInputModeChanged;
   final String? initialDrawing;
@@ -40,6 +48,7 @@ class CanvasDrawingWidget extends StatefulWidget {
     this.instruction,
     required this.onDrawingComplete,
     this.onTextRecognized,
+    this.onTextSubmitted,
     this.inputMode,
     this.onInputModeChanged,
     this.initialDrawing,
@@ -710,7 +719,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         // possibly-stale _recognizedText field.
         final recognizedText = _triggerRecognition();
         if (recognizedText != null) {
-          widget.onTextRecognized?.call(recognizedText);
+          (widget.onTextSubmitted ?? widget.onTextRecognized)
+              ?.call(recognizedText);
         } else if (!await _emitDrawingData()) {
           return;
         }

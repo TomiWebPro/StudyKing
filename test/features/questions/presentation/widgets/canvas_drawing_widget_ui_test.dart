@@ -19,6 +19,7 @@ Widget buildWidget({
   String? instruction,
   ValueChanged<Uint8List>? onDrawingComplete,
   ValueChanged<String>? onTextRecognized,
+  ValueChanged<String>? onTextSubmitted,
   CanvasInputMode? inputMode,
   ValueChanged<CanvasInputMode>? onInputModeChanged,
   String? initialDrawing,
@@ -41,6 +42,7 @@ Widget buildWidget({
         instruction: instruction,
         onDrawingComplete: onDrawingComplete ?? (_) {},
         onTextRecognized: onTextRecognized,
+        onTextSubmitted: onTextSubmitted,
         inputMode: inputMode,
         onInputModeChanged: onInputModeChanged,
         initialDrawing: initialDrawing,
@@ -959,6 +961,14 @@ void main() {
     });
 
     group('handwriting recognition integration', () {
+      Future<void> drawHorizontalStroke(WidgetTester tester, double y) async {
+        final gesture = await tester.startGesture(Offset(100, y));
+        await gesture.moveBy(const Offset(40, 0));
+        await gesture.moveBy(const Offset(40, 0));
+        await gesture.up();
+        await tester.pump();
+      }
+
       testWidgets('onTextRecognized callback is called when text is recognized', (tester) async {
         await tester.pumpWidget(buildWidget(
           showInputModeSelector: true,
@@ -1018,6 +1028,63 @@ void main() {
         await tester.pump();
 
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+      });
+
+      testWidgets('intermediate stroke recognition never calls onTextSubmitted',
+          (tester) async {
+        final recognized = <String>[];
+        final submitted = <String>[];
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: recognized.add,
+          onTextSubmitted: submitted.add,
+        ));
+        await tester.pump();
+
+        await drawHorizontalStroke(tester, 100);
+        await drawHorizontalStroke(tester, 140);
+
+        expect(recognized, isNotEmpty);
+        expect(recognized.last, '--');
+        expect(submitted, isEmpty);
+      });
+
+      testWidgets('submit in handwriting mode submits the cumulative text',
+          (tester) async {
+        final submitted = <String>[];
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextSubmitted: submitted.add,
+        ));
+        await tester.pump();
+
+        await drawHorizontalStroke(tester, 100);
+        await drawHorizontalStroke(tester, 140);
+        expect(submitted, isEmpty);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
+        await tester.pumpAndSettle();
+
+        expect(submitted, ['--']);
+      });
+
+      testWidgets('submit falls back to onTextRecognized without a submit callback',
+          (tester) async {
+        final recognized = <String>[];
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: recognized.add,
+        ));
+        await tester.pump();
+
+        await drawHorizontalStroke(tester, 100);
+        final beforeSubmit = recognized.length;
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
+        await tester.pumpAndSettle();
+
+        expect(recognized.length, greaterThan(beforeSubmit));
+        expect(recognized.last, '-');
       });
     });
 
