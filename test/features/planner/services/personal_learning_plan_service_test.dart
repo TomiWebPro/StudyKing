@@ -2748,6 +2748,42 @@ void main() {
           expect(adherenceRepo.records, isEmpty);
         });
 
+        test('uses the injected clock for the adherence day', () async {
+          // The row is dated by the clock's day, not the wall clock: with a
+          // fixed clock on yesterday, yesterday's plan day is the one that
+          // merges (pre-fix DateTime.now() found no plan day and skipped
+          // the record entirely).
+          final yesterday = DateTime.now().subtract(const Duration(days: 1));
+          final fixed =
+              DateTime(yesterday.year, yesterday.month, yesterday.day, 12);
+          final clockedService = PersonalLearningPlanService(
+            planRepository: planRepo,
+            adherenceRepository: adherenceRepo,
+            repository: masteryRepo,
+            clock: _FixedClock(fixed),
+          );
+          await planRepo.savePlan(_singleDayPlan(DailyPlan(
+            date: fixed,
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+            focus: 'Study',
+          )));
+
+          final result = await clockedService.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 10,
+            actualMinutes: 40,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(adherenceRepo.records.single.date, fixed);
+        });
+
         test('does not record adherence outside the plan', () async {
           // The plan ended days ago: a session now has no planned target
           // to adhere to and must not be recorded as a perfect day.

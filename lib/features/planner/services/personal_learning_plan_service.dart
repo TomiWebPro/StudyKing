@@ -832,7 +832,7 @@ class PersonalLearningPlanService {
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
-      final today = DateTime.now();
+      final today = _clock.now();
       final dayNumber = _getPlanDayNumber(plan, today);
       DailyPlan? todayPlan;
       if (dayNumber != null && dayNumber >= 1 && dayNumber <= plan.dailyPlans.length) {

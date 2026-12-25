@@ -11,10 +11,9 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show engagementAdherenceRepoProvider, settingsProvider;
+    show planOrchestratorProvider, settingsProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
-import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
@@ -22,7 +21,6 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
-import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
@@ -421,40 +419,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       return false;
     }
 
-    // Track plan adherence via InstrumentationService
+    // Track plan adherence through the canonical orchestrator: it skips
+    // rest days and merges the day's actuals into one row per calendar
+    // day instead of writing a raw row per session (#3419).
     try {
-      final planRepo = ref.read(planRepositoryProvider);
-      await planRepo.init();
-      final planResult = await planRepo.loadPlan(studentId);
-      final plan = planResult.data;
-      if (plan != null) {
-        final now = DateTime.now();
-        final todayPlan = plan.dailyPlans.where((d) =>
-            d.date.year == now.year &&
-            d.date.month == now.month &&
-            d.date.day == now.day).firstOrNull;
-        if (todayPlan != null) {
-          final adherenceRepo = ref.read(engagementAdherenceRepoProvider);
-          final initResult = await adherenceRepo.init();
-          if (initResult.isFailure) {
-            _logger.w('Failed to init plan adherence repository', initResult.error);
-          } else {
-            final instrumentation = InstrumentationService(
-              adherenceRepository: adherenceRepo,
-            );
-            final recordResult = await instrumentation.recordPlanAdherence(
-              studentId: studentId,
-              date: now,
-              plannedQuestions: todayPlan.targetQuestions,
-              actualQuestions: questionsAnswered,
-              plannedMinutes: todayPlan.targetMinutes,
-              actualMinutes: duration ~/ msPerMinute,
-            );
-            if (recordResult.isFailure) {
-              _logger.w('Failed to record plan adherence for $studentId: ${recordResult.error}');
-            }
-          }
-        }
+      final recordResult = await ref
+          .read(planOrchestratorProvider)
+          .recordActivity(
+            studentId: studentId,
+            actualMinutes: duration ~/ Duration.millisecondsPerMinute,
+            actualQuestions: questionsAnswered,
+          );
+      if (recordResult.isFailure) {
+        _logger.w('Failed to record plan adherence for $studentId',
+            recordResult.error);
       }
     } catch (e) {
       _logger.w('Failed to track plan adherence after session', e);
