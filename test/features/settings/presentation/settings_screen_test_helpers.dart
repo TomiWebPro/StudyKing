@@ -110,6 +110,7 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
+
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
     if (failAuxiliaryRead) {

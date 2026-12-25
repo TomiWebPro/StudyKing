@@ -38,8 +38,8 @@ import 'package:studyking/core/widgets/mermaid_diagram.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/core/widgets/practice_performance_card.dart';
-import 'package:studyking/core/widgets/responsive_dialog_shell.dart';
 import 'package:studyking/core/widgets/result_state_view.dart';
+import 'package:studyking/core/widgets/responsive_dialog_shell.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -542,21 +542,29 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     ),
   ),
   WidgetGoldenEntry(
+    name: 'status_icon',
+    files: ['status_icon.dart'],
+    height: 120,
+    assertTextScaleDiffers: false,
+    build: (context, l10n) => const Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        StatusIcon(Icons.check_circle, tone: StatusTone.positive),
+        StatusIcon(Icons.warning_amber, tone: StatusTone.warning),
+        StatusIcon(Icons.error_outline, tone: StatusTone.negative),
+        StatusIcon(Icons.info_outline, tone: StatusTone.neutral),
+      ],
+    ),
+  ),
+  WidgetGoldenEntry(
     name: 'focus_ring',
     files: ['focus_ring.dart'],
-    height: 120,
-    // Pure focus-ring decoration with no text.
+    height: 160,
     assertTextScaleDiffers: false,
-    build: (context, l10n) => FocusRing(
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        width: 160,
-        height: 48,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        ),
+    build: (context, l10n) => Center(
+      child: FocusRing(
+        borderRadius: BorderRadius.circular(12),
+        child: TextButton(onPressed: () {}, child: Text(l10n.save)),
       ),
     ),
   ),
@@ -564,30 +572,9 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     name: 'responsive_dialog_shell',
     files: ['responsive_dialog_shell.dart'],
     height: 420,
-    inset: false,
     build: (context, l10n) => ResponsiveDialogShell(
-      body: Text(l10n.deleteSubjectConfirmation),
-      actions: FilledButton(
-        onPressed: () {},
-        child: Text(l10n.confirm),
-      ),
-    ),
-  ),
-  WidgetGoldenEntry(
-    name: 'status_icon',
-    files: ['status_icon.dart'],
-    height: 120,
-    // Icons have a fixed pixel size and no text.
-    assertTextScaleDiffers: false,
-    build: (context, l10n) => Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (final tone in StatusTone.values)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: StatusIcon(Icons.star, tone: tone, size: 32),
-          ),
-      ],
+      body: Text(l10n.settings),
+      actions: TextButton(onPressed: () {}, child: Text(l10n.cancel)),
     ),
   ),
 ];

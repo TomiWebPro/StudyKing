@@ -32,7 +32,6 @@ class _FakeSettingsRepository extends SettingsRepository {
   int getSettingsCallCount = 0;
   bool failUpdate = false;
   bool failGet = false;
-  bool failProvider = false;
   bool failSaveKey = false;
 
   @override
@@ -50,12 +49,6 @@ class _FakeSettingsRepository extends SettingsRepository {
       apiBaseUrl: update.apiBaseUrl,
       selectedModel: update.selectedModel,
     );
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    if (failProvider) return Result.failure('Simulated provider failure');
     return Result.success(null);
   }
 
@@ -85,6 +78,26 @@ class _FlakySettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository that records the last [SettingsUpdate] it received and keeps
+/// the matching fields in its settings record, like the real Hive repository.
+class _RecordingSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  SettingsUpdate? lastUpdate;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_settings);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    lastUpdate = update;
+    _settings = _settings.copyWith(
+      selectedModel: update.selectedModel,
+      llmProviderName: update.llmProviderName,
+    );
     return Result.success(null);
   }
 }
@@ -314,17 +327,6 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('updateSettings propagates provider-save failure', () async {
-        final repo = _FakeSettingsRepository()..failProvider = true;
-        final controller = SettingsController(repo);
-        final result = await controller.updateSettings(
-          SettingsUpdate(apiKey: 'key'),
-          llmProvider: LlmProvider.openAI,
-        );
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('provider failure'));
-      });
-
       test('saveApiKey propagates secure-storage failure', () async {
         final repo = _FakeSettingsRepository()..failSaveKey = true;
         final controller = SettingsController(repo);
@@ -346,6 +348,38 @@ void main() {
         final result = await controller.saveApiKey('key');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Simulated load failure'));
+      });
+    });
+
+    group('SettingsController provider persistence (#585)', () {
+      test('updateSettings persists llmProvider into llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.lastUpdate!.llmProviderName, 'ollama');
+        expect(repo.lastUpdate!.selectedModel, 'llama3');
+        expect(controller.state.llmProviderName, 'ollama');
+      });
+
+      test('updateSettings without llmProvider does not touch llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'gpt-4o'),
+        );
+
+        expect(repo.lastUpdate!.llmProviderName, isNull);
       });
     });
 

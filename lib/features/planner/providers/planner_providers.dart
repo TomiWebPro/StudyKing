@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -323,9 +324,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
       final recordsResult = await _service.getAdherenceRecords();
       final records = recordsResult.data ?? [];
+      // A day can hold several adherence records (one per session).
+      // Decide completion from that day's mean score through the
+      // canonical aggregation, not from whichever record happens to
+      // come first (#522).
+      final scoresByDay =
+          PlanAdherenceRepository.meanAdherenceByDay(records);
       final annotatedPlans = plan.dailyPlans.map((day) {
-        final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
-        final isCompleted = record != null && record.adherenceScore >= 0.5;
+        final isCompleted = PlanAdherenceRepository.isDayCompleted(
+            scoresByDay[day.date.dateOnly]);
         return day.copyWith(isCompleted: isCompleted);
       }).toList();
       // Re-read state after the last await so a concurrent update is not

@@ -1567,6 +1567,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
+  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
+
+  @override
   String get type => 'Type';
 
   @override
@@ -4882,6 +4885,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recapNotAvailable => 'No recap is available for this lesson yet.';
 
   @override
+  String get recapUnavailable => 'The recap couldn\'t be loaded.';
+
+  @override
   String languageInstruction(String localeName) {
     return 'IMPORTANT: Respond in the same language as the student (locale: $localeName). Do not use English unless the student does.';
   }
@@ -6169,6 +6175,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get excludeSensitiveData => 'Exclude sensitive data';
 
   @override
+  String get includeSensitiveData => 'Include sensitive data';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Sensitive data will be excluded. You will need to re-enter your API key after restore.';
 
@@ -6500,9 +6509,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Practice directly in focus mode — no timer during practice';
 
   @override
-  String get fullPracticeSubtitle => 'Navigate to full practice session screen';
-
-  @override
   String get timerOnlyDescription =>
       'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.';
 
@@ -6573,9 +6579,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get fileAttached => 'File attached';
-
-  @override
-  String get recordAudio => 'Record audio';
 
   @override
   String get recordingComplete => 'Recording complete';
@@ -6947,17 +6950,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'API Key Required';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?';
-
-  @override
   String get configureApiKey => 'Configure API Key';
-
-  @override
-  String get maybeLater => 'Maybe Later';
 
   @override
   String get recommended => 'Recommended';
@@ -7970,6 +7963,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'not equal';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 
   @override
   String get failedToLoadQuestions => 'Could not load questions.';

@@ -1336,6 +1336,8 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1356,6 +1358,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         // Pre-#3343 main.dart gated this on `hasApiKey`, so the scheduler
         // never got a mentor and `_sendMentorNudges` returned immediately.

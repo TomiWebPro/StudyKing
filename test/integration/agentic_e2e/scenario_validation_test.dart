@@ -584,6 +584,7 @@ void main() {
         llmService: fakeLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
 
       final response = await loop.run(
@@ -620,6 +621,7 @@ void main() {
         llmService: confirmLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
       final confirmed = await confirmLoop.run(
         userMessage: 'Yes, set the break reminder.',

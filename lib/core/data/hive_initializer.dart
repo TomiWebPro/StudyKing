@@ -246,6 +246,7 @@ class HiveInitializer {
     visit<LessonRecapModel>(HiveBoxNames.lessonRecaps);
     visit<dynamic>(HiveBoxNames.idleTasks);
     visit<dynamic>(HiveBoxNames.bulkIngestionJobs);
+    visit<dynamic>(HiveBoxNames.chunkEmbeddings);
   }
 
   static final _types = _schema();

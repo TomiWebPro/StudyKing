@@ -2128,6 +2128,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(

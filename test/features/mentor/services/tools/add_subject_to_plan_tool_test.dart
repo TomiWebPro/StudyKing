@@ -387,6 +387,7 @@ void main() {
       expect(proposal['requiresConfirmation'], isTrue);
       expect(proposal['proposal']['targetDays'], 365);
       expect(proposal['proposal']['targetHoursPerDay'], 24);
+      gate.beginStudentTurn();
 
       // The student's confirmation arrives in a later turn (#3708).
       gate.beginStudentTurn();

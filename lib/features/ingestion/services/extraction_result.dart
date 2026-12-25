@@ -39,10 +39,11 @@ class ExtractionResult {
   final String? truncationNote;
 
   /// Non-fatal problems that did not discard the extracted text (e.g. some
-  /// ASR chunks failed but the rest transcribed). Unlike [errorMessage] these
-  /// keep the result successful; the pipeline persists them into
-  /// `extractionMeta` and surfaces them on [Source.errorMessage] so the
-  /// student is told part of the material failed (#2147).
+  /// ASR chunks failed but the rest transcribed, or PDF text dropped because
+  /// it had no Unicode mapping). Unlike [errorMessage] these keep the result
+  /// successful; the pipeline persists them into `extractionMeta` and
+  /// surfaces them on [Source.errorMessage] so the student is told part of
+  /// the material failed (#2147, #2226).
   final List<String> warnings;
 
   ExtractionResult({
