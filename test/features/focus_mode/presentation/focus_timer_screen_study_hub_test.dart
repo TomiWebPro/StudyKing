@@ -511,6 +511,7 @@ Widget _buildApp({
   required Widget child,
   required SubjectRepository subjectRepo,
   SubjectsRepositoryNotifier? subjectsNotifier,
+  SubjectsRepositoryNotifier Function()? subjectsNotifierFactory,
   SpacedRepetitionService? srService,
   MasteryGraphService? masteryGraphService,
   QuestionRepository? questionRepo,
@@ -527,7 +528,8 @@ Widget _buildApp({
     overrides: [
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
       studyTimerServiceProvider.overrideWithValue(timerService ?? _FakeStudyTimerService()),
-      subjectsRepositoryProvider.overrideWith(() => subjectsNotifier ?? _TestSubjectsNotifier(subjectRepo)),
+      subjectsRepositoryProvider.overrideWith(
+          subjectsNotifierFactory ?? () => subjectsNotifier ?? _TestSubjectsNotifier(subjectRepo)),
       spacedRepetitionServiceProvider.overrideWithValue(srService ?? _FakeSpacedRepetitionService([])),
       questionRepositoryProvider.overrideWithValue(questionRepo ?? _FakeQuestionRepository([])),
       if (focusPracticeService != null)
@@ -708,6 +710,30 @@ class _GrowingSubjectRepository extends SubjectRepository {
       Result.success(List.from(_subjects));
 }
 
+/// Subjects notifier whose build() waits on the next gate in [gates].
+/// Used to keep subjectsRepositoryProvider in AsyncLoading while the Study
+/// Hub renders, reproducing the first-read race (#1701).
+class _GatedSubjectsNotifier extends SubjectsRepositoryNotifier {
+  _GatedSubjectsNotifier(this.repoFactory, this.gates);
+
+  final SubjectRepository Function() repoFactory;
+  final List<Completer<void>> gates;
+
+  @override
+  Future<SubjectRepository> build() async {
+    if (gates.isNotEmpty) {
+      await gates.removeAt(0).future;
+    }
+    return repoFactory();
+  }
+}
+
+class _FailingSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('hive read failed');
+}
+
 /// Fails the first subject read, then succeeds: exercises error → retry.
 class _FlakySubjectRepository extends SubjectRepository {
   final List<Subject> subjects;
@@ -722,7 +748,6 @@ class _FlakySubjectRepository extends SubjectRepository {
     return Result.success(List.from(subjects));
   }
 }
-
 void main() {
   setUp(() async {
     _now;
@@ -2327,6 +2352,92 @@ void main() {
       await tester.pump();
       expect(tester.getRect(retry).right, lessThanOrEqualTo(360));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('FocusTimerScreen - subjects provider async (#1701)', () {
+    testWidgets('lists persisted subjects when the provider resolves after first open',
+        (tester) async {
+      final gate = Completer<void>();
+      final repo =
+          _FakeSubjectRepository([Subject(id: 's1', name: 'Mathematics')]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: repo,
+        subjectsNotifierFactory: () => _GatedSubjectsNotifier(() => repo, [gate]),
+      ));
+
+      // subjectsRepositoryProvider is still AsyncLoading on first read.
+      expect(find.text('Mathematics'), findsNothing);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Once it resolves, the persisted subject is listed - the hub must
+      // not stay on "No subjects yet" forever.
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('shows subjects again after the provider is invalidated',
+        (tester) async {
+      // The real notifier creates a new SubjectRepository on every build,
+      // so the rebuild after invalidate must resolve a fresh instance
+      // instead of reusing the stale one.
+      final firstRepo = _FakeSubjectRepository([]);
+      final rebuildRepo =
+          _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]);
+      var builds = 0;
+      final gates = <Completer<void>>[Completer<void>()..complete()];
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: firstRepo,
+        subjectsNotifierFactory: () => _GatedSubjectsNotifier(
+          () => builds++ == 0 ? firstRepo : rebuildRepo,
+          gates,
+        ),
+      ));
+      expect(find.text('No subjects yet'), findsOneWidget);
+
+      // The provider was invalidated (subject_list_screen retry/mutation
+      // paths) and its rebuild is gated.
+      final rebuildGate = Completer<void>();
+      gates.add(rebuildGate);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FocusTimerScreen)),
+        listen: false,
+      );
+      container.invalidate(subjectsRepositoryProvider);
+
+      // Returning from subject selection reloads the hub.
+      await tester.tap(find.widgetWithText(FilledButton, 'Add Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      rebuildGate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('failed getAll shows the error state instead of the empty state',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FailingSubjectRepository(),
+      ));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      // A failed read must never masquerade as "you have no subjects".
+      expect(find.text('No subjects yet'), findsNothing);
     });
   });
 

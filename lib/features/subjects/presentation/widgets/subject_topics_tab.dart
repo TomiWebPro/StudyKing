@@ -44,6 +44,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
   }
 
   Future<void> _loadTopics() async {
+    // Called again after the multi-await save flows (_addTopic,
+    // _editTopic, _editDependencies, _deleteTopic); leaving the tab while
+    // one of those is in flight must not setState on the disposed state.
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
       final topicRepo = ref.read(topicRepositoryProvider);

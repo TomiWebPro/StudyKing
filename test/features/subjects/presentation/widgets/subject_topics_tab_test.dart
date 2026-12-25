@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +32,10 @@ class _FakeTopicRepository extends TopicRepository {
   int _activeCreates = 0;
   int maxConcurrentCreates = 0;
 
+  /// When set, [create] blocks until it completes so a test can dispose
+  /// the tab while a save is still in flight (#1691).
+  Completer<void>? createGate;
+
   void seed(Topic topic) => _storage[topic.id] = topic;
   bool hasKey(String id) => _storage.containsKey(id);
 
@@ -44,6 +50,8 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<void>> create(Topic topic) async {
+    final gate = createGate;
+    if (gate != null) await gate.future;
     _activeCreates++;
     if (_activeCreates > maxConcurrentCreates) {
       maxConcurrentCreates = _activeCreates;
@@ -1505,6 +1513,51 @@ void main() {
       expect(fakeDepRepo.deleteCalls, ['t-1']);
       // Subject unlink was not reached after the failed cleanup.
       expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
+    });
+
+    testWidgets('disposing the tab during a pending save does not throw (#1691)',
+        (tester) async {
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Desc',
+        syllabusText: 'Syllabus',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Topic'));
+      await tester.pumpAndSettle();
+
+      // Start a save that stays in flight...
+      final gate = Completer<void>();
+      fakeTopicRepo.createGate = gate;
+      await tester.enterText(find.byType(TextField).first, 'Algebra II');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pump();
+
+      // ...and leave the tab before it completes.
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      await tester.pump();
+
+      // Completing the save reloads the topics; on the disposed tab that
+      // must be a no-op instead of setState-after-dispose.
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      // The pending save itself still completed.
+      expect((await fakeTopicRepo.get('t-1')).data?.title, 'Algebra II');
     });
 
     testWidgets('reorder drag handle is a labeled button (#3494)',
