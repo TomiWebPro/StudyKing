@@ -8,8 +8,11 @@ import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 
@@ -48,6 +51,20 @@ class _FakeLessonRepository extends LessonRepository {
     return Result.success(
       _lessons.where((l) => l.subjectId == subjectId).toList(),
     );
+  }
+}
+
+class _FakeTopicRepository extends TopicRepository {
+  final List<Topic> topics;
+
+  _FakeTopicRepository(this.topics);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async {
+    return Result.success(topics.where((t) => t.id == id).firstOrNull);
   }
 }
 
@@ -380,52 +397,68 @@ void main() {
       expect(find.text('No lessons yet'), findsOneWidget);
     });
 
-    testWidgets('navigates to lesson detail with correct arguments', (
-      tester,
-    ) async {
-      final repo = _FakeLessonRepository([
-        _lesson(id: 'l1', subjectId: testSubjectId, title: 'Algebra'),
-      ]);
+    testWidgets(
+      'navigates to lesson detail with the topic title, not the lesson title',
+      (tester) async {
+        final repo = _FakeLessonRepository([
+          _lesson(id: 'l1', subjectId: testSubjectId, title: 'Algebra Basics'),
+        ]);
+        final topicRepo = _FakeTopicRepository([
+          Topic(
+            id: 'topic-1',
+            subjectId: testSubjectId,
+            title: 'Atomic Structure',
+            description: '',
+            syllabusText: '',
+          ),
+        ]);
 
-      LessonDetailArgs? capturedArgs;
-      final observer = TestNavigatorObserver();
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            navigatorObservers: [observer],
-            onGenerateRoute: (settings) {
-              if (settings.name == AppRoutes.lessonDetail) {
-                capturedArgs = settings.arguments as LessonDetailArgs;
-                return MaterialPageRoute(
-                  builder: (_) =>
-                      const Scaffold(body: Text('Lesson Detail Page')),
-                  settings: settings,
-                );
-              }
-              return null;
-            },
-            home: Scaffold(
-              body: SubjectLessonsTab(
-                subjectId: testSubjectId,
-                lessonRepository: repo,
+        LessonDetailArgs? capturedArgs;
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              topicRepositoryProvider.overrideWithValue(topicRepo),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              navigatorObservers: [observer],
+              onGenerateRoute: (settings) {
+                if (settings.name == AppRoutes.lessonDetail) {
+                  capturedArgs = settings.arguments as LessonDetailArgs;
+                  return MaterialPageRoute(
+                    builder: (_) =>
+                        const Scaffold(body: Text('Lesson Detail Page')),
+                    settings: settings,
+                  );
+                }
+                return null;
+              },
+              home: Scaffold(
+                body: SubjectLessonsTab(
+                  subjectId: testSubjectId,
+                  lessonRepository: repo,
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Algebra'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Algebra Basics'));
+        await tester.pumpAndSettle();
 
-      expect(observer.pushedRoutes, hasLength(2));
-      expect(capturedArgs, isNotNull);
-      expect(capturedArgs!.lessonId, 'l1');
-      expect(capturedArgs!.topicId, 'topic-1');
-      expect(capturedArgs!.subjectId, testSubjectId);
-    });
+        expect(observer.pushedRoutes, hasLength(2));
+        expect(capturedArgs, isNotNull);
+        expect(capturedArgs!.lessonId, 'l1');
+        expect(capturedArgs!.topicId, 'topic-1');
+        expect(capturedArgs!.subjectId, testSubjectId);
+        // #2598: the tutor receives the topic title; the lesson title is
+        // only the lesson's own name.
+        expect(capturedArgs!.topicTitle, 'Atomic Structure');
+      },
+    );
 
     testWidgets('shows "0 blocks" for lesson with no blocks', (tester) async {
       final repo = _FakeLessonRepository([

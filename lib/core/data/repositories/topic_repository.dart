@@ -78,11 +78,16 @@ class TopicRepository extends Repository<Topic> {
   }
 
   Future<Result<List<Topic>>> getRootTopics() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      return all.where((t) => t.parentId == null).toList();
-    }, context: 'getRootTopics');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for root lookup (read failure, not an empty list)',
+        getAllResult.error,
+      );
+      return Result.failure(getAllResult.error);
+    }
+    final all = getAllResult.data ?? [];
+    return Result.success(all.where((t) => t.parentId == null).toList());
   }
 
   Future<Result<void>> addParent(Topic topic, String parentId) async {

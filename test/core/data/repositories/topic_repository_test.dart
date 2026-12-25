@@ -65,6 +65,36 @@ class _FakeTopicRepository extends TopicRepository {
   // so failure-propagation tests exercise the production code path.
 }
 
+/// Read failures must not look like "nothing stored" (#2614).
+class _FailingReadTopicRepository extends TopicRepository {
+  @override
+  Future<Result<Topic?>> get(String id) async {
+    return Result.failure('topic read failed');
+  }
+
+  @override
+  Future<Result<List<Topic>>> getAll() async {
+    return Result.failure('topic list read failed');
+  }
+}
+
+/// Write failures must reach the caller instead of being discarded (#2614).
+class _FailingWriteTopicRepository extends TopicRepository {
+  final Topic? parent;
+
+  _FailingWriteTopicRepository({this.parent});
+
+  @override
+  Future<Result<Topic?>> get(String id) async {
+    return Result.success(parent);
+  }
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    return Result.failure('topic write failed');
+  }
+}
+
 Topic createTestTopic({
   String id = 'topic-1',
   String subjectId = 'subject-1',
@@ -388,6 +418,39 @@ void main() {
         expect(stored.data?.description, 'Description text');
         expect(stored.data?.sortOrder, 5);
         expect(stored.data?.syllabusText, 'Syllabus content');
+      });
+    });
+
+    group('failure propagation', () {
+      test('getRootTopics returns failure when the read fails', () async {
+        final repo = _FailingReadTopicRepository();
+
+        final result = await repo.getRootTopics();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic list read failed'));
+      });
+
+      test('addParent returns failure when the parent read fails', () async {
+        final repo = _FailingReadTopicRepository();
+
+        final result =
+            await repo.addParent(createTestTopic(id: 'child-1'), 'parent-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic read failed'));
+      });
+
+      test('addParent returns failure when the topic write fails', () async {
+        final repo = _FailingWriteTopicRepository(
+          parent: createTestTopic(id: 'parent-1', subjectId: 's1'),
+        );
+
+        final result =
+            await repo.addParent(createTestTopic(id: 'child-1'), 'parent-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic write failed'));
       });
     });
 
