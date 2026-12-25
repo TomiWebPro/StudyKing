@@ -399,7 +399,10 @@ class _ChangingTracker extends _FakeStudyProgressTracker {
   int calls = 0;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     calls++;
     if (calls == 1) {
       return Result.success({'accuracy': 10, 'weeklyActivity': 1});
