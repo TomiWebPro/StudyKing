@@ -19,6 +19,9 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -355,6 +358,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -401,6 +405,8 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (studentIdService != null)
+        studentIdServiceProvider.overrideWithValue(studentIdService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
       if (onboardingService != null)
@@ -429,6 +435,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -451,6 +458,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    studentIdService: studentIdService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,

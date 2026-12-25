@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -148,6 +149,33 @@ class _FailingClearService extends DataBackupService {
   }
 }
 
+/// Wraps a real [RestoreTarget] whose writes wait for [gate], so a test can
+/// start a second restore while the first one is still running.
+class _GatedRestoreTarget implements RestoreTarget {
+  _GatedRestoreTarget(this.inner, this.gate);
+
+  final RestoreTarget inner;
+  final Future<void> gate;
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    await gate;
+    await inner.writeAll(records);
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
 /// Wraps a real [RestoreTarget] but throws on read, simulating a failure
 /// while snapshotting boxes before any clear runs.
 class _ThrowingReadTarget implements RestoreTarget {
@@ -171,6 +199,16 @@ class _ThrowingReadTarget implements RestoreTarget {
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+class _GatedRestoreService extends DataBackupService {
+  _GatedRestoreService(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) =>
+      _GatedRestoreTarget(super.openRestoreTarget(name), gate);
 }
 
 /// Throws on snapshot read for one box, before any clear has run.
@@ -1185,6 +1223,67 @@ void main() {
 
         expect(applied.isSuccess, isTrue);
         expect(sessions.get(asciiKey), 'ok');
+      });
+
+      test('skips legacy identity boxes instead of aborting (#2358)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final identity = await Hive.openBox(HiveBoxNames.studentId);
+        await identity.put('id', 'device-student');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.studentId: [
+            {'_backupKey': 'id', '_backupValue': 'backup-student'},
+          ],
+          HiveBoxNames.dbVersion: [
+            {'_backupKey': 'version', '_backupValue': 99},
+          ],
+          HiveBoxNames.sessions: [
+            {'_backupKey': 's1', '_backupValue': 'restored'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isSuccess, isTrue);
+        expect(identity.get('id'), 'device-student',
+            reason: 'the device student id stays authoritative');
+        expect(sessions.get('s1'), 'restored');
+        expect(result.data!.skippedRecords, 2,
+            reason: 'legacy identity records are reported as skipped');
+      });
+
+      test('rejects a second restore while one is running (#2391)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final gate = Completer<void>();
+        final gated = _GatedRestoreService(gate.future);
+
+        final first = gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'first', '_backupValue': 'v1'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        // The first restore holds the guard while its write is blocked.
+        final second = await gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'second', '_backupValue': 'v2'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(second.isFailure, isTrue);
+        expect(second.error, contains('already in progress'));
+
+        gate.complete();
+        expect((await first).isSuccess, isTrue);
+        expect(sessions.get('first'), 'v1');
+        expect(sessions.get('second'), isNull);
+
+        // The guard is released once the first restore finishes.
+        final third = await gated.applyRestore({
+          HiveBoxNames.sessions: [
+            {'_backupKey': 'third', '_backupValue': 'v3'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(third.isSuccess, isTrue);
+        expect(sessions.get('third'), 'v3');
       });
 
       test('uses the reconciled student key for restored learning preferences', () async {

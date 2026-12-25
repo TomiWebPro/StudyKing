@@ -77,6 +77,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// are rejected in the export dialog before any file is written (#1503).
   static const int _minBackupPasswordLength = 8;
 
+  /// True while an import/restore is running: the import tile is disabled
+  /// and a second entry is rejected so two restores cannot interleave
+  /// (#2391).
+  bool _importInProgress = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -600,6 +605,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onExportBackup: _exportBackup,
                 onImportBackup: _importBackup,
                 onAutoBackup: _showAutoBackupDialog,
+                isImporting: _importInProgress,
               ),
             ]),
             _section(l10n.aboutSection, [
@@ -677,7 +683,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       );
 
-  Widget _tile(String title, String subtitle, IconData icon, VoidCallback onTap) {
+  Widget _tile(String title, String subtitle, IconData icon, VoidCallback? onTap) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
@@ -1823,6 +1829,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<void> _importBackup() async {
+    if (_importInProgress) return;
+    setState(() => _importInProgress = true);
+    try {
+      await _runImportBackup();
+    } finally {
+      if (mounted) setState(() => _importInProgress = false);
+    }
+  }
+
+  Future<void> _runImportBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
       final pickResult = await FilePicker.pickFiles(
@@ -1895,6 +1911,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      // Legacy identity boxes from pre-split backups are dropped here: the
+      // device student id and schema version stay authoritative (#2358) and
+      // applyRestore also skips them if a backup reaches it directly.
       final data = backupData
         ..removeWhere((name, _) =>
             !HiveBoxNames.allBackupBoxes.contains(name) ||
@@ -1953,8 +1972,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // but whose keys embed the previous id.
       final backupStudentId =
           DataBackupService.deriveBackupStudentId(filteredData);
-      final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
-      final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
+      final studentIdResult = ref.read(studentIdServiceProvider).getStudentId();
+      if (studentIdResult.isFailure) {
+        // A failed read must never degrade to '' : the import would relabel
+        // every record (and the remap keys) under an empty student (#2390).
+        _logger.w(
+          'Could not read the current student id; aborting the import',
+          studentIdResult.error,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.importFailedWithError(
+                  studentIdResult.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      final currentStudentId = studentIdResult.data ?? '';
+      if (backupStudentId != null && currentStudentId.isEmpty) {
+        _logger.w('Current student id is empty; skipping the student-id remap');
+      }
+      final idMismatch = backupStudentId != null &&
+          currentStudentId.isNotEmpty &&
+          backupStudentId != currentStudentId;
 
       // Storage keys derived from the previous student id (availability and
       // plan-context entries, agent-memory keys). Passed to applyRestore so
@@ -2124,7 +2169,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<Set<String>?> _showSelectiveRestoreDialog(
       AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
     final allKeys = data.keys.toList();
-    final selected = Set<String>.from(allKeys);
+    // Legacy identity boxes only restore as no-ops: deselect them so the
+    // default selection is a real restore (#2358).
+    final selected = Set<String>.from(
+      allKeys.where((key) => !DataBackupService.legacyBackupBoxes.contains(key)),
+    );
 
     return showDialog<Set<String>>(
       context: context,
