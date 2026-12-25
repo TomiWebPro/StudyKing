@@ -445,6 +445,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     required AppLocalizations l10n,
     String? name,
   }) async {
+    // #3454: a second call while one generation is in flight would persist a
+    // second plan and race the active-plan pointer; keep the first run.
+    if (state.isGenerating) return;
     state = state.clearMessages().copyWith(isGenerating: true);
 
     try {
@@ -485,6 +488,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     String? name,
     String? existingPlanId,
   }) async {
+    // #3454: same re-entry rejection as generatePlan - one run at a time.
+    if (state.isGenerating) return;
     // Reject duplicate subjects within the input — same guard as
     // addSubjectToPlan (planner_providers.dart). The widget also checks
     // for immediate feedback, but this keeps the provider self-protecting.
