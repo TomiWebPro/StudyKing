@@ -5371,6 +5371,14 @@
   "@calendar": {
     "description": "Tab label for calendar view"
   },
+  "calendarRestDay": "Rest day",
+  "@calendarRestDay": {
+    "description": "Day-cell semantics suffix for a rest day in the planner calendar"
+  },
+  "calendarMilestoneDeadline": "Milestone deadline",
+  "@calendarMilestoneDeadline": {
+    "description": "Day-cell semantics suffix for a day with a roadmap milestone deadline"
+  },
   "redistribute": "Redistribute",
   "@redistribute": {
     "description": "Button label to redistribute workload"
