@@ -395,9 +395,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get comingSoon => 'Coming soon';
-
-  @override
   String get spacedRepetition => 'Spaced Repetition';
 
   @override
@@ -1575,12 +1572,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
-  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
-
-  @override
-  String get nextQuestion => 'Next Question';
-
-  @override
   String get type => 'Type';
 
   @override
@@ -1617,9 +1608,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get typeYourAnswerHere => 'Type your answer here...';
 
   @override
-  String get writeYourEssayAnswer => 'Write your essay answer...';
-
-  @override
   String get questionTypeNotSupported =>
       'This question type is not yet supported in this view.';
 
@@ -1640,9 +1628,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get diagram => 'Diagram';
-
-  @override
-  String get graphQuestion => 'Graph';
 
   @override
   String get stepByStep => 'Step-by-Step';
@@ -2581,9 +2566,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String errorWithMessage(String error) {
     return 'Error: $error';
   }
-
-  @override
-  String get questionTypeDefault => 'Question';
 
   @override
   String get durationSeparator => ' ';
@@ -4760,9 +4742,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Failed to set wellbeing reminder. Please try again.';
 
   @override
-  String get toolGenerateBlocksFail => 'Failed to generate lesson blocks';
-
-  @override
   String toolCreatePlanResult(String course, int days) {
     return 'Plan created for $course over $days days';
   }
@@ -5839,9 +5818,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noExtractedText => 'No extracted text available';
-
-  @override
-  String get sourceContentSection => 'Source Content';
 
   @override
   String sourceContentCount(int count) {
@@ -7691,12 +7667,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.';
 
   @override
-  String get noBackgroundJobs => 'No background jobs in progress';
-
-  @override
-  String get noFilesSelected => 'No files selected';
-
-  @override
   String get removeFile => 'Remove';
 
   @override
@@ -7719,9 +7689,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get flashcardShowAnswer => 'Show answer';
-
-  @override
-  String get flashcardTapToReveal => 'Tap the card to reveal the answer';
 
   @override
   String get flashcardAgain => 'Again';
@@ -7828,21 +7795,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enterModelId => 'Enter model ID';
-
-  @override
-  String get secureEndpointRequired =>
-      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
-
-  @override
-  String get confirmEndpoint => 'Send a test request to this endpoint?';
-
-  @override
-  String get localHttpWarning =>
-      'HTTP sends your study data without encryption. Use only a trusted local network.';
-
-  @override
-  String get webSessionKeys =>
-      'In a browser, API keys are kept only for this session.';
 
   @override
   String get acceptableAnswersLabel =>
@@ -8019,6 +7971,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'not equal';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 
   @override
   String get failedToLoadQuestions => 'Could not load questions.';

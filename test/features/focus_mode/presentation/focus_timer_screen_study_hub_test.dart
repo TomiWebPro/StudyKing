@@ -1057,7 +1057,7 @@ void main() {
       questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
       await tester.tap(find.text('Math'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ListTile, l10n.fullPracticeSubtitle), findsOneWidget);
+      expect(find.widgetWithText(ListTile, l10n.dueForReviewSubtitle), findsOneWidget);
     });
 
     testWidgets('weak areas button asks for answers before it praises', (tester) async {

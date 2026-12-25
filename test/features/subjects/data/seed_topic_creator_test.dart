@@ -138,9 +138,8 @@ void main() {
       expect(child.parentId, root.id);
       expect(grandchild.parentId, child.id);
 
-      // The hierarchy has one persisted source of truth: seeding supplies
-      // only parentId links; TopicRepository derives the childTopicIds
-      // mirror from those links when it persists the batch.
+      // Parent links are the source of truth; TopicRepository derives the
+      // denormalized childTopicIds mirror from them when persisting.
       expect(root.childTopicIds, [child.id]);
       expect(child.childTopicIds, [grandchild.id]);
       expect(grandchild.childTopicIds, isEmpty);
