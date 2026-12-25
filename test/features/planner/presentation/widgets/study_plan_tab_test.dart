@@ -361,6 +361,10 @@ void main() {
       await tester.tap(find.text('Dismiss All Missed'));
       await tester.pumpAndSettle();
 
+      // Dismissing all missed lessons is destructive and asks first (#2134).
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+
       expect(service.dismissCalls, 1);
       // The failed Result is surfaced by the tab error banner ...
       expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);

@@ -189,6 +189,12 @@ void main() {
         'lib/features/practice/presentation/screens/exam_session_screen.dart',
         'lib/features/practice/presentation/screens/practice_screen.dart',
         'lib/features/practice/presentation/widgets/practice_session_question_card.dart',
+        // Tutor handwriting dialog (#3757): the same intentional teaching ->
+        // questions dependency as practice_session_question_card.dart above
+        // (the drawing canvas widget is owned by the questions feature). The
+        // dialog was split out of the allowlisted tutor_screen.dart, so this
+        // entry preserves the existing policy rather than widening it.
+        'lib/features/teaching/presentation/widgets/drawing_canvas_dialog.dart',
         'lib/features/practice/data/repositories/topic_dependency_repository.dart',
         'lib/features/practice/data/repositories/question_evaluation_repository.dart',
         'lib/features/practice/data/repositories/mastery_graph_repository.dart',

@@ -35,7 +35,6 @@ lib/features/mentor/presentation/mentor_screen.dart 17
 lib/features/planner/presentation/planner_screen.dart 1
 lib/features/planner/presentation/widgets/catch_up_sheet.dart 1
 lib/features/planner/presentation/widgets/lesson_booking_sheet.dart 5
-lib/features/planner/presentation/widgets/missed_lessons_section.dart 1
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
 lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
 lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
@@ -55,7 +54,7 @@ lib/features/sessions/presentation/session_history_screen.dart 4
 lib/features/sessions/presentation/session_tracker_screen.dart 2
 lib/features/settings/presentation/api_config_screen.dart 2
 lib/features/settings/presentation/profile_screen.dart 3
-lib/features/settings/presentation/settings_screen.dart 19
+lib/features/settings/presentation/settings_screen.dart 18
 lib/features/subjects/presentation/subject_detail_screen.dart 6
 lib/features/subjects/presentation/widgets/subject_topics_tab.dart 4
 lib/features/teaching/presentation/tutor_screen.dart 13

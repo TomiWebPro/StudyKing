@@ -1167,6 +1167,32 @@
   "@backupAndRestore": {
     "description": "Section title for backup & restore in settings"
   },
+  "storageRecoveryNeeded": "Algunos registros de estudio no se pudieron leer durante la actualización del almacenamiento",
+  "@storageRecoveryNeeded": {
+    "description": "Title of the quarantine warning tile in settings"
+  },
+  "storageRecoveryDescription": "{count, plural, =1{1 registro se conservó de forma segura en cuarentena cifrada.} other{{count} registros se conservaron de forma segura en cuarentena cifrada.}}",
+  "@storageRecoveryDescription": {
+    "description": "Subtitle of the quarantine warning tile, with the number of preserved records",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "storageRecoveryComplete": "Se recuperaron todos los registros conservados.",
+  "@storageRecoveryComplete": {
+    "description": "Snackbar when every quarantined record was moved back into its box"
+  },
+  "storageRecoveryPartial": "{count, plural, =0{Los registros aún no se pudieron recuperar y permanecen en cuarentena.} =1{Se recuperó 1 registro; el resto permanece en cuarentena.} other{Se recuperaron {count} registros; el resto permanece en cuarentena.}}",
+  "@storageRecoveryPartial": {
+    "description": "Snackbar when only some quarantined records could be recovered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backupAndRestoreTooltip": "Copia de seguridad y restaurar",
   "@backupAndRestoreTooltip": {
     "description": "Semantic tooltip for backup and restore action"
@@ -2306,11 +2332,9 @@
   "@thisWeek": {
     "description": "Label for this week stat"
   },
-  "lowAdherenceDays": "Días bajos",
   "@lowAdherenceDays": {
     "description": "Label for days with adherence below the low threshold on the plan adherence card"
   },
-  "adherenceWeeklyTrend": "Tendencia de 7 días",
   "@adherenceWeeklyTrend": {
     "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
@@ -2406,7 +2430,7 @@
       }
     }
   },
-  "weakAreasAccuracy": "Áreas por mejorar (precisión < 60 %)",
+  "weakAreasAccuracy": "Áreas por mejorar (precisión < 70 %)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },
@@ -2677,7 +2701,6 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
-  "dismiss": "Descartar",
   "@dismiss": {
     "description": "Button to dismiss a nudge"
   },
@@ -5738,6 +5761,13 @@
       "days": { "type": "int" }
     }
   },
+  "welcomeBackExtendedDays": "¡Bienvenido de nuevo! Han pasado {days} días. Empecemos con una sesión corta y enfocada.",
+  "@welcomeBackExtendedDays": {
+    "description": "Mensaje de bienvenida tras una ausencia más larga (14+ días)",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
   "absenceDetectedTitle": "Ausencia detectada",
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
@@ -5816,6 +5846,10 @@
   "dismissAllMissed": "Descartar todas las perdidas",
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
+  },
+  "dismissAllMissedConfirm": "¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.",
+  "@dismissAllMissedConfirm": {
+    "description": "Mensaje de confirmación antes de descartar todas las lecciones perdidas"
   },
   "dismissSession": "Descartar sesión",
   "@dismissSession": {
@@ -6628,6 +6662,16 @@
   "@backupBoxDbVersion": {
     "description": "Backup box display name for database version"
   },
+  "backupBoxBulkIngestionJobs": "Ingesta masiva",
+  "backupBoxConceptMaps": "Mapas conceptuales",
+  "backupBoxFlashcards": "Tarjetas de repaso",
+  "backupBoxIdleTasks": "Tareas en segundo plano",
+  "backupBoxLearningPreferences": "Preferencias de aprendizaje",
+  "backupBoxLessonFeedback": "Comentarios de lecciones",
+  "backupBoxLessonRecaps": "Resúmenes de clases",
+  "backupBoxPlanAdvisorSuggestions": "Sugerencias del asesor de planes",
+  "backupBoxPlanContext": "Contexto del plan",
+  "backupBoxStudyGuides": "Guías de estudio",
   "apiKeyPlaintextWarning": "Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.",
   "@apiKeyPlaintextWarning": {
     "description": "Warning when exporting backup with sensitive data included"
@@ -7119,6 +7163,10 @@
   "reprocess": "Reprocesar",
   "@reprocess": {
     "description": "Button label to reprocess a source"
+  },
+  "sourceProcessingInterrupted": "El procesamiento se interrumpió por un reinicio de la aplicación. Reprocesa esta fuente para continuar.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
   },
   "sourcesCount": "{count, plural, =1{1 fuente} other{{count} fuentes}}",
   "@sourcesCount": {
