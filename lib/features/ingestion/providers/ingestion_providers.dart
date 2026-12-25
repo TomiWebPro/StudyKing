@@ -48,10 +48,12 @@ final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
+  final locale = ref.watch(localeProvider);
   final pipeline = TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
+    localeName: locale.languageCode,
   );
   ref.onDispose(pipeline.dispose);
   return pipeline;
@@ -68,7 +70,7 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final transcriptionPipeline = ref.watch(transcriptionPipelineProvider);
   final ocrMode = ref.watch(ocrModeProvider);
-  return DocumentExtractor(
+  final extractor = DocumentExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
@@ -76,12 +78,22 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
     asrEngine: asrEngine,
     transcriptionPipeline: transcriptionPipeline,
   );
+  // DocumentExtractor owns OCR/ASR/HTTP resources: dispose it when this
+  // provider rebuilds (locale/model/OCR-mode change) or the container tears
+  // down, matching webScraperProvider below (#2537).
+  ref.onDispose(extractor.dispose);
+  return extractor;
+});
+
+final scrapeCacheProvider = Provider<HiveScrapeCache>((ref) {
+  final cache = HiveScrapeCache(ttl: const Duration(hours: 24));
+  ref.onDispose(cache.dispose);
+  return cache;
 });
 
 final webScraperProvider = Provider<WebScraper>((ref) {
-  final cache = HiveScrapeCache(ttl: const Duration(hours: 24));
   final scraper = WebScraper(
-    cache: cache,
+    cache: ref.watch(scrapeCacheProvider),
     politenessDelay: const Duration(seconds: 1),
   );
   ref.onDispose(scraper.dispose);
@@ -170,6 +182,11 @@ final bulkIngestionServiceProvider =
   final idleExecutor = ref.watch(idleExecutorProvider);
   final service = BulkIngestionService(
     pipeline: pipeline,
+    // Resolve the live pipeline per queued job (#4066): contentPipelineProvider
+    // rebuilds on locale/model/OCR-mode switches and disposes the previous
+    // extractors (closing their HTTP clients), while this service must stay
+    // stable for the container lifetime (#1983).
+    pipelineResolver: () => ref.read(contentPipelineProvider),
     idleExecutor: idleExecutor,
     boxOpener: ref.read(bulkIngestionBoxOpenerProvider),
   );

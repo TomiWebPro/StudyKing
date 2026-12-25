@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -171,6 +172,9 @@ class StudyTable extends StatelessWidget {
                   for (var j = 0; j < width; j++)
                     Semantics(
                       header: i == 0,
+                      role: i == 0
+                          ? SemanticsRole.columnHeader
+                          : SemanticsRole.cell,
                       child: Container(
                         constraints: const BoxConstraints(
                           minWidth: 76,

@@ -2,7 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'day_boundary_providers.dart' show dayBoundaryProvider;
 
 abstract final class _PlanProviders {
   static final Logger _logger = const Logger('PlanProviders');
@@ -56,7 +57,14 @@ class DailyProgress {
   });
 }
 
+/// Monotonic counter bumped after every successful plan mutation (notifier
+/// actions and agent-tool writes). `planProgressProvider` watches it so the
+/// progress card recomputes instead of serving a stale cached future until
+/// the app restarts or the active plan changes (#2122).
+final planRevisionProvider = StateProvider<int>((ref) => 0);
+
 final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
+  ref.watch(planRevisionProvider);
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
@@ -72,8 +80,9 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
 
-  final now = ref.watch(clockProvider).now();
-  final todayStart = now.dateOnly;
+  // Watching the day boundary (not sampling the clock once) recomputes
+  // "today" after midnight while the process keeps running (#1945).
+  final todayStart = ref.watch(dayBoundaryProvider);
 
   int plannedMinutesToday = 0;
   int plannedQuestionsToday = 0;

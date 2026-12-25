@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
@@ -16,6 +18,30 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
+
+/// Read-only [List] of identical bytes that counts element reads, so a test
+/// can prove an archive entry was never inflated (#4026).
+class _CountingImageBytes extends ListBase<int> {
+  _CountingImageBytes(this.length, this.value);
+
+  @override
+  final int length;
+  final int value;
+  int reads = 0;
+
+  @override
+  set length(int newLength) => throw UnsupportedError('read-only');
+
+  @override
+  int operator [](int index) {
+    reads++;
+    return value;
+  }
+
+  @override
+  void operator []=(int index, int newValue) =>
+      throw UnsupportedError('read-only');
+}
 
 class FakeOcrEngine implements OcrEngine {
   @override
@@ -82,6 +108,22 @@ class FailingPdfExtractor extends PdfExtractor {
     return Result.failure(
       'no_text_found: no extractable text; OCR not available',
     );
+  }
+}
+
+/// PDF extractor fake that records invocations and returns a canned
+/// [Result], so tests can prove a file was rejected before the parser was
+/// reached and that a typed failure survives the PDF branch (#4140).
+class RecordingPdfExtractor extends PdfExtractor {
+  final Result<PdfExtractionResult> result;
+  int callCount = 0;
+
+  RecordingPdfExtractor(this.result);
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    callCount++;
+    return result;
   }
 }
 
@@ -194,9 +236,26 @@ class ConfigurableTranscriptionExtractor extends TranscriptionExtractor {
   }) async => resultToReturn;
 }
 
+class FakeAsrEngine implements AsrEngine {
+  final bool available;
+
+  FakeAsrEngine({required this.available});
+
+  @override
+  bool get isAvailable => available;
+
+  @override
+  Future<TranscriptionResult> transcribeFile({
+    required String filePath,
+    String? language,
+  }) async =>
+      const TranscriptionResult(text: '', extractionMethod: 'fake_asr');
+}
+
 DocumentExtractor buildExtractorWithTranscription(
-  TranscriptionResult transcriptionResult,
-) {
+  TranscriptionResult transcriptionResult, {
+  AsrEngine? asrEngine,
+}) {
   return DocumentExtractor(
     modelId: 'm',
     localeName: 'en',
@@ -207,6 +266,7 @@ DocumentExtractor buildExtractorWithTranscription(
     transcriptionExtractor: ConfigurableTranscriptionExtractor(
       transcriptionResult,
     ),
+    asrEngine: asrEngine,
   );
 }
 
@@ -678,6 +738,175 @@ void main() {
     });
   });
 
+  // --- #4140: the PDF parser ceiling applies before the file is buffered. ---
+  group('DocumentExtractor PDF size ceiling (#4140)', () {
+    Future<void> writeSparseFile(String path, int length) async {
+      final raf = await File(path).open(mode: FileMode.write);
+      try {
+        await raf.truncate(length);
+      } finally {
+        await raf.close();
+      }
+    }
+
+    DocumentExtractor extractorWithPdf(
+      PdfExtractor pdfExtractor, {
+      int? maxInputBytes,
+    }) =>
+        DocumentExtractor(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          ),
+          pdfExtractor: pdfExtractor,
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+          maxInputBytes: maxInputBytes,
+        );
+
+    test('rejects a .pdf above the parser ceiling before it is read',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140');
+      try {
+        final path = '${dir.path}/big.pdf';
+        await writeSparseFile(path, PdfExtractor.maxFileBytes + 1);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(text: 'never', extractionMethod: 'fake'),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 0, reason: 'the parser must not be reached');
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('50 MB'));
+        expect(result.errorMessage, isNot(contains('scanned')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('keeps a stricter configured ceiling for .pdf files', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_min');
+      try {
+        final path = '${dir.path}/small.pdf';
+        await writeSparseFile(path, 1025);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(text: 'never', extractionMethod: 'fake'),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf, maxInputBytes: 1024);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 0);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('1 KB'));
+        expect(result.errorMessage, isNot(contains('50 MB')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('parses a .pdf exactly at the effective ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_eq');
+      try {
+        final path = '${dir.path}/at-limit.pdf';
+        await writeSparseFile(path, 1024);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(
+              text: 'At the limit.',
+              extractionMethod: 'fake',
+            ),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf, maxInputBytes: 1024);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 1);
+        expect(result.isError, isFalse);
+        expect(result.text, 'At the limit.');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('surfaces a typed unreadableFile failure without scan advice',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_kind');
+      try {
+        final path = '${dir.path}/broken.pdf';
+        await File(path).writeAsString('%PDF-1.4 broken body');
+        final pdf = RecordingPdfExtractor(
+          Result.failure(
+            'file_too_large: PDF file exceeds the 52428800-byte limit',
+            errorKind: ResultErrorKind.unreadableFile,
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
+        expect(result.extractionMethod, 'pdf');
+        expect(result.errorMessage, contains('file_too_large'));
+        expect(result.errorMessage, isNot(contains('scanned')));
+        expect(result.errorMessage, isNot(contains('image-only')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('unknown-extension text still falls back when the probe is unreadable',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_fb');
+      try {
+        final path = '${dir.path}/notes.xyz';
+        const content =
+            'Plain text notes that are not a PDF, long enough to decode.';
+        await File(path).writeAsString(content);
+        final pdf = RecordingPdfExtractor(
+          Result.failure(
+            'not a PDF document',
+            errorKind: ResultErrorKind.unreadableFile,
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        )).data!;
+
+        expect(pdf.callCount, 1);
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'file_read');
+        expect(result.text, content);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   // --- #3355: a .txt upload must not bypass the local-file size ceiling. ---
   group('DocumentExtractor txt file URI size guard (#3355)', () {
     test(
@@ -1102,6 +1331,89 @@ void main() {
       }
     });
 
+    test('extracts pptx slides in presentation order, not part order', () async {
+      // #4119: PowerPoint keeps part names stable when slides are moved, so
+      // slide1/2/3 is creation order; sldIdLst is what the student sees.
+      final archive = Archive();
+      void addTextPart(String name, String xml) {
+        archive.addFile(ArchiveFile(name, xml.length, utf8.encode(xml)));
+      }
+
+      for (final index in [1, 2, 3]) {
+        addTextPart(
+          'ppt/slides/slide$index.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-$index</a:t></p:sp></p:sld>',
+        );
+      }
+      addTextPart(
+        'ppt/presentation.xml',
+        '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+            '<p:sldId id="256" r:id="rId3"/>'
+            '<p:sldId id="257" r:id="rId1"/>'
+            '<p:sldId id="258" r:id="rId2"/>'
+            '</p:sldIdLst></p:presentation>',
+      );
+      addTextPart(
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+            '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+            '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+            '</Relationships>',
+      );
+
+      final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+      expect(text.indexOf('SLIDE-3'), lessThan(text.indexOf('SLIDE-1')));
+      expect(text.indexOf('SLIDE-1'), lessThan(text.indexOf('SLIDE-2')));
+    });
+
+    test(
+      'extracts pptx slides in numeric order when presentation.xml is '
+      'malformed',
+      () async {
+        final archive = archiveWithParts(
+          'ppt/slides/slide',
+          12,
+          (i) =>
+              '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-${i.toString().padLeft(2, '0')}</a:t>'
+              '</p:sp></p:sld>',
+        );
+        final broken = utf8.encode('<p:presentation><p:sldIdLst>');
+        archive.addFile(
+          ArchiveFile('ppt/presentation.xml', broken.length, broken),
+        );
+        final rels = utf8.encode(
+          '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+          '</Relationships>',
+        );
+        archive.addFile(
+          ArchiveFile(
+            'ppt/_rels/presentation.xml.rels',
+            rels.length,
+            rels,
+          ),
+        );
+
+        final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+        var lastIndex = -1;
+        for (var i = 1; i <= 12; i++) {
+          final marker = 'SLIDE-${i.toString().padLeft(2, '0')}';
+          final index = text.indexOf(marker);
+          expect(
+            index,
+            greaterThan(lastIndex),
+            reason: '$marker is out of order in:\n$text',
+          );
+          lastIndex = index;
+        }
+      },
+    );
+
     test('extracts xlsx sheets in numeric order with 10+ sheets', () async {
       final archive = archiveWithParts(
         'xl/worksheets/sheet',
@@ -1191,6 +1503,44 @@ void main() {
       expect(result.errorMessage, isNotNull);
     });
 
+    test('returns error for pdf URL instead of persisting it as text (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/notes.pdf',
+        sourceType: SourceType.pdf,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      // Master's #1393 URL guard owns this rejection; #496 only requires
+      // that the URL itself is never persisted as extracted text.
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
+    test('returns error for document URL instead of persisting it (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/notes.docx',
+        sourceType: SourceType.document,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
     test('returns error for YouTube video URL', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
@@ -1207,6 +1557,54 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'youtube_transcript_missing');
       expect(result.errorMessage, isNotNull);
+    });
+
+    test('invalid YouTube URL reports invalid URL, not missing ASR (#1101)',
+        () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_invalid_url',
+        ),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = (await extractor.extractText(
+        rawContent: 'https://youtube.com/',
+        sourceType: SourceType.video,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'youtube_invalid_url');
+      expect(result.errorMessage, contains('Invalid YouTube URL'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
+    });
+
+    test('YouTube captions-required failure explains the configured ASR '
+        'engine instead of claiming it is missing (#1101)', () async {
+      // The pipeline returns this exact typed failure for a caption-less
+      // YouTube video when an ASR engine is configured.
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_captions_required',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.youtubeNoCaptions,
+          ),
+        ),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = (await extractor.extractText(
+        rawContent: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        sourceType: SourceType.video,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'youtube_captions_required');
+      expect(result.errorMessage, contains('ASR engine is configured'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
     });
 
     test('returns error for non-YouTube video URL', () async {
@@ -1466,6 +1864,36 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'audio_transcription_failed');
       expect(result.errorMessage, contains('pipeline exploded'));
+    });
+
+    test('keeps a partial transcript and surfaces the ASR failure as a warning (#2147)',
+        () async {
+      const failure = TranscriptionFailure(
+        TranscriptionErrorCode.chunkedAsrPartial,
+        params: {'failedChunks': 1, 'totalChunks': 3, 'statusCode': 429},
+      );
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: 'Partial transcript from the recording',
+          extractionMethod: 'chunked_asr_partial',
+          failure: failure,
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      // The text is kept instead of being turned into an error...
+      expect(result.isError, isFalse);
+      expect(result.text, 'Partial transcript from the recording');
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      // ...but the failed chunk is not silently discarded.
+      expect(result.warnings, hasLength(1));
+      expect(result.warnings.single, isNotEmpty);
     });
   });
 
@@ -2210,6 +2638,73 @@ void main() {
       expect(result.figures[0].bytes, jpegBytes);
       expect(result.text, contains('Slide with absolute image target'));
     });
+
+    test('PPTX presentation order drives text, figures, pages and captions', () async {
+      // #4119: slides named 1/2/3 are presented 3,1,2. Every slide reuses the
+      // same slide-local relationship id, so the image must resolve against
+      // each slide's own rels, and page numbers/captions must follow the
+      // presentation order rather than the part names.
+      final imageBytes = <int, Uint8List>{
+        1: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1]),
+        2: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 2]),
+        3: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 3]),
+      };
+      final archive = Archive();
+      for (final index in [1, 2, 3]) {
+        addTextFile(
+          archive,
+          'ppt/slides/slide$index.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-$index</a:t></p:sp>'
+              '<p:pic><a:blip r:embed="rId2"/></p:pic>'
+              '</p:sld>',
+        );
+        addTextFile(
+          archive,
+          'ppt/slides/_rels/slide$index.xml.rels',
+          '<Relationships xmlns="r">'
+              '<Relationship Id="rId2" Type="image" '
+              'Target="../media/image$index.jpeg"/>'
+              '</Relationships>',
+        );
+        final bytes = imageBytes[index]!;
+        archive.addFile(ArchiveFile('ppt/media/image$index.jpeg', bytes.length, bytes));
+      }
+      addTextFile(
+        archive,
+        'ppt/presentation.xml',
+        '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+            '<p:sldId id="256" r:id="rId3"/>'
+            '<p:sldId id="257" r:id="rId1"/>'
+            '<p:sldId id="258" r:id="rId2"/>'
+            '</p:sldIdLst></p:presentation>',
+      );
+      addTextFile(
+        archive,
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+            '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+            '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+            '</Relationships>',
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.text.indexOf('SLIDE-3'), lessThan(result.text.indexOf('SLIDE-1')));
+      expect(result.text.indexOf('SLIDE-1'), lessThan(result.text.indexOf('SLIDE-2')));
+      expect(result.figures.length, 3);
+      expect(result.figures[0].bytes, orderedEquals(imageBytes[3]!));
+      expect(result.figures[1].bytes, orderedEquals(imageBytes[1]!));
+      expect(result.figures[2].bytes, orderedEquals(imageBytes[2]!));
+      expect(result.figures.map((f) => f.pageNumber), [1, 2, 3]);
+      expect(result.figures.map((f) => f.caption), [
+        'Figure (PPTX slide 1)',
+        'Figure (PPTX slide 2)',
+        'Figure (PPTX slide 3)',
+      ]);
+    });
   });
 
   group('DocumentExtractor ODT text completeness (#686, #687)', () {
@@ -2662,6 +3157,78 @@ void main() {
     });
   });
 
+  // --- #4155: chunks feed classification and question generation, so the
+  // [img:] no-leak invariant must hold for them and not only for `text`. ---
+  group('DocumentExtractor placeholder-free chunks (#4155)', () {
+    test('EPUB chunks carry no [img:] placeholders and figures are kept',
+        () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final archive = Archive();
+      void addTextFile(String name, String content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      addTextFile(
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addTextFile(
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="chapter1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="i1" href="image1.png" media-type="image/png"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(
+        'OEBPS/chapter1.xhtml',
+        '<html><body><p>Some text [img:word/media/image1.png] more</p>'
+            '</body></html>',
+      );
+      archive.addFile(
+        ArchiveFile('OEBPS/image1.png', pngBytes.length, pngBytes),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_epub_4155');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        final result = outcome.data!;
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'epub_parsed');
+        // Figures are still collected from the archive.
+        expect(result.figures, isNotEmpty);
+        expect(result.text, isNot(contains('[img:')));
+        // Every returned chunk is placeholder-free too.
+        expect(result.chunks, isNotEmpty);
+        for (final chunk in result.chunks) {
+          expect(chunk.text, isNot(contains('[img:')), reason: chunk.text);
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   // --- #820: EPUB spine hrefs are URI references and must be resolved
   // (percent-decode, strip fragment, normalize ./ ../) before ZIP lookup. ---
   group('DocumentExtractor EPUB spine href resolution (#820)', () {
@@ -3065,6 +3632,44 @@ void main() {
       expect(cells[0], 'first');
       expect(cells[1], isEmpty);
       expect(cells[26], 'lastcol');
+    });
+
+    test('rejects column references beyond the XLSX limit (#3954)', () async {
+      // XFE is one column past the format maximum (XFD = 16384): the
+      // reference is malformed, so it must fall back to sequential
+      // placement instead of sizing the row to 16385 columns.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="XFE1"><v>overflow</v></c><c r="B1"><v>second</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['overflow', 'second'], reason: text);
+    });
+
+    test('accepts the last valid column (XFD) (#3954)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="XFD1"><v>edge</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\t');
+      expect(cells.length, 16384, reason: 'cells=${cells.length}');
+      expect(cells.first, 'first');
+      expect(cells.last, 'edge');
+    });
+
+    test('crafted huge column reference cannot size the row (#3954)', () async {
+      // `ZZZZZZZZZZ1` parses to ~1.4e14 without a cap: generating that
+      // many row cells would OOM the app from a few KB of XML.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="ZZZZZZZZZZ1"><v>crafted</v></c><c r="B1"><v>kept</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['crafted', 'kept'], reason: text);
     });
 
     test('entirely empty rows are skipped', () async {
@@ -4128,6 +4733,30 @@ void main() {
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
     });
+
+    test('caps an oversized DOCX w:gridSpan (#3954)', () async {
+      // A billion-column span used as a loop bound would OOM the app; the
+      // per-row padding budget caps each cell and does not reset between
+      // cells, and both real cell texts survive.
+      final text = await extractOffice('span-huge.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>'
+          '</w:tr></w:tbl>',
+        ),
+      });
+
+      final firstRow = text.split('\n').first.trim();
+      final cells = firstRow.split('|').length - 2;
+      // 1024 budgeted padding columns plus the two real cells; the lower
+      // bound proves padding still happens for the first span.
+      expect(cells, inInclusiveRange(1001, 1026), reason: 'cells=$cells');
+      expect(firstRow, contains('A'));
+      expect(firstRow, contains('B'));
+    });
   });
   // --- Binary-container fallback (issue: failed PDF extraction persists
   // raw binary as text) ---
@@ -4187,7 +4816,8 @@ void main() {
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
         expect(result.errorMessage, isNotNull);
-        expect(result.extractionMethod, 'pdf_no_text');
+        expect(result.extractionMethod, 'pdf');
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
       } finally {
         await dir.delete(recursive: true);
       }
@@ -4335,7 +4965,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
@@ -4367,7 +4998,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
@@ -4439,7 +5071,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
@@ -4645,6 +5278,159 @@ void main() {
         }
       },
     );
+  });
+
+  // --- #4026: DOCX figure collection goes through the per-source budget ---
+  group('DocumentExtractor DOCX figure budget (#4026)', () {
+    test('figures-only DOCX dedupes identical bytes from different media '
+        'paths', () async {
+      // No text paragraph on purpose: a figures-only DOCX returns an error
+      // result that still carries the figures, and that result bypasses the
+      // final _capFigures gate - so this assertion observes the collector
+      // itself, not the last-line dedupe of a successful result.
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D]);
+      const documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId2"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:body></w:document>';
+      const relsXml =
+          '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '<Relationship Id="rId2" Type="image" Target="media/image2.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'word/document.xml',
+            utf8.encode(documentXml).length,
+            utf8.encode(documentXml),
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            'word/_rels/document.xml.rels',
+            utf8.encode(relsXml).length,
+            utf8.encode(relsXml),
+          ),
+        )
+        ..addFile(
+          ArchiveFile('word/media/image1.png', pngBytes.length, pngBytes),
+        )
+        ..addFile(
+          ArchiveFile('word/media/image2.png', pngBytes.length, pngBytes),
+        );
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_budget_4026');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+
+        expect(result.isError, isTrue);
+        expect(
+          result.figures.length,
+          1,
+          reason: 'the budget gate dedupes identical bytes even when they '
+              'are referenced through different media paths',
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('archive figure reads stop before the total-byte budget is '
+        'exceeded', () {
+      const entryBytes = 1024 * 1024;
+      final counters = List.generate(
+        30,
+        (i) => _CountingImageBytes(entryBytes, i),
+      );
+      final archive = Archive();
+      for (var i = 0; i < counters.length; i++) {
+        archive.addFile(
+          ArchiveFile(
+            'word/media/image$i.png',
+            counters[i].length,
+            counters[i],
+          ),
+        );
+      }
+
+      final figures = <SourceFigure>[];
+      for (var i = 0; i < counters.length; i++) {
+        DocumentExtractor.addArchiveFigureWithinBudget(
+          archive,
+          'word/media/image$i.png',
+          figures,
+        );
+      }
+
+      final retainedBytes = figures.fold<int>(
+        0,
+        (sum, f) => sum + f.bytes.length,
+      );
+      final inflatedEntries = counters.where((c) => c.reads > 0).length;
+      expect(
+        counters.first.reads,
+        entryBytes,
+        reason: 'the counting list measures a full inflation',
+      );
+      expect(
+        figures.length,
+        lessThanOrEqualTo(DocumentExtractor.maxFiguresPerSource),
+      );
+      expect(
+        retainedBytes,
+        lessThanOrEqualTo(DocumentExtractor.maxTotalFigureBytes),
+      );
+      expect(
+        inflatedEntries,
+        lessThanOrEqualTo(DocumentExtractor.maxTotalFigureBytes ~/ entryBytes),
+        reason: 'entries beyond the total-byte budget must be skipped before '
+            'their content is inflated',
+      );
+    });
+
+    test('count cap is checked before an archive entry is inflated', () {
+      final counting = _CountingImageBytes(1024, 1);
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/media/a.png', counting.length, counting));
+      final figures = <SourceFigure>[
+        for (var i = 0; i < DocumentExtractor.maxFiguresPerSource; i++)
+          SourceFigure(
+            pageNumber: 0,
+            bytes: Uint8List.fromList([i]),
+            source: 'office',
+          ),
+      ];
+
+      expect(
+        DocumentExtractor.addArchiveFigureWithinBudget(
+          archive,
+          'word/media/a.png',
+          figures,
+        ),
+        isFalse,
+      );
+      expect(counting.reads, 0);
+    });
   });
 
   // --- #941: declared-size ceiling before inflation ---
@@ -4927,6 +5713,185 @@ void main() {
       }
     });
   });
+
+  // --- #1784, #1783, #1773, #1772: document_extractor hardening. ---
+  group('DocumentExtractor phonetic/endnotes/nested-table/epub-ns batch', () {
+    void addTextFile(Archive archive, String name, String content) {
+      archive.addFile(
+        ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+      );
+    }
+
+    Future<ExtractionResult> extractArchive(
+      Archive archive,
+      String fileName,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_doc_1784');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        return outcome.requireData(
+          context: 'DocumentExtractor.extractArchive test helper',
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('xlsx shared string excludes phonetic rPh/phoneticPr text (#1784)',
+        () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'xl/sharedStrings.xml',
+        '<sst><si><t>漢字</t><rPh sb="0" eb="2"><t>かんじ</t></rPh></si>'
+        '<si><r><t>Plain</t></r><r><t>Text</t></r></si>'
+        '<si><t>Base</t><phoneticPr><t>phoneticjunk</t></phoneticPr></si>'
+        '</sst>',
+      );
+      addTextFile(
+        archive,
+        'xl/worksheets/sheet1.xml',
+        '<worksheet><sheetData><row>'
+        '<c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      final result = await extractArchive(archive, 'book.xlsx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('漢字'));
+      expect(result.text, isNot(contains('かんじ')));
+      expect(result.text, isNot(contains('漢字かんじ')));
+      expect(result.text, contains('PlainText'));
+      expect(result.text, contains('Base'));
+      expect(result.text, isNot(contains('phoneticjunk')));
+    });
+
+    test('docx endnotes are extracted with an [id] marker (#1783)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'word/document.xml',
+        '<w:document xmlns:w="urn:w"><w:body>'
+        '<w:p><w:r><w:t>BodyText</w:t></w:r>'
+        '<w:r><w:endnoteReference w:id="1"/></w:r></w:p>'
+        '</w:body></w:document>',
+      );
+      addTextFile(
+        archive,
+        'word/endnotes.xml',
+        '<w:endnotes xmlns:w="urn:w">'
+        '<w:endnote w:id="1"><w:p><w:r><w:t>EndnoteTextHere</w:t></w:r>'
+        '</w:p></w:endnote>'
+        '<w:endnote w:id="0"><w:p><w:r><w:t>SeparatorJunk</w:t></w:r>'
+        '</w:p></w:endnote>'
+        '</w:endnotes>',
+      );
+
+      final result = await extractArchive(archive, 'test.docx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('BodyText'));
+      expect(result.text, contains('[1]'));
+      expect(result.text, contains('**Endnotes:**'));
+      expect(result.text, contains('EndnoteTextHere'));
+      expect(result.text, isNot(contains('SeparatorJunk')));
+    });
+
+    test('docx nested table text appears exactly once (#1773)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'word/document.xml',
+        '<w:document xmlns:w="urn:w"><w:body>'
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>OuterText</w:t></w:r></w:p>'
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>NestedText</w:t></w:r></w:p>'
+        '</w:tc></w:tr></w:tbl>'
+        '</w:tc></w:tr></w:tbl>'
+        '</w:body></w:document>',
+      );
+
+      final result = await extractArchive(archive, 'test.docx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect('NestedText'.allMatches(result.text).length, 1,
+          reason: result.text);
+      expect('OuterText'.allMatches(result.text).length, 1,
+          reason: result.text);
+    });
+
+    test('odt nested table text appears exactly once (#1773)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'content.xml',
+        '<office:document-content xmlns:office="urn:o" '
+        'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+        '<office:text>'
+        '<table:table><table:table-row><table:table-cell>'
+        '<text:p>OuterOdt</text:p>'
+        '<table:table><table:table-row><table:table-cell>'
+        '<text:p>NestedOdtText</text:p>'
+        '</table:table-cell></table:table-row></table:table>'
+        '</table:table-cell></table:table-row></table:table>'
+        '</office:text></office:document-content>',
+      );
+
+      final result = await extractArchive(archive, 'doc.odt');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect('NestedOdtText'.allMatches(result.text).length, 1,
+          reason: result.text);
+      expect('OuterOdt'.allMatches(result.text).length, 1,
+          reason: result.text);
+    });
+
+    test('epub with prefixed OPF parses chapters (#1772)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<opf:container xmlns:opf="urn:container"><opf:rootfiles>'
+        '<opf:rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</opf:rootfiles></opf:container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<opf:package xmlns:opf="http://www.idpf.org/2007/opf" '
+        'version="3.0"><opf:manifest>'
+        '<opf:item id="c1" href="chapter1.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '</opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine>'
+        '</opf:package>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/chapter1.xhtml',
+        '<html><body><p>PrefixedChapterText</p></body></html>',
+      );
+
+      final result = await extractArchive(archive, 'book.epub');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('PrefixedChapterText'));
+    });
+  });
+
 
   group('DocumentExtractor iWork packages (#3357)', () {
     /// Minimal uncompressed PDF with one text-bearing page, matching what the
@@ -5226,6 +6191,88 @@ void main() {
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, contains('KEPT-SLIDE'));
     });
+
+    test(
+      'PPTX keeps presentation page numbers around an undecodable slide',
+      () async {
+        // #4119: presented 3,1,2 with the middle slide (slide1) corrupt. The
+        // surviving slides must keep pages 1 and 3 of the presentation, not
+        // the part-name order, and the corrupt slide must not shift them.
+        final jpegA = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0xA]);
+        final jpegB = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0xB]);
+        final archive = Archive()
+          ..addFile(badPart('ppt/slides/slide1.xml'))
+          ..addFile(
+            goodPart(
+              'ppt/slides/slide2.xml',
+              '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>LAST-SLIDE</a:t>'
+                  '</p:sp><p:pic><a:blip r:embed="rId2"/></p:pic></p:sld>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/slide3.xml',
+              '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>FIRST-SLIDE</a:t>'
+                  '</p:sp><p:pic><a:blip r:embed="rId2"/></p:pic></p:sld>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/_rels/slide2.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId2" Type="image" '
+                  'Target="../media/image-b.jpeg"/>'
+                  '</Relationships>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/_rels/slide3.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId2" Type="image" '
+                  'Target="../media/image-a.jpeg"/>'
+                  '</Relationships>',
+            ),
+          )
+          ..addFile(
+            ArchiveFile('ppt/media/image-a.jpeg', jpegA.length, jpegA),
+          )
+          ..addFile(
+            ArchiveFile('ppt/media/image-b.jpeg', jpegB.length, jpegB),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/presentation.xml',
+              '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+                  '<p:sldId id="256" r:id="rId3"/>'
+                  '<p:sldId id="257" r:id="rId1"/>'
+                  '<p:sldId id="258" r:id="rId2"/>'
+                  '</p:sldIdLst></p:presentation>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/_rels/presentation.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+                  '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+                  '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+                  '</Relationships>',
+            ),
+          );
+
+        final result = await extractArchive(archive, 'deck.pptx');
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('FIRST-SLIDE'));
+        expect(result.text, contains('LAST-SLIDE'));
+        expect(result.figures.length, 2);
+        expect(result.figures.first.pageNumber, 1);
+        expect(result.figures.first.bytes, orderedEquals(jpegA));
+        expect(result.figures.last.pageNumber, 3);
+        expect(result.figures.last.bytes, orderedEquals(jpegB));
+      },
+    );
 
     test(
       'PPTX reports a typed failure when every slide is undecodable',
