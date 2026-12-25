@@ -94,9 +94,23 @@ class TranscriptionPipeline {
   /// tests without allocating hundreds of MB.
   final int maxDownloadBytes;
 
+  /// Ceiling (bytes) for attempting an unsplittable container (MP4/M4A/WebM)
+  /// whole against ASR. Such containers cannot be chunked without a
+  /// demuxer, but the ASR backend can decode them; a self-hosted server
+  /// without the cloud 25 MB limit then still yields a transcript. Bounded so
+  /// a hopeless multi-hundred-MB upload is not attempted.
+  final int maxWholeFileAttemptBytes;
+
+  static const _maxWholeFileAttemptBytesDefault = 100 * 1024 * 1024;
+
   /// Timeout applied to the download send and to idle gaps in the byte
   /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
   final Duration downloadTimeout;
+
+  /// ISO-639-1 language hint (e.g. `en`) forwarded to the ASR engine so each
+  /// chunk is decoded in the student's language instead of auto-detecting
+  /// per 30 s chunk (which can mix languages inside one lecture).
+  final String? localeName;
 
   /// Total wall-clock deadline for the audio body download. The per-chunk
   /// [downloadTimeout] restarts on every chunk, so it never bounds a
@@ -114,7 +128,9 @@ class TranscriptionPipeline {
     PublicHostResolver? hostResolver,
     int? maxFileSizeBytes,
     int? maxDownloadBytes,
+    int? maxWholeFileAttemptBytes,
     Duration? downloadTimeout,
+    this.localeName,
     Duration? downloadDeadline,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
@@ -123,6 +139,8 @@ class TranscriptionPipeline {
         _ownsClient = httpClient == null,
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
         maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
+        maxWholeFileAttemptBytes =
+            maxWholeFileAttemptBytes ?? _maxWholeFileAttemptBytesDefault,
         downloadTimeout = downloadTimeout ?? Timeouts.apiCall,
         downloadDeadline = downloadDeadline ?? Timeouts.thirtyMinutes,
         _hostResolver =
@@ -241,7 +259,10 @@ class TranscriptionPipeline {
         return _largeFileFailure(fileSizeBytes);
       }
 
-      final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+      final asrResult = await _asrEngine.transcribeFile(
+        filePath: filePath,
+        language: localeName,
+      );
       // #1634: an ASR error (e.g. HTTP 429) is not an empty transcript —
       // return it as-is instead of re-running ASR in the extractor and
       // paying for an LLM pass over the recording.
@@ -453,6 +474,7 @@ class TranscriptionPipeline {
 
           final asrResult = await _asrEngine!.transcribeFile(
             filePath: chunkPath,
+            language: localeName,
           );
           if (asrResult.isError) {
             // An error (e.g. Whisper HTTP 429) is not silence: count it so the
@@ -522,6 +544,21 @@ class TranscriptionPipeline {
           'Pipeline: chunker could not split audio — '
           '${chunkFailure.debugDescription}',
         );
+        // MP4/M4A, WebM and Ogg cannot be split by the streaming chunker
+        // (no demuxer), but the ASR backend can decode them whole. Attempt
+        // that once within a raised ceiling instead of failing outright, so
+        // a self-hosted server without the cloud size limit still
+        // transcribes the recording (#2473).
+        final container = await _detectContainerFromFile(file);
+        if (container == AudioContainer.mp4 ||
+            container == AudioContainer.webm ||
+            container == AudioContainer.ogg) {
+          return await _transcribeWholeFile(
+            filePath: filePath,
+            fileSizeBytes: fileSizeBytes,
+            chunkFailure: chunkFailure,
+          );
+        }
         return TranscriptionResult(
           text: '',
           extractionMethod: 'asr_unsupported_format',
@@ -612,6 +649,73 @@ class TranscriptionPipeline {
         );
       }
     }
+  }
+
+  /// Sends an unsplittable container (MP4/M4A/WebM) whole to the ASR backend.
+  ///
+  /// The chunker cannot cut these without a demuxer, but the backend can
+  /// decode them; this is the only path to a transcript for such recordings.
+  /// It is bounded by [maxWholeFileAttemptBytes] and always returns a
+  /// specific, actionable error when the attempt fails too.
+  /// Classifies [file]'s container from its head only, so an oversized
+  /// recording is never materialized just to decide the fallback path.
+  static Future<AudioContainer> _detectContainerFromFile(File file) async {
+    const headLimit = 64 * 1024;
+    final raf = await file.open();
+    try {
+      final length = await raf.length();
+      final head = await raf.read(length < headLimit ? length : headLimit);
+      return AudioChunker.detectContainer(head);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// Sends an unsplittable container (MP4/M4A, WebM, Ogg) whole to the ASR
+  /// backend.
+  ///
+  /// The streaming chunker cannot cut these without a demuxer, but the
+  /// backend can decode them; this is the only path to a transcript for such
+  /// recordings. It is bounded by [maxWholeFileAttemptBytes] and returns the
+  /// actionable format failure when the whole-file attempt fails too.
+  Future<TranscriptionResult> _transcribeWholeFile({
+    required String filePath,
+    required int fileSizeBytes,
+    required AudioChunkFailure chunkFailure,
+  }) async {
+    if (fileSizeBytes > maxWholeFileAttemptBytes) {
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: 'asr_unsupported_format',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.fileTooLarge,
+          params: {'maxFileSizeBytes': maxWholeFileAttemptBytes},
+          technicalDetail:
+              'whole-file ASR attempt: ${chunkFailure.debugDescription}',
+        ),
+      );
+    }
+
+    _logger.d(
+      'Pipeline: attempting whole-file ASR for unsplittable container '
+      '(${_mb(fileSizeBytes)})',
+    );
+    final whole = await _asrEngine!.transcribeFile(
+      filePath: filePath,
+      language: localeName,
+    );
+    if (whole.text.isNotEmpty) return whole;
+
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'asr_container_unsupported',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.audioChunkFailed,
+        params: {'chunkerCode': chunkFailure.code, ...chunkFailure.params},
+        technicalDetail: 'whole-file ASR also failed: '
+            '${whole.failure?.debugDescription ?? whole.extractionMethod}',
+      ),
+    );
   }
 
   Future<TranscriptionResult> _transcribeUrl(String url) async {
@@ -774,32 +878,68 @@ class TranscriptionPipeline {
     }
     return mediaType.startsWith('audio/') ||
         mediaType.startsWith('video/') ||
+        mediaType == 'application/ogg' ||
         mediaType == 'application/octet-stream' ||
         mediaType == 'binary/octet-stream';
   }
 
+  /// MIME type (lowercase, parameters stripped) → media container extension.
+  ///
+  /// Covers every audio type Whisper accepts plus the video containers the
+  /// upload picker allows, so downloaded bytes are never mislabelled as
+  /// `.mp3` just because their Content-Type was not in a short list.
+  static const Map<String, String> _contentTypeExtensions = {
+    'audio/mpeg': '.mp3',
+    'audio/mp3': '.mp3',
+    'audio/mpeg3': '.mp3',
+    'audio/x-mpeg': '.mp3',
+    'audio/mpga': '.mp3',
+    'audio/wav': '.wav',
+    'audio/x-wav': '.wav',
+    'audio/wave': '.wav',
+    'audio/vnd.wave': '.wav',
+    'audio/ogg': '.ogg',
+    'audio/oga': '.ogg',
+    'audio/opus': '.ogg',
+    'application/ogg': '.ogg',
+    'video/ogg': '.ogg',
+    'audio/mp4': '.m4a',
+    'audio/m4a': '.m4a',
+    'audio/x-m4a': '.m4a',
+    'audio/aac': '.aac',
+    'audio/aacp': '.aac',
+    'audio/flac': '.flac',
+    'audio/x-flac': '.flac',
+    'audio/webm': '.webm',
+    'video/mp4': '.mp4',
+    'video/webm': '.webm',
+    'video/quicktime': '.mov',
+    'video/mpeg': '.mpg',
+    'video/x-matroska': '.mkv',
+    'audio/x-matroska': '.mka',
+  };
+
   String _extensionFromContentType(String contentType, String url) {
-    if (contentType.contains('video/mp4')) return '.mp4';
-    if (contentType.contains('video/webm')) return '.webm';
-    if (contentType.contains('audio/mpeg') || contentType.contains('audio/mp3')) {
-      return '.mp3';
-    }
-    if (contentType.contains('audio/wav') || contentType.contains('audio/x-wav')) {
-      return '.wav';
-    }
-    if (contentType.contains('audio/ogg')) {
-      return '.ogg';
-    }
-    if (contentType.contains('audio/mp4') || contentType.contains('audio/m4a')) {
-      return '.m4a';
-    }
-    if (contentType.contains('audio/webm')) {
-      return '.webm';
-    }
+    // Strip parameters (`audio/mpeg; charset=...`) and case before lookup so
+    // every declared type maps to the extension of its real container.
+    final mimeType = contentType.split(';').first.trim().toLowerCase();
+    final mapped = _contentTypeExtensions[mimeType];
+    if (mapped != null) return mapped;
 
     final urlPath = Uri.tryParse(url)?.path ?? '';
     final urlExt = p.extension(urlPath).toLowerCase();
-    if (['.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4'].contains(urlExt)) {
+    if ([
+      '.mp3',
+      '.wav',
+      '.ogg',
+      '.oga',
+      '.m4a',
+      '.webm',
+      '.mp4',
+      '.aac',
+      '.flac',
+      '.mov',
+    ].contains(urlExt)) {
       return urlExt;
     }
 

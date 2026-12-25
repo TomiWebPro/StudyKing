@@ -480,6 +480,9 @@ void main() {
       expect(identical(gateBefore, gateAfter), isTrue,
           reason: 'the gate lives in a provider that ignores LLM config, so '
               'a proposal made before the rebuild can still be confirmed');
+      // The student replies before confirming (#3708): a token is never
+      // consumable in the turn that minted it.
+      gateAfter.beginStudentTurn();
       expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
     });
 
@@ -1569,6 +1572,9 @@ void main() {
       final proposal = await tool.execute({'subjectId': 'biology'});
       expect(proposal['requiresConfirmation'], isTrue);
 
+      // The student replies before confirming (#3708): a token is never
+      // consumable in the turn that minted it.
+      container.read(confirmationGateProvider).beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'biology',
         'confirmationToken': proposal['confirmationToken'],

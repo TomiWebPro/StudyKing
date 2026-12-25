@@ -6,8 +6,20 @@ import 'package:studyking/features/flashcards/data/adapters/flashcard_adapters.d
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 late String _hivePath;
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   setUpAll(() async {
@@ -163,6 +175,40 @@ void main() {
       expect(restored.toId, 'n2');
       expect(restored.relationship, 'rel');
       await box.close();
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type Flashcard tags are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = FlashcardAdapter().read(_frameReader({
+        0: 'fc1',
+        1: 's1',
+        2: 't1',
+        3: 'sub1',
+        4: 'Q?',
+        5: 'A',
+        6: ['tag1', 7, 'tag2'],
+        7: now,
+        8: now,
+      }));
+      expect(restored.tags, ['tag1', 'tag2']);
+    });
+
+    test('mixed-type ConceptMap nodes/edges are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = ConceptMapAdapter().read(_frameReader({
+        0: 'cm1',
+        1: 's1',
+        2: 't1',
+        3: 'sub1',
+        4: 'Map',
+        5: [ConceptNode(id: 'n1', label: 'One'), 'bad'],
+        6: [ConceptEdge(fromId: 'n1', toId: 'n1', relationship: 'self'), 42],
+        7: now,
+      }));
+      expect(restored.nodes.map((n) => n.id), ['n1']);
+      expect(restored.edges.single.relationship, 'self');
     });
   });
 }

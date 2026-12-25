@@ -55,6 +55,40 @@ void main() {
     expect(started, isTrue);
   });
 
+  testWidgets('a finger is felt before it leaves again', (tester) async {
+    await tester.pumpWidget(
+      R99Conductor(
+        child: Center(
+          child: R99Touch(
+            child: Builder(
+              builder: (context) {
+                inside = context;
+                return const ColoredBox(
+                  color: Colors.black,
+                  child: SizedBox.square(dimension: 80),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    final touch = R99Conductor.touchOf(inside)!;
+    expect(touch.value, isFalse);
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(R99Touch)),
+    );
+    expect(touch.value, isTrue);
+    await finger.up();
+    expect(touch.value, isFalse);
+
+    final other = await tester.startGesture(
+      tester.getCenter(find.byType(R99Touch)),
+    );
+    await other.cancel();
+    expect(touch.value, isFalse);
+  });
+
   testWidgets('without a conductor it starts after the frame', (tester) async {
     await tester.pumpWidget(
       Builder(
