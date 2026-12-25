@@ -9,6 +9,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
+import '../utils/prelesson_nudge_id.dart';
 import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -178,7 +179,15 @@ class EngagementScheduler {
   /// same window on every tick, so without this set each tick would stack
   /// another notification for the same lesson. Entries are cleared once
   /// the lesson starts, completes, leaves the window, or is OS-armed.
+  /// The set is mirrored to the settings box ([_notifiedLessonKeysStorageKey])
+  /// so the dedupe survives a process restart inside the window (#1579).
   final Set<String> _notifiedLessonKeys = {};
+
+  /// Settings-box key holding [_notifiedLessonKeys]. Without persistence a
+  /// restart inside the 30-minute window re-posts the reminder with a fresh
+  /// notification id, stacking a duplicate in the shade (#1579).
+  static const String _notifiedLessonKeysStorageKey =
+      'notified_lesson_reminder_keys';
 
   /// Future of the lesson check currently running, if any. The 5-minute
   /// timer does not await its previous async callback and
@@ -206,6 +215,43 @@ class EngagementScheduler {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
   }
 
+  /// Reads the dedupe keys persisted by a previous process, if Hive is open.
+  /// Unit tests without a settings box simply get an empty set.
+  Set<String> _readPersistedNotifiedLessonKeys() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return {};
+    try {
+      final raw =
+          Hive.box(HiveBoxNames.settings).get(_notifiedLessonKeysStorageKey);
+      if (raw is List) return raw.whereType<String>().toSet();
+    } catch (e) {
+      _logger.w('Failed to read notified lesson keys: $e');
+    }
+    return {};
+  }
+
+  /// Mirrors [_notifiedLessonKeys] into the settings box (a no-op when Hive
+  /// is unavailable or nothing changed) so the set stays bounded on disk too.
+  Future<void> _persistNotifiedLessonKeys() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final current = _notifiedLessonKeys.toList();
+      final stored = box.get(_notifiedLessonKeysStorageKey);
+      if (stored is List &&
+          stored.length == current.length &&
+          stored.toSet().containsAll(current)) {
+        return;
+      }
+      if (current.isEmpty) {
+        await box.delete(_notifiedLessonKeysStorageKey);
+      } else {
+        await box.put(_notifiedLessonKeysStorageKey, current);
+      }
+    } catch (e) {
+      _logger.w('Failed to persist notified lesson keys: $e');
+    }
+  }
+
   /// Best display name for [topicId] in user-facing text.
   ///
   /// With a [DisplayNameResolver] wired the title is resolved and a
@@ -225,16 +271,30 @@ class EngagementScheduler {
     }
     return result.data ?? _l10n.unknown;
   }
+
   /// The daily-reminder spec last successfully applied to the OS alarm.
   ///
-  /// The identity is the resolved zone id plus the local wall-clock time and
+  /// The alarm captures localized text at scheduling time, so include the
+  /// locale alongside the resolved zone id, local wall-clock time and
   /// the enabled flag: flutter_local_notifications binds the repeating alarm
   /// to the zone it was armed in, so the same time in a new zone is a
   /// different schedule that must be re-armed (#1576). The DST policy is
   /// fixed (repeat at the same wall-clock time via
   /// `DateTimeComponents.time`), so it is not a separate field.
-  ({bool enabled, int hour, int minute, String zoneId})?
-      _lastAppliedDailyReminder;
+  ({
+    bool enabled,
+    int hour,
+    int minute,
+    String zoneId,
+    String locale,
+  })? _lastAppliedDailyReminder;
+
+  /// Future of the daily-reminder sync currently running, if any, and whether
+  /// another sync was requested while it ran. Together they serialize
+  /// overlapping [updateSettings] calls instead of letting them race their
+  /// platform arm/cancel calls (#1577).
+  Future<Result<void>>? _dailyReminderSyncInFlight;
+  bool _dailyReminderSyncPending = false;
 
   /// The wellbeing-reminder spec last successfully applied to the OS alarms:
   /// one entry per armed reminder type, sorted by its stable notification id,
@@ -328,7 +388,8 @@ class EngagementScheduler {
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
-    await _syncDailyReminderSchedule();
+    final dailyResult = await _syncDailyReminderSchedule();
+    if (dailyResult.isFailure) return dailyResult;
     await _syncWellbeingReminderSchedule();
     return Result.success(null);
   }
@@ -364,6 +425,10 @@ class EngagementScheduler {
   /// Keeps the OS daily-reminder alarm in sync with the persisted
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
+  /// The master [SettingsBox.studyRemindersEnabled] flag is part of the
+  /// spec, so turning notifications off cancels the already-armed alarm
+  /// instead of leaving it firing, and turning them back on re-registers
+  /// it at the persisted time.
   ///
   /// The master "study reminders" switch is part of the armed spec: it
   /// only hides the sub-toggles in the settings UI while
@@ -377,23 +442,68 @@ class EngagementScheduler {
   /// immediately) and on app resume (so a timezone change while the app was
   /// running re-arms the alarm in the new zone, #1576). The last-applied
   /// reminder spec is tracked so unrelated settings updates do not
-  /// re-register the alarm. The spec
-  /// is recorded only after the arm/cancel succeeds: a transient
+  /// re-register the alarm. The spec is recorded only after the arm/cancel
+  /// succeeds and only while it is still the current spec: a transient
   /// failure leaves the previous value (or null) in place so the next
-  /// [updateSettings] with an unchanged spec retries instead of
-  /// treating the failed sync as applied.
-  Future<void> _syncDailyReminderSchedule() async {
-    if (_disposed) return;
+  /// [updateSettings] with an unchanged spec retries instead of treating the
+  /// failed sync as applied.
+  ///
+  /// Overlapping calls are serialized ([_dailyReminderSyncInFlight] +
+  /// [_dailyReminderSyncPending]) and the loop re-reads the settings after
+  /// every platform await. Otherwise two fire-and-forget syncs from rapid
+  /// toggling complete in arbitrary order and the stale one can leave the
+  /// OS alarm opposite to the saved toggle (#1577).
+  Future<Result<void>> _syncDailyReminderSchedule() {
+    if (_disposed) return Future.value(Result.success(null));
+    final inFlight = _dailyReminderSyncInFlight;
+    if (inFlight != null) {
+      _dailyReminderSyncPending = true;
+      return inFlight;
+    }
+    final completer = Completer<Result<void>>();
+    _dailyReminderSyncInFlight = completer.future;
+    unawaited(_runDailyReminderSyncLoop().then((result) {
+      _dailyReminderSyncInFlight = null;
+      completer.complete(result);
+    }, onError: (Object error, StackTrace stackTrace) {
+      _dailyReminderSyncInFlight = null;
+      completer.complete(Result.failure(error.toString()));
+    }));
+    return completer.future;
+  }
+
+  Future<Result<void>> _runDailyReminderSyncLoop() async {
+    Result<void> result = Result.success(null);
+    do {
+      _dailyReminderSyncPending = false;
+      result = await _applyDailyReminderSpec();
+    } while (_dailyReminderSyncPending && !_disposed);
+    return result;
+  }
+
+  /// The reminder spec the persisted settings currently describe (without
+  /// the zone, which [_applyDailyReminderSpec] resolves before its dedupe
+  /// check), or null when no settings box has been applied yet.
+  ({bool enabled, int hour, int minute})? _currentDailyReminderSpec() {
     final settings = _settingsBox;
-    if (settings == null) return;
-    final enabled =
-        settings.studyRemindersEnabled && settings.dailyReminderEnabled;
+    if (settings == null) return null;
+    return (
+      enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
+      hour: settings.dailyReminderHour,
+      minute: settings.dailyReminderMinute,
+    );
+  }
+
+  Future<Result<void>> _applyDailyReminderSpec() async {
+    if (_disposed) return Result.success(null);
+    final current = _currentDailyReminderSpec();
+    if (current == null) return Result.success(null);
     // Resolve the zone BEFORE the dedupe check so a zone change re-arms the
     // alarm even when the time-of-day is unchanged (#1576). A disabled
     // reminder does not depend on the zone; the cancel below is zone-free.
     String zoneId = '';
     tz.Location? location;
-    if (enabled) {
+    if (current.enabled) {
       final locationResult = await _notificationService.resolveLocalLocation();
       final resolved = locationResult.data;
       if (locationResult.isFailure || resolved == null) {
@@ -401,29 +511,35 @@ class EngagementScheduler {
           'Failed to resolve local time zone for daily reminder: '
           '${locationResult.error ?? 'no location'}',
         );
-        return;
+        return Result.failure(
+          locationResult.error ?? 'Failed to resolve local time zone',
+        );
       }
       location = resolved;
       zoneId = resolved.name;
     }
+    final localization = _l10n;
     final spec = (
-      enabled: enabled,
-      hour: settings.dailyReminderHour,
-      minute: settings.dailyReminderMinute,
+      enabled: current.enabled,
+      hour: current.hour,
+      minute: current.minute,
       zoneId: zoneId,
+      locale: current.enabled ? localization.localeName : '',
     );
-    if (spec == _lastAppliedDailyReminder) return;
+    if (spec == _lastAppliedDailyReminder) return Result.success(null);
     try {
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
-        return;
+        return Result.failure(
+          initResult.error ?? 'NotificationService init failed',
+        );
       }
       if (spec.enabled) {
         final scheduleResult = await _notificationService.showDailyReminder(
           id: NotificationIds.dailyReminder,
-          title: _l10n.dailyReminderNotificationTitle,
-          body: _l10n.dailyReminderNotificationBody,
+          title: localization.dailyReminderNotificationTitle,
+          body: localization.dailyReminderNotificationBody,
           remindAt: TimeOfDay(hour: spec.hour, minute: spec.minute),
           payload: 'daily_reminder',
           location: location,
@@ -432,7 +548,9 @@ class EngagementScheduler {
           _logger.w(
             'Failed to schedule daily reminder: ${scheduleResult.error}',
           );
-          return;
+          return Result.failure(
+            scheduleResult.error ?? 'Failed to schedule daily reminder',
+          );
         }
       } else {
         final cancelResult = await _notificationService.cancelNotification(
@@ -442,12 +560,23 @@ class EngagementScheduler {
           _logger.w(
             'Failed to cancel daily reminder: ${cancelResult.error}',
           );
-          return;
+          return Result.failure(
+            cancelResult.error ?? 'Failed to cancel daily reminder',
+          );
         }
       }
-      _lastAppliedDailyReminder = spec;
+      // Settings may have changed while the platform call was awaiting.
+      // Cache the spec only if it is still current; otherwise ask the loop
+      // to run again with the fresh settings.
+      if (_currentDailyReminderSpec() == current) {
+        _lastAppliedDailyReminder = spec;
+      } else {
+        _dailyReminderSyncPending = true;
+      }
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
+      return Result.failure(e.toString());
     }
   }
 
@@ -620,12 +749,14 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
+    final localeChanged = _l10n.localeName != l10n.localeName;
     _l10n = l10n;
     _planOrchestrator?.updateLocalization(l10n);
     final triggers = _proactiveTriggers;
     if (triggers != null) {
       await triggers.updateLocalization(l10n);
     }
+    if (localeChanged) await _syncDailyReminderSchedule();
     return Result.success(null);
   }
 
@@ -697,7 +828,17 @@ class EngagementScheduler {
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
-      await _nudgeRepository.init();
+      final nudgeInitResult = await _nudgeRepository.init();
+      if (nudgeInitResult.isFailure) {
+        _logger.w(
+          'EngagementNudgeRepository init failed: ${nudgeInitResult.error}',
+        );
+        final failure = Result<void>.failure(
+          nudgeInitResult.error ?? 'EngagementNudgeRepository init failed',
+        );
+        _initResult = failure;
+        return failure;
+      }
       // Bound the nudge box: without a caller, deleteOld never ran and the
       // box grew with every batch forever (#475).
       if (_nudgeRepository.isOpen) {
@@ -974,7 +1115,18 @@ class EngagementScheduler {
     // retried on the next due day, not on every daily tick (#317).
     await _persistMentorLastCheckin(now);
     try {
-      final result = await mentorService.checkWellbeingAndGenerateNudges();
+      // Per-category gates (#2800): the same SettingsBox gate decides here,
+      // in the wellbeing service and in the mentor screen. The whole record
+      // is passed so the gate can distinguish causes that share a type.
+      final settings = _settingsBox;
+      final result = await mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeEnabled: settings == null
+            ? null
+            : (nudge) => settings.allowsNudge(
+                  nudge.nudgeType,
+                  nudgeId: nudge.id,
+                ),
+      );
       if (result.isFailure) {
         _logger.w('Failed to load mentor nudges: ${result.error}');
         return;
@@ -1053,8 +1205,13 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
-      await sendProactiveTriggerNudges();
+      // Arm first: the arm pass persists `reminderScheduled` for every lesson
+      // whose OS one-shot alarm was actually armed, so the send pass that
+      // follows skips those lessons instead of double-firing a foreground
+      // nudge for the same lesson (#3709). A suppressed/failed arm leaves the
+      // flag unset and the foreground nudge still fires.
       await armProactiveLessonReminders();
+      await sendProactiveTriggerNudges();
       await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
@@ -1103,16 +1260,9 @@ class EngagementScheduler {
   bool _isNotificationEnabled(String nudgeType) {
     final s = _settingsBox;
     if (s == null) return true;
-    if (!s.studyRemindersEnabled) return false;
-    return switch (nudgeType) {
-      'overwork' => s.overworkAlertsEnabled,
-      'revision' => s.revisionRemindersEnabled,
-      'planAdjustment' => s.planAdjustmentNotificationsEnabled,
-      'lessonReminder' => s.lessonNotificationsEnabled,
-      'weeklyDigest' => s.weeklyDigestEnabled,
-      'weakTopics' => s.weakTopicsEnabled,
-      _ => true,
-    };
+    // One gate for every category (#2800): SettingsBox owns the mapping
+    // so the scheduler, wellbeing service and mentor screen cannot drift.
+    return s.allowsNudge(nudgeType);
   }
 
   /// Whether a nudge of [nudgeType] (and [topicId] when given) was already
@@ -1189,6 +1339,11 @@ class EngagementScheduler {
       }
       final lessons = lessonsResult.data ?? [];
       final now = _clock.now();
+      // Merge keys persisted by a previous process: after a restart inside
+      // the 30-minute window the in-memory set is empty, so without this the
+      // same lesson is re-notified with a fresh id and stacks in the shade
+      // (#1579).
+      _notifiedLessonKeys.addAll(_readPersistedNotifiedLessonKeys());
       for (final lesson in lessons) {
         if (_disposed) return;
         // Dedupe is per window: the key carries the start time, so a
@@ -1248,6 +1403,25 @@ class EngagementScheduler {
           _logger.w('Failed to show lesson reminder notification: ${notifResult.error}');
         }
       }
+      // Keep the dedupe set bounded: drop keys that no longer match a
+      // lesson inside the current reminder window (started, completed,
+      // deleted or rescheduled away). A lesson that re-enters the window
+      // later gets a fresh key and is reminded again.
+      final activeKeys = <String>{
+        for (final lesson in lessons)
+          if (!lesson.completed &&
+              lesson.endTime == null &&
+              !lesson.reminderScheduled &&
+              // Mirror the reminder conditions above exactly, on the
+              // Duration: `inMinutes > 0` would prune a lesson that is
+              // 30-59 s away (truncates to 0) right after reminding about
+              // it, and the next tick would notify again (#1721).
+              lesson.startTime.isAfter(now) &&
+              lesson.startTime.difference(now).inMinutes <= 30)
+            '${lesson.id}|${lesson.startTime.millisecondsSinceEpoch}',
+      };
+      _notifiedLessonKeys.removeWhere((key) => !activeKeys.contains(key));
+      await _persistNotifiedLessonKeys();
     } catch (e) {
       _logger.w('Failed to check upcoming lessons: $e');
     }
@@ -1273,6 +1447,10 @@ class EngagementScheduler {
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
+          // Never show a warning that was not recorded: the repository is
+          // the single delivery authority (dedupe, shared budget and the
+          // reserved overwork slot all live there, #1865/#1866/#2799). A
+          // rejected write is logged and left to the next check.
           _logger.w('Failed to persist overwork nudge', createResult.error);
           continue;
         }
@@ -1324,12 +1502,14 @@ class EngagementScheduler {
         }
         if (nudge.topicId != null) {
           final days = nudge.dayCount ?? 3;
+          final topicId = nudge.topicId!;
+          // The body shows the topic title, but the payload keeps the id
+          // for tap routing (#2067).
           final notifResult = await _notificationService.showRevisionNudge(
             id: _notificationIdCounter++,
-            topicName: await _topicDisplayName(nudge.topicId!),
-            // Keep the id for the tap payload: the title is display-only.
-            topicId: nudge.topicId,
+            topicName: await _topicDisplayName(topicId),
             daysSinceLastPractice: days,
+            topicId: topicId,
           );
           if (notifResult.isFailure) {
             _logger.w('Failed to show revision nudge notification: ${notifResult.error}');
@@ -1487,10 +1667,46 @@ class EngagementScheduler {
         // be left for the missed-lessons workflow
         // (`PlannerService.getMissedLessons` / `dismissAllMissed`), which
         // requires `endTime == null` to surface it for rescheduling.
-        if (session.status == SessionStatus.inProgress &&
+        // Scheduled lessons are tutoring sessions
+        // (`PlannerService.scheduleLesson`); focus sessions are only
+        // persisted once started (`StudyTimerService.startSession`), so a
+        // legacy planned-status focus/practice record is a started orphan
+        // persisted before those writers set `inProgress` (#1029), not a
+        // never-started lesson.
+        final isStarted = session.status == SessionStatus.inProgress ||
+            (session.status == SessionStatus.planned &&
+                (session.type == SessionType.focus ||
+                    session.type == SessionType.practice));
+        if (isStarted &&
             session.endTime == null &&
             !session.completed &&
             session.startTime.isBefore(cutoff)) {
+          // A booked lesson is a planner row the student must be able to
+          // reschedule (#3662): cancelling it with an endTime hides it from
+          // both the scheduled and the missed list, so the lesson silently
+          // vanishes. Put it back to planned instead - the missed-lessons
+          // workflow then surfaces it again. Started focus/practice
+          // sessions keep the cancel below (#1029).
+          if (session.type == SessionType.tutoring) {
+            final reopened = session.copyWith(
+              status: SessionStatus.planned,
+              completed: false,
+              clearEndTime: true,
+            );
+            final saveResult = await _sessionRepository!.save(
+              reopened.id,
+              reopened,
+            );
+            if (saveResult.isFailure) {
+              _logger.w(
+                'Failed to reopen stale tutoring session ${session.id}',
+                saveResult.error,
+              );
+              continue;
+            }
+            _logger.w('Reopened stale tutoring session: ${session.id}');
+            continue;
+          }
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
             endTime: session.startTime.add(
@@ -1980,6 +2196,13 @@ class EngagementScheduler {
         nudge.id.startsWith('proactive_revision')) {
       return 'proactive_revision_$todayStr';
     }
+    // Pre-lesson reminders are keyed by lesson, not by the localized message:
+    // two lessons can share a topic title and a minute-precision time string,
+    // while a repeat tick of the same lesson must still be deduped (#3753).
+    if (nudge.nudgeType == NudgeType.lessonReminder.name) {
+      final lessonId = PreLessonNudgeId.lessonIdOf(nudge.id);
+      if (lessonId != null) return 'proactive_prelesson_${lessonId}_$todayStr';
+    }
     return 'proactive_${nudge.nudgeType}_${nudge.message.hashCode}_$todayStr';
   }
 
@@ -2104,7 +2327,7 @@ class EngagementScheduler {
   ) async {
     try {
       if (nudge.nudgeType == NudgeType.lessonReminder.name) {
-        final lessonId = _lessonIdFromPreLessonNudgeId(nudge.id);
+        final lessonId = PreLessonNudgeId.lessonIdOf(nudge.id);
         final lesson = lessonId != null ? lessonsById[lessonId] : null;
         if (lesson != null) {
           final title = lesson.tutorMetadata?.topicTitle ??
@@ -2148,15 +2371,6 @@ class EngagementScheduler {
       _logger.w('Proactive nudge notify failed', e);
       return Result.failure(e.toString());
     }
-  }
-
-  String? _lessonIdFromPreLessonNudgeId(String nudgeId) {
-    const prefix = 'proactive_prelesson_';
-    if (!nudgeId.startsWith(prefix)) return null;
-    final rest = nudgeId.substring(prefix.length);
-    final sep = rest.lastIndexOf('_');
-    if (sep <= 0) return null;
-    return rest.substring(0, sep);
   }
 
   /// Arms OS one-shot alarms for imminent lessons so pre-lesson nudges fire
@@ -2203,8 +2417,10 @@ class EngagementScheduler {
       _proactiveTimer?.cancel();
       _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
-        await sendProactiveTriggerNudges();
+        // Arm before send so a lesson that just got its OS alarm is skipped
+        // by the foreground nudge pass in the same tick (#3709).
         await armProactiveLessonReminders();
+        await sendProactiveTriggerNudges();
       });
       return Result.success(null);
     } catch (e) {
