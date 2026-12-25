@@ -151,7 +151,18 @@ class QuestionValidator {
     final reasons = <String>[];
     switch (type) {
       case QuestionType.singleChoice:
+        if (options.length < 2) reasons.add('fewer than 2 options');
+        if (correctAnswer.normalized.isEmpty) {
+          reasons.add('empty correct answer');
+        } else if (!options
+            .any((o) => o.normalized == correctAnswer.normalized)) {
+          reasons.add('correct answer not in options');
+        }
+        break;
       case QuestionType.multiChoice:
+        // Multi-answer keys are separator-joined; their normalization is
+        // owned by the multi-answer pipeline (#1967), so keep exact
+        // membership here until that lands.
         if (options.length < 2) reasons.add('fewer than 2 options');
         if (correctAnswer.normalized.isEmpty) {
           reasons.add('empty correct answer');
