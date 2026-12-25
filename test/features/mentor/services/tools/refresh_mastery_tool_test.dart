@@ -157,7 +157,25 @@ void main() {
 
         final result = await tool.execute({});
         expect(result['success'], isFalse);
-        expect(result['error'], contains('No student ID'));
+        expect(result['error'], contains('student id'));
+        expect(mastery.weakTopicsCallCount, 0);
+      });
+
+      test('returns the id read error instead of querying as empty student',
+          () async {
+        final failingId =
+            FakeStudentIdService('student-1', 'student box unavailable');
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: failingId,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('student box unavailable'));
+        expect(mastery.weakTopicsCallCount, 0);
+        expect(mastery.atRiskCallCount, 0);
       });
     });
 

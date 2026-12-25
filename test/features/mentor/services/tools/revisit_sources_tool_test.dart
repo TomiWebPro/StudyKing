@@ -48,6 +48,22 @@ void main() {
       studentIdService = FakeStudentIdService('student-1');
     });
 
+    test('returns an error, not an empty list, when the student id read fails',
+        () async {
+      final tool = RevisitSourcesTool(
+        sourceRepo: sourceRepo,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('sources'), isFalse);
+      expect(result.containsKey('sourceCount'), isFalse);
+    });
+
     group('tool metadata', () {
       test('name returns revisit_sources', () {
         final tool = RevisitSourcesTool(
