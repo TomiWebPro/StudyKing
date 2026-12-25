@@ -178,8 +178,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (result.isFailure) {
       _logger.w('Error updating notifications setting: ${result.error}');
       setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.somethingWentWrong,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
@@ -236,8 +238,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final l10n = AppLocalizations.of(context)!;
     final trimmedName = _nameController.text.trim();
     if (trimmedName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.nameIsRequired)),
+      showAppSnackBar(
+        context,
+        l10n.nameIsRequired,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
@@ -256,8 +260,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         if (updateResult.isFailure) {
           _logger.w('Error saving notifications setting: ${updateResult.error}');
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+            showAppSnackBar(
+              context,
+              l10n.errorSavingProfile(updateResult.error!),
+              kind: AppSnackBarKind.error,
             );
           }
           return;
@@ -288,8 +294,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       final saveResult = await repository.saveProfileData(profile);
       if (saveResult.isFailure) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorSavingProfile(saveResult.error!))),
+          showAppSnackBar(
+            context,
+            l10n.errorSavingProfile(saveResult.error!),
+            kind: AppSnackBarKind.error,
           );
         }
         return;
@@ -302,18 +310,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       // (#1880): `mounted` stays true during the pop animation, so also
       // require this route to still be the current one.
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.profileSavedSuccessfully),
-          backgroundColor: Theme.of(context).colorScheme.primary,
-        ),
+      showAppSnackBar(
+        context,
+        l10n.profileSavedSuccessfully,
+        kind: AppSnackBarKind.success,
       );
       Navigator.pop(context);
     } catch (e) {
       _logger.w('Error saving profile', e);
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.somethingWentWrong)),
+      showAppSnackBar(
+        context,
+        l10n.somethingWentWrong,
+        kind: AppSnackBarKind.error,
       );
     } finally {
       if (mounted) {
@@ -723,8 +732,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
                   if (!context.mounted) return;
                   // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  showAppSnackBar(
+                    context,
+                    l10n.somethingWentWrong,
+                    kind: AppSnackBarKind.error,
                   );
                   return;
                 }
@@ -733,7 +744,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
               final navigator = Navigator.of(context);
-              final messenger = ScaffoldMessenger.of(context);
               // The purge only cleared storage: in-memory providers still hold
               // the deleted account's key/model/settings (LlmService would keep
               // using the removed key). One shared account reset drops the
@@ -744,10 +754,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 currentStudentId:
                     ref.read(studentIdServiceProvider).getStudentId().data ?? '',
               );
-              navigator.pop();
-              messenger.showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
+              showAppSnackBar(
+                context,
+                l10n.profileDeleted,
+                kind: AppSnackBarKind.success,
               );
+              navigator.pop();
               // No profile/settings left to show: leave Settings behind and
               // return to the dashboard (onboarding gate handles a fresh start).
               navigator.pushNamedAndRemoveUntil(
