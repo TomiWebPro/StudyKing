@@ -973,7 +973,21 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
-      initializer,
+      () async {
+        final result = await initializer();
+        if (result.isFailure) return result;
+        // #1156: the box-backed LLM core services init is fired by their
+        // synchronous providers; await it here so the shell only flips
+        // ready once it settled, and surface a failed init as a startup
+        // failure instead of running with services that cannot persist.
+        try {
+          await ref.read(llmCoreServicesReadyProvider.future);
+        } catch (error) {
+          final message = error is StateError ? error.message : '$error';
+          return Result<void>.failure(message);
+        }
+        return result;
+      },
       timeout: widget.startupTimeout,
       handle: handle,
     );
@@ -1018,6 +1032,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     // startup down (#3975).
     if (_pendingStorageReset != null) return;
     _startupLaunched = false;
+    // #1156: a failed LLM core init must be re-attempted on retry; without
+    // invalidation the ready provider would replay the cached error.
+    ref.invalidate(llmCoreServicesReadyProvider);
     setState(() {
       _startupFailed = false;
       _initialized = false;
