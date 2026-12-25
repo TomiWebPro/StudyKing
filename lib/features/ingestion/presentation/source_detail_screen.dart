@@ -8,6 +8,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/text_retrieval.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -28,7 +29,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
@@ -617,19 +617,20 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
     final parsedChunks = SourceChunk.parse(source.chunks);
     final chunks = parsedChunks.chunks;
-    final searchQuery = _searchController.text.normalized;
+    final searchQuery = TextRetrieval.normalizeQuery(_searchController.text);
     final isSearching = searchQuery.isNotEmpty;
     final filteredChunks = isSearching
         ? chunks
             .where(
-              (chunk) =>
-                  chunk.text.normalized.contains(searchQuery) ||
-                  (chunk.heading ?? '').normalized.contains(searchQuery),
+              (chunk) => TextRetrieval.matchesAny(
+                [chunk.text, chunk.heading ?? ''],
+                searchQuery,
+              ),
             )
             .toList()
         : chunks;
     final text = _textOf(source);
-    final extractedTextHasMatch = text.normalized.contains(searchQuery);
+    final extractedTextHasMatch = TextRetrieval.matches(text, searchQuery);
 
     return Scaffold(
       appBar: AppBar(

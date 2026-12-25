@@ -35,6 +35,7 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
@@ -268,6 +269,9 @@ void main() {
 
     expect(find.byTooltip(_l10n.voiceInput), findsOneWidget);
 
+    // The FAB clearance pushes the action row below the fold at 800x600.
+    await tester.ensureVisible(find.byTooltip(_l10n.voiceInput));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(_l10n.voiceInput));
     await tester.pump();
     expect(find.byTooltip(_l10n.stopRecording), findsOneWidget);
@@ -333,6 +337,9 @@ void main() {
 
     await tester.tap(find.text('a'));
     await tester.pump();
+    // The FAB clearance pushes Submit below the fold at 800x600.
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(_l10n.submitAnswer));
     await tester.pumpAndSettle();
 
@@ -370,6 +377,9 @@ void main() {
 
     await tester.tap(find.text('a'));
     await tester.pump();
+    // The FAB clearance pushes Submit below the fold at 800x600.
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(_l10n.submitAnswer));
     await tester.pumpAndSettle();
 
@@ -990,6 +1000,59 @@ void main() {
         expect(find.text(_l10n.next), findsOneWidget);
       });
 
+      testWidgets('FAB does not cover the next button at the end of the list (375x800)', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        addTearDown(tester.view.reset);
+
+        Question longQuestion(String id, String prefix) => question(
+              id: id,
+              text: '$prefix question text so the session list overflows the viewport at '
+                  '375x800 and the next button reaches the floating action button region '
+                  'when scrolled to the end. ' * 6,
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([longQuestion('q1', 'First'), longQuestion('q2', 'Second')]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Scroll to the end of the session list.
+        await tester.drag(find.byType(ListView), const Offset(0, -2000));
+        await tester.pumpAndSettle();
+
+        double sessionProgress() => tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value!;
+        expect(sessionProgress(), 0.5);
+
+        final fabRect = tester.getRect(find.byType(FloatingActionButton));
+        final nextRect = tester.getRect(find.ancestor(
+          of: find.text(_l10n.next),
+          matching: find.byType(ElevatedButton),
+        ));
+        expect(fabRect.overlaps(nextRect), isFalse, reason: 'FAB $fabRect must not overlap Next $nextRect');
+
+        // Tap the right side of Next at the FAB's horizontal centre - exactly
+        // the point the FAB intercepts when there is no bottom clearance.
+        await tester.tapAt(Offset(fabRect.center.dx, nextRect.center.dy));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing, reason: 'tapping Next must not open the create-question dialog');
+        expect(sessionProgress(), 1.0, reason: 'tapping Next must advance to the second question');
+      });
+
       testWidgets('completes session after last question', (tester) async {
         final questions = [
           question(id: 'q1', text: 'Only question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
@@ -1276,6 +1339,10 @@ void main() {
         expect(find.text(_l10n.errorUnexpected), findsWidgets);
         final retryButton = find.text(_l10n.retry);
         expect(retryButton, findsWidgets);
+        // #3353: the failure persists as an error view, not only a
+        // four-second snackbar over an endless spinner.
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
 
         await tester.tap(retryButton.last);
         await tester.pump();
@@ -1283,6 +1350,48 @@ void main() {
 
         expect(repo.calls, 2);
         expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
+      });
+
+      testWidgets('keeps the load-error view after a repeated failure, then recovers', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 2,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // First retry fails again: the error view returns, never a bare
+        // spinner.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(repo.calls, 2);
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // Second retry succeeds and restores the question flow.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(repo.calls, 3);
+        expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
       });
 
       // #1730: the dialog is not barrier-dismissible, and the body behind
@@ -2473,7 +2582,8 @@ void main() {
           await tester.pump();
 
           // Pick confidence 5 before submitting: the rating feeds the
-          // recorded attempt (#635).
+          // recorded attempt (#635). Scroll first: FAB clearance can push
+          // the selector below the fold at the default 800x600 surface.
           await tester.ensureVisible(find.byType(ConfidenceSelector));
           await tester.pumpAndSettle();
           await tester.tap(find.descendant(
@@ -2590,7 +2700,10 @@ void main() {
           // Skip button should be visible when no answer selected
           expect(find.text(_l10n.skip), findsOneWidget);
 
-          // Tap skip to go to next question
+          // Tap skip to go to next question (scroll first: the FAB
+          // clearance pushes the action row below the fold at 800x600).
+          await tester.ensureVisible(find.text(_l10n.skip));
+          await tester.pumpAndSettle();
           await tester.tap(find.text(_l10n.skip));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 100));
@@ -2694,6 +2807,9 @@ void main() {
             expect(before, hasLength(1), reason: 'only the app-bar progress live region may exist');
             expect(before.single, contains(_l10n.sessionProgressLabel(1, 2)));
 
+            // The FAB clearance pushes Skip below the fold at 800x600.
+            await tester.ensureVisible(find.text(_l10n.skip));
+            await tester.pumpAndSettle();
             await tester.tap(find.text(_l10n.skip));
             await tester.pump(const Duration(milliseconds: 50));
 

@@ -80,7 +80,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -88,7 +89,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -2632,6 +2635,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Got it'**
   String get gotIt;
+
+  /// Error message when answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Add an answer before submitting.'**
+  String get addAnswerBeforeSubmitting;
 
   /// Label for type field
   ///
@@ -8054,6 +8063,12 @@ abstract class AppLocalizations {
   /// **'No recap is available for this lesson yet.'**
   String get recapNotAvailable;
 
+  /// Message shown when reading the lesson recap failed (retryable)
+  ///
+  /// In en, this message translates to:
+  /// **'The recap couldn\'t be loaded.'**
+  String get recapUnavailable;
+
   /// Instruction for LLM to respond in the student's language
   ///
   /// In en, this message translates to:
@@ -10104,6 +10119,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exclude sensitive data'**
   String get excludeSensitiveData;
+
+  /// Explicit opt-in action to keep credentials in the backup export
+  ///
+  /// In en, this message translates to:
+  /// **'Include sensitive data'**
+  String get includeSensitiveData;
 
   /// Info about sensitive data exclusion
   ///
@@ -12629,6 +12650,12 @@ abstract class AppLocalizations {
   /// **'Enter model ID'**
   String get enterModelId;
 
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
+
   /// Label for the optional acceptable answers field for non-choice questions
   ///
   /// In en, this message translates to:
@@ -12898,12 +12925,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
-
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
 
   /// Error shown when reading the question bank fails, with a retry action
   ///

@@ -197,6 +197,29 @@ class _FakeTopicRepository extends TopicRepository {
   }
 }
 
+/// The first subject write succeeds but rollback cannot remove the row.
+class _FailedRollbackSubjectRepository extends _RecordingSubjectRepository {
+  _FailedRollbackSubjectRepository(super.box);
+
+  @override
+  Future<Result<void>> delete(String key) async =>
+      Result.failure('Subject deletion failed');
+}
+
+/// Topic repository whose atomic seed write fails once, then recovers:
+/// reproduces the partial save where the subject row exists but seeding
+/// failed and the form stays open for a retry (#3713).
+class _FailOnceTopicRepository extends _FakeTopicRepository {
+  int seedAttempts = 0;
+
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    seedAttempts++;
+    if (seedAttempts == 1) return Result.failure('Topics box is locked');
+    return super.putAllAtomically(topics);
+  }
+}
+
 Widget _buildTestApp(
   SubjectRepository repo, {
   TestNavigatorObserver? navigatorObserver,
@@ -232,6 +255,21 @@ Widget _buildTestApp(
       home: below,
     ),
   );
+}
+
+/// Pumps in small increments until [finder] matches or the budget is spent.
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 300,
+}) async {
+  var pumps = 0;
+  while (finder.evaluate().isEmpty && pumps < maxPumps) {
+    pumps++;
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)));
+  }
 }
 
 void main() {
@@ -898,11 +936,7 @@ void main() {
         await tester.pump();
         // The seed flow awaits repository writes and only renders the
         // dialog on pumped frames, so interleave pumps until it appears.
-        for (var i = 0; i < 300; i++) {
-          if (find.text('Topics Created').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Topics Created'));
 
         // Seed flow shows the "Topics Created" dialog.
         expect(find.text('Topics Created'), findsOneWidget);
@@ -978,22 +1012,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Save'));
         await tester.pump();
-        for (var i = 0; i < 300; i++) {
-          if (find.text('Topics Created').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Topics Created'));
         expect(find.text('Topics Created'), findsOneWidget);
         await tester.tap(find.text('Review & Edit'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
-        for (var i = 0; i < 100; i++) {
-          if (find.text('Subject Detail Mock').evaluate().isNotEmpty) break;
-          await tester.pump(const Duration(milliseconds: 10));
-          await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 10)));
-        }
+        await _pumpUntil(tester, find.text('Subject Detail Mock'),
+            maxPumps: 100);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('Subject Detail Mock'), findsOneWidget);
@@ -1011,6 +1036,42 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
         expect(find.text('Subject Detail Mock'), findsOneWidget);
+      });
+
+      testWidgets('retrying Save after a failed seed rollback keeps one subject',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        final repo = _FailedRollbackSubjectRepository(box);
+        final failingTopics = _FailOnceTopicRepository();
+
+        await tester.pumpWidget(_buildTestApp(repo, extraOverrides: [
+          topicRepositoryProvider.overrideWithValue(failingTopics),
+        ]));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
+        await tester.pump();
+
+        // The seed write and rollback both fail, leaving the subject row.
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        await _pumpUntil(
+            tester, find.text('Error saving subject: Something went wrong'));
+        expect(find.text('Error saving subject: Something went wrong'),
+            findsOneWidget);
+        expect(box._storage, hasLength(1));
+        final persistedId = box._storage.keys.single;
+
+        // Second Save: retries on the same row instead of creating a
+        // second subject.
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        await _pumpUntil(tester, find.text('Topics Created'));
+        expect(find.text('Topics Created'), findsOneWidget);
+        expect(failingTopics.seedAttempts, 2);
+        expect(box._storage, hasLength(1));
+        expect(box._storage.keys.single, persistedId);
+        expect(box._storage[persistedId]!.topicIds, isNotEmpty);
       });
     });
   });

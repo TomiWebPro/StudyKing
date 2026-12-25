@@ -1588,6 +1588,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
+  String get addAnswerBeforeSubmitting =>
+      'Agregue una respuesta antes de enviar.';
+
+  @override
   String get type => 'Tipo';
 
   @override
@@ -5001,6 +5005,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Aún no hay un resumen disponible para esta lección.';
 
   @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
+
+  @override
   String languageInstruction(String localeName) {
     return 'IMPORTANTE: Responda en el mismo idioma que el estudiante (locale: $localeName). No use inglés a menos que el estudiante lo haga.';
   }
@@ -6305,6 +6312,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get excludeSensitiveData => 'Excluir datos sensibles';
+
+  @override
+  String get includeSensitiveData => 'Incluir datos sensibles';
 
   @override
   String get sensitiveDataWillBeExcluded =>
@@ -7930,6 +7940,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterModelId => 'Introduzca el ID del modelo';
 
   @override
+  String get secureEndpointRequired =>
+      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Respuestas aceptables (separadas por comas, opcional)';
 
@@ -8104,10 +8118,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
-
-  @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
 
   @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';

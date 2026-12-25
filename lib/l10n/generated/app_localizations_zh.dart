@@ -1518,6 +1518,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get gotIt => '知道了';
 
   @override
+  String get addAnswerBeforeSubmitting => '提交前请添加答案。';
+
+  @override
   String get type => '类型';
 
   @override
@@ -4737,6 +4740,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recapNotAvailable => '这节课还没有回顾。';
 
   @override
+  String get recapUnavailable => '无法加载课程回顾。';
+
+  @override
   String languageInstruction(String localeName) {
     return '重要：请使用与学生相同的语言回答（locale：$localeName）。除非学生使用英语，否则不要用英语。';
   }
@@ -5967,6 +5973,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get excludeSensitiveData => '排除敏感数据';
+
+  @override
+  String get includeSensitiveData => '包含敏感数据';
 
   @override
   String get sensitiveDataWillBeExcluded => '敏感数据将被排除。恢复后需要重新输入 API 密钥。';
@@ -7483,6 +7492,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enterModelId => '输入模型 ID';
 
   @override
+  String get secureEndpointRequired =>
+      '请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。';
+
+  @override
   String get acceptableAnswersLabel => '可接受的答案（用逗号分隔，可选）';
 
   @override
@@ -7647,10 +7660,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => '不等于';
-
-  @override
-  String get secureEndpointRequired =>
-      '请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。';
 
   @override
   String get failedToLoadQuestions => '无法加载题目。';
