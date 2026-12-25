@@ -57,6 +57,11 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
   /// mirroring an unreadable Hive box.
   bool failOnGetByDateRange = false;
 
+  /// The bounds of the last [getByDateRange] call, so window tests can pin
+  /// the exact half-open `[start, end)` the tool asked for.
+  DateTime? lastStart;
+  DateTime? lastEnd;
+
   FakePlanAdherenceRepository([this.records = const []]);
 
   @override
@@ -68,13 +73,18 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     DateTime start,
     DateTime end,
   ) async {
+    lastStart = start;
+    lastEnd = end;
     if (failOnGetByDateRange) {
       return Result.failure('adherence box unavailable');
     }
+    // Mirror the production repository's half-open [start, end): an
+    // inclusive start keeps a record exactly on the window's first
+    // midnight, an exclusive end keeps consecutive windows disjoint.
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&
-            r.date.isAfter(start) &&
+            !r.date.isBefore(start) &&
             r.date.isBefore(end))
         .toList();
     return Result.success(filtered);
@@ -508,6 +518,12 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<void>> restorePlan(PersonalLearningPlan planToRestore) async {
+    plan = planToRestore;
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
 
@@ -570,6 +586,7 @@ class FakePlannerService extends PlannerService {
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   List<Question> dueQuestions;
+  int getPracticeQuestionsCallCount = 0;
 
   /// When non-null, [getPracticeQuestions] returns this failure.
   String? failure;
@@ -584,6 +601,7 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
     String subjectId,
   ) async {
+    getPracticeQuestionsCallCount++;
     final failure = this.failure;
     if (failure != null) return Result.failure(failure);
     return Result.success(dueQuestions);
@@ -618,6 +636,10 @@ class FakeSessionRepository extends SessionRepository {
 
 class FakeExamSessionService extends ExamSessionService {
   List<Question> selected;
+
+  /// Every config passed to [selectQuestions], so tests can assert that
+  /// invalid arguments never reach question selection.
+  final List<ExamConfig> receivedConfigs = [];
   FakeExamSessionService([this.selected = const []])
       : super(
           sessionRepo: FakeSessionRepository(),
@@ -628,8 +650,10 @@ class FakeExamSessionService extends ExamSessionService {
   List<Question> selectQuestions({
     required List<Question> pool,
     required ExamConfig config,
-  }) =>
-      selected.isNotEmpty ? selected : pool;
+  }) {
+    receivedConfigs.add(config);
+    return selected.isNotEmpty ? selected : pool;
+  }
 }
 
 PersonalLearningPlan sampleLearningPlan({String studentId = 'student-1'}) {

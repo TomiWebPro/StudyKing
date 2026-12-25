@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
+import 'planner_providers.dart'
+    show plannerServiceProvider, clockProvider, activePlanIdProvider;
 
 final _logger = const Logger('AdherenceProviders');
 
@@ -30,6 +32,9 @@ class AdherenceSummaryData {
 
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
+  // Recompute when the active plan switches; PlannerService.getAdherenceRecords
+  // already scopes to the active plan, so this only re-binds the summary.
+  ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final recordsResult = await service.getAdherenceRecordsFor(studentId);
   if (recordsResult.isFailure) {
@@ -102,8 +107,9 @@ final adherenceSummaryProvider =
     }
 
     final totalDays = dayScores.length;
-    final completedDays =
-        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
+    final completedDays = dayScores.values
+        .where(PlanAdherenceRepository.isDayCompleted)
+        .length;
     final lowAdherenceDays =
         dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
     final averageAdherence = aggregator.averageScore(days);
@@ -127,18 +133,7 @@ final adherenceSummaryProvider =
       // can never equal the calendar midnights adherence records are
       // keyed by.
       final day = DateTime(now.year, now.month, now.day - i);
-      final dayRecords = records.where(
-        (r) => r.date.dateOnly == day,
-      );
-      if (dayRecords.isNotEmpty) {
-        final sum = dayRecords.fold<double>(
-          0,
-          (sum, r) => sum + r.adherenceScore,
-        );
-        trend.add(sum / dayRecords.length);
-      } else {
-        trend.add(0.0);
-      }
+      trend.add(dayScores[day] ?? 0.0);
     }
 
     return AdherenceSummaryData(
@@ -200,7 +195,10 @@ final todayAdherenceProvider =
       );
     }
 
-    final now = DateTime.now().dateOnly;
+    // Same injected clock as adherenceSummaryProvider above: both must
+    // agree on what "today" is so a pinned test date (or a DST boundary)
+    // resolves the plan day identically.
+    final now = ref.watch(clockProvider).now().dateOnly;
     int plannedMinutes = 0;
     int plannedQuestions = 0;
     for (final day in plan.dailyPlans) {

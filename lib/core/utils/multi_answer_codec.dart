@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 /// The one canonical encoding for multi-answer values (multi-choice
 /// selections and the multi-choice markscheme key).
@@ -78,4 +79,33 @@ class MultiAnswerCodec {
   /// Human-readable form for display. Only use for multi-choice values:
   /// free-text answers may legitimately contain commas.
   static String display(String raw) => decode(raw).join(', ');
+
+  /// The normalized identity of [raw] as an order-insensitive set.
+  ///
+  /// Labels are compared through `String.normalized` (trim + lowercase) so a
+  /// stored key still matches its option after case/outer-whitespace drift
+  /// between the saved answer and the current option text.
+  static Set<String> answerSet(String? raw) =>
+      decode(raw ?? '').map((answer) => answer.normalized).toSet();
+
+  /// Whether [a] and [b] select exactly the same labels, ignoring order,
+  /// case and outer whitespace. Two empty keys are equal; callers that
+  /// require a non-empty answer (grading) check that separately.
+  static bool equals(String? a, String? b) {
+    final left = answerSet(a);
+    final right = answerSet(b);
+    return left.length == right.length && left.containsAll(right);
+  }
+
+  /// Restores a stored key against the current [options], returning the exact
+  /// option texts that were selected.
+  ///
+  /// Matching is normalized, so a stored label still binds after the option
+  /// text's case/outer whitespace changed. Labels that match no current
+  /// option are dropped: widget selection state must bind to options that
+  /// render.
+  static Set<String> resolveSelection(String? raw, Iterable<String> options) {
+    final stored = answerSet(raw);
+    return options.where((option) => stored.contains(option.normalized)).toSet();
+  }
 }

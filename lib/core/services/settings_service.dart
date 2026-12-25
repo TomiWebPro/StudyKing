@@ -16,7 +16,13 @@ class SettingsService {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get('dailyCapMinutes');
+      // The typed settings record is the single source of truth; the raw
+      // top-level key is only a fallback for boxes written by older builds
+      // (SettingsRepository migrates it on the next settings read).
+      final stored = box.get('settings');
+      final raw = stored is Map && stored.containsKey('dailyCapMinutes')
+          ? stored['dailyCapMinutes']
+          : box.get('dailyCapMinutes');
       if (raw == null) return 0;
       final int? minutes;
       if (raw is num) {
@@ -138,10 +144,13 @@ class SettingsService {
   static int getTeachingDurationMinutes() =>
       _readSessionDurationMinutes(defaultSessionDurationMinutes);
 
-  /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
+  /// Wellbeing reminder keys stored in the settings box as a list of maps.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`
   /// (HH:MM), `enabled` (bool), and optional `note` (String).
-  static const String _wellbeingRemindersKey = 'wellbeing_reminders';
+  ///
+  /// Public so the backup restore contract validates the same storage key
+  /// this service writes and reads, instead of duplicating the literal.
+  static const String wellbeingRemindersKey = 'wellbeing_reminders';
 
   /// Reads all persisted wellbeing reminders from the settings box.
   /// Returns an empty list when the box is closed or the key is absent.
@@ -157,7 +166,7 @@ class SettingsService {
     }
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get(_wellbeingRemindersKey);
+      final raw = box.get(wellbeingRemindersKey);
       if (raw == null) return [];
       if (raw is! List) {
         _logger.w(
@@ -199,6 +208,12 @@ class SettingsService {
   /// Adds or replaces a wellbeing reminder. If a reminder with the same
   /// `reminderType` already exists it is updated in place; otherwise the
   /// new reminder is appended.
+  ///
+  /// Disabling a reminder is a flag-only change (#2022): the model routinely
+  /// emits an empty/garbage `time` (or no `note`) when the student says "turn
+  /// off my bedtime reminder", so for `enabled == false` the previously stored
+  /// `time`/`note` are kept instead of being clobbered. Otherwise a later
+  /// re-enable or display would have no time left to restore.
   static Future<bool> saveWellbeingReminder(Map<String, dynamic> reminder) async {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
       _logger.w('saveWellbeingReminder: settings box is not open, reminder not persisted: $reminder');
@@ -208,11 +223,30 @@ class SettingsService {
       final box = Hive.box(HiveBoxNames.settings);
       final existing = getWellbeingReminders();
       final reminderType = reminder['reminderType'] as String? ?? '';
-      existing.removeWhere(
+      final index = existing.indexWhere(
         (r) => (r['reminderType'] as String? ?? '') == reminderType,
       );
-      existing.add(reminder);
-      await box.put(_wellbeingRemindersKey, existing);
+      if (index >= 0) {
+        final previous = existing[index];
+        final merged = Map<String, dynamic>.from(previous);
+        for (final entry in reminder.entries) {
+          if (entry.value != null) merged[entry.key] = entry.value;
+        }
+        if (reminder['enabled'] == false) {
+          final storedTime = previous['time'];
+          if (storedTime is String && storedTime.isNotEmpty) {
+            merged['time'] = storedTime;
+          }
+          final storedNote = previous['note'];
+          if (reminder['note'] == null && storedNote != null) {
+            merged['note'] = storedNote;
+          }
+        }
+        existing[index] = merged;
+      } else {
+        existing.add(reminder);
+      }
+      await box.put(wellbeingRemindersKey, existing);
       return true;
     } catch (e) {
       _logger.w('saveWellbeingReminder failed to persist reminder', e);

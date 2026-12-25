@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/adapters/flashcard_adapters.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -28,6 +29,13 @@ Flashcard _card({
     createdAt: now,
     updatedAt: now,
   );
+}
+
+/// Hand-written fake whose reads always fail, simulating a closed/corrupt box.
+class _FailingGetAllRepository extends FlashcardRepository {
+  @override
+  Future<Result<List<Flashcard>>> getAll() async =>
+      Result.failure('box closed');
 }
 
 void main() {
@@ -98,6 +106,15 @@ void main() {
       expect(result.data!.first.id, 'fc1');
     });
 
+    test('getDueForReview without asOf defaults to now', () async {
+      await repo.create(_card(id: 'fc1'));
+      await repo.create(_card(id: 'fc2').copyWith(nextReview: DateTime(2099, 1, 1)));
+      final result = await repo.getDueForReview();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 1);
+      expect(result.data!.first.id, 'fc1');
+    });
+
     test('getDueCount counts due cards for a subject', () async {
       await repo.create(_card(id: 'fc1', subjectId: 'sub1'));
       await repo.create(_card(id: 'fc2', subjectId: 'sub1').copyWith(nextReview: DateTime(2099, 1, 1)));
@@ -153,6 +170,16 @@ void main() {
   });
 
   group('failure paths', () {
+    test('getDueForReview returns failure (not empty success) when getAll '
+        'fails', () async {
+      final repo = _FailingGetAllRepository();
+      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      expect(result.isFailure, isTrue,
+          reason: 'a failed read must not masquerade as no cards due');
+      expect(result.data, isNull);
+      expect(result.error, contains('box closed'));
+    });
+
     test('getBySource without open box returns failure', () async {
       await Hive.close();
       final repo = FlashcardRepository();

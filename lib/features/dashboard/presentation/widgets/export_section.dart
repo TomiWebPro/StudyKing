@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -15,6 +17,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -57,14 +60,23 @@ class ExportSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
+        // One filled button per page in the 1999 interface, and here it is
+        // the ticket.
+        if (R99Style.maybeOf(context) != null)
+          OutlinedButton.icon(
             onPressed: () => _exportPDF(context, exportService, studentId),
             icon: const Icon(Icons.picture_as_pdf),
             label: Text(l10n.exportPdf),
+          )
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _exportPDF(context, exportService, studentId),
+              icon: const Icon(Icons.picture_as_pdf),
+              label: Text(l10n.exportPdf),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -121,7 +133,8 @@ class ExportSection extends ConsumerWidget {
                     fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
-            TextButton.icon(
+            // The browser version has no backup, as Settings says.
+            if (!kIsWeb) TextButton.icon(
               onPressed: () =>
                   _exportBackupDirect(context, ref),
               icon: Icon(Icons.backup, size: AppIconSize.small,
@@ -135,13 +148,15 @@ class ExportSection extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          l10n.backupRestoreHint,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (!kIsWeb) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.backupRestoreHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -169,7 +184,7 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 details,
@@ -429,7 +444,7 @@ class ExportSection extends ConsumerWidget {
                           .colorScheme
                           .errorContainer
                           .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -491,9 +506,12 @@ class ExportSection extends ConsumerWidget {
       final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if the user chose so: strip only credential
-      // material, keeping the rest of the settings preferences (#2077).
+      // material, keeping the rest of the settings preferences (#2077), and
+      // drop the profile PII box entirely (name, student id, learning goal -
+      // #2262).
       if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
         DataBackupService.stripSensitiveSettings(boxData);
+        boxData.remove(HiveBoxNames.profile);
       }
 
       // Warn before sharing an incomplete backup instead of proceeding
@@ -548,6 +566,21 @@ class ExportSection extends ConsumerWidget {
       }
 
       final result = await backupService.exportAllData(boxData: boxData);
+      if (result.isFailure) {
+        if (context.mounted) {
+          _logger.w('Dashboard backup export failed', result.error);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(
+                  result.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (result.isSuccess && context.mounted) {
         final filePath = result.data!;
         final fileSize = await XFile(filePath).length();

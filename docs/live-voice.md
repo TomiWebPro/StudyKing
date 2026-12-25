@@ -1,0 +1,31 @@
+# Live voice and lessons by call
+
+## Student experience
+
+In a native StudyKing build, select OpenAI with its direct API URL and your own API key in Settings. The project needs GPT-Live-1.1 access. Leave your regular text model selected for planning and chat.
+
+- **Live voice** in Mentor or Tutor opens a spoken conversation about the current chat. Ask for clarification mid-explanation or change languages. Captions show recent tutor speech. This mode does not write the conversation to history.
+- **Lesson by call** from lesson details or Tutor uses the same lesson ID, goals and countdown. Start speaking once the mic is on. Try “explain that more slowly” or “quiz me on that.” The tutor uses oral examples and recall prompts. Hang up to return to the lesson. The app adds transcribed student and tutor turns to the lesson history without sending them through grading or tools. Review the transcript for recognition mistakes.
+- Keep the app in the foreground. The call requests a screen wake lock. Backgrounding, hanging up, losing the connection or reaching the lesson deadline ends audio. Muting stops sending speech and leaves the session open. Standby still costs money. See [current model pricing](https://developers.openai.com/api/docs/models/gpt-live-1.1).
+- Existing dictation and read-aloud stay separate. If Live is unavailable, the student can choose another input mode. No automatic recording, retry or provider switch occurs.
+
+## Teaching rationale
+
+The useful capability is that students can signal confusion while an explanation is underway. In mentoring, they can correct an assumption before a plan is discussed further. During tutoring, the teacher can yield, ask for a student explanation, then offer a single hint. Short spoken examples also work when students cannot look at slides.
+
+[Project LISTEN’s work on reading tutors](https://www.isca-archive.org/icslp_1998/aist98_icslp.pdf) discusses allowing self-correction before intervening. [Tobin and Capie’s classroom experiment](https://eric.ed.gov/?id=ED196860) examines teacher wait time and questioning. These motivate the prompts to leave thinking time. Neither establishes learning gains for GPT-Live. Evaluate by checking whether students can finish reasoning, interrupt successfully and explain the idea on a later recall question.
+
+## Integration and limits
+
+The LiveVoice interface owns one session. Override liveVoiceFactoryProvider to supply a Gemini or Grok implementation. Translate LiveLesson, speech events, mute and shutdown in that adapter. The UI has no SDP or OpenAI protocol dependency. Only OpenAI is implemented today.
+
+The native client uses a student-supplied key, scoped to the direct OpenAI endpoint. Never embed a shared project key. Browser access is disabled. Managed deployments need a trusted server to broker [WebRTC offers](https://developers.openai.com/api/docs/guides/live). StudyKing sends audio, the topic and up to six recent completed text messages, plus up to four goals for a lesson call. It sets store to false. StudyKing does not save raw audio. [Session events](https://developers.openai.com/api/docs/guides/live-conversations) drive readiness, captions, transcript ordering and shutdown. A 30-second idle timeout enables standby. No delegation backend is enabled. Schedule edits, tool use and formal assessments remain in the existing flows.
+
+Platform runners are ignored in this repository. When generating them, follow the [flutter_webrtc setup](https://pub.dev/packages/flutter_webrtc) and configure microphone and network permissions, including Android RECORD_AUDIO and INTERNET, iOS NSMicrophoneUsageDescription and the macOS audio input entitlement. No phone number, carrier integration or background audio service is required.
+
+## Device verification
+
+1. Deny microphone permission. Confirm the call stops and ordinary input remains usable.
+2. With a Live-enabled project, start a short call from lesson details. Check both directions on speaker and headphones, interrupt an explanation, switch languages and request a recap without touching the screen.
+3. Mute, speak, unmute and resume. Hang up and check that the mic indicator disappears, the lesson contains the spoken turns and no extra graded attempt appears.
+4. Repeat with backgrounding, network loss and lesson expiry. Confirm audio and the wake lock stop. Check provider usage after closing.

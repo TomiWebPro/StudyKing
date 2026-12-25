@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/status_icon.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -163,23 +164,29 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             Wrap(
               children: List.generate(5, (index) {
                 final starValue = index + 1;
-                return IconButton(
-                  tooltip: l10n.feedbackStars(starValue),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
+                return MergeSemantics(
+                  child: Semantics(
+                    selected: starValue <= _starRating,
+                    value: '$_starRating/5',
+                    child: IconButton(
+                      tooltip: l10n.feedbackStars(starValue),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      icon: StatusIcon(
+                        starValue <= _starRating
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        tone: starValue <= _starRating
+                            ? StatusTone.warning
+                            : StatusTone.neutral,
+                      ),
+                      onPressed: () => setState(() =>
+                          _starRating = _starRating == starValue ? 0 : starValue),
+                    ),
                   ),
-                  icon: Icon(
-                    starValue <= _starRating
-                        ? Icons.star_rounded
-                        : Icons.star_outline_rounded,
-                    color: starValue <= _starRating
-                        ? Colors.amber
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: () => setState(() =>
-                      _starRating = _starRating == starValue ? 0 : starValue),
                 );
               }),
             ),
@@ -242,18 +249,24 @@ class _ThumbButton extends StatelessWidget {
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
     return Expanded(
-      child: OutlinedButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, color: color),
-        label: Text(label, style: TextStyle(color: color)),
-        style: OutlinedButton.styleFrom(
-          backgroundColor: selected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-              : null,
-          side: BorderSide(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.outline,
+      child: MergeSemantics(
+        child: Semantics(
+          // Colour and fill are not the only cue (#4012).
+          toggled: selected,
+          child: OutlinedButton.icon(
+            onPressed: onTap,
+            icon: Icon(icon, color: color),
+            label: Text(label, style: TextStyle(color: color)),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: selected
+                  ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
+                  : null,
+              side: BorderSide(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outline,
+              ),
+            ),
           ),
         ),
       ),
@@ -280,7 +293,7 @@ class _SubmittedView extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.check_circle, color: Colors.green),
+            const StatusIcon(Icons.check_circle, tone: StatusTone.positive),
             const SizedBox(width: 12),
             Expanded(
               child: Text(

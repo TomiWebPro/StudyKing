@@ -12,6 +12,7 @@ class ScriptedLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
   String? capturedFeature;
+  String? capturedModelId;
 
   ScriptedLlmService(
     this._responses, {
@@ -32,10 +33,12 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
     capturedFeature = feature;
+    capturedModelId = modelId;
     if (callCount >= _responses.length) {
       return Result.failure('No scripted response left');
     }
@@ -70,6 +73,60 @@ void main() {
         expect(response.data!.syllabusIndex, expected);
         expect(llm.capturedMessage, contains('Physics'));
       }
+    });
+
+    test('syllabus context lists the titles and the active syllabus', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+        Result.success('{"intents":[]}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'm',
+        syllabusTitles: ['Math', 'Physics'],
+      );
+      await resolver.classifyStudentMessage(
+        message: 'hola',
+        phase: ConversationPhase.teaching,
+      );
+      expect(llm.capturedMessage, contains('Math'));
+      expect(llm.capturedMessage, contains('Physics'));
+      expect(llm.capturedMessage, contains('Current active syllabus: none'));
+
+      await resolver.classifyStudentMessage(
+        message: 'hola otra vez',
+        phase: ConversationPhase.teaching,
+        currentSyllabusTitle: 'Physics',
+      );
+      expect(
+        llm.capturedMessage,
+        contains('Current active syllabus: "Physics"'),
+      );
+    });
+
+    test('tool description explains when to emit a syllabus index', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      await classifyStudent(llm, 'switch to Math');
+      expect(llm.capturedSystemPrompt, contains('syllabusIndex'));
+      expect(llm.capturedSystemPrompt, contains('cambiar a Matemáticas'));
+    });
+
+    test('an index without the intents list is ignored', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"syllabusIndex":1}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'm',
+        syllabusTitles: ['Math', 'Physics'],
+      );
+      final result = await resolver.classifyStudentMessage(
+        message: 'switch to physics',
+        phase: ConversationPhase.teaching,
+      );
+      expect(result.data!.syllabusIndex, isNull);
     });
 
     test('explicit intent yields the structured decision', () async {
@@ -127,12 +184,15 @@ void main() {
       expect(result.data!.intents, hasLength(1));
     });
 
-    test('an intent for the other speaker is rejected', () async {
+    test('poses_exercise is rejected when no tutor reply is in context',
+        () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["poses_exercise"]}'),
       ]);
       final result = await classifyStudent(llm, 'is this an exercise?');
       expect(result.data!.intents, isEmpty);
+      expect(llm.capturedMessage,
+          isNot(contains('Previous tutor reply')));
     });
 
     test('fenced JSON is still parsed', () async {
@@ -207,6 +267,38 @@ void main() {
       expect(llm.capturedMessage, contains('feedback'));
       expect(llm.capturedMessage, contains('Solve: what is 2 + 2?'));
       expect(llm.capturedMessage, contains('es'));
+    });
+
+    test('the previous tutor reply is judged in the same call (#3471)',
+        () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["poses_exercise"]}'),
+      ]);
+      final result = await resolverFor(llm).classifyStudentMessage(
+        message: 'the answer is 4',
+        phase: ConversationPhase.teaching,
+        previousTutorReply: 'Try this: solve 2x + 3 = 7',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.has(ConversationIntent.posesExercise), isTrue);
+      expect(llm.capturedMessage, contains('Try this: solve 2x + 3 = 7'));
+      // One call carries both judgements; the feature stays attributable.
+      expect(llm.callCount, equals(1));
+      expect(llm.capturedFeature, equals('conversation_intent'));
+    });
+
+    test('the configured model id is used for the decision call', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      await LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'classification-model',
+      ).classifyStudentMessage(
+        message: 'hello',
+        phase: ConversationPhase.teaching,
+      );
+      expect(llm.capturedModelId, equals('classification-model'));
     });
   });
 

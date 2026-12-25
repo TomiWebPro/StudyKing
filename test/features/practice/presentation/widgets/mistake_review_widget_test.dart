@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -88,6 +90,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('What is 3+3?'), findsOneWidget);
+    });
+
+    testWidgets('drawing answers render a placeholder, never the payload (#3798)', (tester) async {
+      final png = base64Encode([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+      final mistakes = [
+        _createMistake(
+          questionText: 'Draw the graph',
+          userAnswer: png,
+          type: QuestionType.graphDrawing,
+        ),
+      ];
+      _sizeView(tester);
+      await tester.pumpWidget(_buildTestApp(
+        MistakeReviewWidget(mistakes: mistakes),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('iVBOR'), findsNothing);
+      expect(find.text('Drawing or image answer'), findsOneWidget);
     });
 
     testWidgets('shows redo button when mistakes are present', (tester) async {

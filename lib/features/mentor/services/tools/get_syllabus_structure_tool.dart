@@ -70,11 +70,33 @@ class GetSyllabusStructureTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
-    final includePrerequisites = args['includePrerequisites'] as bool? ?? true;
-    final includeProgress = args['includeProgress'] as bool? ?? true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    // Models often send "" for an argument they do not mean to set (#2140).
+    String? optionalId(String key) {
+      final value = AgentTool.stringArg(args, key)?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    }
+
+    final subjectId = optionalId('subjectId');
+    final topicId = optionalId('topicId');
+    final includePrerequisites =
+        AgentTool.boolArg(args, 'includePrerequisites') ?? true;
+    final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
+    // A failed/empty student id is an error, never a query id: mastery would
+    // otherwise be read for a nonexistent student and reported as zero
+    // progress. Mastery is read for progress display AND for prerequisite
+    // readiness on a subject/topic path, so the id is required whenever
+    // either will read it; a pure structure listing needs no id.
+    var studentId = '';
+    final needsMastery =
+        includeProgress || (subjectId != null && includePrerequisites);
+    if (needsMastery) {
+      final (studentId: id, :error) = AgentTool.readStudentId(
+        _studentIdService.getStudentId(),
+        tool: name,
+      );
+      if (error != null) return error;
+      studentId = id!;
+    }
 
     if (subjectId == null) {
       return _listAllSubjects(

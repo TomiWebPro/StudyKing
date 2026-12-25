@@ -8,7 +8,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String key) async => Result.success(null);
