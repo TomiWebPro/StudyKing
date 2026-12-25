@@ -1333,6 +1333,7 @@ class IdleExecutor with InitGate {
       // foreground work that merely overlapped the run (issue #575).
       var totalTokens = 0;
       var totalCost = 0.0;
+      final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
@@ -1340,6 +1341,7 @@ class IdleExecutor with InitGate {
           if (t.isAggregatedParent) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
+          childTaskIds.add(t.id);
         }
       }
       if (taskId.isNotEmpty) {
