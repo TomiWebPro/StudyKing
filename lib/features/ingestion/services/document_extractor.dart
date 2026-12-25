@@ -1352,6 +1352,7 @@ class DocumentExtractor {
         extractionMethod: 'web_no_content',
         errorMessage: 'This web URL could not be scraped for readable content. '
             'Fetch the page text first or paste the material directly.',
+        errorKind: ResultErrorKind.noTextFound,
       );
     }
     return ExtractionResult(text: rawContent, extractionMethod: 'web_direct');

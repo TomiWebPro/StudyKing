@@ -3434,6 +3434,108 @@ void main() {
     });
   });
 
+  // --- reprocess metadata preservation (issue #481) ---
+  // Reprocessing must not overwrite the stored row with a fresh default
+  // Source: topic/syllabus links, createdAt, topicConfidence, contentHash,
+  // generated-id bookkeeping and figures survive a reprocess whose
+  // classification/question stages are skipped or fail to match.
+  group('ContentPipeline reprocess metadata preservation (#481)', () {
+    Source existingSource() => Source(
+          id: 'src-481',
+          title: 'Original',
+          type: SourceType.pdf,
+          content: 'original content',
+          subjectId: 'sub-1',
+          topicId: 'topic-42',
+          syllabusId: 'syl-7',
+          sourceUrl: 'https://example.com/notes',
+          studentId: 's1',
+          language: 'en',
+          extractedText: 'extracted text here',
+          generatedQuestionIds: const ['q-old-1', 'q-old-2'],
+          generatedFlashcardIds: const ['fc-1'],
+          generatedStudyGuideId: 'guide-1',
+          generatedConceptMapId: 'map-1',
+          createdAt: DateTime(2024, 3, 4, 5, 6, 7),
+          contentHash: 'hash-original',
+          topicConfidence: '0.87',
+          figuresJson: 'FIGURES_JSON',
+        );
+
+    ContentPipeline pipelineWith(FakeSourceRepository sourceRepo) =>
+        buildPipeline(
+          docExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: 'extracted text here',
+            extractionMethod: 'pdf_text_direct',
+          )),
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+        );
+
+    test('preserves metadata when classification and questions are skipped',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = pipelineWith(sourceRepo);
+      final existing = existingSource();
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: false,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-481')!;
+      expect(stored.topicId, 'topic-42');
+      expect(stored.syllabusId, 'syl-7');
+      expect(stored.createdAt, existing.createdAt);
+      expect(stored.topicConfidence, '0.87');
+      expect(stored.contentHash, 'hash-original');
+      expect(stored.generatedQuestionIds, ['q-old-1', 'q-old-2']);
+      expect(stored.generatedFlashcardIds, ['fc-1']);
+      expect(stored.generatedStudyGuideId, 'guide-1');
+      expect(stored.generatedConceptMapId, 'map-1');
+      expect(stored.figuresJson, 'FIGURES_JSON');
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('preserves topic when classification fails to match', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = pipelineWith(sourceRepo);
+      final existing = existingSource();
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        // The fake LLM answer matches no possible topic, so the
+        // classification stage must leave the stored topic link alone.
+        possibleTopics: const ['Biology'],
+        generateQuestions: false,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-481')!;
+      expect(stored.topicId, 'topic-42');
+      expect(stored.topicConfidence, '0.87');
+      expect(stored.syllabusId, 'syl-7');
+    });
+  });
+
   // --- reprocess slide-deck idempotency (issue #1095) ---
   // SlideDeckGenerator persists every chapter and the TOC as new lessons and
   // LessonRepository has no delete API, so a default-on reprocess would
