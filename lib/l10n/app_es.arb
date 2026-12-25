@@ -9815,7 +9815,6 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
-  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
