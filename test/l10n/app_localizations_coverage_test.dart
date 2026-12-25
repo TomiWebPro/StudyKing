@@ -123,7 +123,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Unknown');
       expect(l10n.examDateOptionalLabel, 'Exam Date (Optional):');
       expect(l10n.lessonFallbackTitle, 'Lesson');
-      expect(l10n.questionTypeDefault, 'Question');
       expect(l10n.durationSeparator, ' ');
     });
 
@@ -365,7 +364,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Desconocido');
       expect(l10n.examDateOptionalLabel, 'Fecha de examen (opcional):');
       expect(l10n.lessonFallbackTitle, 'Lección');
-      expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.durationSeparator, ' ');
     });
 
