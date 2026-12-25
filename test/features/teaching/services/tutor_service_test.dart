@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -372,6 +373,25 @@ class FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Hand-written fake [MasteryRecorder] whose attempt writes always fail, so
+/// TutorService's orphan-question compensation can be asserted (#2109).
+class FailingMasteryRecorder extends FakeMasteryRecorder {
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    return Result.failure('Simulated attempt write failure');
+  }
+}
+
 /// Hand-written fake [LearningMethodAnalyticsService] that captures method
 /// recordings in memory so TutorService's lesson-end learning-method loop can
 /// be asserted without Hive (agent_must_read.md §7).
@@ -466,6 +486,32 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// [TutorService] that captures the [TutorSession] rebuilt by the restored
+/// prep-task reconstructor instead of running real prep, so the rebuilt
+/// session's id and start time can be asserted (#2257).
+class CapturingTutorService extends TutorService {
+  CapturingTutorService({
+    required super.database,
+    required super.llmService,
+    required super.masteryService,
+    required super.spacedRepetitionService,
+    required super.modelId,
+    required super.exerciseEvaluator,
+    required super.conversationRepository,
+    super.clock,
+  });
+
+  final List<TutorSession> reconstructedSessions = [];
+
+  @override
+  Future<Map<String, dynamic>> generateNextTopicLesson(
+    TutorSession session,
+  ) async {
+    reconstructedSessions.add(session);
+    return {'success': true};
+  }
+}
+
 /// Clock whose [now] can be moved forward, so a test lesson can take time
 /// without waiting for it.
 class MutableClock extends Clock {
@@ -481,12 +527,20 @@ class MutableClock extends Clock {
 
 class FakeQuestionRepository extends QuestionRepository {
   final List<Question> _createdQuestions = [];
+  final List<String> deletedQuestionIds = [];
 
   List<Question> get createdQuestions => List.unmodifiable(_createdQuestions);
 
   @override
   Future<Result<void>> create(Question question) async {
     _createdQuestions.add(question);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    deletedQuestionIds.add(key);
+    _createdQuestions.removeWhere((q) => q.id == key);
     return Result.success(null);
   }
 }
@@ -599,6 +653,50 @@ class FailingLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [TutorSessionRepository] whose writes fail a fixed
+/// number of times before succeeding, recording every attempt so the
+/// startLesson fail-closed path (#4077) can be asserted without Hive I/O.
+class FlakyTutorSessionRepository extends TutorSessionRepository {
+  FlakyTutorSessionRepository({this.failuresRemaining = 2});
+
+  int failuresRemaining;
+  final List<TutorSession> attempts = [];
+  final List<TutorSession> persisted = [];
+
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    attempts.add(session);
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      return Result.failure('Simulated session persistence failure');
+    }
+    persisted.add(session);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getStudentSessions(
+      String studentId) async {
+    return Result.success(
+        persisted.where((s) => s.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getSessionStats(
+      String studentId) async {
+    return Result.success(const <String, dynamic>{});
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(persisted
+        .where((s) =>
+            s.studentId == studentId && s.status == SessionStatus.inProgress)
+        .toList());
+  }
+}
+
 /// Hand-written fake [LessonRecapRepository] that captures saved recaps so
 /// tests can assert which lesson id a recap was stored under (#1853).
 class CapturingLessonRecapRepository extends LessonRecapRepository {
@@ -614,10 +712,17 @@ class CapturingLessonRecapRepository extends LessonRecapRepository {
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
+  /// When true, [save] reports a failure without persisting, so a failed
+  /// lesson-link write can be asserted (#2101).
+  bool shouldFailSave = false;
+
   List<Session> get savedSessions => List.unmodifiable(_savedSessions);
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    if (shouldFailSave) {
+      return Result.failure('Simulated session save failure');
+    }
     _savedSessions.add(session);
     return Result.success(null);
   }
@@ -1394,6 +1499,113 @@ void main() {
         expect(failingService.currentManager, isNull);
       });
 
+      test('fails the start when the initial session save keeps failing (#4077)', () async {
+        final flakyRepo = FlakyTutorSessionRepository(failuresRemaining: 2);
+        final flakyDatabase = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: flakyRepo,
+        );
+        final service = TutorService(
+          database: flakyDatabase,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+          ),
+        );
+
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 30,
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
+        expect(service.currentManager, isNull);
+        // One retry, then fail closed: no in-progress row was persisted and
+        // no manager was adopted.
+        expect(flakyRepo.attempts, hasLength(2));
+        expect(flakyRepo.persisted, isEmpty);
+        expect(
+          (await flakyRepo.getActiveSessions('student-1')).data,
+          isEmpty,
+        );
+        // The scheduled-session flip only runs after the durable row exists:
+        // the seeded planned session is the only write it ever saw.
+        expect(fakeSessionRepo.savedSessions, hasLength(1));
+        final scheduled = await fakeSessionRepo.get('scheduled-1');
+        expect(scheduled.data!.status, equals(SessionStatus.planned));
+      });
+
+      test('starts the lesson when the retried initial session save succeeds (#4077)', () async {
+        final flakyRepo = FlakyTutorSessionRepository(failuresRemaining: 1);
+        final flakyDatabase = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: flakyRepo,
+        );
+        final service = TutorService(
+          database: flakyDatabase,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 30,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(service.currentManager, isNotNull);
+        // The retry re-saves the same session id and the first persisted row
+        // is the bare initial save (no lesson plan yet) - proving the start
+        // came from the retry, not from a later write.
+        expect(flakyRepo.attempts[0].id, equals(flakyRepo.attempts[1].id));
+        expect(flakyRepo.persisted.first.status,
+            equals(SessionStatus.inProgress));
+        // The retried row is the bare initial save, not the later plan save.
+        expect(flakyRepo.persisted.first.lessonPlanJson, isNot(contains('goals')));
+      });
+
       test('injects mastery context when student has weak topics and history',
           () async {
         masteryService.weakTopicsToReturn = [
@@ -1874,6 +2086,48 @@ void main() {
         expect(manager.lessonPlan, isNull);
         expect(llmService.chatCalls - callsBefore, equals(0));
         expect(service.currentManager, same(manager));
+      });
+
+      test('exposes the active lesson id and clears it after endLesson',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final preLesson = buildPreGeneratedLesson();
+        await fakeLessonRepo.create(preLesson);
+
+        await fakeSessionRepo.save(
+          'scheduled-session-lesson-id',
+          Session(
+            id: 'scheduled-session-lesson-id',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(hours: 1)),
+            completed: false,
+            lessonReady: true,
+            lessonIds: [preLesson.id],
+            tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+          ),
+        );
+
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          scheduledSessionId: 'scheduled-session-lesson-id',
+          localeName: 'en',
+        );
+
+        // The summary dialog needs this id after endLesson, which resets the
+        // active lesson (#2446).
+        expect(service.currentLessonId, 'pregen-lesson-1');
+
+        await service.endLesson();
+
+        expect(service.currentLessonId, isNull);
       });
 
       test('falls back to live generation when lessonReady is false', () async {
@@ -2641,6 +2895,54 @@ void main() {
         expect(fakePlan.lastActualMinutes, greaterThan(0));
       });
 
+      test('pause/resume lifecycle: background time is not lesson time',
+          () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = MutableClock(DateTime(2026, 1, 1, 10));
+        final fakePlan = FakePlanAdherenceOrchestrator();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: fakePlan,
+          clock: clock,
+        );
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(service.lessonElapsedMinutes, 5);
+
+        // App leaves the foreground: the screen pauses the lesson clock.
+        service.pauseLessonTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          service.lessonElapsedMinutes,
+          5,
+          reason: 'suspended app time must never count as lesson time',
+        );
+
+        // App returns: resume and study five more minutes.
+        service.resumeLessonTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await service.endLesson();
+
+        expect(fakePlan.lastActualMinutes, equals(10),
+            reason: 'adherence gets active lesson minutes, not wall clock');
+      });
+
       // ─────────────────────────────────────────────────────────────
       // Post-lesson off-period prep deferral (Vision Next-Term §4.1/§4.3).
       // These tests prove that ending a tutoring lesson enqueues three
@@ -3293,6 +3595,43 @@ void main() {
     // ─────────────────────────────────────────────────────────────
     group('task reconstruction after restore', () {
       test(
+          're-attaching llmAgent does not grow the reconstructor registry '
+          'and dispose releases it (#2214)', () {
+        final executor = IdleExecutor();
+        final llmAgent = LlmAgent(
+          loop: FakeAgentLoop(),
+          toolRegistry: ToolRegistry(),
+          memoryStore: FakeAgentMemoryStore(),
+          idleExecutor: executor,
+          studentId: 'student-1',
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+        );
+
+        service.llmAgent = llmAgent;
+        expect(executor.taskReconstructorCount, equals(1));
+
+        // TutorScreen re-attaches the agent on every visit: re-registering
+        // must replace the owner's entry, not append another closure.
+        service.llmAgent = llmAgent;
+        expect(executor.taskReconstructorCount, equals(1),
+            reason: 're-attaching must not grow the registry');
+
+        service.dispose();
+        expect(executor.taskReconstructorCount, equals(0),
+            reason: 'a disposed TutorService must never reconstruct again');
+
+        executor.dispose();
+      });
+
+      test(
           'set llmAgent registers a TaskReconstructor that rebuilds '
           'lesson_prep closures instead of draining them as no-ops', () async {
         var shouldDefer = true;
@@ -3615,6 +3954,79 @@ void main() {
 
         executor.dispose();
       });
+
+      test(
+        'two restored prep sessions get distinct ids (#2257 rework)',
+        () async {
+          final fixed = DateTime(2026, 1, 2, 3, 4, 5, 678);
+          var shouldDefer = true; // keep enqueued tasks from running eagerly
+          final executor = IdleExecutor(
+            llmTaskManager: LlmTaskManager(),
+            shouldDeferForQuietHours: (_) => shouldDefer,
+          );
+          final llmAgent = LlmAgent(
+            loop: FakeAgentLoop(),
+            toolRegistry: ToolRegistry(),
+            memoryStore: FakeAgentMemoryStore(),
+            idleExecutor: executor,
+            studentId: 'student-1',
+          );
+          final service = CapturingTutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            clock: FixedClock(fixed),
+          );
+          service.llmAgent = llmAgent;
+
+          // Two restored lesson-prep tasks: rebuilt sessions must not collide
+          // even under a fixed clock - a timestamp-derived id would hand both
+          // the same id (#2257 architect rework).
+          for (var i = 0; i < 2; i++) {
+            await service.llmAgent!.enqueuePrepTask(
+              'Next topic lesson prep',
+              () async => {'success': true},
+              requiresHeavy: true,
+              feature: PrepCategory.lessonPrep.taskTypeKey,
+              taskType: PrepCategory.lessonPrep.taskTypeKey,
+              subjectId: 'math',
+              payload: jsonEncode({
+                'kind': 'next_topic_lesson_prep',
+                'studentId': 'student-1',
+              }),
+            );
+          }
+          await Future.delayed(Duration.zero);
+          expect(executor.queue.length, equals(2));
+
+          // Simulate process restart: closures are not serialised.
+          for (final task in executor.queue) {
+            task.taskFn = null;
+          }
+          shouldDefer = false;
+          while (executor.hasPendingTasks) {
+            await executor.processNext();
+            await Future.delayed(Duration.zero);
+          }
+
+          expect(service.reconstructedSessions, hasLength(2));
+          final ids = service.reconstructedSessions.map((s) => s.id).toSet();
+          expect(
+            ids,
+            hasLength(2),
+            reason: 'restored session ids must be unique',
+          );
+          for (final session in service.reconstructedSessions) {
+            expect(session.startTime, equals(fixed));
+          }
+
+          executor.dispose();
+        },
+      );
     });
 
     group('getLessonHistory', () {
@@ -3817,7 +4229,7 @@ void main() {
     });
 
     group('endLesson surfaces persistence failures', () {
-      TutorService serviceWithFailingSessionRepo() {
+      TutorService serviceWithSessionRepo(TutorSessionRepository repo) {
         final failingDb = DatabaseService(
           topicRepository: TopicRepository(),
           questionRepository: fakeQuestionRepo,
@@ -3826,7 +4238,7 @@ void main() {
           sessionRepository: fakeSessionRepo,
           subjectRepository: SubjectRepository(),
           conversationRepository: conversationRepo,
-          tutorSessionRepository: FailingTutorSessionRepository(),
+          tutorSessionRepository: repo,
         );
         return TutorService(
           database: failingDb,
@@ -3842,23 +4254,26 @@ void main() {
         );
       }
 
-      test('startLesson still proceeds when the initial save fails', () async {
-        final service = serviceWithFailingSessionRepo();
+      test('startLesson fails closed when the initial save cannot be retried',
+          () async {
+        final service = serviceWithSessionRepo(FailingTutorSessionRepository());
 
-        final manager = (await service.startLesson(
+        final result = await service.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
           topicId: 'topic-1',
           topicTitle: 'Algebra',
           localeName: 'en',
-        )).data!;
+        );
 
-        expect(manager.sessionId, startsWith('tutor_'));
+        expect(result.isFailure, isTrue);
+        expect(service.currentManager, isNull);
       });
 
       test('endLesson returns failure when the final session save fails',
           () async {
-        final service = serviceWithFailingSessionRepo();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
+        final service = serviceWithSessionRepo(toggleRepo);
         final manager = (await service.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
@@ -3868,6 +4283,7 @@ void main() {
         )).data!;
         await manager.sendMessage('Hello').toList();
 
+        toggleRepo.shouldFail = true;
         final result = await service.endLesson();
 
         expect(result.isFailure, isTrue);
@@ -3911,7 +4327,7 @@ void main() {
         'failed final save skips downstream completion writes and keeps '
         'the manager so endLesson can be retried (#1008)',
         () async {
-          final toggleRepo = ToggleTutorSessionRepository();
+          final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
           final toggleDb = DatabaseService(
             topicRepository: TopicRepository(),
             questionRepository: fakeQuestionRepo,
@@ -3943,13 +4359,15 @@ void main() {
           )).data!;
           await manager.sendMessage('Hello').toList();
 
+          final savesBeforeEnd = toggleRepo.savedSessions.length;
+          toggleRepo.shouldFail = true;
           final failed = await service.endLesson();
 
           expect(failed.isFailure, isTrue);
           // No downstream Session record is marked complete for a lesson
           // whose primary tutor-session save did not persist.
           expect(fakeSessionRepo.savedSessions, isEmpty);
-          expect(toggleRepo.savedSessions, isEmpty);
+          expect(toggleRepo.savedSessions, hasLength(savesBeforeEnd));
           // Manager retained so the caller can retry the save.
           expect(service.currentManager, same(manager));
 
@@ -4029,7 +4447,7 @@ void main() {
       test(
           'failed cancelled-status save returns failure, keeps the manager, '
           'and a retry persists the cancelled status (#1583, #2398)', () async {
-        final toggleRepo = ToggleTutorSessionRepository();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
         final service = serviceWith(toggleRepo);
         final manager = (await service.startLesson(
           studentId: 'student-1',
@@ -4039,13 +4457,15 @@ void main() {
           localeName: 'en',
         )).data!;
 
+        final savesBeforeCancel = toggleRepo.savedSessions.length;
+        toggleRepo.shouldFail = true;
         final failed = await service.cancelActiveSession();
 
         expect(failed.isFailure, isTrue);
         expect(failed.error, isNotNull);
         // State retained: the caller can still retry the discard.
         expect(service.currentManager, same(manager));
-        expect(toggleRepo.savedSessions, isEmpty);
+        expect(toggleRepo.savedSessions, hasLength(savesBeforeCancel));
 
         toggleRepo.shouldFail = false;
         final retried = await service.cancelActiveSession();
@@ -4095,7 +4515,7 @@ void main() {
       test(
           'startLesson returns failure and keeps the previous manager when '
           'the previous session cannot be cancelled', () async {
-        final toggleRepo = ToggleTutorSessionRepository();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
         final service = serviceWith(toggleRepo);
         final first = (await service.startLesson(
           studentId: 'student-1',
@@ -4178,6 +4598,48 @@ void main() {
         expect(masteryRecorder.recordedAttempts, hasLength(1));
         expect(masteryRecorder.recordedAttempts.first.isCorrect, isTrue);
       });
+    });
+
+    group('failed exercise attempt compensation', () {
+      test(
+        'deletes the persisted question when recording the attempt fails',
+        () async {
+          final service = TutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            masteryRecorder: FailingMasteryRecorder(),
+            learningAnalytics: learningAnalytics,
+          );
+          final manager = (await service.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          )).data!;
+          await manager.sendMessage('Hello').toList();
+          manager.phase = ConversationPhase.exercise;
+          await manager.sendMessage('correct').toList();
+
+          expect(manager.evaluatedExercises.last.evaluable, isTrue);
+
+          // endLesson's Result tracks the session save (#1008), not the
+          // mastery write-through, so no success assertion here.
+          await service.endLesson();
+
+          // The question had to exist while the recorder ran, so it was
+          // persisted first and compensated away on failure: no orphan bank
+          // question without an attempt/SM-2/mastery state remains (#2109).
+          expect(fakeQuestionRepo.deletedQuestionIds, hasLength(1));
+          expect(fakeQuestionRepo.createdQuestions, isEmpty);
+        },
+      );
     });
 
     group('endLesson session repository', () {
@@ -4270,6 +4732,133 @@ void main() {
         expect(blockTypes, contains(LessonBlockType.text));
         expect(blockTypes.any((t) => t != LessonBlockType.text), isTrue);
       });
+
+      test(
+        'scans past a topic-less booking and preps the next eligible one',
+        () async {
+          // A booking without a topicId must not end the scan (#2192 rework):
+          // the later booking with a topic is still prepared.
+          await fakeSessionRepo.save(
+            'sched-no-topic',
+            Session(
+              id: 'sched-no-topic',
+              studentId: 'student-1',
+              subjectId: 'chem',
+              type: SessionType.tutoring,
+              startTime: DateTime.now().add(const Duration(days: 1)),
+            ),
+          );
+          await fakeSessionRepo.save(
+            'sched-with-topic',
+            Session(
+              id: 'sched-with-topic',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'sched-topic',
+              type: SessionType.tutoring,
+              startTime: DateTime.now().add(const Duration(days: 1, hours: 1)),
+            ),
+          );
+          masteryService.weakTopicsToReturn = [
+            MasteryState(
+              studentId: 'student-1',
+              topicId: 'weak_topic_id',
+              lastAttempt: DateTime.now(),
+              lastUpdated: DateTime.now(),
+              subjectId: 'math',
+            ),
+          ];
+          final fakeTool = FakePreGenerateLessonTool(
+            lessonRepository: fakeLessonRepo,
+          );
+          final service = TutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            lessonRepository: fakeLessonRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            preGenerateLessonTool: fakeTool,
+          );
+
+          final result = await service.generateNextTopicLesson(
+            TutorSession(
+              id: 'session-1',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'current-topic',
+              topicTitle: 'Current Topic',
+              startTime: DateTime.now(),
+            ),
+          );
+
+          expect(result['success'], isTrue);
+          expect(fakeTool.executedArgs, isNotEmpty);
+          expect(fakeTool.executedArgs.first['topicId'], equals('sched-topic'));
+        },
+      );
+
+      test(
+        'falls back to the weak topic when every booking lacks a topicId',
+        () async {
+          // No eligible booking remains -> return null so the weak-topic
+          // fallback runs, instead of reporting a fabricated handled skip.
+          await fakeSessionRepo.save(
+            'sched-no-topic',
+            Session(
+              id: 'sched-no-topic',
+              studentId: 'student-1',
+              subjectId: 'chem',
+              type: SessionType.tutoring,
+              startTime: DateTime.now().add(const Duration(days: 1)),
+            ),
+          );
+          masteryService.weakTopicsToReturn = [
+            MasteryState(
+              studentId: 'student-1',
+              topicId: 'weak_topic_id',
+              lastAttempt: DateTime.now(),
+              lastUpdated: DateTime.now(),
+              subjectId: 'math',
+            ),
+          ];
+          final fakeTool = FakePreGenerateLessonTool(
+            lessonRepository: fakeLessonRepo,
+          );
+          final service = TutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            lessonRepository: fakeLessonRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            preGenerateLessonTool: fakeTool,
+          );
+
+          await service.generateNextTopicLesson(
+            TutorSession(
+              id: 'session-1',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'current-topic',
+              topicTitle: 'Current Topic',
+              startTime: DateTime.now(),
+            ),
+          );
+
+          expect(fakeTool.executedArgs, isNotEmpty);
+          expect(
+            fakeTool.executedArgs.first['topicId'],
+            equals('weak_topic_id'),
+          );
+        },
+      );
 
       test('falls back to placeholder when tool is null', () async {
         masteryService.weakTopicsToReturn = [
@@ -4637,6 +5226,71 @@ void main() {
         final linked = (await fakeSessionRepo.get('sched-next')).data!;
         expect(linked.lessonReady, isTrue);
         expect(linked.lessonIds, contains(result['lessonId']));
+      });
+
+      test('reports failure and leaves the booking not-ready when linking the '
+          'prepared lesson fails (#2101)', () async {
+        // #2101 acceptance: "Unit test with a failing repository". The lesson
+        // is generated but the booking link cannot be persisted: the prep task
+        // must fail (never report success), carry the orphan lesson id so the
+        // retry/portal can see it, and leave the booking not lesson-ready.
+        await fakeSessionRepo.save(
+          'sched-fail',
+          Session(
+            id: 'sched-fail',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            plannedDurationMinutes: 45,
+            lessonReady: false,
+            tutorMetadata: const TutorMetadata(topicTitle: 'Electrolysis'),
+          ),
+        );
+        fakeSessionRepo.shouldFailSave = true;
+        addTearDown(() => fakeSessionRepo.shouldFailSave = false);
+
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        final result = await service.generateNextTopicLesson(session);
+
+        expect(result['success'], isFalse);
+        final lessonId = result['lessonId'];
+        expect(lessonId, isA<String>());
+        // The orphan id is the lesson that really was generated.
+        expect(
+          fakeLessonRepo.createdLessons.map((lesson) => lesson.id),
+          contains(lessonId),
+        );
+        // The failed link write persisted nothing: the booking stays planned
+        // and not lesson-ready.
+        final stored = (await fakeSessionRepo.get('sched-fail')).data!;
+        expect(stored.lessonReady, isFalse);
+        expect(stored.lessonIds, isNot(contains(lessonId)));
       });
 
       test(

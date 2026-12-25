@@ -357,7 +357,7 @@ class _PdfParser {
       );
     }
 
-    final catalogObj = _objects[root];
+    final catalogObj = _resolveObject(root, 'document catalog /Root');
     if (catalogObj == null) {
       throw PdfParseException('Catalog object $root is missing');
     }
@@ -366,15 +366,37 @@ class _PdfParser {
     if (pagesNum is! int) {
       throw const PdfParseException('Catalog has no /Pages reference');
     }
-    final pagesObj = _objects[pagesNum];
+    final pagesObj = _resolveObject(pagesNum, 'page tree root /Pages');
     if (pagesObj == null) {
       throw PdfParseException('Pages object $pagesNum is missing');
     }
     final pagesNode = _parseDict(pagesObj.dict);
+    final declaredPageCount = _pageCount(pagesNode, pagesObj.dict);
 
     final pageTexts = <PdfPageText>[];
     final pageImages = <PdfPageImage>[];
     _collectPages(pagesNode, pageTexts, pageImages, 0, null, <int>{pagesNum});
+
+    // Completeness invariant (#360): a page tree that declares more pages
+    // than were collected must not be reported as a short success - the
+    // student would otherwise study from silently incomplete content.
+    if (declaredPageCount != null && declaredPageCount > pageTexts.length) {
+      final unresolved = _unresolvedPageObjects.isEmpty
+          ? ''
+          : '; unresolved page objects ${_unresolvedPageObjects.toSet().toList()}';
+      throw PdfParseException(
+        'Page count mismatch: page tree declares /Count $declaredPageCount '
+        'but only ${pageTexts.length} page(s) were collected; '
+        '${declaredPageCount - pageTexts.length} page(s) unaccounted for'
+        '$unresolved',
+      );
+    }
+    if (declaredPageCount != null && declaredPageCount < pageTexts.length) {
+      PdfExtractor._logger.w(
+        'Page tree /Count ($declaredPageCount) is smaller than the '
+        '${pageTexts.length} collected page(s); keeping all collected pages',
+      );
+    }
 
     final buffer = StringBuffer();
     for (var i = 0; i < pageTexts.length; i++) {
@@ -620,6 +642,79 @@ class _PdfParser {
         _objects[num] = _PdfObject(num, body);
       }
     }
+  }
+
+  /// Page-tree objects referenced by `/Kids` that could not be resolved
+  /// (#360). Used to name the unresolved references in a completeness
+  /// failure instead of only reporting a page count.
+  final List<int> _unresolvedPageObjects = [];
+
+  /// The single object-resolution layer for every consumer of the object
+  /// graph (architect REDIRECT `pdf-object-model` on #360). Literal objects
+  /// and objects packed in `/ObjStm` streams are indexed into [_objects];
+  /// this is the only read accessor, so an unresolved reference is always
+  /// logged with the context that needed it instead of disappearing
+  /// silently.
+  _PdfObject? _resolveObject(int num, String context) {
+    final obj = _objects[num];
+    if (obj == null) {
+      PdfExtractor._logger.w(
+        'Unresolved object reference $num ($context); skipping it',
+      );
+    }
+    return obj;
+  }
+
+  /// Resolves the page-tree `/Count` (#360). The dictionary parser returns
+  /// an indirect reference as its object number, indistinguishable from a
+  /// direct integer, so the raw dictionary text decides: `/Count N G R` is
+  /// a reference to object N, followed through the object graph, while any
+  /// other `/Count` is the direct number. Returns null - completeness
+  /// unverifiable - when the entry is absent, non-numeric or unresolvable,
+  /// warning in each case.
+  int? _pageCount(Map<String, dynamic> pagesNode, String pagesDict) {
+    final raw = pagesNode['/Count'];
+    if (raw == null) {
+      PdfExtractor._logger.w(
+        'Page tree has no /Count; page completeness cannot be verified',
+      );
+      return null;
+    }
+    final value = _intValue(raw);
+    if (value == null) {
+      PdfExtractor._logger.w(
+        'Page tree /Count is not a number; page completeness cannot be '
+        'verified',
+      );
+      return null;
+    }
+    final reference = _refIn(pagesDict, '/Count');
+    if (reference == null || reference != value) return value;
+    final resolved = _followReferenceChain(reference, 'page tree /Count');
+    if (resolved == null) {
+      PdfExtractor._logger.w(
+        'Page tree /Count references object $reference but no integer could '
+        'be resolved; page completeness cannot be verified',
+      );
+    }
+    return resolved;
+  }
+
+  /// Follows an indirect reference chain from [start] to an integer value.
+  /// Returns null for a missing or non-integer target, or for a cycle.
+  int? _followReferenceChain(int start, String context) {
+    final seen = <int>{};
+    var current = start;
+    while (seen.add(current)) {
+      final obj = _resolveObject(current, context);
+      if (obj == null) return null;
+      final value = _intValue(_parseTopLevelValue(obj.dict));
+      if (value == null) return null;
+      final next = _refIn(obj.dict, '');
+      if (next == null || next != value) return value;
+      current = next;
+    }
+    return null;
   }
 
   /// True when the document declares encryption: an `/Encrypt` entry in
@@ -886,14 +981,12 @@ class _PdfParser {
     if (kids.isEmpty) return;
 
     for (final kidNum in kids) {
-      if (_pageCapReached(out)) return;
-      final kidObj = _objects[kidNum];
+      final kidObj = _resolveObject(kidNum, 'page tree /Kids');
       if (kidObj == null) {
-        PdfExtractor._logger.w(
-          'Page tree references missing object $kidNum; skipping it',
-        );
+        _unresolvedPageObjects.add(kidNum);
         continue;
       }
+      if (_pageCapReached(out)) return;
       final isPage = _hasType(kidObj.dict, 'Page');
       final isPages = !isPage && _hasType(kidObj.dict, 'Pages');
       if (!isPage && !isPages) continue;
@@ -968,13 +1061,8 @@ class _PdfParser {
         );
         return;
       }
-      final obj = _objects[ref];
-      if (obj == null) {
-        PdfExtractor._logger.w(
-          'Page-tree /Kids references missing object $ref; skipping it',
-        );
-        return;
-      }
+      final obj = _resolveObject(ref, 'page-tree /Kids array');
+      if (obj == null) return;
       if (!expanding.add(ref)) {
         PdfExtractor._logger.w(
           'Cyclic page-tree /Kids reference at object $ref; '
@@ -1089,7 +1177,7 @@ class _PdfParser {
       final name = entry.key.startsWith('/')
           ? entry.key.substring(1)
           : entry.key;
-      final obj = _objects[ref];
+      final obj = _resolveObject(ref, 'page $pageNumber image XObject');
       if (obj == null) continue;
       final parsed = _parseDict(obj.dict);
       final subtype = _nameValue(parsed['/Subtype']);
@@ -1256,14 +1344,8 @@ class _PdfParser {
 
     final buffer = StringBuffer();
     for (final ref in contentRefs) {
-      final contentObj = _objects[ref];
-      if (contentObj == null) {
-        PdfExtractor._logger.w(
-          'Page /Contents references missing object $ref; '
-          'skipping that stream',
-        );
-        continue;
-      }
+      final contentObj = _resolveObject(ref, 'page /Contents');
+      if (contentObj == null) continue;
       final streamBytes = contentObj.streamBytes;
       if (streamBytes == null) {
         PdfExtractor._logger.w(
@@ -1451,13 +1533,8 @@ class _PdfParser {
         );
         return;
       }
-      final obj = _objects[ref];
-      if (obj == null) {
-        PdfExtractor._logger.w(
-          'Page /Contents references missing object $ref; skipping it',
-        );
-        return;
-      }
+      final obj = _resolveObject(ref, 'page /Contents array');
+      if (obj == null) return;
       if (obj.streamBytes != null) {
         result.add(ref);
         return;
@@ -1831,7 +1908,7 @@ class _PdfParser {
     // but a (directly or indirectly) self-referencing form is cut off.
     if (!visitedForms.add(ref)) return;
     try {
-      final obj = _objects[ref];
+      final obj = _resolveObject(ref, 'form XObject /$name');
       if (obj == null) return;
       final parsed = _parseDict(obj.dict);
       final subtype = _nameValue(parsed['/Subtype']);
@@ -2221,12 +2298,11 @@ class _PdfParser {
     }
     if (value is int) {
       if (_fontInfoCache.containsKey(value)) return _fontInfoCache[value];
-      final obj = _objects[value];
+      final obj = _resolveObject(
+        value,
+        'font /$name; using legacy byte decoding',
+      );
       if (obj == null) {
-        PdfExtractor._logger.w(
-          'Font object $value for /$name is missing; '
-          'using legacy byte decoding',
-        );
         _fontInfoCache[value] = null;
         return null;
       }
@@ -2281,13 +2357,11 @@ class _PdfParser {
 
   _ToUnicodeCMap? _cmapFromToUnicodeValue(dynamic value) {
     if (value is! int) return null;
-    final obj = _objects[value];
-    if (obj == null) {
-      PdfExtractor._logger.w(
-        'Missing /ToUnicode CMap object $value; CID text cannot be mapped',
-      );
-      return null;
-    }
+    final obj = _resolveObject(
+      value,
+      '/ToUnicode CMap; CID text cannot be mapped',
+    );
+    if (obj == null) return null;
     final streamBytes = obj.streamBytes;
     if (streamBytes == null) {
       PdfExtractor._logger.w(
@@ -2337,14 +2411,8 @@ class _PdfParser {
     var resolved = value;
     if (resolved is int) {
       // /Differences may be an indirect reference to an array object.
-      final obj = _objects[resolved];
-      if (obj == null) {
-        PdfExtractor._logger.w(
-          'Missing /Differences array object $resolved; '
-          'no glyph-name mappings applied',
-        );
-        return result;
-      }
+      final obj = _resolveObject(resolved, '/Differences array');
+      if (obj == null) return result;
       resolved = _parseTopLevelValue(obj.dict);
     }
     if (resolved is! List) return result;
@@ -2646,7 +2714,10 @@ class _PdfParser {
           _scanPos++;
           break;
         }
+        final before = _scanPos;
         elements.add(_parsePdfValue());
+        // Guarantee progress (#1769): never re-parse the same character.
+        if (_scanPos <= before) _scanPos = before + 1;
       }
       return _normalizeList(elements);
     }
@@ -2687,9 +2758,18 @@ class _PdfParser {
     }
     if (_isDigit(c) || c == '-' || c == '+') {
       final start = _scanPos;
+      // Consume an optional leading sign so negative numbers parse and a
+      // bare sign still advances the scan (#1769).
+      if (c == '-' || c == '+') _scanPos++;
       while (_scanPos < _scanSrc.length &&
           (_isDigit(_scanSrc[_scanPos]) || _scanSrc[_scanPos] == '.')) {
         _scanPos++;
+      }
+      if (_scanPos == start) {
+        // Guarantee progress: a scan that consumed nothing must advance
+        // one char or array/dict callers loop forever on the same char.
+        _scanPos++;
+        return null;
       }
       final token = _scanSrc.substring(start, _scanPos);
       final value = int.tryParse(token) ?? double.tryParse(token);
@@ -2793,7 +2873,7 @@ class _PdfParser {
     if (value is Map<String, dynamic>) return value;
     if (value is Map) return Map<String, dynamic>.from(value);
     if (value is int) {
-      final obj = _objects[value];
+      final obj = _resolveObject(value, 'dictionary reference');
       if (obj == null) return null;
       return _parseDict(obj.dict);
     }
@@ -2877,7 +2957,7 @@ class _PdfParser {
     } else if (value is int) {
       // Indirect filter specification: the referenced object holds a
       // name or an array of names.
-      final obj = _objects[value];
+      final obj = _resolveObject(value, 'indirect /Filter specification');
       if (obj != null) {
         for (final nameMatch in RegExp(
           r'/([^\s\(\)<>\[\]\{\}/%]+)',
@@ -3130,7 +3210,7 @@ class _PdfParser {
   int? _colorSpaceComponents(dynamic value, [int depth = 0]) {
     if (depth > 5) return null;
     if (value is int) {
-      final obj = _objects[value];
+      final obj = _resolveObject(value, 'colour space reference');
       if (obj == null) return null;
       return _colorSpaceComponents(_parseTopLevelValue(obj.dict), depth + 1);
     }
@@ -3152,7 +3232,7 @@ class _PdfParser {
           final names = value.length > 1 ? value[1] : null;
           if (names is List) return names.length;
           if (names is int) {
-            final obj = _objects[names];
+            final obj = _resolveObject(names, '/DeviceN names array');
             if (obj != null) {
               final resolved = _parseTopLevelValue(obj.dict);
               if (resolved is List) return resolved.length;

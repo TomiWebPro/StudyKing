@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -16,7 +17,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Parse PDF / textbook / notes text into structured knowledge-base chunks
 /// so that later lessons, questions, and embeddings can draw on pre-parsed
@@ -315,10 +315,20 @@ class IngestPdfToKbTool extends PrepTool {
     final repository = _sourceRepository;
     if (repository == null) return Result.success('');
 
-    final studentId = _studentIdService?.getStudentId().data ?? '';
-    if (studentId.isEmpty) {
-      _logger.w('Cannot persist knowledge base: studentId unresolved');
+    final idService = _studentIdService;
+    if (idService == null) {
+      _logger.w('Cannot persist knowledge base: no student id service');
       return Result.failure('Unable to resolve studentId');
+    }
+    // A failed/empty student id is an error, never a query id.
+    final (studentId: studentId, error: readError) = AgentTool.readStudentId(
+      idService.getStudentId(),
+      tool: name,
+    );
+    if (readError != null) {
+      return Result.failure(
+        readError['error'] as String? ?? 'Unable to resolve studentId',
+      );
     }
 
     final sourceChunks = <SourceChunk>[];
@@ -339,7 +349,7 @@ class IngestPdfToKbTool extends PrepTool {
     // future retrieval noise) on a document that is already ingested: a
     // deferred/repeated mentor run must return the existing source id, not a
     // second copy of the same source and chunks (#1419).
-    final existing = await repository.getByStudent(studentId);
+    final existing = await repository.getByStudent(studentId!);
     if (existing.isFailure) {
       // Best effort: a failed lookup must not lose the newly parsed document.
       _logger.w(

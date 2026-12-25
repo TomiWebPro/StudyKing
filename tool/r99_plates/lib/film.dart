@@ -155,24 +155,88 @@ void _despeckle(List<Float32List> light, int w, int h) {
   }
 }
 
-/// Smooths the light that fell on [w] by [h] pixels, not what it fell on.
+/// The light that fell on [w] by [h] pixels, without what it fell on.
 ///
-/// [seen] holds ten means for each pixel, as `Tracer.seen` has them. The light
-/// is averaged only over neighbours with the same normal and distance, so the
-/// edges and the grain of every surface stay as they were traced.
-void denoise(List<Float32List> c, Float32List seen, int w, int h) {
-  final n = w * h;
-  var a = List.generate(3, (_) => Float32List(n));
-  var b = List.generate(3, (_) => Float32List(n));
-  for (var i = 0; i < n; i++) {
-    for (var k = 0; k < 3; k++) {
-      final own = seen[i * 10 + 3 + k];
-      // Compressed, or one bright sample would win every average.
-      final light = math.max(0.0, c[k][i] - own) / (seen[i * 10 + k] + 0.02);
-      a[k][i] = math.log(1 + light);
+/// [seen] holds ten means for each pixel, as `Tracer.seen` has them.
+class Exposure {
+  Exposure(List<Float32List> c, this.seen, this.w, this.h)
+    : light = List.generate(3, (_) => Float32List(w * h)),
+      mean = Float32List(w * h) {
+    for (var i = 0; i < w * h; i++) {
+      for (var k = 0; k < 3; k++) {
+        final own = seen[i * 10 + 3 + k];
+        // Compressed, or one bright sample would win every average.
+        final l = math.max(0.0, c[k][i] - own) / (seen[i * 10 + k] + 0.02);
+        light[k][i] = math.log(1 + l);
+      }
+    }
+    _despeckle(light, w, h);
+    for (var i = 0; i < w * h; i++) {
+      mean[i] = (light[0][i] + light[1][i] + light[2][i]) / 3;
+    }
+    _blur(mean, w, h, 1);
+  }
+
+  final int w, h;
+  final Float32List seen;
+  final List<Float32List> light;
+
+  /// How bright it is around each pixel.
+  final Float32List mean;
+}
+
+/// Averages the light of [frame] with that of the frames [beside] it, so that
+/// the noise of a surface does not swarm. Each comes with its weight; that of
+/// [frame] itself is one.
+///
+/// Only the same surface counts, in the same light: where something has moved,
+/// or a shadow has passed, the frame stays alone.
+List<Float32List> _steady(Exposure frame, List<(Exposure, double)> beside) {
+  final w = frame.w, h = frame.h, seen = frame.seen;
+  final out = List.generate(3, (_) => Float32List(w * h));
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = y * w + x, p = i * 10;
+      var sum = 1.0;
+      var r = frame.light[0][i], g = frame.light[1][i], b = frame.light[2][i];
+      for (final (other, share) in beside) {
+        final j = (y + 0.5) * other.h ~/ h * other.w + (x + 0.5) * other.w ~/ w;
+        final q = j * 10, there = other.seen;
+        final nx = seen[p + 6] - there[q + 6],
+            ny = seen[p + 7] - there[q + 7],
+            nz = seen[p + 8] - there[q + 8],
+            far = (seen[p + 9] - there[q + 9]).abs(),
+            bright = (frame.mean[i] - other.mean[j]) / 0.12;
+        final k =
+            share *
+            math.exp(
+              -(nx * nx + ny * ny + nz * nz) * 30 - far * 14 - bright * bright,
+            );
+        sum += k;
+        r += other.light[0][j] * k;
+        g += other.light[1][j] * k;
+        b += other.light[2][j] * k;
+      }
+      out[0][i] = r / sum;
+      out[1][i] = g / sum;
+      out[2][i] = b / sum;
     }
   }
-  _despeckle(a, w, h);
+  return out;
+}
+
+/// Smooths the light, not what it fell on, and gives back the picture.
+///
+/// The light is averaged only over neighbours with the same normal and
+/// distance, so the edges and the grain of every surface stay as they were
+/// traced. With the frames [beside] it, a frame does not flicker either.
+List<Float32List> denoise(
+  Exposure frame, {
+  List<(Exposure, double)> beside = const [],
+}) {
+  final w = frame.w, h = frame.h, seen = frame.seen, n = w * h;
+  var a = _steady(frame, beside);
+  var b = List.generate(3, (_) => Float32List(n));
   const kernel = [0.375, 0.25, 0.0625];
   for (final step in const [1, 2, 4]) {
     final tolerance = 0.55 / step;
@@ -220,9 +284,10 @@ void denoise(List<Float32List> c, Float32List seen, int w, int h) {
   }
   for (var i = 0; i < n; i++) {
     for (var k = 0; k < 3; k++) {
-      c[k][i] =
+      a[k][i] =
           (math.exp(a[k][i]) - 1) * (seen[i * 10 + k] + 0.02) +
           seen[i * 10 + 3 + k];
     }
   }
+  return a;
 }

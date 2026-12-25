@@ -96,6 +96,8 @@ class GetAdherenceTrendsTool extends AgentTool {
     final days = (AgentTool.intArg(args, 'days') ?? 14)
         .clamp(minDays, maxDays)
         .toInt();
+    // A failed/empty student id is an error, never a query id: querying as
+    // '' would report a nonexistent student as having no adherence data.
     final (studentId: id, :error) = AgentTool.readStudentId(
       _studentIdService.getStudentId(),
       tool: name,

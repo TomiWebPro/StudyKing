@@ -103,4 +103,65 @@ void main() {
     },
     skip: autoUpdateGoldenFiles,
   );
+
+  group('visualMatrix text-scale sweep', () {
+    Widget probe(Locale locale, ThemeMode mode, double scale) => Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 20 * scale,
+            height: 20,
+            child: const ColoredBox(color: Color(0xFF336699)),
+          ),
+        );
+
+    testWidgets('asserts 1.0x but exports no _x1.0_ duplicate', (tester) async {
+      final exported = <String>[];
+      final renderedScales = <double>[];
+      await runVisualMatrixCell(
+        'probe',
+        (locale, mode, scale) {
+          renderedScales.add(scale);
+          return probe(locale, mode, scale);
+        },
+        locale: const Locale('en'),
+        size: phone,
+        swept: true,
+        scales: const [1, 1.5, 2],
+        exportGolden: (png, path) async => exported.add(path),
+      );
+
+      // One baseline plus every non-1.0 scale, per theme mode.
+      expect(exported, const [
+        'test/goldens/probe_en_375_light.png',
+        'test/goldens/probe_en_375x1.5_light.png',
+        'test/goldens/probe_en_375x2.0_light.png',
+        'test/goldens/probe_en_375_dark.png',
+        'test/goldens/probe_en_375x1.5_dark.png',
+        'test/goldens/probe_en_375x2.0_dark.png',
+      ]);
+      expect(exported.where((path) => path.contains('x1.0')), isEmpty);
+      expect(exported.toSet(), hasLength(exported.length));
+      // The 1.0x render still happens (baseline + equality re-render per mode),
+      // so its orderedEquals assertion runs.
+      expect(renderedScales.where((scale) => scale == 1), hasLength(4));
+    });
+
+    testWidgets('non-swept sizes export only the baseline', (tester) async {
+      final exported = <String>[];
+      await runVisualMatrixCell(
+        'probe',
+        probe,
+        locale: const Locale('en'),
+        size: phone,
+        swept: false,
+        scales: const [1, 2],
+        exportGolden: (png, path) async => exported.add(path),
+      );
+
+      expect(exported, const [
+        'test/goldens/probe_en_375_light.png',
+        'test/goldens/probe_en_375_dark.png',
+      ]);
+    });
+  });
 }

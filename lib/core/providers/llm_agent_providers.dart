@@ -384,6 +384,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     WellbeingAdjustScheduleTool(
       localeName: localeName,
+      confirmationGate: confirmationGate,
       onAdjust: ({
         required String reminderType,
         required String time,
@@ -477,8 +478,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     // Vision Next-Term §3.1: explicit syllabus focus so the mentor can honor a
     // "switch focus to Math" request from the student and scope subsequent tool
-    // calls. The callback writes to the shared SyllabusFocusService that
-    // MentorContextBuilder reads on the next context rebuild.
+    // calls. The callbacks write to the shared SyllabusFocusService that
+    // MentorContextBuilder reads on the next context rebuild. #2506: the tool
+    // validates subjectId against the student's real SyllabusGoal ids and can
+    // explicitly clear the focus instead of only replacing it.
     SwitchSyllabusFocusTool(
       onFocusChanged: ({
         required String subjectId,
@@ -509,6 +512,21 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
           days: days,
         );
         return Result.success(null);
+      },
+      onClearFocus: () async {
+        focusService.clearFocus();
+        return Result.success(null);
+      },
+      loadSyllabusGoals: () async {
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load the active study plan',
+          );
+        }
+        return Result.success(
+          planResult.data?.syllabusGoals ?? const <SyllabusGoal>[],
+        );
       },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
@@ -674,6 +692,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     GetWeakTopicsTool(
       masteryService: masteryService,
       studentIdService: studentIdService,
+      questionRepo: questionRepo,
     ),
     GetAdherenceTrendsTool(
       orchestrator: planOrchestrator,
@@ -773,6 +792,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final llmService = ref.watch(llmServiceProvider);
   final modelId = ref.watch(mentorModelIdProvider);
   final tools = ref.watch(llmAgentToolsProvider);
+  final confirmationGate = ref.watch(confirmationGateProvider);
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
@@ -823,6 +843,10 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: idleExecutor,
+    // Same gate instance the plan-mutation tools use: the loop marks each
+    // student turn so a token can never be consumed in the turn that minted
+    // it (#3708).
+    confirmationGate: confirmationGate,
   );
 
   // Issue #1827: prep tools the agent deferred are persisted with a payload

@@ -31,25 +31,41 @@ On a *sheet* the camera turns until the plinth stands in a strip beside the navi
 
 A change of tab is one movement, and nothing in it is a fade between two things. Every part of the object becomes a part of the next one, one after the other: each book of the house grows into one drawer of the catalogue, from the ground up, the walls close around them, and the roof lies down as the lid. The camera moves at the same time, the sheet follows behind the object, and the page turns in like a leaf. The light is never out: whatever shines in one object is carried to the place where the next one shines.
 
-The frames in between are pictures too. `bin/morph.dart` in `tool/r99_plates` traces them, 52 to a film, for each two objects by night and by day (`assets/r99/morph/*.r99`). The way back is the same film run backwards.
+The frames in between are pictures too. `bin/morph.dart` in `tool/r99_plates` traces them, 73 to a film, for each two objects by night and by day (`assets/r99/morph/*.r99`). The way back is the same film run backwards.
 
 Everything starts on one beat. `R99Conductor` waits up to 150 ms for the film and the plate, and then lets the camera, the object, the old page and the caption go together. The first beat of all, when the app opens, waits up to 900 ms for the room.
 
 | What | When, from the beat |
 |---|---|
 | Old page out (`R99PageTurn`) | 0 to 140 ms |
-| Mark in the navigation | 0 to 260 ms |
-| Camera (`R99Room`) | 0 to 850 ms, slowing down |
+| Mark in the navigation | 0 to 520 ms, on a spring: 90 % of the way after 130 ms, then a little too far |
+| Camera (`R99Room`) | 0 to 800 ms, on a spring that does not swing over |
 | Sheet | with the camera, never over the object |
 | New page in | 380 to 840 ms; back to Home 480 to 940 ms |
-| Object (`R99Morph`) | 0 to 1080 ms, then 160 ms in which the last frame gives way to the plate |
-| Caption over the strip | 640 to 990 ms |
+| Object (`R99Morph`) | 0 to 706 ms, half of it done after 250 ms; then it lands |
+| Landing (`R99Give`, `R99Landing`) | 706 to about 1050 ms; in the first 160 ms the last frame gives way to the plate |
+| Caption over the strip | 720 to 1070 ms |
 
-- `R99Reel.at` sets the pace: things in a film stop gently one after the other, so its last third runs faster than the rest.
+- A spring pulls the change along (`R99Morph.spring`: 1.35 s, bounce 0.3). It is off with a tug, slower the nearer it comes, and stops where it hits, still at a quarter of its highest speed. Something that eases out to nothing never arrives, and then there is nothing to feel.
+- The spring counts how much has changed, not frames: in the first and the last frames of a film little happens, so they go by faster (`R99Reel.placeOf`).
+- A picture on the screen is the mean of all frames that went by since the one before (`R99Strip.sharesOf`), as an open shutter would see them. So no frame is held and none is skipped, at any pace and on any screen. Showing the nearest frame instead is what a judder is. The light in the room follows the frames, not the clock.
+- The camera moves a finished picture. Nothing in the room is laid out or painted again for it, and the rain is cut where the glass ends (`RainPane`), so the canvas needs no arched clip in every frame.
 - The frames are smaller than the plates and lose their grain. `R99Grain` puts it back while a film runs, or things would look out of focus as soon as they move.
 - `R99Films` opens the four films that can come next while nothing moves. `R99Strip` decodes a few frames ahead and drops the ones that were shown.
-- Going back during a change runs the film backwards. A third tab lets the change finish quickly first. Tapping is never blocked.
+- Going back during a change turns the spring round. It keeps the speed it has, so the object brakes first, and then the film runs backwards. A third tab lets a shorter spring finish the change first, without a landing. The camera keeps its speed too. Tapping is never blocked.
 - If the film cannot be read, the plates cross-fade.
+
+### What a tap feels like
+
+The object answers the finger, not the tap, and the change has an end that is seen.
+
+1. **Finger down.** The object gives way in the next frame, by about 1 to 2 % of its height. `R99Touch` around the navigation tells `R99Conductor`, and `R99Morph` listens. It stays down while the next page is built, so a long frame there does not show. If the finger only touches the tab that is open, it comes back up.
+2. **Let go.** It rises a little and changes.
+3. **Landing.** Just before the end it drops, and the plinth takes the blow: it is pressed together by 1 to 3 %, swings back once and is quiet after a third of a second. The shadow under it gets tighter, a few grains of dust leave (behind the open drawer they are hidden), and at night the lamp burns a little brighter for a moment. A phone gives a light tap (`HapticFeedback.lightImpact`), and a fainter one when the change begins.
+
+How an object gives way depends on what it is (`R99Build`): the books are pressed together, the chest and the lighthouse a little less, the lamp nods and the hourglass rocks. What hangs on a joint comes later than the rest and swings longer. Keep it that small. These are things of wood, paper and brass, and twice as much makes rubber of them.
+
+`R99Give` adds up the answers of springs to every push (`R99Swing`), so a new tap in the middle of a landing never makes anything jump. The pictures are bent on a net (`R99Mesh`) that ends before the window and the front of the plinth. While sand is drawn over the hourglass, that one stays firm.
 
 The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Four things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, sand falls through the hourglass as long as a focus session runs, and at night the lamp on the object breathes (`R99Lamplight`): it gives up to a tenth less in the middle of its pool and a quarter at the rim, once in seven or eight seconds. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
 
@@ -82,6 +98,10 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/widgets/r99/r99_conductor.dart` | The beat on which a change starts |
 | `lib/core/widgets/r99/r99_morph.dart` | The object on the plinth and how it becomes the next one |
 | `lib/core/widgets/r99/r99_film.dart` | Reading, decoding and keeping the films |
+| `lib/core/widgets/r99/r99_spring.dart` | The springs that move things |
+| `lib/core/widgets/r99/r99_give.dart` | How an object gives way to a finger and to the ground |
+| `lib/core/widgets/r99/r99_landing.dart` | Shadow, dust and light when it lands |
+| `lib/core/widgets/r99/r99_picture.dart` | Decoding one frame; `r99_picture_web.dart` does it in a browser, beside the main thread |
 | `lib/core/widgets/r99/r99_page_turn.dart` | The change between tabs, and the place each tab has in the room |
 | `lib/core/widgets/r99/r99_cover.dart` | Tells the room whether a page lies over Home, and how far Home is scrolled |
 | `lib/core/widgets/r99/r99_sand.dart` | The sand of a running session |

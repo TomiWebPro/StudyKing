@@ -92,6 +92,51 @@ void main() {
     expect(taps, 1);
   });
 
+  testWidgets('trailing action keeps its 48dp target on the title line', (
+    tester,
+  ) async {
+    var taps = 0;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SectionHeader(
+            icon: Icons.list,
+            title: 'Section',
+            trailing: TextButton(
+              onPressed: () => taps++,
+              child: const Text('View all'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final title = tester.getRect(find.text('Section'));
+    final button = tester.getRect(find.byType(TextButton));
+    final label = tester.getRect(find.text('View all'));
+
+    // The action keeps a full Material tap target...
+    expect(button.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+    expect(button.width, greaterThanOrEqualTo(kMinInteractiveDimension));
+    // ...the header row is exactly as tall as that target...
+    final row = find.descendant(
+      of: find.byType(SectionHeader),
+      matching: find.byType(Row),
+    );
+    expect(tester.getSize(row.first).height, kMinInteractiveDimension);
+    // ...and the title's first line is centred against it, so the trailing
+    // label sits on the same visual line instead of ~10dp below.
+    expect(label.center.dy, closeTo(title.top + title.height / 2, 1));
+    // The whole target is inside the header, so its bottom edge is tappable.
+    await tester.tapAt(Offset(button.center.dx, button.bottom - 1));
+    expect(taps, 1);
+  });
+
   group('heading semantics', () {
     Future<int> headingLevelOf(
       WidgetTester tester,

@@ -248,42 +248,20 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
-      // Adherence records are written per finished session (several per
-      // day), so collapse to one mean score per calendar day with the
-      // canonical aggregator (#521) - the same definition as
-      // [getAverageAdherence], never a second counting rule. Rest-day
-      // records are dropped for the same reason a rest day is neutral in
-      // the streak walk (#520/#3372).
-      final aggregator = AdherenceDayAggregator(clock: _clock);
-      final days = aggregator.aggregate(
-        sessions: metrics.map(
-          (m) => AdherenceSession(date: m.date, score: m.adherenceScore),
-        ),
-        planDays:
-            rest.map((day) => AdherencePlanDay(date: day, isRestDay: true)),
-      );
-      final dayScores = <DateTime, double>{
-        for (final day in days)
-          if (!day.isRestDay) day.date: day.score,
-      };
-
-      // Canonical streak semantics (#351): a low day qualifies when
-      // its mean score is below [threshold]; the today-or-yesterday
-      // anchor and calendar-day stepping come from study_streak.dart.
-      // Every recorded day is an evaluated day, so a good record
-      // today breaks the low streak instead of falling back to
-      // yesterday. A missing day breaks the chain, so stale records
-      // from weeks ago never surface as a current streak.
-      final lowDays = dayScores.entries
-          .where((e) => e.value < threshold)
-          .map((e) => e.key)
-          .toSet();
-      return Result.success(currentStreakLength(
-        lowDays,
-        _clock.now(),
-        evaluatedDays: dayScores.keys.toSet(),
-        restDays: rest,
-      ));
+      // Complete-day semantics live in the shared walk
+      // (core/utils/study_streak.dart): today is still accumulating
+      // sessions, so a low score today never extends the streak; a
+      // today already at/above the threshold ends it. Collapsing
+      // per-session rows to one mean score per day first keeps three
+      // bad sessions on one day counting as a single low day.
+      // Rest-day records are dropped for the same reason a rest day is
+      // neutral in the streak walk (#520/#3372).
+      final dayScores = meanScoreByDay(metrics
+          .where((m) => !rest.contains(m.date.dateOnly))
+          .map((m) => (date: m.date, score: m.adherenceScore)));
+      final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
+          threshold: threshold, restDays: rest);
+      return Result.success(streakDays.length);
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
@@ -314,22 +292,21 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             metricsResult.error ?? 'Failed to read adherence records');
       }
       final rest = restDays.map((d) => d.dateOnly).toSet();
-      final dayScores = meanAdherenceByDay((metricsResult.data ?? [])
-          .where((m) => !rest.contains(m.date.dateOnly)));
-      if (dayScores.isEmpty) return Result.success(0);
-      final lowDays = dayScores.entries
-          .where((e) => e.value < threshold)
-          .map((e) => e.key)
-          .toSet();
-      // Same canonical streak semantics as the student-wide method above
-      // (#351): every recorded day is an evaluated day, so a good record
-      // breaks the low streak and a missing day ends it.
-      return Result.success(currentStreakLength(
-        lowDays,
-        _clock.now(),
-        evaluatedDays: dayScores.keys.toSet(),
-        restDays: rest,
-      ));
+      // Complete-day semantics live in the shared walk
+      // (core/utils/study_streak.dart), exactly as in the student-wide
+      // method above (#2303): today is still accumulating sessions, so
+      // a partial low today never extends the streak while a today
+      // already at/above the threshold ends it. Collapsing per-session
+      // rows to one mean score per day first keeps several bad sessions
+      // on one day counting as a single low day, and rest-day records
+      // are dropped because a rest day is neutral in the walk
+      // (#520/#3372).
+      final dayScores = meanScoreByDay((metricsResult.data ?? [])
+          .where((m) => !rest.contains(m.date.dateOnly))
+          .map((m) => (date: m.date, score: m.adherenceScore)));
+      final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
+          threshold: threshold, restDays: rest);
+      return Result.success(streakDays.length);
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for ${redactIdentifier(studentId)}', e);
