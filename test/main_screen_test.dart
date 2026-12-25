@@ -767,6 +767,8 @@ void main() {
       await ConceptMapRepository().init();
       await FlashcardRepository().init();
       await StudyGuideRepository().init();
+      await StudentIdService.shared.init();
+      expect(StudentIdService.shared.getStudentId().isSuccess, isTrue);
     });
 
 
@@ -1213,7 +1215,6 @@ void main() {
       'initialized root app builds the shell and resolves the live mentor (#1127)',
       (tester) async {
         await _pumpRootApp(tester);
-
         expect(find.byType(MainScreen), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -1242,6 +1243,34 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('only foreground heartbeats refresh student activity (#3455)',
+        (tester) async {
+      final service = StudentIdService.shared;
+      final box = Hive.box(HiveBoxNames.studentId);
+      final old = DateTime.now().subtract(const Duration(days: 3));
+      await tester.runAsync(() => box.put('lastActivityAt', old.toIso8601String()));
+      await _pumpRootApp(tester);
+      final binding = tester.binding;
+      try {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(hours: 25));
+        expect(service.getLastActivityAt(), old);
+        expect(service.getDaysSinceLastActivity(), greaterThanOrEqualTo(1));
+      } finally {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump();
+      expect(service.getDaysSinceLastActivity(), 0);
+
+      final resumedAt = service.getLastActivityAt()!;
+      await tester.pump(const Duration(hours: 1));
+      expect(service.getLastActivityAt()!.isAfter(resumedAt), isTrue);
+    });
 
     testWidgets(
       'keyless mentor still reaches the scheduler for local wellbeing checks (#3343)',

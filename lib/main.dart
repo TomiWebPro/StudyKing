@@ -1124,7 +1124,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Periodic in-use heartbeat: a long-running session must keep
       // lastActivityAt fresh so absence gates measure real days
       // since activity, not days since the app was launched.
-      unawaited(StudentIdService.shared.updateLastActivity());
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        unawaited(StudentIdService.shared.updateLastActivity());
+      }
     });
   }
 
