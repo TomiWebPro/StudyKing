@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -393,7 +394,8 @@ void main() {
         expect(
           _capturedLogs.any((l) =>
               l.contains('[W]') &&
-              l.contains('getMasterySnapshot failed for student1')),
+              l.contains('getMasterySnapshot failed for ${redactIdentifier('student1')}') &&
+              !l.contains('student1')),
           isTrue,
         );
       });

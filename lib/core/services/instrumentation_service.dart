@@ -4,6 +4,7 @@ import '../errors/result.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import '../utils/logger.dart';
+import '../utils/secret_redaction.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -176,7 +177,7 @@ class InstrumentationService {
       );
       final adherenceRepository = _adherenceRepository;
       if (adherenceRepository == null) {
-        _logger.w('Adherence repository not initialized for $studentId');
+        _logger.w('Adherence repository not initialized for ${redactIdentifier(studentId)}');
         return Result.failure('Adherence repository not initialized');
       }
       final createResult = await adherenceRepository.create(model);
@@ -254,7 +255,7 @@ class InstrumentationService {
         // and every downstream mentor/dashboard decision would trust them
         // (#1494, architect direction on failure-as-empty).
         _logger.w(
-            'getMasterySnapshot failed for $studentId: ${snapshotResult.error}');
+            'getMasterySnapshot failed for ${redactIdentifier(studentId)}', snapshotResult.error);
         return Result.failure(snapshotResult.error, errorKind: snapshotResult.errorKind);
       }
       final snapshot = snapshotResult.data!;
