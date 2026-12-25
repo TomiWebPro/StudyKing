@@ -46,7 +46,7 @@ class QuestionExportUtils {
   static const jsonMimeType = 'application/json';
 
   static String _csvHeader() {
-    return 'id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt';
+    return 'id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson';
   }
 
   static String _csvRow(Question q) {
@@ -74,6 +74,7 @@ class QuestionExportUtils {
       q.nextReview == null ? '' : formatExportTimestamp(q.nextReview!),
       formatExportTimestamp(q.createdAt),
       formatExportTimestamp(q.updatedAt),
+      csvCell(q.srDataJson ?? ''),
     ].join(',');
   }
 
