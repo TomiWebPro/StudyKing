@@ -87,7 +87,11 @@ void main() {
       double page(double width) =>
           width - rail - R99Room.asideIn(Size(width, 900), rail);
       for (final width in [1340.0, 1366.0, 1440.0, 1480.0]) {
-        expect(page(width), ResponsiveUtils.formMaxWidth + 48, reason: '$width');
+        expect(
+          page(width),
+          ResponsiveUtils.formMaxWidth + 48,
+          reason: '$width',
+        );
       }
       expect(page(1240), lessThan(ResponsiveUtils.formMaxWidth));
       expect(page(1920), greaterThan(ResponsiveUtils.formMaxWidth));

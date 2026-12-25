@@ -1607,6 +1607,12 @@ abstract class AppLocalizations {
   /// **'Retry'**
   String get retry;
 
+  /// Message shown when a task retry is refused because the task did not fail
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot retry this task — only failed tasks can be retried'**
+  String get retryNotAllowed;
+
   /// Confirmation text for sign out
   ///
   /// In en, this message translates to:

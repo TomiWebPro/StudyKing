@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -37,6 +38,67 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('picking a model in the sheet prices models differently (#393)',
+        (tester) async {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {
+              'id': 'vendor/cheap',
+              'name': 'Cheap Model',
+              'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+            },
+            {
+              'id': 'vendor/flagship',
+              'name': 'Flagship Model',
+              'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+            },
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+      final meter = FakeLlmUsageMeter();
+
+      await pumpWithSettings(
+        tester,
+        apiKey: 'sk-test-key',
+        usageMeter: meter,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ListTile, 'Cheap Model'));
+      await tester.pumpAndSettle();
+
+      // The listing picked here taught the pricing table, so equal token
+      // counts no longer cost the same for a cheap and a flagship model.
+      final cheapCost = meter
+          .recordUsage(
+            id: 'cheap',
+            feature: 'chat',
+            modelId: 'vendor/cheap',
+            inputTokens: 1000,
+            outputTokens: 500,
+          )
+          .cost;
+      final flagshipCost = meter
+          .recordUsage(
+            id: 'flagship',
+            feature: 'chat',
+            modelId: 'vendor/flagship',
+            inputTokens: 1000,
+            outputTokens: 500,
+          )
+          .cost;
+      expect(flagshipCost, greaterThan(cheapCost));
     });
 
     testWidgets('non-chat models are not offered in the AI model picker (#2580)',

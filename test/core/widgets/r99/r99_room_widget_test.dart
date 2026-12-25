@@ -1,9 +1,31 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_nav.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
+
+Widget _room({
+  R99Plate plate = R99Plate.home,
+  R99Page page = R99Page.cover,
+  bool still = false,
+}) => MaterialApp(
+  theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+  home: Builder(
+    builder: (context) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: still),
+      child: R99Room(
+        style: R99Style.night,
+        plate: plate,
+        page: page,
+        railWidth: 132,
+        clock: () => DateTime(2026, 12, 22, 21, 15),
+      ),
+    ),
+  ),
+);
 
 Future<void> _pump(
   WidgetTester tester, {
@@ -15,23 +37,7 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
-      home: Builder(
-        builder: (context) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: still),
-          child: R99Room(
-            style: R99Style.night,
-            plate: plate,
-            page: page,
-            railWidth: 132,
-            clock: () => DateTime(2026, 12, 22, 21, 15),
-          ),
-        ),
-      ),
-    ),
-  );
+  await tester.pumpWidget(_room(plate: plate, page: page, still: still));
   await tester.runAsync(() async {
     for (final element in find.byType(Image).evaluate()) {
       await precacheImage((element.widget as Image).image, element);
@@ -54,6 +60,36 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
     expect(find.text(R99Plate.focus.caption), findsOneWidget);
     expect(find.text('05'), findsOneWidget);
+  });
+
+  testWidgets('the camera brakes before it turns round', (tester) async {
+    await _pump(tester);
+    double left() => tester.getTopLeft(find.byType(Image).first).dx;
+    final start = left();
+    await tester.pumpWidget(_room(page: R99Page.sheet));
+
+    final path = <double>[];
+    for (var i = 0; i < 90; i++) {
+      // It has passed its fastest moment when the tab before is wanted again.
+      if (i == 22) await tester.pumpWidget(_room());
+      await tester.pump(const Duration(milliseconds: 10));
+      // An animation shows where it begins for one frame.
+      if (i != 22) path.add(left());
+    }
+    final steps = [
+      for (var i = 1; i < path.length; i++) path[i] - path[i - 1],
+    ];
+    final fastest = steps.map((s) => s.abs()).reduce(math.max);
+    expect(fastest, greaterThan(4), reason: 'it does move');
+    for (var i = 1; i < steps.length; i++) {
+      expect(
+        (steps[i] - steps[i - 1]).abs(),
+        lessThan(fastest * 0.35),
+        reason: 'a jolt at $i: ${steps[i - 1]}, ${steps[i]}',
+      );
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(left(), closeTo(start, 0.01));
   });
 
   testWidgets('nothing moves when motion is not wanted', (tester) async {

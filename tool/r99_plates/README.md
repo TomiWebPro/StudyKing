@@ -30,12 +30,13 @@ samples are enough to judge a change.
 
 ## From one object to the next
 
-`bin/morph.dart` traces what happens between two plates, as a film of 52
-frames. `lib/moves.dart` says who becomes what and when, thing by thing, for
-each of the ten pairs: a book with its boards and pages becomes a drawer with
-its front and its handle. `lib/morph.dart` turns that into a scene for any
-moment: size, angle, shape and material of each part. `lib/film.dart` develops
-the light, the same way for plates and frames.
+`bin/morph.dart` traces what happens between two plates, as a film of 73
+frames that lie evenly in time; the app gives them their pace. `lib/moves.dart`
+says who becomes what and when, thing by thing, for each of the ten pairs: a
+book with its boards and pages becomes a drawer with its front and its handle.
+`lib/morph.dart` turns that into a scene for any moment: size, angle, shape and
+material of each part. `lib/film.dart` develops the light, the same way for
+plates and frames.
 
 ```
 dart compile exe bin/morph.dart -o morph.exe
@@ -43,20 +44,33 @@ dart compile exe bin/morph.dart -o morph.exe
 ./morph.exe home subjects night 6 look.jpg 10,20,30,40
 ```
 
+How a thing moves is in `_heavy` in `lib/morph.dart`: it leaves and arrives
+without a jerk, is fastest a little before the middle and never swings past its
+place. The next move in `lib/moves.dart` begins while the last one is still
+under way, from the base upwards, so a film has one swell of speed and nothing
+stands and waits. `on` puts things on those that carry them. `peel` is for
+covers that sink into their book: lying flat they would be gone from one frame
+to the next, so they open a little, like a door, and go in end first. Each frame
+sees 48 moments of its time through a shutter that opens and closes softly,
+which leaves a trace without steps behind whatever is fast.
+
 The arguments are the two scenes, the light, samples per pixel and the output
 file. A name that ends in `.jpg` gives a quick look at some frames side by
 side; the sixth argument picks them. Only pairs in the order of the table above
 are needed, because the app runs the film backwards for the way back. A film
-takes about five minutes on 16 cores.
+takes five to ten minutes on 16 cores.
 
 A `.r99` file holds the letters `R99F`, the number of frames (16 bits), the
 length of each one (32 bits) and then the JPEG files one after the other, all
-little-endian. The first two and the last five frames are as sharp as the
-plates, those on the way are smaller, and the quality is lowered until the film
-weighs no more than 640 KB. `lib/film.dart` also takes out single bright
-specks before it smooths a frame. The part of the plate that a film shows is also written down
-in `R99Reel` (`lib/core/widgets/r99/r99_film.dart`); change both together. If a
-plate changes, render its four pairs again, by night and by day.
+little-endian. Frames are finest at both ends, 640 pixels wide, and get
+down to 544 on the way in steps too small to see; the quality is lowered until
+the film weighs no more than 880 KB. `lib/jpeg.dart` writes them, with Huffman
+tables made for each frame, which saves a sixth. `lib/film.dart` takes out
+single bright specks before it smooths a frame, and steadies what stands still
+with the frames beside it, or the walls would shimmer. The part of the plate
+that a film shows is also written down in `R99Reel`
+(`lib/core/widgets/r99/r99_film.dart`); change both together. If a plate
+changes, render its four pairs again, by night and by day.
 
 ## The sand of a session
 
