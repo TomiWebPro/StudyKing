@@ -247,6 +247,7 @@ void main() {
       // chart and table syntax. The lesson plan template stays at v1.
       test('matches golden transcript v2', () async {
         final rendered = renderTeachingTutorPrompt();
+        expect(rendered, isNotEmpty);
         await assertMatchesGolden(
           rendered,
           '${goldensDir.path}/teaching_tutor_prompt_v2.txt',

@@ -516,6 +516,8 @@ void main() {
       expect(plannerService.markRestDayCallCount, 0);
 
       final token = proposal['confirmationToken'] as String;
+      // The student replies in the next turn, as the gate requires (#3708).
+      gate.beginStudentTurn();
       final confirmLlm = FakeAgentLlmService([
         'TOOL_CALL: schedule_rest_day\n'
         'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
@@ -557,8 +559,10 @@ void main() {
       ]);
 
       Map<String, dynamic>? receivedArgs;
+      final gate = ConfirmationGate();
       final tool = WellbeingAdjustScheduleTool(
         localeName: 'en',
+        confirmationGate: gate,
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -604,6 +608,8 @@ void main() {
       expect(receivedArgs, isNull);
 
       final token = proposal['confirmationToken'] as String;
+      // The student replies in the next turn, as the gate requires (#3708).
+      gate.beginStudentTurn();
       final confirmLlm = FakeAgentLlmService([
         'TOOL_CALL: wellbeing_adjust_schedule\n'
         'ARGUMENTS: {"reminderType": "break", "time": "15:00", '
@@ -1022,7 +1028,7 @@ void main() {
         'Practice session created with 5 questions.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('practice-student');
+      final idService = FakeStudentIdService()..seedStudentId('practice-student');
 
       final tool = CreatePracticeSessionTool(
         questionRepo: FakeQuestionRepository(),
@@ -1070,7 +1076,7 @@ void main() {
           ),
         ],
       );
-      final idService = FakeStudentIdService()..setStudentId('adaptive-student');
+      final idService = FakeStudentIdService()..seedStudentId('adaptive-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: mastery,
@@ -1256,7 +1262,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: FakeStudentIdService()..seedStudentId('ingest-student'),
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1307,7 +1313,7 @@ void main() {
             createdAt: DateTime.now().add(const Duration(days: 1)),
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: FakeStudentIdService()..seedStudentId('ingest-student'),
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1361,7 +1367,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: FakeStudentIdService()..seedStudentId('ingest-student'),
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1470,7 +1476,7 @@ void main() {
         'I prepared 5 practice questions on basic fractions to review first.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('feedback-student');
+      final idService = FakeStudentIdService()..seedStudentId('feedback-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
@@ -1596,7 +1602,7 @@ void main() {
         'I adjusted Chemistry pacing to 30 days and scheduled your Quanta lesson.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('multi-student');
+      final idService = FakeStudentIdService()..seedStudentId('multi-student');
 
       final syllabusTool = GetSyllabusStructureTool(
         subjectRepo: tool_fakes.FakeSubjectRepository([
@@ -1778,7 +1784,7 @@ void main() {
   group('Dry-run scenario: practice mistake review', () {
     test('Step 1: get_student_stats is reachable through AgentLoop', () async {
       final fakeIdService =
-          FakeStudentIdService()..setStudentId('review-student');
+          FakeStudentIdService()..seedStudentId('review-student');
       final progressTracker = StudyProgressTracker(
         attemptRepo: FakeAttemptRepository(),
         sessionRepo: FakeSessionRepository(),
@@ -1830,7 +1836,7 @@ void main() {
       ]);
 
       final fakeIdService =
-          FakeStudentIdService()..setStudentId('mistake-student');
+          FakeStudentIdService()..seedStudentId('mistake-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),

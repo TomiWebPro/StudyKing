@@ -762,7 +762,7 @@ void main() {
     group('shared pace range (#2850)', () {
       test('JSON schema advertises the shared pace range for both minute params',
           () {
-        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
         final properties =
             tool.parameters['properties'] as Map<String, dynamic>;
 
@@ -785,6 +785,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: tripwire,
             localeName: 'en',
+            confirmationGate: gate,
           );
 
           final result = await tool.execute({
@@ -808,7 +809,7 @@ void main() {
       ]) {
         test('adjust_pace accepts boundary pace $good', () async {
           final tool =
-              ModifyPlanTool(plannerService: planner, localeName: 'en');
+              ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
           final result = await _proposeAndConfirm(tool, {
             'action': 'adjust_pace',
@@ -830,6 +831,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: tripwire,
             localeName: 'en',
+            confirmationGate: gate,
           );
 
           final result = await tool.execute({
@@ -844,7 +846,7 @@ void main() {
       }
 
       test('change_targets accepts the boundary newDailyMinutes=480', () async {
-        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
         final result = await _proposeAndConfirm(tool, {
           'action': 'change_targets',
@@ -860,7 +862,7 @@ void main() {
       test('rolls the minutes half back when the question write fails',
           () async {
         final faulty = _SecondWriteFailsPlannerService(sampleLearningPlan());
-        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en', confirmationGate: gate);
 
         final result = await _proposeAndConfirm(tool, {
           'action': 'change_targets',
@@ -882,7 +884,7 @@ void main() {
           sampleLearningPlan(),
           rollbackSucceeds: false,
         );
-        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en', confirmationGate: gate);
 
         final result = await _proposeAndConfirm(tool, {
           'action': 'change_targets',
@@ -901,7 +903,7 @@ void main() {
       test('does not attempt a rollback for a questions-only failure',
           () async {
         final faulty = _SecondWriteFailsPlannerService(sampleLearningPlan());
-        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: faulty, localeName: 'en', confirmationGate: gate);
 
         final result = await _proposeAndConfirm(tool, {
           'action': 'change_targets',
@@ -914,7 +916,7 @@ void main() {
       });
 
       test('applies both targets when both writes succeed', () async {
-        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+        final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
         final result = await _proposeAndConfirm(tool, {
           'action': 'change_targets',
@@ -933,7 +935,7 @@ void main() {
       final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
       final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
       final planner = FakePlannerService(planA);
-      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en', confirmationGate: gate);
 
       // Proposals created while plan-a is active, one without planId and one
       // that echoes it back.

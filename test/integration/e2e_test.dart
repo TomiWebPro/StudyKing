@@ -331,7 +331,8 @@ void main() {
         expect(outcome, findsOneWidget);
       }
 
-      await generateUntil(find.text('Failed to generate plan'));
+      // The planner surfaces the real save failure rather than a generic message.
+      await generateUntil(find.text('disk full'));
       expect((await planRepo.getAllPlans()).data, isEmpty);
 
       planRepo.failSaves = false;

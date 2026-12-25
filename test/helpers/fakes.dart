@@ -625,6 +625,10 @@ class FakeStudentIdService extends StudentIdService {
   @override
   Result<String> getStudentId() => Result.success(_studentId);
 
+  /// Synchronous test seed for the fake identity; production callers must
+  /// await the async [setStudentId] persistence path (#588).
+  void seedStudentId(String id) => _studentId = id;
+
   @override
   Future<Result<void>> setStudentId(String id) async {
     _studentId = id;

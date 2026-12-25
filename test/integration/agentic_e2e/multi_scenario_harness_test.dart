@@ -98,7 +98,7 @@ void main() {
       fixedStudentId: studentId,
     );
 
-    final idService = FakeStudentIdService()..setStudentId('harness-student');
+    final idService = FakeStudentIdService()..seedStudentId('harness-student');
 
     // All scenarios defined here as data-driven inputs.
     final List<_ScenarioDef> scenarios = [

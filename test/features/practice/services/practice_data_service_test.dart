@@ -399,7 +399,7 @@ void main() {
 
   test('loadWeakAreaQuestions returns empty when getWeakTopics returns empty list',
       () async {
-    FakeStudentIdService().setStudentId('test-student');
+    FakeStudentIdService().seedStudentId('test-student');
     final masteryService = _FakeMasteryGraphSvc2();
     final service = PracticeDataService(
       srService: _FakeSrService2({}),

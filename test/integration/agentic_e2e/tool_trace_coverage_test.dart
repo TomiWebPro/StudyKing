@@ -423,7 +423,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService()
-          ..setStudentId('adherence-student');
+          ..seedStudentId('adherence-student');
 
         final fakeRepo = tool_fakes.FakePlanAdherenceRepository([]);
         final orchestrator =
@@ -479,7 +479,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService()
-          ..setStudentId('history-student');
+          ..seedStudentId('history-student');
 
         final lessonRepo = tool_fakes.FakeLessonRepository([lesson]);
         final tutorRepo = tool_fakes.FakeTutorSessionRepository([]);
@@ -523,7 +523,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService()
-          ..setStudentId('practice-student');
+          ..seedStudentId('practice-student');
 
         final questionRepo = FakeQuestionRepository();
         final masteryService = tool_fakes.FakeMasteryGraphService(weakTopics: []);
@@ -588,7 +588,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService()
-          ..setStudentId('syllabus-student');
+          ..seedStudentId('syllabus-student');
 
         final subjectRepo = tool_fakes.FakeSubjectRepository([subject]);
         final topicRepo = tool_fakes.FakeTopicRepository([topic]);
@@ -1404,7 +1404,7 @@ void main() {
           'Chapter 4 covers aldol condensation on pages 102-105.',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('search-student');
+        final idService = FakeStudentIdService()..seedStudentId('search-student');
 
         final tool = SearchSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1477,7 +1477,7 @@ void main() {
           'bond-forming reaction..."',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('read-student');
+        final idService = FakeStudentIdService()..seedStudentId('read-student');
 
         final tool = ReadSourceContentTool(
           sourceRepo: FakeSourceRepository([
@@ -1546,7 +1546,7 @@ void main() {
           'recency: "Organic Chemistry" and "IB Biology Notes".',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('revisit-student');
+        final idService = FakeStudentIdService()..seedStudentId('revisit-student');
 
         final tool = RevisitSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1618,7 +1618,7 @@ void main() {
           'You have 0 past lessons so far. Let\'s start building your study history!',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('multi-student');
+        final idService = FakeStudentIdService()..seedStudentId('multi-student');
 
         // Syllabus structure tool dependencies
         final subject = Subject(id: 'subj-math', name: 'Mathematics');
@@ -2091,6 +2091,8 @@ void main() {
           'time': '22:00',
           'enabled': true,
         });
+        // The confirming call arrives in a later student turn (#3708).
+        gate.beginStudentTurn();
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
           'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00", '

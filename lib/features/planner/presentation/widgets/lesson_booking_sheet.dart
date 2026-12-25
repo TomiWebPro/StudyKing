@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:intl/intl.dart';
@@ -89,7 +91,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       _durationMinutes = widget.initialDuration!;
     }
     // Check the initial slot even when no controls are touched (#364).
-    _checkConflicts(_buildScheduledTime());
+    unawaited(_checkConflicts(_buildScheduledTime()));
     _loadAvailability();
   }
 

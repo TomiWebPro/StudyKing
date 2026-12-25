@@ -549,7 +549,7 @@ void main() {
 
       test('GetStudentStatsTool is reachable through AgentLoop', () async {
         final fakeIdService =
-            FakeStudentIdService()..setStudentId('stats-student');
+            FakeStudentIdService()..seedStudentId('stats-student');
         final progressTracker = StudyProgressTracker(
           attemptRepo: FakeAttemptRepository(),
           sessionRepo: FakeSessionRepository(),
@@ -589,7 +589,7 @@ void main() {
 
       test('GetWeakTopicsTool is reachable through AgentLoop', () async {
         final fakeIdService =
-            FakeStudentIdService()..setStudentId('weak-student');
+            FakeStudentIdService()..seedStudentId('weak-student');
         final masteryService = MasteryGraphService(
           masteryStateRepo: _FakeMasteryStateRepo(),
           questionMasteryRepo: _FakeQuestionMasteryRepo(),
@@ -684,7 +684,7 @@ void main() {
         ]);
 
         final fakeIdService =
-            FakeStudentIdService()..setStudentId('scenario-student');
+            FakeStudentIdService()..seedStudentId('scenario-student');
 
         // Weak topics tool with fakes.
         final weakTool = GetWeakTopicsTool(

@@ -388,6 +388,8 @@ void main() {
       expect(proposal['proposal']['targetDays'], 365);
       expect(proposal['proposal']['targetHoursPerDay'], 24);
 
+      // The student's confirmation arrives in a later turn (#3708).
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'bio',
         'targetDays': 365,
