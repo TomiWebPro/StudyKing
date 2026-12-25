@@ -239,7 +239,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
   void setStatsFailure(bool value) => _failStats = value;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     if (_failStats) return Result.failure('simulated stats read failure');
     if (_stats.containsKey('throw')) throw Exception('Simulated error');
     return Result.success(_stats);

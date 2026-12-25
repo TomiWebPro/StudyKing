@@ -746,7 +746,7 @@ class FakeProgressTracker {
   bool getRecommendationsCalled = false;
   bool getBadgesCalled = false;
 
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     getOverallStatsCalled = true;
     return Result.success({'accuracy': 0.0, 'totalAttempts': 0});
   }
