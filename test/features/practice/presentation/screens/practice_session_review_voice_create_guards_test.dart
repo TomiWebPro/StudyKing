@@ -17,6 +17,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import '../shared_test_helpers.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -154,7 +155,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordCalls++;
     return Result.success(null);
   }

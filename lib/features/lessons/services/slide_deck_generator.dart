@@ -75,19 +75,10 @@ class SlideDeckGenerator {
           topicId: topicId,
           topicTitle: topicTitle,
         );
-        for (final chapter in singleLessons) {
-          final createResult = await _lessonRepository.create(chapter);
-          if (createResult.isFailure) {
-            _logger.w('Failed to save chapter lesson: ${createResult.error}');
-            return Result.failure(createResult.error);
-          }
-        }
-        final tocResult = await _lessonRepository.create(tocLesson);
-        if (tocResult.isFailure) {
-          _logger.w('Failed to save table of contents: ${tocResult.error}');
-          return Result.failure(tocResult.error);
-        }
-        return Result.success([tocLesson, ...singleLessons]);
+        return await _persistDeck(
+          chapters: singleLessons,
+          tocLesson: tocLesson,
+        );
       }
 
       final chapters = await _generateChapters(
@@ -112,24 +103,58 @@ class SlideDeckGenerator {
         topicTitle: topicTitle,
       );
 
-      for (final chapter in chapters) {
-        final createResult = await _lessonRepository.create(chapter);
-        if (createResult.isFailure) {
-          _logger.w('Failed to save chapter lesson: ${createResult.error}');
-          return Result.failure(createResult.error);
-        }
-      }
-
-      final tocResult = await _lessonRepository.create(tocLesson);
-      if (tocResult.isFailure) {
-        _logger.w('Failed to save table of contents: ${tocResult.error}');
-        return Result.failure(tocResult.error);
-      }
-
-      return Result.success([tocLesson, ...chapters]);
+      return await _persistDeck(chapters: chapters, tocLesson: tocLesson);
     } catch (e) {
       _logger.w('Slide deck generation failed', e);
       return Result.failure('SlideDeckGenerator.generateSlideDeck: $e');
+    }
+  }
+
+  /// Persists [chapters] followed by [tocLesson].
+  ///
+  /// If any create fails, every lesson persisted so far is deleted again
+  /// (#1996): a failed save must not leave a TOC-less/partial deck behind
+  /// that a re-run of ingestion would duplicate.
+  Future<Result<List<Lesson>>> _persistDeck({
+    required List<Lesson> chapters,
+    required Lesson tocLesson,
+  }) async {
+    final persisted = <Lesson>[];
+
+    Future<Result<List<Lesson>>> failWith(String? error) async {
+      await _rollbackPersisted(persisted);
+      return Result.failure(error);
+    }
+
+    for (final chapter in chapters) {
+      final createResult = await _lessonRepository.create(chapter);
+      if (createResult.isFailure) {
+        _logger.w('Failed to save chapter lesson: ${createResult.error}');
+        return failWith(createResult.error);
+      }
+      persisted.add(chapter);
+    }
+
+    final tocResult = await _lessonRepository.create(tocLesson);
+    if (tocResult.isFailure) {
+      _logger.w('Failed to save table of contents: ${tocResult.error}');
+      return failWith(tocResult.error);
+    }
+
+    return Result.success([tocLesson, ...chapters]);
+  }
+
+  /// Deletes the lessons persisted before a deck save failed, newest first.
+  /// A failed rollback delete is logged but never masks the original error.
+  Future<void> _rollbackPersisted(List<Lesson> persisted) async {
+    for (final lesson in persisted.reversed) {
+      final deleteResult = await _lessonRepository.delete(lesson.id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Rollback failed to delete lesson ${lesson.id}: '
+          '${deleteResult.error}',
+        );
+      }
     }
   }
 

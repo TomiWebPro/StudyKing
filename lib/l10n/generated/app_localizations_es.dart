@@ -116,6 +116,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get positiveDays => 'Ingrese al menos un día';
 
   @override
+  String maxDays(int max) {
+    return 'Ingrese como máximo $max días';
+  }
+
+  @override
   String get hoursHelper => 'Horas por día (1‑24)';
 
   @override
@@ -1588,6 +1593,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
+  String get addAnswerBeforeSubmitting =>
+      'Agregue una respuesta antes de enviar.';
+
+  @override
   String get type => 'Tipo';
 
   @override
@@ -1595,6 +1604,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get syllabusLabel => 'Plan de estudios';
+
+  @override
+  String subjectSyllabus(String subject) {
+    return 'Plan de estudios de $subject';
+  }
 
   @override
   String get textbookLabel => 'Libro de texto';
@@ -1924,10 +1938,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get thisWeek => 'Esta semana';
 
   @override
-  String get lowAdherenceDays => 'Días bajos';
+  String get lowAdherenceDays => 'Low Days';
 
   @override
-  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
+  String get adherenceWeeklyTrend => '7-Day Trend';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -4943,6 +4957,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Aún no hay un resumen disponible para esta lección.';
 
   @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
+
+  @override
   String languageInstruction(String localeName) {
     return 'IMPORTANTE: Responda en el mismo idioma que el estudiante (locale: $localeName). No use inglés a menos que el estudiante lo haga.';
   }
@@ -6245,6 +6262,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get excludeSensitiveData => 'Excluir datos sensibles';
 
   @override
+  String get includeSensitiveData => 'Incluir datos sensibles';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.';
 
@@ -6576,10 +6596,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
-  String get fullPracticeSubtitle =>
-      'Navegar a la pantalla de práctica completa';
-
-  @override
   String get timerOnlyDescription =>
       'El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.';
 
@@ -6650,9 +6666,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get fileAttached => 'Archivo adjunto';
-
-  @override
-  String get recordAudio => 'Grabar audio';
 
   @override
   String get recordingComplete => 'Grabación completa';
@@ -7029,17 +7042,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'Clave API requerida';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?';
-
-  @override
   String get configureApiKey => 'Configurar clave API';
-
-  @override
-  String get maybeLater => 'Quizás después';
 
   @override
   String get recommended => 'Recomendado';
@@ -7885,6 +7888,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterModelId => 'Introduzca el ID del modelo';
 
   @override
+  String get secureEndpointRequired =>
+      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Respuestas aceptables (separadas por comas, opcional)';
 
@@ -8061,9 +8068,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 
   @override
-  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
 }
