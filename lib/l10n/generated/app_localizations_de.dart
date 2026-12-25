@@ -8062,9 +8062,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get mathSymbolNotEqual => 'ungleich';
 
   @override
-  String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
-
-  @override
   String get secureEndpointRequired =>
       'Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.';
+
+  @override
+  String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
 }

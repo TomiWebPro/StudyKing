@@ -9931,6 +9931,7 @@
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
   "mathSymbolNotEqual": "distinto de",
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"

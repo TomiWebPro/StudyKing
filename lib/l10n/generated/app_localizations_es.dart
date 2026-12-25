@@ -8106,9 +8106,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
-  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
-
-  @override
   String get secureEndpointRequired =>
       'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }

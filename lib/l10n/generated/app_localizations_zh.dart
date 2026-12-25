@@ -7649,9 +7649,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mathSymbolNotEqual => '不等于';
 
   @override
-  String get failedToLoadQuestions => '无法加载题目。';
-
-  @override
   String get secureEndpointRequired =>
       '请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。';
+
+  @override
+  String get failedToLoadQuestions => '无法加载题目。';
 }

@@ -12902,17 +12902,17 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
-  /// Error shown when reading the question bank fails, with a retry action
-  ///
-  /// In en, this message translates to:
-  /// **'Could not load questions.'**
-  String get failedToLoadQuestions;
-
   /// No description provided for @secureEndpointRequired.
   ///
   /// In en, this message translates to:
   /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
   String get secureEndpointRequired;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate
