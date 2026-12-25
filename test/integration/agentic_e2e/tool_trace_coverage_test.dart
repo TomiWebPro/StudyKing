@@ -30,7 +30,6 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';

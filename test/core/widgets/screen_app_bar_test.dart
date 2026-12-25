@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -260,6 +261,33 @@ void main() {
     await tester.pumpAndSettle();
     for (final label in ['Exportar', 'Ajustes', 'Guía rápida']) {
       expect(find.text(label), findsOneWidget);
+    }
+  });
+
+  testWidgets('a headline title is measured like a plain one', (tester) async {
+    await tester.runAsync(loadScreenshotFonts);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    for (final title in const [Text('Mentor'), N77Head('Mentor')]) {
+      await tester.pumpWidget(
+        visualApp(
+          Scaffold(
+            appBar: ScreenAppBar(
+              title: title,
+              commands: [
+                AppBarAction(Icons.bar_chart, 'Report', () {}, primary: true),
+                AppBarAction(Icons.help, 'Help', () {}),
+              ],
+            ),
+          ),
+          const Locale('en'),
+          ThemeMode.light,
+          2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Report'), findsOneWidget, reason: '$title');
     }
   });
 

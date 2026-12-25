@@ -525,7 +525,7 @@
   "exportFailed": "Export fehlgeschlagen: {error}",
   "instrumentationDataExported": "Analysedaten exportiert",
   "attemptsCount": "{count,plural,=1{1 Versuch} other{{count} Versuche}}",
-  "weakAreasAccuracy": "Schwächen (Genauigkeit < 60 %)",
+  "weakAreasAccuracy": "Schwächen (Genauigkeit < 70 %)",
   "uploadContent": "Inhalte hochladen",
   "addStudyMaterials": "Füge deiner Bibliothek Lernmaterial hinzu",
   "titleRequired": "Titel *",

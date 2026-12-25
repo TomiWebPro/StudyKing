@@ -1915,7 +1915,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => '薄弱环节（正确率 < 60%）';
+  String get weakAreasAccuracy => '薄弱环节（正确率 < 70%）';
 
   @override
   String get uploadContent => '上传内容';

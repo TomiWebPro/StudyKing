@@ -1992,7 +1992,7 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Schwächen (Genauigkeit < 60 %)';
+  String get weakAreasAccuracy => 'Schwächen (Genauigkeit < 70 %)';
 
   @override
   String get uploadContent => 'Inhalte hochladen';

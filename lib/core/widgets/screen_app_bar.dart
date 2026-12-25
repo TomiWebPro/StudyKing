@@ -50,9 +50,11 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
   static const double _titleSafety = 8;
 
   /// The first [Text] inside [title], used for width measurement.
-  /// Production titles are [Text] (DashboardHeader wraps it in [Semantics]).
+  /// Production titles are [Text] or [N77Head], which shows one (DashboardHeader
+  /// wraps it in [Semantics]).
   static Text? _titleText(Widget title) {
     if (title is Text) return title;
+    if (title is N77Head) return Text(title.title);
     if (title is Semantics) {
       final child = title.child;
       return child == null ? null : _titleText(child);
@@ -60,13 +62,18 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
     return null;
   }
 
+  /// The style of the title: 2077 sets it as a headline.
+  static TextStyle? _titleStyle(BuildContext context) =>
+      N77Head.of(context) == null
+      ? Theme.of(context).textTheme.titleLarge
+      : AppBarTheme.of(context).titleTextStyle;
+
   /// Whether the title renders without exceeding [maxLines] at [available]
   /// width, using the same style, scaler clamp and text direction as build.
   bool _titleFits(BuildContext context, double available, int maxLines) {
     final text = _titleText(title);
     if (text == null || available <= 0) return false;
-    final style = (Theme.of(context).textTheme.titleLarge ?? const TextStyle())
-        .merge(text.style);
+    final style = (_titleStyle(context) ?? const TextStyle()).merge(text.style);
     final painter = TextPainter(
       text: TextSpan(
         text: text.data ?? text.textSpan?.toPlainText(),
@@ -251,9 +258,7 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: title,
             ),
           ),
-          titleTextStyle: N77Head.of(context) == null
-              ? Theme.of(context).textTheme.titleLarge
-              : AppBarTheme.of(context).titleTextStyle,
+          titleTextStyle: _titleStyle(context),
           actionsPadding: EdgeInsetsDirectional.only(
             end: city ? inset - 12 : inset,
             bottom: 2 * (N77Head.of(context)?.up ?? 0),

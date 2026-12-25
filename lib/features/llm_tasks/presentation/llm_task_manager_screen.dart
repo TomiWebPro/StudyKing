@@ -16,7 +16,6 @@ import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -150,13 +149,6 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        // The names of the filters stand on their upper edges.
-        toolbarHeight:
-            hasRoomBehind(context) &&
-                !useCompactFilterLayout &&
-                N77Head.of(context) == null
-            ? 68
-            : null,
         title: N77Head(l10n.llmTaskManager),
       ),
       body: Column(
@@ -283,15 +275,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     return Container(
       width: double.infinity,
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      padding: N77Style.maybeOf(context) == null
-          ? EdgeInsets.symmetric(
-              horizontal: compact ? 12 : 16,
-              vertical: 12,
-            )
-          : EdgeInsets.symmetric(
-              horizontal: ResponsiveUtils.screenPadding(context).left,
-              vertical: 12,
-            ),
+      padding: EdgeInsets.symmetric(
+        horizontal: N77Style.maybeOf(context) != null
+            ? ResponsiveUtils.screenPadding(context).left
+            : compact
+            ? 12
+            : 16,
+        vertical: 12,
+      ),
       child: Wrap(
         spacing: compact ? 8 : 12,
         runSpacing: 8,
@@ -1247,9 +1238,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
-/// The label says that they filter, and the choice needs the space an icon
-/// would take.
-/// A little smaller, so that all of the words can be read.
+/// A little smaller, so that all of the words can be read. The label says that
+/// they filter: the choice needs the space an icon would take.
 TextStyle? _filterText(BuildContext context) =>
     Theme.of(context).textTheme.bodyMedium;
 

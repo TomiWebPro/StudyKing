@@ -525,7 +525,7 @@
   "exportFailed": "导出失败：{error}",
   "instrumentationDataExported": "分析数据已导出",
   "attemptsCount": "{count,plural,other{{count} 次作答}}",
-  "weakAreasAccuracy": "薄弱环节（正确率 < 60%）",
+  "weakAreasAccuracy": "薄弱环节（正确率 < 70%）",
   "uploadContent": "上传内容",
   "addStudyMaterials": "把学习资料添加到你的资料库",
   "titleRequired": "标题 *",
