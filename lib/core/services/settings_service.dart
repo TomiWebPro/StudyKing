@@ -56,15 +56,15 @@ class SettingsService {
       final box = Hive.box(HiveBoxNames.settings);
       bool? readBool(Object? value) => value is bool ? value : null;
       final stored = box.get('settings');
-      bool? studyReminders;
+      bool? notificationsEnabled;
       bool? lessonNotifications;
       if (stored is Map) {
-        studyReminders = readBool(stored['studyRemindersEnabled']);
+        notificationsEnabled = readBool(stored['studyRemindersEnabled']);
         lessonNotifications = readBool(stored['lessonNotificationsEnabled']);
       }
-      studyReminders ??= readBool(box.get('studyRemindersEnabled'));
+      notificationsEnabled ??= readBool(box.get('studyRemindersEnabled'));
       lessonNotifications ??= readBool(box.get('lessonNotificationsEnabled'));
-      return (studyReminders ?? true) && (lessonNotifications ?? true);
+      return (notificationsEnabled ?? true) && (lessonNotifications ?? true);
     } catch (e) {
       _logger.w(
         'Failed to read lesson reminder settings, defaulting to enabled',
