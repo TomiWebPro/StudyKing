@@ -147,11 +147,6 @@ class AudioChunker {
 
   const AudioChunker({this.targetSeconds = 30});
 
-  /// Detects the container of [bytes], for callers that need to react to the
-  /// container when chunking cannot proceed.
-  static AudioContainer detectContainer(Uint8List bytes) =>
-      _detectContainer(bytes);
-
   AudioChunkResult chunk(Uint8List bytes) {
     if (bytes.isEmpty) {
       return const AudioChunkResult(
