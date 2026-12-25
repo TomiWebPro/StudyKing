@@ -3407,6 +3407,24 @@
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
   },
+  "accuracyTrendSummary": "Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.",
+  "@accuracyTrendSummary": {
+    "description": "Screen-reader summary of the accuracy trend sparkline",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "correct": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
   "loadingSyllabusProgress": "Loading syllabus progress...",
   "@loadingSyllabusProgress": {
     "description": "Loading text shown while syllabus progress is being fetched"
