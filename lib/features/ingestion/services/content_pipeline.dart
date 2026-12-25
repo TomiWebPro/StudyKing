@@ -10,14 +10,15 @@ import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/features/ingestion/data/models/generated_question.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
@@ -27,7 +28,6 @@ import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
-import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -2069,59 +2069,36 @@ class ContentPipeline {
         );
 
       for (final chunkResult in chunkResults) {
-        final qData = chunkResult.questionData;
         try {
-          final text = qData['text'] as String? ?? '';
-
-          // #1903: validate before dedupe. Marking a text as seen before
-          // validation dropped a later valid question with the same text
-          // when the first occurrence was invalid. A text is only marked
-          // seen once it has been validated and persisted (below).
-          if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-            _logger.w('Skipping invalid question: $text');
+          final generated = GeneratedQuestion.fromLlm(
+            chunkResult.questionData,
+            validator: _questionValidator,
+            allowedTypes: allowedTypes,
+            extraValidator: validator,
+            context: 'chunk ${chunkResult.chunkIndex} question',
+          );
+          if (generated.isFailure) {
+            _logger.w('Skipping malformed question: ${generated.error}');
             continue;
           }
-
-          final normalizedText = text.normalized;
+          final generatedQuestion = generated.data!;
+          final normalizedText = generatedQuestion.text.normalized;
           if (seenTexts.contains(normalizedText)) {
-            _logger.d('Skipping duplicate question: $text');
+            _logger.d('Skipping duplicate question: ${generatedQuestion.text}');
             continue;
           }
 
           final qId = IdGenerator.generate('q');
-          final typeStr = qData['type'] as String? ?? 'singleChoice';
-          final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-          final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-          final correctAnswer = qData['correctAnswer'] as String? ?? '';
-          final acceptableAnswers = qData['acceptableAnswers'] != null
-              ? List<String>.from(qData['acceptableAnswers'] as List)
-              : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
-
-          final question = Question(
+          final question = generatedQuestion.toQuestion(
             id: qId,
-            text: text,
-            type: questionType,
             subjectId: subjectId,
             topicId: topicId,
-            sourceIds: [sourceId],
-            options: options,
+            sourceId: sourceId,
             // Truthful provenance so the Question Bank can distinguish
             // AI-generated content from student-authored questions
             // (agent_must_read.md §9; vision_next_term.md §4.3).
             model: generationModelId.isEmpty ? null : generationModelId,
             tags: ['chunk_${chunkResult.chunkIndex}'],
-            markscheme: Markscheme(
-              questionId: qId,
-              correctAnswer: correctAnswer,
-              explanation: qData['explanation'] as String?,
-              acceptableAnswers: acceptableAnswers,
-            ),
-            createdAt: DateTime.now(),
-            updatedAt: DateTime.now(),
-            // AI-generated artefacts must be marked as unvalidated until a
-            // human/validator reviews them (vision_next_term.md §4.3;
-            // agent_must_read.md §9: content must not be blindly trusted).
-            validationStatus: ValidationStatus.pending,
           );
           final result = await _questionRepository.create(question);
           if (result.isSuccess) {
@@ -2148,6 +2125,17 @@ class ContentPipeline {
         }
       }
     } catch (e) {
+      // #2156: never re-run generation over the whole document once
+      // questions from earlier chunks are already persisted - that
+      // duplicates the bank and burns another full LLM call.
+      if (questionIds.isNotEmpty) {
+        _logger.w(
+          'Chunked question generation failed; not falling back: '
+          '${questionIds.length} question(s) are already persisted',
+          e,
+        );
+        return questionIds;
+      }
       _logger.w('Chunked question generation failed, falling back to per-chunk calls', e);
       // Merge instead of replace (#936): ids already persisted stay linked
       // to the source, and [seenTexts] stops the fallback recreating them.
@@ -2432,11 +2420,45 @@ class ContentPipeline {
     }
   }
 
-  QuestionType? _parseQuestionType(String typeStr) =>
-      QuestionValidator.parseQuestionType(typeStr);
+  /// Generation-time structural check (#2746): delegates to the shared
+  /// [QuestionValidator] so generation and the validating stage enforce
+  /// identical rules.
+  bool _isValidGeneratedQuestion(
+    Map<String, dynamic> qData, {
+    QuestionDataValidator? validator,
+    List<String> allowedTypes = _defaultAllowedTypes,
+  }) =>
+      _questionValidator.isValidData(
+        qData,
+        allowedTypes: allowedTypes,
+        extraValidator: validator,
+      );
 
-  static const List<String> _defaultAllowedTypes =
-      QuestionValidator.defaultAllowedTypes;
+  /// Decodes the LLM question response through the shared [LlmJson] codec
+  /// (#2156): markdown fences/prose are tolerated, non-map array elements are
+  /// skipped individually, and a wrongly shaped container yields no items
+  /// instead of throwing.
+  List<Map<String, dynamic>> _parseQuestionResponse(String response) {
+    final items = LlmJson.decodeItems(
+      response,
+      itemsKey: 'questions',
+      context: 'Question generation',
+    );
+    if (items.isFailure) {
+      _logger.w('Failed to parse question response: ${items.error}');
+      return [];
+    }
+    final mapped = LlmJson.mapItems<Map<String, dynamic>>(
+      items.data!,
+      context: 'Question generation',
+      parse: (item) => item is Map<String, dynamic> ? item : null,
+    );
+    if (mapped.isFailure) {
+      _logger.w('No usable question items: ${mapped.error}');
+      return [];
+    }
+    return mapped.data!;
+  }
 
   Future<List<String>> _generateQuestions(
     String content,
@@ -2488,48 +2510,33 @@ class ContentPipeline {
         );
       }
       for (final qData in clamped) {
-        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-          _logger.w('Skipping invalid question: ${qData['text']}');
+        final generated = GeneratedQuestion.fromLlm(
+          qData,
+          validator: _questionValidator,
+          allowedTypes: allowedTypes,
+          extraValidator: validator,
+          context: 'generated question',
+        );
+        if (generated.isFailure) {
+          _logger.w('Skipping malformed question: ${generated.error}');
           continue;
         }
-        final normalizedText = (qData['text'] as String? ?? '').normalized;
+        final generatedQuestion = generated.data!;
+        final normalizedText = generatedQuestion.text.normalized;
         if (seenTexts.contains(normalizedText)) {
-          _logger.d('Skipping duplicate question: ${qData['text']}');
+          _logger.d('Skipping duplicate question: ${generatedQuestion.text}');
           continue;
         }
         final qId = IdGenerator.generate('q');
-        final typeStr = qData['type'] as String? ?? 'singleChoice';
-        final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        final acceptableAnswers = qData['acceptableAnswers'] != null
-            ? List<String>.from(qData['acceptableAnswers'] as List)
-            : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
-
-        final question = Question(
+        final question = generatedQuestion.toQuestion(
           id: qId,
-          text: qData['text'] as String? ?? '',
-          type: questionType,
           subjectId: subjectId,
           topicId: topicId,
-          sourceIds: [sourceId],
-          options: options,
+          sourceId: sourceId,
           // Truthful provenance so the Question Bank can distinguish
           // AI-generated content from student-authored questions
           // (agent_must_read.md §9; vision_next_term.md §4.3).
           model: generationModelId.isEmpty ? null : generationModelId,
-          markscheme: Markscheme(
-            questionId: qId,
-            correctAnswer: correctAnswer,
-            explanation: qData['explanation'] as String?,
-            acceptableAnswers: acceptableAnswers,
-          ),
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-          // AI-generated artefacts must be marked as unvalidated until a
-          // human/validator reviews them (vision_next_term.md §4.3;
-          // agent_must_read.md §9: content must not be blindly trusted).
-          validationStatus: ValidationStatus.pending,
         );
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
@@ -2549,22 +2556,8 @@ class ContentPipeline {
     return questionIds;
   }
 
-  /// Generation-time structural check (#2746): delegates to the shared
-  /// [QuestionValidator] so generation and the validating stage enforce
-  /// identical rules.
-  bool _isValidGeneratedQuestion(
-    Map<String, dynamic> qData, {
-    QuestionDataValidator? validator,
-    List<String> allowedTypes = _defaultAllowedTypes,
-  }) =>
-      _questionValidator.isValidData(
-        qData,
-        allowedTypes: allowedTypes,
-        extraValidator: validator,
-      );
-
-  List<Map<String, dynamic>> _parseQuestionResponse(String response) =>
-      QuestionParser().parse(response);
+  static const List<String> _defaultAllowedTypes =
+      QuestionValidator.defaultAllowedTypes;
 
   void dispose() {
     _webScraper.dispose();
