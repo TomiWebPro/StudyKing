@@ -1009,7 +1009,8 @@ void main() {
         'Practice session created with 5 questions.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('practice-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('practice-student');
 
       final tool = CreatePracticeSessionTool(
         questionRepo: FakeQuestionRepository(),
@@ -1057,7 +1058,8 @@ void main() {
           ),
         ],
       );
-      final idService = FakeStudentIdService()..setStudentId('adaptive-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('adaptive-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: mastery,
@@ -1224,6 +1226,8 @@ void main() {
         'Chapter 4 covers aldol condensation on pages 102-105.',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = SearchSourcesTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1243,7 +1247,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1273,6 +1277,8 @@ void main() {
         'I found 2 sources. "Organic Chemistry" (most recent) and "IB Biology Notes".',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = RevisitSourcesTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1294,7 +1300,7 @@ void main() {
             createdAt: DateTime.now().add(const Duration(days: 1)),
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1329,6 +1335,8 @@ void main() {
         'On page 102: "Aldol condensation is a carbon-carbon bond-forming reaction."',
       ]);
 
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('ingest-student');
       final tool = ReadSourceContentTool(
         sourceRepo: FakeSourceRepository([
           Source(
@@ -1348,7 +1356,7 @@ void main() {
             subjectId: 'chem',
           ),
         ]),
-        studentIdService: FakeStudentIdService()..setStudentId('ingest-student'),
+        studentIdService: idService,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -1457,7 +1465,8 @@ void main() {
         'I prepared 5 practice questions on basic fractions to review first.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('feedback-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('feedback-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
@@ -1583,7 +1592,8 @@ void main() {
         'I adjusted Chemistry pacing to 30 days and scheduled your Quanta lesson.',
       ]);
 
-      final idService = FakeStudentIdService()..setStudentId('multi-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('multi-student');
 
       final syllabusTool = GetSyllabusStructureTool(
         subjectRepo: tool_fakes.FakeSubjectRepository([
@@ -1744,8 +1754,9 @@ void main() {
 
   group('Dry-run scenario: practice mistake review', () {
     test('Step 1: get_student_stats is reachable through AgentLoop', () async {
-      final fakeIdService =
-          FakeStudentIdService()..setStudentId('review-student');
+      final fakeIdService = FakeStudentIdService();
+
+      await fakeIdService.setStudentId('review-student');
       final progressTracker = StudyProgressTracker(
         attemptRepo: FakeAttemptRepository(),
         sessionRepo: FakeSessionRepository(),
@@ -1796,8 +1807,10 @@ void main() {
         'I found 2 weak topics. I created a practice session and scheduled a lesson on Fractions.',
       ]);
 
-      final fakeIdService =
-          FakeStudentIdService()..setStudentId('mistake-student');
+      final fakeIdService = FakeStudentIdService();
+
+
+      await fakeIdService.setStudentId('mistake-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),

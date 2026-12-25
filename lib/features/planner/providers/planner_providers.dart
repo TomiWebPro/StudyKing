@@ -836,14 +836,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<bool> cancelLesson(String sessionId, AppLocalizations l10n) async {
     try {
       final successResult = await _service.cancelLesson(sessionId);
+      if (successResult.isFailure) {
+        _logger.w('Failed to cancel lesson $sessionId: ${successResult.error}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       final success = successResult.data ?? false;
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.sessionDeleted);
-      } else if (successResult.isFailure) {
-        // A failed cancel changes nothing, so it must be surfaced instead
-        // of silently doing nothing (#2053).
-        _logger.w('Failed to cancel lesson', successResult.error);
+      } else {
+        _logger.w('Cancel lesson reported no booking for $sessionId');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
@@ -866,15 +869,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         newStartTime: newStartTime,
         durationMinutes: durationMinutes,
       );
+      if (successResult.isFailure) {
+        _logger.w('Failed to reschedule lesson $sessionId: ${successResult.error}');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       final success = successResult.data ?? false;
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
-      } else if (successResult.isFailure) {
-        _logger.w('Failed to reschedule lesson', successResult.error);
-        state = state.copyWith(error: l10n.failedToScheduleLesson);
       } else {
-        _logger.w('Failed to reschedule lesson: service returned false');
+        _logger.w('Reschedule reported no booking for $sessionId');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
