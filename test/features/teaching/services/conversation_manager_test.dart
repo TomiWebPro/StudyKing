@@ -1235,6 +1235,98 @@ void main() {
       });
     });
 
+    group('exercise interval measurement', () {
+      late AdvancingClock clock;
+
+      setUp(() async {
+        clock = AdvancingClock(DateTime(2026, 1, 1, 9));
+        manager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'test-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          intentResolver: intentResolver,
+          clock: clock,
+        );
+        await manager.initialize();
+      });
+
+      test('measures unequal intervals per attempt, not class-time shares',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+
+        clock.advance(const Duration(minutes: 3));
+        await manager.sendMessage('4').toList();
+        // A second answer to the same pending question restarts the lap: its
+        // interval must not overlap the first answer's.
+        clock.advance(const Duration(minutes: 7));
+        await manager.sendMessage('5').toList();
+
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises[0].activeDurationMs, equals(180000));
+        expect(manager.evaluatedExercises[1].activeDurationMs, equals(420000));
+      });
+
+      test('leaves the interval unmeasured without a posed question',
+          () async {
+        manager.phase = ConversationPhase.exercise;
+        clock.advance(const Duration(minutes: 3));
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.activeDurationMs, isNull);
+      });
+
+      test('measures an inline tutor-posed exercise from its reply time',
+          () async {
+        // #3471 defers the "poses exercise?" judgement to the next turn;
+        // the interval must still start when the question was delivered,
+        // not when it was classified (#3312).
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('Teach me algebra').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+
+        clock.advance(const Duration(minutes: 4));
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('4').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.activeDurationMs,
+            equals(240000));
+      });
+
+      test('clears the measurement when the exercise block closes',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('4').toList();
+
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
+        await manager.sendMessage('continue').toList();
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        manager.transitionToExercise();
+        clock.advance(const Duration(minutes: 2));
+        await manager.sendMessage('new answer').toList();
+
+        // The prior block's pose time must not leak into the new one: the
+        // fresh block starts unmeasured until its question is captured.
+        expect(manager.evaluatedExercises.last.activeDurationMs, isNull);
+      });
+    });
+
     group('phase transitions', () {
       setUp(() async {
         await manager.initialize();

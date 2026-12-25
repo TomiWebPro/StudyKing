@@ -79,6 +79,15 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
+  "maxDays": "Ingrese como máximo {max} días",
+  "@maxDays": {
+    "description": "Validation error when the requested plan length exceeds the maximum",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "hoursHelper": "Horas por día (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"
@@ -1892,6 +1901,10 @@
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
   },
+  "subjectSyllabus": "Plan de estudios de {subject}",
+  "@subjectSyllabus": {
+    "description": "Título de la tarjeta de progreso del plan de estudios, combinando el nombre de la materia"
+  },
   "textbookLabel": "Libro de texto",
   "@textbookLabel": {
     "description": "Label for textbook source type"
@@ -2679,6 +2692,7 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
+  "dismiss": "Descartar",
   "@dismiss": {
     "description": "Botón para descartar un aviso o una sesión obsoleta"
   },

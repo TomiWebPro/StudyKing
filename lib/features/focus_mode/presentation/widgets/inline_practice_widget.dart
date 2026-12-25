@@ -30,6 +30,13 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
   final FocusSessionType sessionType;
   final void Function(int correct, int total, Map<String, TopicAccuracy> perTopicAccuracies) onComplete;
 
+  /// Called once when the last question is answered and the summary is
+  /// shown, with the same data [onComplete] receives. Lets the parent
+  /// persist the session when the user closes through its own header X
+  /// instead of the summary's Close (#2198).
+  final void Function(int correct, int total, Map<String, TopicAccuracy> perTopicAccuracies)?
+      onSummaryShown;
+
   /// Clock used to measure how long each question is displayed before it
   /// is submitted. Injectable so tests can advance time deterministically;
   /// defaults to the system clock in production.
@@ -43,6 +50,7 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
     this.sessionType = FocusSessionType.spacedRepetition,
     this.clock,
     required this.onComplete,
+    this.onSummaryShown,
   });
 
   bool get isQuickPractice => sessionType == FocusSessionType.quickPractice;
@@ -69,6 +77,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   static final Logger _logger = const Logger('InlinePracticeWidget');
   List<Question> _questions = [];
   int _currentIndex = 0;
+  /// Receives focus once an answer is submitted: the Submit button that had
+  /// focus is removed from the tree, so keyboard/switch users would otherwise
+  /// restart navigation from the scope root (#3805).
+  final FocusNode _nextActionFocusNode = FocusNode(
+    debugLabel: 'InlinePractice next',
+  );
+
+  @override
+  void dispose() {
+    _nextActionFocusNode.dispose();
+    super.dispose();
+  }
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isCorrect = false;
@@ -214,6 +234,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _isSubmitted = true;
       _isCorrect = isCorrect;
     });
+    // The focused Submit button is gone; move focus to Next (#3805).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isSubmitted) _nextActionFocusNode.requestFocus();
+    });
 
     if (isCorrect) _correctCount++;
 
@@ -284,6 +308,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   void _finish() {
     setState(() => _isComplete = true);
+    widget.onSummaryShown?.call(
+        _correctCount, _questions.length, _perTopicAccuracies);
   }
 
   void _handleClose() {
@@ -419,6 +445,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
+              focusNode: _nextActionFocusNode,
               onPressed: _advancing ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),

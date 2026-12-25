@@ -1540,32 +1540,42 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        final avatarNames = [
-          'Person',
-          'Face',
-          'School',
-          'Local hospital',
-          'Leaderboard',
-          'Emoji events',
-          'Sports tennis',
-          'Coffee',
-          'Pets',
-          'Science',
-          'Music note',
-          'Book',
-          'Computer',
-          'Favorite',
-          'Star',
-          'Work',
-        ];
+        const avatarIcons = <String, IconData>{
+          'Person': Icons.person,
+          'Face': Icons.face,
+          'School': Icons.school,
+          'Local hospital': Icons.local_hospital,
+          'Leaderboard': Icons.leaderboard,
+          'Emoji events': Icons.emoji_events,
+          'Sports tennis': Icons.sports_tennis,
+          'Coffee': Icons.coffee,
+          'Pets': Icons.pets,
+          'Science': Icons.science,
+          'Music note': Icons.music_note,
+          'Book': Icons.book,
+          'Computer': Icons.computer,
+          'Favorite': Icons.favorite,
+          'Star': Icons.star,
+          'Work': Icons.work,
+        };
 
-        for (final avatarName in avatarNames) {
+        for (final avatarName in avatarIcons.keys) {
           // Open via the dedicated trigger key (the body avatar changes after
           // each selection, so it is not a stable finder).
           await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
           await tester.pumpAndSettle();
           await tester.tap(find.bySemanticsLabel('Select avatar $avatarName'));
           await tester.pumpAndSettle();
+
+          // The selected option is reflected in the preview avatar.
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('avatarPickerTrigger')),
+              matching: find.byIcon(avatarIcons[avatarName]!),
+            ),
+            findsOneWidget,
+            reason: '$avatarName must be selectable and shown in the preview',
+          );
         }
       });
 

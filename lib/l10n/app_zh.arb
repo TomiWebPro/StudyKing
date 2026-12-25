@@ -2133,5 +2133,8 @@
   "addAnswerBeforeSubmitting": "提交前请添加答案。",
   "recapUnavailable": "无法加载课程回顾。",
   "includeSensitiveData": "包含敏感数据",
+  "dismiss": "忽略",
+  "maxDays": "最多输入 {max} 天",
+  "subjectSyllabus": "{subject} 教学大纲",
   "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。"
 }

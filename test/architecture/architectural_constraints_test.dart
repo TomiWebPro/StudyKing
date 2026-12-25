@@ -164,7 +164,6 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart',
         'lib/features/mentor/services/tools/search_questions_tool.dart',
         'lib/features/mentor/services/tools/get_lesson_history_tool.dart',
-        'lib/features/mentor/services/tools/generate_lesson_blocks_tool.dart',
         'lib/features/mentor/services/tools/create_plan_tool.dart',
         'lib/features/mentor/services/tools/modify_plan_tool.dart',
         'lib/features/mentor/services/tools/create_practice_session_tool.dart',
@@ -223,6 +222,22 @@ void main() {
         'lib/features/lessons/presentation/lesson_detail_screen.dart',
       ];
 
+      /// Foreign feature imports of [relativeFile] (empty when it imports only
+      /// its own feature, or no feature at all). Import URIs are normalized
+      /// (#2729), so relative `../features/...` imports are caught too.
+      List<String> crossFeatureImports(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        final currentFeature = relativeFile.split('/')[2]; // lib/features/{feature}/...
+        final imported = <String>[];
+        for (final match in RegExp(
+          r"""import\s+['\"]([^'\"]+)['\"]""",
+        ).allMatches(content)) {
+          final feature = importedFeatureOf(relativeFile, match.group(1)!);
+          if (feature != null && feature != currentFeature) imported.add(feature);
+        }
+        return imported;
+      }
+
       test('no feature imports from other features', () {
         final featureDir = Directory('$libDir/features');
         if (!featureDir.existsSync()) {
@@ -245,22 +260,8 @@ void main() {
         for (final file in featureFiles) {
           if (allowlist.any((a) => file.startsWith(a))) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          // #2729: match every import URI, then normalize package: and
-          // relative (`./`, `../`) forms to a lib-relative path before
-          // comparing features — relative cross-feature imports must not
-          // slip past the guard.
-          final importUris = RegExp(
-            r"""import\s+['\"]([^'\"]+)['\"]""",
-          ).allMatches(content).map((m) => m.group(1)!);
-
-          final currentFeature = file.split('/')[2]; // lib/features/{feature}/...
-
-          for (final uri in importUris) {
-            final importedFeature = importedFeatureOf(file, uri);
-            if (importedFeature != null && importedFeature != currentFeature) {
-              violations.add('$file → $importedFeature');
-            }
+          for (final importedFeature in crossFeatureImports(file)) {
+            violations.add('$file → $importedFeature');
           }
         }
 
@@ -268,6 +269,39 @@ void main() {
           fail('Feature-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        // A stale exemption silently masks a future regression: an entry that
+        // no longer violates the guard must be pruned instead of accumulating.
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          final path = '$projectRoot/$entry';
+          final type = FileSystemEntity.typeSync(path);
+          if (type == FileSystemEntityType.notFound) {
+            stale.add('$entry (missing)');
+            continue;
+          }
+          final files = type == FileSystemEntityType.directory
+              ? Directory(path)
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .map((f) =>
+                      f.path.replaceAll(r'\', '/').substring(projectRoot.length + 1))
+                  .where((f) => f.endsWith('.dart'))
+                  .toList()
+              : [entry];
+          final stillViolates =
+              files.any((f) => crossFeatureImports(f).isNotEmpty);
+          if (!stillViolates) {
+            stale.add('$entry (no cross-feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 
@@ -289,7 +323,6 @@ void main() {
         'lib/core/providers/shared_providers.dart',
         'lib/core/services/instrumentation_service.dart',
         'lib/core/services/mastery_graph_service.dart',
-        'lib/core/services/llm_usage_meter.dart',
         'lib/core/services/badge_service.dart',
         'lib/core/services/engagement_scheduler.dart',
         'lib/core/services/handwriting_recognition_service.dart',
@@ -298,18 +331,25 @@ void main() {
         // Consumes the planner's Hive adherence rows for the shared
         // missed-minutes walk (same reason as the orchestrator above).
         'lib/core/services/missed_minutes_calculator.dart',
-        'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
         'lib/core/widgets/practice_performance_card.dart',
-        'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
         // LLM chat service prices usage via the settings-owned UsageRecord
-        // cost helper, same rationale as llm_usage_meter.dart above (#2729).
+        // cost helper (#2729).
         'lib/core/services/llm/llm_chat_service.dart',
       ];
+
+      /// Number of feature imports in [relativeFile], counted with the same
+      /// #2729 normalization as the guard.
+      int featureImportCount(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        return RegExp(
+          r"""import\s+['\"]([^'\"]+)['\"]""",
+        ).allMatches(content).where((m) => importedFeatureOf(relativeFile, m.group(1)!) != null).length;
+      }
 
       test('no core imports from feature modules', () {
         final coreDir = Directory('$libDir/core');
@@ -333,19 +373,9 @@ void main() {
         for (final file in coreFiles) {
           if (allowlist.any((a) => file == a)) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          // #2729: same normalization as the feature→feature guard —
-          // relative core→feature imports are violations too.
-          final importUris = RegExp(
-            r"""import\s+['\"]([^'\"]+)['\"]""",
-          ).allMatches(content).map((m) => m.group(1)!);
-
-          final featureImportCount = importUris
-              .where((uri) => importedFeatureOf(file, uri) != null)
-              .length;
-
-          if (featureImportCount > 0) {
-            violations.add('$file ($featureImportCount import(s))');
+          final importCount = featureImportCount(file);
+          if (importCount > 0) {
+            violations.add('$file ($importCount import(s))');
           }
         }
 
@@ -353,6 +383,22 @@ void main() {
           fail('Core-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          if (!File('$projectRoot/$entry').existsSync()) {
+            stale.add('$entry (missing)');
+          } else if (featureImportCount(entry) == 0) {
+            stale.add('$entry (no feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 
@@ -787,15 +833,42 @@ void main() {
         // Documented synchronous convenience over tryResolve for provider
         // wiring; tryResolve is the Result-returning API.
         'lib/core/services/llm/model_router.dart': 1,
-        // Throw inside Result.capture is converted to a Result.failure.
-        'lib/core/services/secure_api_key_service.dart': 1,
-        // Private _ensureBox helper; every caller in this file catches.
-        'lib/features/ingestion/services/page_metadata.dart': 1,
         // Stream generator rethrows after persisting the partial turn.
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
       };
+
+      // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,
+      // so inline forms such as `if (x) throw ...;` are counted too.
+      final throwPattern = RegExp(r'\bthrow\b|\brethrow\b|\bFuture\.error\b');
+
+      /// `throw`/`rethrow`/`Future.error` sites in [relativeFile], counted
+      /// exactly like the guard below (comment-aware, matches anywhere on a
+      /// line).
+      int rawThrowCount(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        var count = 0;
+        var inBlockComment = false;
+        for (final line in content.split('\n')) {
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) {
+              inBlockComment = true;
+            }
+            continue;
+          }
+          if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+            continue;
+          }
+          count += throwPattern.allMatches(line).length;
+        }
+        return count;
+      }
 
       test('no raw throw in service and repository files', () {
         // Scan every .dart file under a services/repositories tree,
@@ -827,34 +900,10 @@ void main() {
               'the throw guard would be vacuous');
         }
 
-        // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,
-        // so inline forms such as `if (x) throw ...;` are counted too. The
-        // previous `startsWith('throw ')` prefix check missed all of these.
-        final throwPattern = RegExp(r'\bthrow\b|\brethrow\b|\bFuture\.error\b');
-
         final violations = <String>[];
         for (final relative in scannedFiles) {
           final allowed = throwBaselineAllowlist[relative] ?? 0;
-          final content = File('$projectRoot/$relative').readAsStringSync();
-          var count = 0;
-          var inBlockComment = false;
-          for (final line in content.split('\n')) {
-            final trimmed = line.trim();
-            if (inBlockComment) {
-              if (trimmed.contains('*/')) inBlockComment = false;
-              continue;
-            }
-            if (trimmed.startsWith('/*')) {
-              if (!trimmed.substring(2).contains('*/')) {
-                inBlockComment = true;
-              }
-              continue;
-            }
-            if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
-              continue;
-            }
-            count += throwPattern.allMatches(line).length;
-          }
+          final count = rawThrowCount(relative);
 
           if (count > allowed) {
             final baseline = throwBaselineAllowlist.containsKey(relative)
@@ -870,6 +919,30 @@ void main() {
           fail('Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in throwBaselineAllowlist.entries) {
+          final path = '$projectRoot/${entry.key}';
+          if (!File(path).existsSync()) {
+            stale.add('${entry.key} (missing)');
+            continue;
+          }
+          // Entries with baseline 0 are documentation only (the guard
+          // permits no site); for the rest the baseline must still match
+          // reality, so a removed site fails until the baseline is lowered.
+          if (entry.value == 0) continue;
+          final count = rawThrowCount(entry.key);
+          if (count < entry.value) {
+            stale.add('${entry.key} (baseline ${entry.value} > $count site(s))');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 

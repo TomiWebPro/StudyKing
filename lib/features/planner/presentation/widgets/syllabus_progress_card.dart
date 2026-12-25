@@ -267,7 +267,7 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
               Expanded(
                 child: Text(
                   widget.goal.subjectTitle.isNotEmpty
-                      ? '${widget.goal.subjectTitle} ${l10n.syllabusLabel}'
+                      ? l10n.subjectSyllabus(widget.goal.subjectTitle)
                       : l10n.syllabusLabel,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: AppWeight.emphasis,

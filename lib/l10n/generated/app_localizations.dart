@@ -276,6 +276,12 @@ abstract class AppLocalizations {
   /// **'Enter at least one day'**
   String get positiveDays;
 
+  /// Validation error when the requested plan length exceeds the maximum
+  ///
+  /// In en, this message translates to:
+  /// **'Enter at most {max} days'**
+  String maxDays(int max);
+
   /// Hours each day (1–24)
   ///
   /// In en, this message translates to:
@@ -2660,6 +2666,12 @@ abstract class AppLocalizations {
   /// **'Syllabus'**
   String get syllabusLabel;
 
+  /// Title of the syllabus progress card, combining the subject name with the syllabus label
+  ///
+  /// In en, this message translates to:
+  /// **'{subject} syllabus'**
+  String subjectSyllabus(String subject);
+
   /// Label for textbook source type
   ///
   /// In en, this message translates to:
@@ -3649,6 +3661,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Adjust Plan'**
   String get adjustPlan;
+
+  /// Button to dismiss a nudge or a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
 
   /// Tooltip for voice input button
   ///

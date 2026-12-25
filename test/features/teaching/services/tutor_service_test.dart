@@ -54,6 +54,7 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _logger = Logger('TutorServiceTest');
 
@@ -215,7 +216,9 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordActivityCalled = true;
     lastStudentId = studentId;
     lastActualMinutes = actualMinutes;
@@ -2657,8 +2660,12 @@ void main() {
         final attempts = masteryRecorder.recordedAttempts;
         expect(attempts[0].isCorrect, isTrue);
         expect(attempts[0].userAnswer, equals('2x = 4'));
-        expect(attempts[0].timeSpentMs, greaterThan(0));
+        // The first answer had no posed question before it, so its interval
+        // is unmeasured (0); the second is measured from the captured
+        // question and must be a real duration.
+        expect(attempts[0].timeSpentMs, equals(0));
         expect(attempts[1].isCorrect, isFalse);
+        expect(attempts[1].timeSpentMs, greaterThan(0));
         expect(attempts[1].userAnswer, equals('x = 3'));
         // The synthetic `tutor_<sessionId>` mastery record must not be written
         // when per-exercise attempts exist: it pointed at a question that does
@@ -2671,6 +2678,80 @@ void main() {
           isEmpty,
         );
       });
+
+      test('records measured exercise intervals, not equal class-time shares',
+          () async {
+        final clock = MutableClock(DateTime.now());
+        final timedService = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          clock: clock,
+        );
+        exerciseEvaluator.score = 0.9;
+        final manager = (await timedService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('first answer').toList();
+        clock.advance(const Duration(minutes: 2));
+        await manager.sendMessage('second answer').toList();
+        clock.advance(const Duration(minutes: 9));
+        await manager.sendMessage('third answer').toList();
+
+        await timedService.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(3));
+        // Nothing was posed before the first answer: unmeasured is recorded
+        // as an explicit 0, never as a guessed share of the class hour.
+        expect(attempts[0].timeSpentMs, equals(0));
+        expect(attempts[1].timeSpentMs, equals(120000));
+        expect(attempts[2].timeSpentMs, equals(540000));
+      });
+
+      test('records confidence independently of the correctness score',
+          () async {
+        exerciseEvaluator.score = 1.0;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('perfect answer').toList();
+        exerciseEvaluator.score = 0.0;
+        await manager.sendMessage('wrong answer').toList();
+
+        await tutorService.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        expect(attempts[0].isCorrect, isTrue);
+        expect(attempts[1].isCorrect, isFalse);
+        // Teaching collects no per-attempt self-report: confidence is a
+        // missing observation for both, never `score * 5` (old code: 5 for
+        // the correct answer, 1 for the wrong one).
+        expect(attempts[0].confidence, equals(0));
+        expect(attempts[1].confidence, equals(0));
+      });
+
 
       test('persists tutor exercise with default difficulty independent of eval score', () async {
         // Perfect answer: the old bug stored difficulty 5 (hardest).

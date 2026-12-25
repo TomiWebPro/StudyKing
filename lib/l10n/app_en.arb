@@ -79,6 +79,15 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
+  "maxDays": "Enter at most {max} days",
+  "@maxDays": {
+    "description": "Validation error when the requested plan length exceeds the maximum",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "hoursHelper": "Hours each day (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"
@@ -1909,6 +1918,15 @@
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
   },
+  "subjectSyllabus": "{subject} syllabus",
+  "@subjectSyllabus": {
+    "description": "Title of the syllabus progress card, combining the subject name with the syllabus label",
+    "placeholders": {
+      "subject": {
+        "type": "String"
+      }
+    }
+  },
   "textbookLabel": "Textbook",
   "@textbookLabel": {
     "description": "Label for textbook source type"
@@ -2715,6 +2733,7 @@
   "@adjustPlan": {
     "description": "Button to adjust study plan"
   },
+  "dismiss": "Dismiss",
   "@dismiss": {
     "description": "Button to dismiss a nudge or a stale session"
   },

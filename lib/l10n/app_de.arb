@@ -2133,5 +2133,8 @@
   "addAnswerBeforeSubmitting": "Füge vor dem Absenden eine Antwort hinzu.",
   "recapUnavailable": "Die Lektionszusammenfassung konnte nicht geladen werden.",
   "includeSensitiveData": "Sensible Daten einschließen",
+  "dismiss": "Schließen",
+  "maxDays": "Gib höchstens {max} Tage ein",
+  "subjectSyllabus": "{subject}-Lehrplan",
   "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt."
 }

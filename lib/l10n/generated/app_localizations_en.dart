@@ -113,6 +113,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get positiveDays => 'Enter at least one day';
 
   @override
+  String maxDays(int max) {
+    return 'Enter at most $max days';
+  }
+
+  @override
   String get hoursHelper => 'Hours each day (1‑24)';
 
   @override
@@ -1579,6 +1584,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syllabusLabel => 'Syllabus';
 
   @override
+  String subjectSyllabus(String subject) {
+    return '$subject syllabus';
+  }
+
+  @override
   String get textbookLabel => 'Textbook';
 
   @override
@@ -2170,6 +2180,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adjustPlan => 'Adjust Plan';
+
+  @override
+  String get dismiss => 'Dismiss';
 
   @override
   String get voiceInput => 'Voice Input';
