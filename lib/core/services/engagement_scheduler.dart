@@ -793,7 +793,18 @@ class EngagementScheduler {
     // retried on the next due day, not on every daily tick (#317).
     await _persistMentorLastCheckin(now);
     try {
-      final result = await mentorService.checkWellbeingAndGenerateNudges();
+      // Per-category gates (#2800): the same SettingsBox gate decides here,
+      // in the wellbeing service and in the mentor screen. The whole record
+      // is passed so the gate can distinguish causes that share a type.
+      final settings = _settingsBox;
+      final result = await mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeEnabled: settings == null
+            ? null
+            : (nudge) => settings.allowsNudge(
+                  nudge.nudgeType,
+                  nudgeId: nudge.id,
+                ),
+      );
       if (result.isFailure) {
         _logger.w('Failed to load mentor nudges: ${result.error}');
         return;
@@ -922,16 +933,9 @@ class EngagementScheduler {
   bool _isNotificationEnabled(String nudgeType) {
     final s = _settingsBox;
     if (s == null) return true;
-    if (!s.studyRemindersEnabled) return false;
-    return switch (nudgeType) {
-      'overwork' => s.overworkAlertsEnabled,
-      'revision' => s.revisionRemindersEnabled,
-      'planAdjustment' => s.planAdjustmentNotificationsEnabled,
-      'lessonReminder' => s.lessonNotificationsEnabled,
-      'weeklyDigest' => s.weeklyDigestEnabled,
-      'weakTopics' => s.weakTopicsEnabled,
-      _ => true,
-    };
+    // One gate for every category (#2800): SettingsBox owns the mapping
+    // so the scheduler, wellbeing service and mentor screen cannot drift.
+    return s.allowsNudge(nudgeType);
   }
 
   /// Whether a nudge of [nudgeType] (and [topicId] when given) was already
@@ -1092,6 +1096,10 @@ class EngagementScheduler {
       for (final nudge in nudges) {
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
+          // Never show a warning that was not recorded: the repository is
+          // the single delivery authority (dedupe, shared budget and the
+          // reserved overwork slot all live there, #1865/#1866/#2799). A
+          // rejected write is logged and left to the next check.
           _logger.w('Failed to persist overwork nudge', createResult.error);
           continue;
         }

@@ -114,50 +114,60 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       // Cap what one entry shows; the rest stay unacted for the next entry.
       final nudges = (unactedResult.data ?? []).take(5).toList();
       if (nudges.isEmpty || !mounted) return;
-      final l10n = _localizations(context);
-      setState(() {
-        final nudgeMessages = nudges
-            .map(
-              (n) => ChatMessageData(
-                message: ConversationMessage(
-                  id: 'nudge_${n.id}',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: n.message,
-                  timestamp: DateTime.now(),
+      // Exactly one copy (#2801): nudges persisted into conversation
+      // memory by older builds are already in [_messages] as history;
+      // skip nudge-box records whose text is already loaded so the
+      // same message never renders twice (history + while-away block).
+      final existingContents = _messages.map((m) => m.message.content).toSet();
+      final newNudges =
+          nudges.where((n) => !existingContents.contains(n.message)).toList();
+      if (newNudges.isNotEmpty) {
+        final l10n = _localizations(context);
+        setState(() {
+          final nudgeMessages = newNudges
+              .map(
+                (n) => ChatMessageData(
+                  message: ConversationMessage(
+                    id: 'nudge_${n.id}',
+                    sessionId: 'mentor',
+                    role: MessageRole.system,
+                    type: MessageType.text,
+                    content: n.message,
+                    timestamp: DateTime.now(),
+                  ),
+                  isComplete: true,
                 ),
-                isComplete: true,
+              )
+              .toList();
+          _messages.addAll([
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.whileYouWereAway,
+                timestamp: DateTime.now(),
               ),
-            )
-            .toList();
-        _messages.addAll([
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.whileYouWereAway,
-              timestamp: DateTime.now(),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-          ...nudgeMessages,
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away_end',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.endOfPendingMessages,
-              timestamp: DateTime.now(),
+            ...nudgeMessages,
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away_end',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.endOfPendingMessages,
+                timestamp: DateTime.now(),
+              ),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-        ]);
-      });
-      // Mark each shown nudge acted upon so it appears exactly once.
+          ]);
+        });
+      }
+      // Mark each fetched nudge acted upon so it appears exactly once: the
+      // ones already in history were delivered there, the rest just now.
       for (final nudge in nudges) {
         final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
         if (markResult.isFailure) {
@@ -589,8 +599,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         _scrollToBottom();
       }
 
-      final nudgeResult = await _mentorService
-          .checkWellbeingAndGenerateNudges();
+      // The same SettingsBox gate as the scheduler path (#2800): pass the
+      // whole record so the gate can decide by cause, not just type.
+      final settings = ref.read(settingsProvider);
+      final nudgeResult = await _mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeEnabled: (nudge) =>
+            settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
+      );
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {

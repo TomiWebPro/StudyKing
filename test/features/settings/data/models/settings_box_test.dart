@@ -195,6 +195,107 @@ void main() {
       final settings = SettingsBox(planAdjustmentNotificationsEnabled: false);
       expect(settings.planAdjustmentNotificationsEnabled, isFalse);
     });
+
+    group('allowsNudge (single per-category gate, #2800)', () {
+      test('the master study-reminders switch vetoes every nudge', () {
+        final settings = SettingsBox(studyRemindersEnabled: false);
+        expect(settings.allowsNudge('overwork'), isFalse);
+        expect(settings.allowsNudge('revision'), isFalse);
+        expect(settings.allowsNudge('planAdjustment'), isFalse);
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'overwork_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'streak_1_s1'),
+          isFalse,
+        );
+      });
+
+      test('each switch gates its own type when no cause is given', () {
+        expect(SettingsBox(overworkAlertsEnabled: false).allowsNudge('overwork'),
+            isFalse);
+        expect(
+            SettingsBox(revisionRemindersEnabled: false).allowsNudge('revision'),
+            isFalse);
+        expect(
+            SettingsBox(planAdjustmentNotificationsEnabled: false)
+                .allowsNudge('planAdjustment'),
+            isFalse);
+        expect(
+            SettingsBox(lessonNotificationsEnabled: false)
+                .allowsNudge('lessonReminder'),
+            isFalse);
+        expect(
+            SettingsBox(weeklyDigestEnabled: false)
+                .allowsNudge('weeklyDigest'),
+            isFalse);
+        // Defaults allow everything.
+        expect(SettingsBox().allowsNudge('overwork'), isTrue);
+        expect(SettingsBox().allowsNudge('revision'), isTrue);
+      });
+
+      test('the cause decides, not the shared type', () {
+        final settings = SettingsBox(
+          overworkAlertsEnabled: false,
+          planAdjustmentNotificationsEnabled: false,
+        );
+        // Real overwork warning is gated…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'overwork_1_s1'),
+          isFalse,
+        );
+        // …but late-night wellbeing shares the overwork type and stays on…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'wellbeing_1_s1'),
+          isTrue,
+        );
+        // …inactivity too…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'inactive_1_s1'),
+          isTrue,
+        );
+        // …and streak celebrations share the plan-adjustment type.
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'streak_1_s1'),
+          isTrue,
+        );
+        // Actual plan adjustments are gated.
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'plan_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'adp_reg_1_s1'),
+          isFalse,
+        );
+      });
+
+      test('revision and lesson switches follow their causes', () {
+        final settings = SettingsBox(
+          revisionRemindersEnabled: false,
+          lessonNotificationsEnabled: false,
+        );
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'revision_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'proactive_revision_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('lessonReminder', nudgeId: 'lesson_1_s1'),
+          isFalse,
+        );
+        // A nudge cause without a dedicated switch is not suppressed by
+        // an unrelated switch.
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'weak_1_s1'),
+          isTrue,
+        );
+      });
+    });
   });
 
 }

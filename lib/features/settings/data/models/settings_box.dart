@@ -204,6 +204,49 @@ class SettingsBox {
 
   OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
 
+  /// The single per-category nudge gate (#2800): every nudge writer and
+  /// renderer (engagement scheduler, mentor wellbeing service, mentor
+  /// screen) asks here instead of keeping its own type-to-switch copy.
+  ///
+  /// [nudgeType] is the nudge's `nudgeType` string. Pass [nudgeId] whenever
+  /// the record is at hand: the leading id segment is the *cause*, and one
+  /// nudge type covers several unrelated causes - `wellbeing_` (late-night)
+  /// and `inactive_` share the `overwork` type with the real `overwork_`
+  /// warning, and `streak_` shares `planAdjustment` with actual plan
+  /// adjustments. Gating by type alone would silence late-night
+  /// wellbeing messages when "overwork alerts" is turned off.
+  bool allowsNudge(String nudgeType, {String? nudgeId}) {
+    // Master switch: no study reminder of any kind while this is off.
+    if (!studyRemindersEnabled) return false;
+    if (nudgeId != null) {
+      bool causeIs(String prefix) =>
+          nudgeId == prefix || nudgeId.startsWith('${prefix}_');
+      // The real overwork warning only. Late-night (`wellbeing_`) and
+      // inactivity (`inactive_`) keep their own identity.
+      if (causeIs('overwork')) return overworkAlertsEnabled;
+      if (causeIs('revision') || causeIs('proactive_revision')) {
+        return revisionRemindersEnabled;
+      }
+      if (causeIs('plan') || causeIs('adp_reg')) {
+        return planAdjustmentNotificationsEnabled;
+      }
+      if (causeIs('lesson')) return lessonNotificationsEnabled;
+      if (causeIs('weak')) return weakTopicsEnabled;
+      // Causes with no dedicated switch (late-night, streak, inactivity,
+      // welcome-back, proactive streak).
+      return true;
+    }
+    return switch (nudgeType) {
+      'overwork' => overworkAlertsEnabled,
+      'revision' => revisionRemindersEnabled,
+      'planAdjustment' => planAdjustmentNotificationsEnabled,
+      'lessonReminder' => lessonNotificationsEnabled,
+      'weeklyDigest' => weeklyDigestEnabled,
+      'weakTopics' => weakTopicsEnabled,
+      _ => true,
+    };
+  }
+
   AppUiStyle get uiStyleEnum => AppUiStyle.fromStorage(uiStyle);
 
   /// The style to render: experimental styles need experimental mode.
