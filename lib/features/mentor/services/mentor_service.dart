@@ -624,11 +624,11 @@ class MentorService {
     return buffer.toString();
   }
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges() async {
     final result = await _wellbeingService.checkWellbeingAndGenerateNudges();
     if (result.isSuccess && result.data != null) {
-      for (final msg in result.data!) {
-        await _memory.addAssistantMessage(msg);
+      for (final nudge in result.data!) {
+        await _memory.addAssistantMessage(nudge.message);
       }
     }
     return result;

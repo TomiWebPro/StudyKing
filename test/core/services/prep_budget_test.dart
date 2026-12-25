@@ -663,6 +663,34 @@ void main() {
       expect(preserved.quietHoursEnd, 8);
       expect(preserved.shouldDeferForQuietHours(DateTime(2025, 1, 1, 2, 0, 0)), isTrue);
     });
+
+    // Issue #1936: an explicit null in copyWith used to mean "keep", so quiet
+    // hours could never be cleared through the obvious API.
+    test('copyWith clearQuietHours drops existing quiet hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final cleared = b.copyWith(clearQuietHours: true);
+      expect(cleared.quietHoursStart, isNull);
+      expect(cleared.quietHoursEnd, isNull);
+      expect(cleared.shouldDeferForQuietHours(DateTime(2025, 1, 1, 23, 0, 0)), isFalse);
+    });
+
+    test('copyWith clearQuietHours still applies explicitly provided hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final updated = b.copyWith(
+        clearQuietHours: true,
+        quietHoursStart: 9,
+        quietHoursEnd: 17,
+      );
+      expect(updated.quietHoursStart, 9);
+      expect(updated.quietHoursEnd, 17);
+    });
+
+    test('withoutQuietHours drops existing quiet hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final cleared = b.withoutQuietHours();
+      expect(cleared.quietHoursStart, isNull);
+      expect(cleared.quietHoursEnd, isNull);
+    });
   });
 
   group('PrepBudget per-subject opt-in', () {

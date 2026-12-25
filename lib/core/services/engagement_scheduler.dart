@@ -796,12 +796,13 @@ class EngagementScheduler {
       }
       final nudges = result.data ?? [];
       if (nudges.isNotEmpty) {
+        final firstMessage = nudges.first.message;
         final notifResult = await _notificationService.showMentorMessage(
           id: _notificationIdCounter++,
           title: _l10n.mentorCheckIn,
-          body: nudges.first.length > 120
-              ? '${nudges.first.substring(0, 120)}...'
-              : nudges.first,
+          body: firstMessage.length > 120
+              ? '${firstMessage.substring(0, 120)}...'
+              : firstMessage,
         );
         if (notifResult.isFailure) {
           _logger.w('Failed to show mentor nudge notification: ${notifResult.error}');

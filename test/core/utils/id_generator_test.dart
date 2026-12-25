@@ -3,6 +3,7 @@ import 'package:studyking/core/utils/id_generator.dart';
 
 void main() {
   tearDown(() {
+    IdGenerator.debugSetClock(null);
     IdGenerator.reset();
   });
 
@@ -25,14 +26,34 @@ void main() {
       expect(id1, isNot(equals(id2)));
     });
 
-    test('reset clears counter so ids restart from base', () {
+    test('reset restarts the sequence', () {
+      final frozen = DateTime.utc(2026, 1, 1, 12);
+      IdGenerator.debugSetClock(() => frozen);
       IdGenerator.generate('x');
       final second = IdGenerator.generate('x');
-      expect(second, endsWith('_2'));
+      expect(second, contains('_1_'));
       IdGenerator.reset();
       final id2 = IdGenerator.generate('x');
       expect(id2, startsWith('x_'));
-      expect(id2, endsWith('_1'));
+      expect(id2, contains('_0_'));
+    });
+
+    // Issue #1942 (class ad-hoc-entity-ids): the id source must stay unique
+    // even when the clock is frozen, where a bare timestamp id would collide.
+    test('generates unique ids under a frozen clock', () {
+      final frozen = DateTime.utc(2026, 1, 1, 12);
+      IdGenerator.debugSetClock(() => frozen);
+      final ids = List.generate(100, (_) => IdGenerator.generate('nudge'));
+      expect(ids.toSet(), hasLength(100));
+    });
+
+    test('generates unique ids when the clock moves backwards', () {
+      var current = DateTime.utc(2026, 1, 1, 12, 0, 5);
+      IdGenerator.debugSetClock(() => current);
+      final first = IdGenerator.generate('x');
+      current = current.subtract(const Duration(seconds: 3));
+      final second = IdGenerator.generate('x');
+      expect(first, isNot(equals(second)));
     });
 
     test('different prefixes generate independently', () {

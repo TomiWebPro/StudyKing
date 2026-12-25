@@ -9,6 +9,15 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// A generated wellbeing nudge together with the id it was persisted under
+/// ([EngagementNudgeModel.id]).
+///
+/// The id is the entity's stable identity: UI list items key by it instead of
+/// minting a wall-clock id per render (#1942). It is deterministic per day
+/// and nudge cause, so re-running the check the same day yields the same id
+/// and callers can de-duplicate instead of stacking duplicate list keys.
+typedef WellbeingNudgeMessage = ({String id, String message});
+
 class MentorWellbeingService {
   static final Logger _logger = const Logger('MentorWellbeingService');
 
@@ -42,7 +51,7 @@ class MentorWellbeingService {
         _studentId = studentId,
         _restDaysLoader = restDaysLoader;
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges() async {
     return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
   }
 
@@ -64,8 +73,12 @@ class MentorWellbeingService {
     }
   }
 
-  Future<List<String>> _checkWellbeingInner() async {
-    final messages = <String>[];
+  Future<List<WellbeingNudgeMessage>> _checkWellbeingInner() async {
+    final messages = <WellbeingNudgeMessage>[];
+    // null means "could not read" (already logged): the overwork check is
+    // skipped instead of comparing against a fabricated 0 minutes, so a
+    // read failure never masquerades as "the student studied nothing"
+    // (issue #1940).
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
 
@@ -78,7 +91,9 @@ class MentorWellbeingService {
     // compares study minutes against the cap, while the per-day nudge
     // limit is a global safety net (dailyCap defaults to 0).
     final candidates = <({EngagementNudgeModel nudge, String message})>[];
-    final overwork = _overworkCandidate(todayMinutes, dailyCap);
+    final overwork = todayMinutes == null
+        ? null
+        : _overworkCandidate(todayMinutes, dailyCap);
     if (overwork != null) candidates.add(overwork);
     final lateNight = await _lateNightCandidate();
     if (lateNight != null) candidates.add(lateNight);
@@ -123,7 +138,7 @@ class MentorWellbeingService {
         );
         continue;
       }
-      messages.add(candidate.message);
+      messages.add((id: candidate.nudge.id, message: candidate.message));
     }
     return messages;
   }
@@ -152,7 +167,13 @@ class MentorWellbeingService {
   Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
     final now = DateTime.now();
     final todayResult = await _sessionRepository.getByDate(_studentId, now);
-    if (!todayResult.isSuccess) return null;
+    if (!todayResult.isSuccess) {
+      _logger.w(
+        'Failed to read today\'s sessions; skipping the late-night check',
+        todayResult.error,
+      );
+      return null;
+    }
     // Last night's late sessions belong to yesterday's calendar date, so
     // a morning automatic check would never see them if only today's
     // sessions were evaluated. Include yesterday as well: a session is
@@ -164,9 +185,17 @@ class MentorWellbeingService {
       _studentId,
       now.subtract(const Duration(days: 1)),
     );
-    if (yesterdayResult.isSuccess) {
-      sessions = [...sessions, ...yesterdayResult.data!];
+    if (!yesterdayResult.isSuccess) {
+      // Skipping only yesterday would silently under-count last night's
+      // sessions, so skip the whole check rather than warn from half the
+      // data (issue #1940).
+      _logger.w(
+        'Failed to read yesterday\'s sessions; skipping the late-night check',
+        yesterdayResult.error,
+      );
+      return null;
     }
+    sessions = [...sessions, ...yesterdayResult.data!];
     final seenIds = <String>{};
     // Only sessions that actually happened count: a lesson merely booked
     // for later tonight (planned, no recorded duration) or a cancelled one
@@ -243,7 +272,13 @@ class MentorWellbeingService {
     }
     if (consecutiveDays > 0) return null;
     final allResult = await _sessionRepository.getAll();
-    if (!allResult.isSuccess) return null;
+    if (!allResult.isSuccess) {
+      _logger.w(
+        'Failed to read all sessions; skipping the inactivity check',
+        allResult.error,
+      );
+      return null;
+    }
     final lastStudy = allResult.data!.where((s) => s.completed).fold<DateTime?>(
       null, (prev, s) {
         if (prev == null || s.startTime.isAfter(prev)) return s.startTime;
@@ -292,9 +327,19 @@ class MentorWellbeingService {
 
 
 
-  Future<int> _getTodayStudyMinutes() async {
+  /// Today's studied minutes, or null when the session read failed (the
+  /// failure is logged here). Callers must skip the affected check instead
+  /// of treating null as 0 minutes studied (issue #1940).
+  Future<int?> _getTodayStudyMinutes() async {
     final result = await _sessionRepository.getTodayDurationMs(_studentId);
-    return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to read today\'s study duration; skipping the overwork check',
+        result.error,
+      );
+      return null;
+    }
+    return (result.data ?? 0) ~/ msPerMinute;
   }
 
   Future<Result<int>> _getConsecutiveStudyDays() async {

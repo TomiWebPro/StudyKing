@@ -21,6 +21,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -374,7 +375,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     _textController.clear();
 
     final userMsg = ConversationMessage(
-      id: 'user_${DateTime.now().millisecondsSinceEpoch}',
+      id: IdGenerator.generate('user'),
       sessionId: 'mentor',
       role: MessageRole.student,
       type: MessageType.text,
@@ -383,7 +384,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
 
     final mentorMsg = ConversationMessage(
-      id: 'mentor_${DateTime.now().millisecondsSinceEpoch}',
+      id: IdGenerator.generate('mentor'),
       sessionId: 'mentor',
       role: MessageRole.mentor,
       type: MessageType.text,
@@ -548,7 +549,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 _messages.add(
                   ChatMessageData(
                     message: ConversationMessage(
-                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      id: IdGenerator.generate('resched'),
                       sessionId: 'mentor',
                       role: MessageRole.mentor,
                       type: MessageType.text,
@@ -576,7 +577,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
         final msgObj = ConversationMessage(
-          id: 'plan_${DateTime.now().millisecondsSinceEpoch}',
+          id: IdGenerator.generate('plan'),
           sessionId: 'mentor',
           role: MessageRole.mentor,
           type: MessageType.text,
@@ -594,15 +595,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {
+          // Key by the persisted nudge id (same scheme as the unread-nudge
+          // load above) instead of a wall-clock id: the id is stable per day
+          // and cause, so a repeated check de-duplicates rather than stacking
+          // duplicate ValueKeys in the message list (#1942).
+          final existingIds =
+              _messages.map((item) => item.message.id).toSet();
           for (final nudge in nudges) {
+            final messageId = 'nudge_${nudge.id}';
+            if (!existingIds.add(messageId)) continue;
             _messages.add(
               ChatMessageData(
                 message: ConversationMessage(
-                  id: 'nudge_${DateTime.now().millisecondsSinceEpoch}',
+                  id: messageId,
                   sessionId: 'mentor',
                   role: MessageRole.mentor,
                   type: MessageType.text,
-                  content: nudge,
+                  content: nudge.message,
                   timestamp: DateTime.now(),
                 ),
                 isComplete: true,
@@ -771,7 +780,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _messages.add(
             ChatMessageData(
               message: ConversationMessage(
-                id: 'sched_${DateTime.now().millisecondsSinceEpoch}',
+                id: IdGenerator.generate('sched'),
                 sessionId: 'mentor',
                 role: MessageRole.mentor,
                 type: MessageType.text,
@@ -831,7 +840,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
-        id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
+        id: IdGenerator.generate('roadmap'),
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
@@ -1429,7 +1438,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _messages.add(
             ChatMessageData(
               message: ConversationMessage(
-                id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                id: IdGenerator.generate('resched'),
                 sessionId: 'mentor',
                 role: MessageRole.mentor,
                 type: MessageType.text,

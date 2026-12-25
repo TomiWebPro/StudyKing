@@ -35,6 +35,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -575,12 +576,14 @@ class _FlakyMorningScheduler extends EngagementScheduler {
 }
 
 class _FakeMentorService extends MentorService {
-  final List<String> nudges;
+  final List<WellbeingNudgeMessage> nudges;
   int checkCount = 0;
   bool failChecks = false;
 
   _FakeMentorService({
-    this.nudges = const ['Wellbeing check: remember to take a break.'],
+    this.nudges = const [
+      (id: 'wellbeing-1', message: 'Wellbeing check: remember to take a break.'),
+    ],
   }) : super(
           database: DatabaseService(
             topicRepository: TopicRepository(),
@@ -604,7 +607,7 @@ class _FakeMentorService extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges() async {
     checkCount++;
     if (failChecks) return Result.failure('mentor check failed');
     return Result.success(nudges);
@@ -3953,7 +3956,7 @@ void main() {
           notificationService: notif,
           sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
           mentorService: _FakeMentorService(
-            nudges: ['Wellbeing check: take a study break'],
+            nudges: [(id: 'wellbeing-1', message: 'Wellbeing check: take a study break')],
           ),
         );
 
@@ -4011,7 +4014,7 @@ void main() {
           sessionRepository: _FakeSessionRepo(),
           plannerService: _FakePlannerService(),
           mentorService: _FakeMentorService(
-            nudges: ['Wellbeing check: take a study break'],
+            nudges: [(id: 'wellbeing-1', message: 'Wellbeing check: take a study break')],
           ),
           config: const EngagementSchedulerConfig(
             checkHour: 9,
@@ -4079,7 +4082,7 @@ void main() {
           sessionRepository: _FakeSessionRepo(),
           plannerService: _FakePlannerService(),
           mentorService: _FakeMentorService(
-            nudges: ['Streak saved!'],
+            nudges: [(id: 'streak-1', message: 'Streak saved!')],
           ),
           config: const EngagementSchedulerConfig(
             checkHour: 9,
@@ -4143,7 +4146,7 @@ void main() {
 
         // The key is saved mid-session; main pushes the live mentor in.
         final liveMentor = _FakeMentorService(
-          nudges: ['Saved after startup'],
+          nudges: [(id: 'wellbeing-2', message: 'Saved after startup')],
         );
         final updateResult =
             await scheduler.updateMentorService(liveMentor);
@@ -4159,7 +4162,7 @@ void main() {
       test('rotating the pushed mentor stops use of the previous credential (#1127)',
           () async {
         final notif = _FakeNotificationService();
-        final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        final oldMentor = _FakeMentorService(nudges: [(id: 'wellbeing-3', message: 'Old key nudge')]);
         // Mutable clock so the check-in cadence (at most once per day) does
         // not suppress the second run; the cadence itself is covered by the
         // dedicated #317 group.
@@ -4179,7 +4182,7 @@ void main() {
 
         // Key rotated: the new mentor replaces the stale snapshot.
         clock.advance(const Duration(days: 1));
-        final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
+        final rotatedMentor = _FakeMentorService(nudges: [(id: 'wellbeing-4', message: 'Rotated key nudge')]);
         await scheduler.updateMentorService(rotatedMentor);
         await scheduler.runDailyChecksNow();
 
@@ -4243,7 +4246,7 @@ void main() {
           () async {
         await settingsBox.put('mentorCheckinFrequencyDays', 7);
         final clock = _MutableClock(DateTime(2026, 6, 1, 9));
-        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final mentor = _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')]);
         final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
 
         await scheduler.runMorningChecksNow();
@@ -4271,7 +4274,7 @@ void main() {
           SettingsService.mentorLastCheckinKey,
           DateTime(2026, 3, 23, 23).toIso8601String(),
         );
-        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final mentor = _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')]);
 
         await cadenceScheduler(
           clock: _FixedClock(DateTime(2026, 3, 30, 1)),
@@ -4283,7 +4286,7 @@ void main() {
 
       test('frequency 1 runs at most once per calendar day', () async {
         final clock = _MutableClock(DateTime(2026, 6, 1, 9));
-        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final mentor = _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')]);
         final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
 
         await scheduler.runMorningChecksNow();
@@ -4298,7 +4301,7 @@ void main() {
 
       test('frequency 0 never runs the mentor check', () async {
         await settingsBox.put('mentorCheckinFrequencyDays', 0);
-        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final mentor = _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')]);
 
         await cadenceScheduler(
           clock: _FixedClock(DateTime(2026, 6, 1, 9)),
@@ -4310,7 +4313,7 @@ void main() {
 
       test('a failed mentor check still consumes the window', () async {
         final clock = _MutableClock(DateTime(2026, 6, 1, 9));
-        final mentor = _FakeMentorService(nudges: ['nudge'])..failChecks = true;
+        final mentor = _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')])..failChecks = true;
         final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
 
         await scheduler.runMorningChecksNow();
@@ -4332,7 +4335,7 @@ void main() {
 
         await cadenceScheduler(
           clock: clock,
-          mentor: _FakeMentorService(nudges: ['nudge']),
+          mentor: _FakeMentorService(nudges: [(id: 'nudge', message: 'nudge')]),
         ).runMorningChecksNow();
 
         expect(

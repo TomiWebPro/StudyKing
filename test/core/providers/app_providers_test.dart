@@ -41,6 +41,7 @@ import 'package:studyking/features/dashboard/data/repositories/badge_repository.
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
     show topicRepositoryProvider;
@@ -1074,7 +1075,7 @@ class _SchedulerMentor extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges() async {
     return Result.success([]);
   }
 }
