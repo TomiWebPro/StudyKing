@@ -72,6 +72,34 @@ void main() {
       expect(restored.generatedLessonIds, source.generatedLessonIds);
     });
 
+    test(
+        'keeps topicIds, syllabusTopicIds and generatedLessonIds distinct after round-trip',
+        () {
+      // Field numbers are assigned per type; topicIds/syllabusTopicIds must not
+      // reuse the number of generatedLessonIds or Hive would silently swap the
+      // lists (all three are List<String>) on existing boxes.
+      final adapter = SourceAdapter();
+      final source = Source(
+        id: 'src-field-numbers',
+        title: 'Distinct list fields',
+        type: SourceType.syllabus,
+        generatedLessonIds: ['lesson-1', 'lesson-2'],
+        topicIds: ['topic-a', 'topic-b'],
+        syllabusTopicIds: ['syll-a', 'syll-b', 'syll-c'],
+      );
+
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      adapter.write(writer, source);
+
+      final reader = TestBinaryReader(writeCache);
+      final restored = adapter.read(reader);
+
+      expect(restored.generatedLessonIds, ['lesson-1', 'lesson-2']);
+      expect(restored.topicIds, ['topic-a', 'topic-b']);
+      expect(restored.syllabusTopicIds, ['syll-a', 'syll-b', 'syll-c']);
+    });
+
     test('read and write round-trips a Source with minimal fields', () {
       final adapter = SourceAdapter();
       final source = Source(

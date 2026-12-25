@@ -40,6 +40,13 @@ class Lesson extends HiveObject {
   @HiveField(10, defaultValue: ValidationStatus.pending)
   final ValidationStatus validationStatus;
 
+  /// Traceability edge lesson→source: the id of the [Source] this lesson was
+  /// generated from (via `ContentPipeline` → `LessonAgentService`).
+  /// Empty for manually created lessons or legacy lessons written before the
+  /// field existed (migration-safe default `''`).
+  @HiveField(11, defaultValue: '')
+  final String sourceId;
+
   Lesson({
     required this.id,
     required this.subjectId,
@@ -52,6 +59,7 @@ class Lesson extends HiveObject {
     this.markscheme,
     this.sessionId,
     this.validationStatus = ValidationStatus.pending,
+    this.sourceId = '',
   }) : blocks = blocks ?? [];
 
   Map<String, dynamic> toJson() => {
@@ -66,6 +74,7 @@ class Lesson extends HiveObject {
     'markscheme': markscheme,
     'sessionId': sessionId,
     'validationStatus': validationStatus.index,
+    'sourceId': sourceId,
   };
 
   factory Lesson.fromJson(Map<String, dynamic> json) => Lesson(
@@ -80,6 +89,7 @@ class Lesson extends HiveObject {
     markscheme: json['markscheme'],
     sessionId: json['sessionId'],
     validationStatus: _parseValidationStatus(json['validationStatus']),
+    sourceId: json['sourceId'] as String? ?? '',
   );
 
   static ValidationStatus _parseValidationStatus(dynamic raw) {
@@ -101,6 +111,7 @@ class Lesson extends HiveObject {
     String? markscheme,
     String? sessionId,
     ValidationStatus? validationStatus,
+    String? sourceId,
   }) {
     return Lesson(
       id: id ?? this.id,
@@ -114,6 +125,7 @@ class Lesson extends HiveObject {
       markscheme: markscheme ?? this.markscheme,
       sessionId: sessionId ?? this.sessionId,
       validationStatus: validationStatus ?? this.validationStatus,
+      sourceId: sourceId ?? this.sourceId,
     );
   }
 }

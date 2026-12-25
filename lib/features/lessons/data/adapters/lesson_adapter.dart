@@ -40,6 +40,10 @@ class LessonAdapter extends TypeAdapter<Lesson> {
       markscheme: fields[8] as String?,
       sessionId: fields[9] as String?,
       validationStatus: _parseValidationStatus(fields[10]),
+      // Migration-safe default: lessons written before field 11 existed
+      // restore as '' (manual/legacy) so lesson→source stays traceable
+      // without breaking old boxes.
+      sourceId: fields[11] as String? ?? '',
     );
   }
 
@@ -61,7 +65,7 @@ class LessonAdapter extends TypeAdapter<Lesson> {
   @override
   void write(BinaryWriter writer, Lesson obj) {
     writer
-      ..writeByte(11)
+      ..writeByte(12)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -84,7 +88,9 @@ class LessonAdapter extends TypeAdapter<Lesson> {
       ..write(obj.sessionId);
     writer
       ..writeByte(10)
-      ..write(obj.validationStatus.index);
+      ..write(obj.validationStatus.index)
+      ..writeByte(11)
+      ..write(obj.sourceId);
   }
 
   @override

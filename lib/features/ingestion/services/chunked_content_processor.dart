@@ -445,6 +445,102 @@ class ChunkedContentProcessor {
     );
   }
 
+  /// Multi-topic variant of [classifyChunks]: aggregates per-chunk votes and
+  /// returns ALL matched topics sorted by vote share (descending), capped at
+  /// [maxTopics]. Each chunk votes at most once per classifier answer, and
+  /// answers are already canonical candidate titles resolved by exact key
+  /// equality in [_classifyChunk] - no substring matching ever runs here.
+  Future<MultiClassificationResult> classifyChunksMulti({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+    int maxTopics = 3,
+  }) async {
+    if (chunks.isEmpty || (possibleTopics.isEmpty && _jev == null)) {
+      return MultiClassificationResult(
+        topicNames: const [],
+        confidences: const {},
+      );
+    }
+    final boilerplate = <SourceChunk>{};
+    final jevTally = _ClassifierTally();
+    final llmTally = _ClassifierTally();
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+
+    for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
+      if (_cancelled) break;
+      final batchEnd = (i + _parallelBatchSize).clamp(0, chunks.length);
+      final batch = chunks.sublist(i, batchEnd);
+
+      final results = await Future.wait(
+        batch.map(
+          (chunk) => _classifyChunk(
+            chunk: chunk,
+            possibleTopics: possibleTopics,
+            modelId: modelId,
+            boilerplate: boilerplate,
+            l10n: l10n,
+          ),
+        ),
+      );
+
+      for (final result in results) {
+        if (result == null) continue;
+        final tally = result.fromJev ? jevTally : llmTally;
+        tally.attempted++;
+        final answer = result.answer;
+        if (answer == null) continue;
+        tally.votes[answer] = (tally.votes[answer] ?? 0) + 1;
+      }
+
+      if (batchEnd < chunks.length) {
+        await Future.delayed(_delayBetweenBatches);
+      }
+    }
+
+    final studyChunks =
+        boilerplate.isEmpty || boilerplate.length == chunks.length
+        ? chunks
+        : chunks.where((c) => !boilerplate.contains(c)).toList();
+
+    final votes = <String, int>{};
+    for (final tally in [jevTally, llmTally]) {
+      for (final entry in tally.votes.entries) {
+        votes[entry.key] = (votes[entry.key] ?? 0) + entry.value;
+      }
+    }
+    if (votes.isEmpty) {
+      return MultiClassificationResult(
+        topicNames: const [],
+        confidences: const {},
+        studyChunks: studyChunks,
+      );
+    }
+
+    final total = votes.values.reduce((a, b) => a + b);
+    final sorted = votes.entries.toList()
+      ..sort((a, b) {
+        final byValue = b.value.compareTo(a.value);
+        if (byValue != 0) return byValue;
+        return a.key.compareTo(b.key);
+      });
+    final capped = sorted.take(maxTopics).toList();
+    final confidences = <String, double>{
+      for (final e in capped) e.key: e.value / total,
+    };
+    final provenance = [
+      if (capped.any((e) => jevTally.votesFor(e.key) > 0)) classifierJev,
+      if (capped.any((e) => llmTally.votesFor(e.key) > 0)) classifierLlm,
+    ].join('+');
+    return MultiClassificationResult(
+      topicNames: [for (final e in capped) e.key],
+      confidences: confidences,
+      studyChunks: studyChunks,
+      classifier: provenance,
+    );
+  }
+
   /// One chunk's classifier answer plus which classifier produced it, or
   /// null when cancellation stopped the chunk before any classifier ran.
   Future<({String? answer, bool fromJev})?> _classifyChunk({
@@ -490,10 +586,7 @@ class ChunkedContentProcessor {
         failedChunkCount++;
         return (answer: null, fromJev: false);
       }
-      final choice = parseClassifierChoice(
-        _decodeChoiceAnswer(result.data!),
-        criteria,
-      );
+      final choice = parseClassifierResponse(result.data!, criteria);
       if (choice == null) {
         _logger.d(
           'Chunk ${chunk.chunkIndex}: answer was not a valid topic choice; '
@@ -506,22 +599,6 @@ class ChunkedContentProcessor {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
       return (answer: null, fromJev: false);
-    }
-  }
-
-  /// Decodes the LLM's choice answer: optional Markdown fences are stripped,
-  /// then the text must be JSON. Prose returns null - an answer is never
-  /// scraped for a topic mention (#3304).
-  Object? _decodeChoiceAnswer(String response) {
-    final cleaned = response
-        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-        .trim();
-    try {
-      return jsonDecode(cleaned);
-    } catch (e) {
-      _logger.w('Classifier answer is not JSON; no vote cast', e);
-      return null;
     }
   }
 
@@ -847,6 +924,29 @@ class _ClassifierTally {
   int attempted = 0;
 
   int votesFor(String topic) => votes[topic] ?? 0;
+}
+
+/// Multi-topic classification result: all canonical topic names with chunk
+/// support, sorted by vote share descending, plus per-topic confidences
+/// (vote share in 0.0-1.0). Empty when no chunk produced a match.
+class MultiClassificationResult {
+  final List<String> topicNames;
+  final Map<String, double> confidences;
+
+  /// Chunks that survived boilerplate screening, when the caller wants the
+  /// same filtered set [ClassificationResult.studyChunks] provides.
+  final List<SourceChunk>? studyChunks;
+
+  /// Classifier(s) that produced the winning votes (see
+  /// [ClassificationResult.classifier]).
+  final String classifier;
+
+  MultiClassificationResult({
+    required this.topicNames,
+    required this.confidences,
+    this.studyChunks,
+    this.classifier = '',
+  });
 }
 
 class ChunkQuestionResult {
