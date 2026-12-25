@@ -25,6 +25,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -109,32 +110,95 @@ class _NoopLlmService extends LlmService {
         );
 }
 
+/// Records the system prompt that [AgentLoop.run] hands to the LLM, so the
+/// golden exercises the production `_buildAgentSystemPrompt` instead of a
+/// hand-reconstructed copy of its format string.
+class _RecordingLlmService extends LlmService {
+  _RecordingLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'noop',
+          ),
+        );
+
+  final List<String> systemPrompts = [];
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    systemPrompts.add(systemPrompt ?? '');
+    // Valid JSON without a tool name: the legacy inline-JSON fallback parses
+    // it cleanly (no warning) and finds no tool call, so the loop finishes.
+    return Result.success('{"reply": "ok"}');
+  }
+}
+
+/// Captures the real AgentLoop system prompt by running the loop against a
+/// recording LLM service. The base prompt is a fixed literal so drift in the
+/// golden is attributable to the wrapper format or the tool-registry JSON,
+/// not to unrelated l10n text.
+Future<String> captureAgentLoopSystemPrompt() async {
+  final llm = _RecordingLlmService();
+  final loop = AgentLoop(
+    llmService: llm,
+    modelId: 'golden-model',
+    toolRegistry: ToolRegistry()..register(_GoldenTestTool()),
+  );
+  await loop.run(
+    userMessage: 'Plan my week.',
+    studentId: 'golden-student',
+    systemPrompt: 'BASE PROMPT',
+  );
+  return llm.systemPrompts.single;
+}
+
 /// Asserts that [actual] matches the golden file at [goldenPath].
 ///
-/// If the golden file does not exist, it is created from [actual] and the
-/// test passes (with a note to commit the file). Subsequent runs compare
-/// against the committed golden; any drift fails the test.
+/// A missing golden is a failure, never a silent pass: deleting or renaming
+/// a golden (or pointing at a bad path) must not turn the regression test
+/// green. New goldens are only generated when `UPDATE_GOLDENS=1` is set
+/// explicitly in the environment, e.g.
+/// `UPDATE_GOLDENS=1 flutter test test/integration/agentic_e2e/prompt_regression_test.dart`.
+/// Even then, an existing golden is never overwritten on drift.
 ///
 /// The version number is part of the file name so that bumping the version
 /// creates a new golden — forcing an explicit re-baselining step.
 ///
 /// Reviewer note: when a golden mismatch occurs, the developer must:
 /// 1. Bump the version number in the golden file name.
-/// 2. Regenerate the golden by deleting it and re-running tests.
+/// 2. Regenerate the golden with `UPDATE_GOLDENS=1`.
 /// 3. Add a reviewer note explaining *why* the prompt changed.
 Future<void> assertMatchesGolden(
   String actual,
   String goldenPath,
 ) async {
   final file = File(goldenPath);
+  final updateGoldens = Platform.environment['UPDATE_GOLDENS'] == '1';
   if (!await file.exists()) {
-    // First run: create the golden so it can be committed.
+    if (!updateGoldens) {
+      fail(
+        'Golden missing: $goldenPath\n'
+        'A missing golden must not pass silently. If this template is new '
+        '(or its version was bumped), regenerate it intentionally with '
+        'UPDATE_GOLDENS=1, review the produced file, and commit it.',
+      );
+    }
     await goldensDir.create(recursive: true);
     await file.writeAsString(actual, flush: true);
     // ignore: avoid_print
-    print('GOLDEN GENERATED: $goldenPath');
+    print('GOLDEN GENERATED: $goldenPath (UPDATE_GOLDENS=1)');
     // ignore: avoid_print
-    print('  Commit this file. On next run, drift will be detected.');
+    print('  Review and commit this file. On next run, drift will be detected.');
     return;
   }
 
@@ -145,7 +209,8 @@ Future<void> assertMatchesGolden(
       'Prompt drift detected in golden: $goldenPath\n'
       'Expected and actual prompts differ:\n$diff\n\n'
       'To rebaseline: bump the version number in the golden file name, '
-      'regenerate the golden, and add a reviewer note explaining the change.',
+      'regenerate the golden with UPDATE_GOLDENS=1, and add a reviewer note '
+      'explaining the change.',
     );
   }
 }
@@ -208,33 +273,40 @@ void main() {
         );
       });
 
-      test('version is tracked on ConversationPromptSet', () {
+      test('uses the lesson-plan template, not the tutor template', () {
+        // `ConversationPromptSet.version` is a single global field
+        // (prompts.dart), so a version assertion here would duplicate the
+        // tutor group and could not detect a lesson-plan-specific bump. The
+        // v1 golden in the file name is the version-specific guard; this
+        // asserts template identity instead.
         const set = ConversationPromptSet(localeName: 'en');
-        expect(set.version, 2);
+        final plan = set.lessonPlan(
+          subjectId: 'S',
+          topicTitle: 'T',
+          durationMinutes: 30,
+        );
+        final tutor = set.tutorMessage(
+          subjectId: 'S',
+          topicTitle: 'T',
+          adaptivePace: 1.0,
+          phase: ConversationPhase.teaching,
+        );
+        expect(plan.systemPrompt, isNot(tutor.systemPrompt));
+        expect(plan.userPrompt, isNot(tutor.userPrompt));
       });
     });
 
     group('AgentLoop system prompt wrapper', () {
-      test('includes TOOL_CALL format instruction', () {
-        // The AgentLoop builds its system prompt from the base prompt
-        // plus a fixed TOOL_CALL / ARGUMENTS format instruction and
-        // the tool registry JSON. We verify the structural elements
-        // that the LLM parser (_parseResponse) depends on.
-        final registry = ToolRegistry()..register(_GoldenTestTool());
-        final l10n = lookupAppLocalizations(const Locale('en'));
-        final basePrompt = l10n.aiDefaultSystemPrompt;
-
-        // Reconstruct the system prompt format that AgentLoop._buildAgentSystemPrompt
-        // produces (verified against agent_loop.dart:180-184).
-        final toolsJson =
-            jsonEncode(registry.toolDescriptions);
-        final systemPrompt =
-            '$basePrompt\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
-
-        expect(systemPrompt, contains('TOOL_CALL: tool_name'));
-        expect(systemPrompt, contains('ARGUMENTS:'));
-        expect(systemPrompt, contains('Available tools:'));
-        expect(systemPrompt, contains('"name":"create_plan"'));
+      test('matches golden transcript v1 (production builder output)',
+          () async {
+        // captureAgentLoopSystemPrompt runs AgentLoop.run, so this golden is
+        // the real output of AgentLoop._buildAgentSystemPrompt: base prompt +
+        // TOOL_CALL / ARGUMENTS instruction + tool-registry JSON.
+        final systemPrompt = await captureAgentLoopSystemPrompt();
+        await assertMatchesGolden(
+          systemPrompt,
+          '${goldensDir.path}/agent_loop_system_prompt_v1.txt',
+        );
       });
 
       test('tool descriptions are JSON-serialisable', () {
@@ -283,25 +355,13 @@ void main() {
         );
       });
 
-      test('TOOL_CALL parser format is stable', () {
+      test('TOOL_CALL parser format is stable', () async {
         // The AgentLoop system prompt tells the LLM to use:
         //   TOOL_CALL: tool_name
         //   ARGUMENTS: {"key": "value"}
-        // The parser (_parseResponse) depends on this exact format.
-        const promptSet = ConversationPromptSet(localeName: 'en');
-        final entry = promptSet.tutorMessage(
-          subjectId: 'X',
-          topicTitle: 'Y',
-          adaptivePace: 1.0,
-          phase: ConversationPhase.teaching,
-        );
-
-        // Render via AgentLoop's _buildAgentSystemPrompt logic.
-        final toolsJson = jsonEncode(ToolRegistry().toolDescriptions);
-        final systemPrompt =
-            '${entry.systemPrompt}\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
-
-        // The format must include the exact TOOL_CALL / ARGUMENTS prefixes.
+        // The parser (_parseResponse) depends on this exact format. Read it
+        // from the production builder output instead of reconstructing it.
+        final systemPrompt = await captureAgentLoopSystemPrompt();
         expect(systemPrompt, contains('TOOL_CALL: tool_name'));
         expect(systemPrompt, contains('ARGUMENTS: {"key": "value"}'));
       });

@@ -1547,12 +1547,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       'apiKeyBannerPermanentlyDismissed';
 
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
-  late final List<Widget> _tabNavigators;
 
   @override
   void initState() {
     super.initState();
-    _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
@@ -1925,32 +1923,37 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return top;
   }
 
-  List<Widget> _buildTabNavigators() {
+  List<Widget> _buildTabNavigators(int selectedIndex) {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
         rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
+        isActive: selectedIndex == 0,
       ),
       TabNavigator(
         key: const ValueKey('tab_subjects'),
         rootScreen: const SubjectListScreen(),
         navigatorKey: _navigatorKeys[1],
+        isActive: selectedIndex == 1,
       ),
       TabNavigator(
         key: const ValueKey('tab_practice'),
         rootScreen: const PracticeScreen(),
         navigatorKey: _navigatorKeys[2],
+        isActive: selectedIndex == 2,
       ),
       TabNavigator(
         key: const ValueKey('tab_mentor'),
         rootScreen: const MentorScreen(),
         navigatorKey: _navigatorKeys[3],
+        isActive: selectedIndex == 3,
       ),
       TabNavigator(
         key: const ValueKey('tab_study'),
         rootScreen: const FocusTimerScreen(),
         navigatorKey: _navigatorKeys[4],
+        isActive: selectedIndex == 4,
       ),
     ];
   }
@@ -1958,6 +1961,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final selectedIndex = ref.watch(shellTabProvider).index;
+    // Rebuilt per frame so each TabNavigator knows whether it is the active
+    // tab (#3366); the GlobalKeys keep every tab's NavigatorState alive.
+    final tabNavigators = _buildTabNavigators(selectedIndex);
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
     });
@@ -1989,7 +1995,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            for (var i = 0; i < _tabNavigators.length; i++)
+            for (var i = 0; i < tabNavigators.length; i++)
               Offstage(
                 offstage: i != shown,
                 child: TickerMode(
@@ -2004,7 +2010,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                         // inside a tab shows the retryable fallback in the
                         // tab body while the shell navigation keeps working.
                         child: ErrorBoundary(
-                          child: RepaintBoundary(child: _tabNavigators[i]),
+                          child: RepaintBoundary(child: tabNavigators[i]),
                         ),
                       ),
                     ),

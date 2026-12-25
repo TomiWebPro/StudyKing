@@ -89,6 +89,30 @@ void main() {
       expect(restored.subjectId, state.subjectId);
     });
 
+    test('fromJson restores dates as local time (#3350)', () {
+      // 00:30 local: in a UTC+2 zone this is the previous UTC day, the
+      // skew that made restored mastery rows bucket on the UTC day.
+      final local = DateTime(2026, 1, 15, 0, 30);
+      final state = MasteryState(
+        studentId: 'stu1',
+        topicId: 'topic1',
+        lastAttempt: local,
+        lastUpdated: local,
+      );
+
+      final restored = MasteryState.fromJson(state.toJson());
+
+      expect(restored.lastAttempt.isUtc, isFalse);
+      expect(restored.lastUpdated.isUtc, isFalse);
+      expect(restored.lastAttempt, local);
+      expect(restored.lastUpdated, local);
+      expect(
+        [restored.lastAttempt.year, restored.lastAttempt.month,
+            restored.lastAttempt.day, restored.lastAttempt.hour],
+        [2026, 1, 15, 0],
+      );
+    });
+
     test('toJson and fromJson round-trip with defaults', () {
       final state = MasteryState.initial(
         studentId: 'stu1',

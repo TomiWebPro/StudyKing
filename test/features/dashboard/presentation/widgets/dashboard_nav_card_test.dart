@@ -129,5 +129,37 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Home, Dashboard'));
       expect(tapCount, 1);
     });
+
+    testWidgets('desktop card at 2.0x text scale does not overflow', (
+      tester,
+    ) async {
+      // 1200x120 is the desktop golden canvas: at 2.0x the two-line text
+      // block is taller than the card content box unless it is bounded.
+      tester.view.physicalSize = const Size(1200, 120);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: DashboardNavCard(
+              icon: Icons.school,
+              iconColor: Colors.blue,
+              title: 'Study',
+              subtitle: 'Track your progress',
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Study'), findsOneWidget);
+      expect(find.text('Track your progress'), findsOneWidget);
+    });
   });
 }
