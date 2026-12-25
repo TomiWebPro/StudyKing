@@ -13,7 +13,7 @@ class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async {
@@ -88,7 +88,7 @@ class FailingSaveSourceRepository extends SourceRepository {
   FailingSaveSourceRepository();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Source item) async =>
@@ -129,6 +129,13 @@ Source createTestSource({
     generatedQuestionIds: generatedQuestionIds,
     createdAt: createdAt,
   );
+}
+
+class _FailingOpenBoxSourceRepository extends SourceRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -472,14 +479,14 @@ void main() {
         expect(matches[0].excerpt, contains('Aldol condensation'));
       });
 
-      test('search is case-insensitive via normalized matching', () async {
+      test('search is case- and accent-insensitive', () async {
         await repo.create(Source(
           id: 's1',
           title: 'Org Chem',
           type: SourceType.pdf,
           studentId: 'stu1',
           chunks: chunksJson([
-            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 0, 'text': 'Áldol condensation mechanism'},
           ]),
         ));
 
@@ -548,6 +555,37 @@ void main() {
         final excerpt = result.data![0].excerpt;
         expect(excerpt.length, lessThanOrEqualTo(301));
         expect(excerpt, contains('…'));
+      });
+
+      test('excerpt never ends with an unpaired surrogate (#2824)', () async {
+        // 'aldol ' (6 units) + 293 units puts the emoji's surrogate pair
+        // astride the 300-unit excerpt limit: units 299,300.
+        final text = 'aldol ${'a' * 293}😀${'b' * 50}';
+        expect(text.codeUnitAt(299), inInclusiveRange(0xD800, 0xDBFF));
+        await repo.create(Source(
+          id: 'astral-1',
+          title: 'Astral',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'pageStart': 1, 'pageEnd': 1, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data![0].excerpt;
+        expect(excerpt, endsWith('…'));
+        final units = excerpt.codeUnits;
+        for (var i = 0; i < units.length; i++) {
+          final unit = units[i];
+          if (unit >= 0xD800 && unit <= 0xDBFF) {
+            expect(i + 1, lessThan(units.length));
+            expect(units[i + 1], inInclusiveRange(0xDC00, 0xDFFF));
+          } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            expect(i, greaterThan(0));
+            expect(units[i - 1], inInclusiveRange(0xD800, 0xDBFF));
+          }
+        }
       });
 
       test('respects the limit parameter', () async {
@@ -651,6 +689,76 @@ void main() {
     });
   });
 
+  group('SourceChunkIndex', () {
+    String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
+
+    test('reuses parsed chunks across several queries', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 1, 'text': 'SN2 backside attack'},
+          ]),
+        ),
+      ]);
+
+      // The same parsed source serves every query instead of being re-read and
+      // re-parsed per query (#2309).
+      expect(index.search('aldol').single.chunkIndex, 0);
+      expect(index.search('sn2').single.chunkIndex, 1);
+      expect(index.search('missing'), isEmpty);
+    });
+
+    test('honours subjectId and limit like searchChunks', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol condensation one'},
+            {'chunkIndex': 1, 'text': 'aldol condensation two'},
+          ]),
+        ),
+        Source(
+          id: 's2',
+          title: 'Bio',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'bio',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol in biology'},
+          ]),
+        ),
+      ]);
+
+      expect(index.search('aldol', subjectId: 'bio').single.sourceId, 's2');
+      expect(index.search('aldol', limit: 1).length, 1);
+    });
+
+    test('keeps the extractedText fallback for legacy sources (#827)', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: 'The aldol condensation forms a carbon-carbon bond.',
+        ),
+      ]);
+
+      expect(index.search('aldol').single.excerpt, contains('aldol condensation'));
+    });
+  });
+
   group('SourceRepository.create result propagation', () {
     test('create returns success when the underlying save succeeds', () async {
       final repo = InMemorySourceRepository();
@@ -706,6 +814,13 @@ void main() {
       await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
       final all = await repo.getAll();
       expect(all.data?.length, 1);
+    });
+
+    test('init returns Result.failure when box open fails', () async {
+      final repo = _FailingOpenBoxSourceRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {

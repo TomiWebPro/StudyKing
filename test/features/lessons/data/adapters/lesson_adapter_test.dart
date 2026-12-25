@@ -7,6 +7,7 @@ import 'package:studyking/features/lessons/data/adapters/lesson_adapter.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -46,6 +47,17 @@ class _ValidationStatusAdapter extends TypeAdapter<ValidationStatus> {
 
 late String _hivePath;
 
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,12 +80,6 @@ void main() {
 
   group('LessonAdapter', () {
     test('typeId is 7', () => expect(LessonAdapter().typeId, 7));
-
-    test('hashCode and equality', () {
-      expect(LessonAdapter().hashCode, LessonAdapter().hashCode);
-      expect(LessonAdapter() == LessonAdapter(), isTrue);
-      expect(LessonAdapter() == Object(), isFalse);
-    });
 
     test('write/read round-trip with blocks', () async {
       final box = await Hive.openBox<Lesson>('lessons_rt');
@@ -162,6 +168,54 @@ void main() {
       final restored = box.get('l4')!;
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
+    });
+
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(7); // number of fields
+      writer.writeByte(0);
+      writer.write('l1');
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('Title');
+      writer.writeByte(3);
+      writer.write('t1');
+      writer.writeByte(6);
+      writer.write(99); // out-of-range GeneratedBy index
+      writer.writeByte(7);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(10);
+      writer.write(99); // out-of-range ValidationStatus index
+
+      final restored = LessonAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'l1');
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type Lesson blocks are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final block = LessonBlock(
+        id: 'b1',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.text,
+        content: 'Intro',
+      );
+      final restored = LessonAdapter().read(_frameReader({
+        0: 'l1',
+        1: 'sub1',
+        2: 'Title',
+        3: 't1',
+        4: [block, 'bad', 42],
+        7: now,
+      }));
+      expect(restored.blocks.single.id, 'b1');
     });
   });
 }

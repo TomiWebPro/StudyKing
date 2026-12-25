@@ -1,9 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+
+import '../../../helpers/fakes.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -13,6 +16,8 @@ class _FakeLlmService extends LlmService {
             apiKey: '',
           ),
         );
+
+  String streamResponse = 'ok';
 
   @override
   Future<Result<String>> chat({
@@ -25,6 +30,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('ok');
 
@@ -39,8 +45,10 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
-    yield 'ok';
+    yield streamResponse;
   }
 }
 
@@ -67,6 +75,7 @@ class _CapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('ok');
 
@@ -81,6 +90,8 @@ class _CapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastMessage = message;
@@ -210,6 +221,156 @@ void main() {
             'live prompt must reflect the dynamically switched syllabus, not the original chemistry subject',
       );
       expect(capturingLlm.lastSystemPrompt, isNot(contains('chemistry')));
+    });
+  });
+
+  group('ConversationManager structured syllabus switching (#1665)', () {
+    const syllabi = [
+      SyllabusGoal(subjectId: 'subj-math', subjectTitle: 'Matemáticas'),
+      SyllabusGoal(subjectId: 'subj-science', subjectTitle: 'Ciencias'),
+    ];
+
+    ConversationManager buildManager({
+      required FakeConversationIntentResolver intentResolver,
+      String localeName = 'es',
+      List<SyllabusGoal> availableSyllabi = syllabi,
+      _FakeLlmService? llm,
+    }) =>
+        ConversationManager(
+          llmService: llm ?? _FakeLlmService(),
+          modelId: 'm',
+          sessionId: 's',
+          studentId: 'u',
+          topicTitle: 'T',
+          subjectId: 'subj',
+          topicId: 't',
+          exerciseEvaluator: _FakeExerciseEvaluator(),
+          localeName: localeName,
+          availableSyllabi: availableSyllabi,
+          intentResolver: intentResolver,
+        );
+
+    test('switches on a Spanish request decided by the model', () async {
+      final resolver = FakeConversationIntentResolver()
+        ..scriptStudent(
+          const ConversationIntentDecision({}, syllabusIndex: 0),
+        );
+      final manager = buildManager(intentResolver: resolver);
+      await manager.initialize();
+
+      final responses =
+          await manager.sendMessage('cambiar a Matemáticas').toList();
+
+      expect(resolver.studentMessages, ['cambiar a Matemáticas']);
+      expect(resolver.lastLocaleName, 'es');
+      expect(manager.currentSyllabusTitle, 'Matemáticas');
+      expect(manager.currentSyllabusId, 'subj-math');
+      expect(responses.join(), contains('Matemáticas'));
+      expect(responses.join(), isNot(contains('Switched active syllabus')));
+    });
+
+    test('passes the newly active syllabus back as context', () async {
+      final resolver = FakeConversationIntentResolver()
+        ..scriptStudent(
+          const ConversationIntentDecision({}, syllabusIndex: 1),
+        )
+        ..scriptStudent(ConversationIntentDecision.none);
+      final manager = buildManager(intentResolver: resolver);
+      await manager.initialize();
+
+      await manager.sendMessage('cambiar a Ciencias').toList();
+      await manager.sendMessage('sigo').toList();
+
+      expect(resolver.lastCurrentSyllabusTitle, 'Ciencias');
+    });
+
+    test('clears the active syllabus when the decision is -1', () async {
+      final resolver = FakeConversationIntentResolver()
+        ..scriptStudent(
+          const ConversationIntentDecision({}, syllabusIndex: 0),
+        )
+        ..scriptStudent(
+          const ConversationIntentDecision({}, syllabusIndex: -1),
+        );
+      final manager = buildManager(intentResolver: resolver);
+      await manager.initialize();
+
+      await manager.sendMessage('cambiar a Matemáticas').toList();
+      expect(manager.currentSyllabusTitle, 'Matemáticas');
+
+      final responses = await manager.sendMessage('todos los syllabi').toList();
+      expect(manager.currentSyllabusTitle, isNull);
+      expect(manager.currentSyllabusId, isNull);
+      expect(responses.join(), contains('syllabi'));
+    });
+
+    test('ignores an out-of-range index and tutors the message', () async {
+      final llm = _FakeLlmService()..streamResponse = 'Tutor reply';
+      final resolver = FakeConversationIntentResolver()
+        ..scriptStudent(
+          const ConversationIntentDecision({}, syllabusIndex: 7),
+        );
+      final manager = buildManager(intentResolver: resolver, llm: llm);
+      await manager.initialize();
+
+      final responses = await manager.sendMessage('cambiar a Física').toList();
+
+      expect(manager.currentSyllabusTitle, isNull);
+      expect(responses.join(), contains('Tutor reply'));
+    });
+
+    test('ignores an ambiguous decision even with an index', () async {
+      final resolver = FakeConversationIntentResolver()
+        ..scriptStudent(
+          const ConversationIntentDecision(
+            {},
+            ambiguous: true,
+            syllabusIndex: 0,
+          ),
+        );
+      final manager = buildManager(intentResolver: resolver);
+      await manager.initialize();
+
+      await manager.sendMessage('no sé, ¿cambio?').toList();
+
+      expect(manager.currentSyllabusTitle, isNull);
+    });
+
+    test('does not switch when the resolver fails, and still tutors', () async {
+      final llm = _FakeLlmService()..streamResponse = 'Tutor reply';
+      final resolver = FakeConversationIntentResolver()
+        ..throwOnStudentMessage = true;
+      final manager = buildManager(intentResolver: resolver, llm: llm);
+      await manager.initialize();
+
+      final responses = await manager.sendMessage('cambiar a Matemáticas').toList();
+
+      expect(manager.currentSyllabusTitle, isNull);
+      expect(responses.join(), contains('Tutor reply'));
+    });
+
+    test('never switches on a mention or a negation without a decision',
+        () async {
+      final llm = _FakeLlmService()..streamResponse = 'Tutor reply';
+      final manager = buildManager(
+        intentResolver: FakeConversationIntentResolver(),
+        localeName: 'en',
+        availableSyllabi: const [
+          SyllabusGoal(subjectId: 'subj-math', subjectTitle: 'Math'),
+          SyllabusGoal(subjectId: 'subj-science', subjectTitle: 'Science'),
+        ],
+        llm: llm,
+      );
+      await manager.initialize();
+
+      for (final message in [
+        'I have a question about Math',
+        "don't switch to Math",
+      ]) {
+        final responses = await manager.sendMessage(message).toList();
+        expect(manager.currentSyllabusTitle, isNull);
+        expect(responses.join(), contains('Tutor reply'));
+      }
     });
   });
 }

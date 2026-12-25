@@ -25,12 +25,6 @@ void main() {
   group('PendingActionModelAdapter', () {
     test('typeId is 5', () => expect(PendingActionModelAdapter().typeId, 5));
 
-    test('hashCode and equality', () {
-      expect(PendingActionModelAdapter().hashCode, PendingActionModelAdapter().hashCode);
-      expect(PendingActionModelAdapter() == PendingActionModelAdapter(), isTrue);
-      expect(PendingActionModelAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<PendingActionModel>('pa_rt');
       final created = DateTime(2026, 7, 23);

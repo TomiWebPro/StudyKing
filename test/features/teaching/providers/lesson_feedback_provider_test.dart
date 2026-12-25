@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
@@ -12,6 +13,14 @@ class _FakeRepo extends LessonFeedbackRepository {
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     return Result.success(
         _store.where((f) => f.reportedIncorrect).toList());
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.success(_store
+        .where((f) => f.reportedIncorrect && f.studentId == studentId)
+        .toList());
   }
 
   void add(LessonFeedbackModel f) => _store.add(f);
@@ -46,6 +55,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           lessonFeedbackRepositoryProvider.overrideWithValue(fake),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
       );
 
@@ -55,16 +65,53 @@ void main() {
       container.dispose();
     });
 
-    test('reportedLessonFeedbackProvider degrades gracefully on failure',
+    test('reportedLessonFeedbackProvider hides other students (#2818)',
         () async {
+      final fake = _FakeRepo();
+      fake.add(LessonFeedbackModel(
+        id: 'mine',
+        studentId: 's1',
+        targetType: 'explanation',
+        reportedIncorrect: true,
+      ));
+      fake.add(LessonFeedbackModel(
+        id: 'theirs',
+        studentId: 's2',
+        targetType: 'explanation',
+        reportedIncorrect: true,
+      ));
+
+      final container = ProviderContainer(
+        overrides: [
+          lessonFeedbackRepositoryProvider.overrideWithValue(fake),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+      );
+
+      final reported = await container.read(reportedLessonFeedbackProvider.future);
+      expect(reported.map((f) => f.id), ['mine']);
+      container.dispose();
+    });
+
+    test('reportedLessonFeedbackProvider propagates a failed read as an '
+        'error instead of an empty list', () async {
       final failing = _FailingRepo();
       final container = ProviderContainer(
         overrides: [
           lessonFeedbackRepositoryProvider.overrideWithValue(failing),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
       );
-      final reported = await container.read(reportedLessonFeedbackProvider.future);
-      expect(reported, isEmpty);
+      await expectLater(
+        container.read(reportedLessonFeedbackProvider.future),
+        throwsA(
+          isA<ResultReadError>()
+              .having((e) => e.message, 'message', 'boom')
+              .having((e) => e.errorKind, 'errorKind',
+                  ResultErrorKind.timeout),
+        ),
+      );
+      expect(container.read(reportedLessonFeedbackProvider).hasError, isTrue);
       container.dispose();
     });
   });
@@ -73,6 +120,12 @@ void main() {
 class _FailingRepo extends LessonFeedbackRepository {
   @override
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
-    return Result.failure('boom');
+    return Result.failure('boom', errorKind: ResultErrorKind.timeout);
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.failure('boom', errorKind: ResultErrorKind.timeout);
   }
 }

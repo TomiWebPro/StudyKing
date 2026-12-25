@@ -151,3 +151,19 @@ class ConversationMessage extends HiveObject {
     toolResult: json['toolResult'],
   );
 }
+
+/// Projection of chat history into the spoken Live voice context.
+extension LiveVoiceContext on ConversationMessage {
+  /// Whether this message is plain, finished conversation text worth
+  /// speaking as context.
+  bool get isLiveVoiceContext =>
+      type == MessageType.text &&
+      role != MessageRole.system &&
+      !isStreaming &&
+      !isEvaluation &&
+      content.trim().isNotEmpty;
+
+  /// The student/mentor turn shape `LiveLesson` accepts.
+  ({bool student, String text}) get liveVoiceTurn =>
+      (student: role == MessageRole.student, text: content);
+}

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -7,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/speech_text.dart';
 
 class VoiceService {
   static final Logger _logger = const Logger('VoiceService');
@@ -106,9 +108,29 @@ class VoiceService {
   /// must pass these along or recognition status updates are
   /// silently dropped.
   void _handleSpeechError(SpeechRecognitionError error) {
-    _isAvailable = false;
+    final message = error.errorMsg;
+    _isListening = false;
     _emitListeningState(false);
+    if (_isPermissionError(message)) {
+      _isAvailable = false;
+      _logger.w('Speech recognition permission error: $message');
+      _emitError('Microphone permission is required. Please grant access.');
+      return;
+    }
+    // Transient errors (no-match, speech timeout, network, busy, audio)
+    // must not disable the engine for the rest of the session (#3964):
+    // the mobile implementations mark every error permanent, so the
+    // message - not [SpeechRecognitionError.permanent] - decides.
+    _logger.w('Speech recognition error (retryable): $message');
     _emitError('Speech recognition error');
+  }
+
+  /// Whether [message] reports a missing/revoked microphone permission
+  /// rather than a transient recognition failure.
+  static bool _isPermissionError(String message) {
+    final normalized = message.toLowerCase();
+    return normalized.contains('permission') ||
+        normalized.contains('insufficient');
   }
 
   void _handleSpeechStatus(String status) {
@@ -260,6 +282,11 @@ class VoiceService {
       return;
     }
 
+    // One choke point for every voice path (tutor replies, mentor chat and
+    // future callers): never read markdown, LaTeX, code or tables aloud.
+    final spokenText = speechPlainText(text);
+    if (spokenText.isEmpty) return;
+
     _isSpeaking = true;
     try {
       await _tts!.setLanguage(_localeForTts(localeName));
@@ -272,7 +299,7 @@ class VoiceService {
       _tts!.setErrorHandler((_) {
         _isSpeaking = false;
       });
-      await _tts!.speak(text);
+      await _tts!.speak(spokenText);
     } catch (e) {
       _logger.w('Failed to speak text', e);
       _isSpeaking = false;

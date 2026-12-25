@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 
 void main() {
@@ -233,6 +234,61 @@ void main() {
         final total = estimator.estimateTotalLessonsRemaining(workloads);
         expect(total, greaterThan(0.0));
       });
+    });
+  });
+
+  group('lesson pacing (#3313)', () {
+    SubjectWorkload workloadFor(RemainingWorkloadEstimator paced) =>
+        paced.estimateSubjectWorkload(
+          subjectId: 'subj_1',
+          subjectTitle: 'Math',
+          topicTitles: {'topic_1': 'Algebra'},
+          questionsPerTopic: {'topic_1': 40},
+          topicMasteryLevels: {'topic_1': 0.0},
+        );
+
+    test('duration changes the lesson count at a fixed pace', () {
+      const pace = QuestionPace(minutesPerQuestion: 2.0);
+      final short = workloadFor(RemainingWorkloadEstimator(
+        pace: pace,
+        lessonDurationMinutes: 15,
+      ));
+      final long = workloadFor(RemainingWorkloadEstimator(
+        pace: pace,
+        lessonDurationMinutes: 60,
+      ));
+
+      // 40 remaining questions: 7 per lesson vs 30 per lesson.
+      expect(short.estimatedLessonsMin, 6);
+      expect(long.estimatedLessonsMax, 2);
+      expect(short.estimatedLessonsRemaining,
+          greaterThan(long.estimatedLessonsRemaining));
+    });
+
+    test('legacy callers keep the historical 8 questions per lesson', () {
+      final legacy = workloadFor(const RemainingWorkloadEstimator());
+      expect(legacy.estimatedLessonsRemaining, closeTo(40 / 8, 1e-9));
+      expect(legacy.paceIsAssumed, isFalse);
+    });
+
+    test('fallback pace is labelled with no sample', () {
+      final workload = workloadFor(
+        const RemainingWorkloadEstimator(lessonDurationMinutes: 30),
+      );
+      expect(workload.paceIsAssumed, isTrue);
+      expect(workload.paceSampleSize, 0);
+    });
+
+    test('observed pace carries its sample size and a point range', () {
+      final workload = workloadFor(const RemainingWorkloadEstimator(
+        pace: QuestionPace(minutesPerQuestion: 1.0, sampleSize: 12),
+        lessonDurationMinutes: 30,
+      ));
+      expect(workload.paceIsAssumed, isFalse);
+      expect(workload.paceSampleSize, 12);
+      expect(workload.estimatedLessonsMin, workload.estimatedLessonsMax);
+      // 30 questions per lesson -> 2 lessons.
+      expect(workload.estimatedLessonsMin, 2);
     });
   });
 }

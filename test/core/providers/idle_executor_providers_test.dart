@@ -13,12 +13,12 @@ import 'package:studyking/core/services/system_monitor_service.dart';
 
 class _FakeTaskManager extends LlmTaskManager {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeMeter extends LlmUsageMeter {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => {};

@@ -337,6 +337,30 @@ void main() {
         expect(updated.accuracy, 10 / 11);
         expect(updated.masteryLevel, MasteryLevel.proficient);
       });
+
+      test('first attempt from an initial state starts fresh (#2450)', () {
+        // A never-attempted state carries the epoch lastAttempt sentinel
+        // (MasteryState.initial); a first-ever attempt must not be scored
+        // as maximally stale. Built directly so the case is red-first
+        // independent of the factory.
+        final initial = MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          totalAttempts: 0,
+          lastAttempt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+          lastUpdated: DateTime.now(),
+        );
+
+        final updated = service.recordAttempt(
+          current: initial,
+          isCorrect: true,
+          confidence: 4,
+          timeSpentMs: 30000,
+        );
+
+        expect(updated.forgettingRisk, 0.0);
+        expect(updated.reviewUrgency, 0.1);
+      });
     });
 
     group('DST calendar-day arithmetic', () {

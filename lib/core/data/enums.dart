@@ -81,3 +81,27 @@ enum ValidationStatus {
   approved,
   needsReview,
 }
+
+/// Whether a question's answer key has been independently verified (#3309).
+///
+/// [ValidationStatus] only says the question is structurally well-formed; it
+/// says nothing about whether the stored correct answer is actually right.
+/// Key verification is tracked separately so a structurally valid question
+/// with an unchecked key can never masquerade as a vetted one.
+///
+/// - `unverified`: no independent check of the key has happened (default,
+///   and the state of every legacy row).
+/// - `verified`: the key was confirmed by [VerificationSource].
+/// - `inconclusive`: a check ran but could not decide; still needs review.
+enum AnswerVerification {
+  unverified,
+  verified,
+  inconclusive,
+}
+
+/// Who produced [AnswerVerification] for a question's answer key.
+enum VerificationSource {
+  none,
+  humanReview,
+  automatedCheck,
+}

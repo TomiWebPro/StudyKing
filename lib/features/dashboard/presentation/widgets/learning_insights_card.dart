@@ -45,7 +45,7 @@ class LearningInsightsCard extends StatelessWidget {
               context,
               Icons.view_module,
               l10n.preferredContentLabel,
-              preferredBlock.toUpperCase(),
+              preferredBlockLabel(l10n, preferredBlock),
             ),
             const SizedBox(height: 8),
             _buildInsightRow(
@@ -101,3 +101,23 @@ class LearningInsightsCard extends StatelessWidget {
     );
   }
 }
+
+/// Localizes a persisted preferred-content type (#379).
+///
+/// The stored value is a stable block-type key
+/// (`LearningMethodAnalyticsService._blockTypeKeys`), never display text, so
+/// it is translated at render time. Unknown legacy values keep the old raw
+/// upper-cased rendering instead of disappearing.
+String preferredBlockLabel(AppLocalizations l10n, String blockType) =>
+    switch (blockType) {
+      'text' => l10n.blockTypeText,
+      'visual' => l10n.blockTypeVisual,
+      'explanation' => l10n.blockTypeExplanation,
+      'example' => l10n.blockTypeExample,
+      'exercise' => l10n.blockTypeExercise,
+      'slide' => l10n.blockTypeSlide,
+      'quiz' => l10n.blockTypeQuiz,
+      'summary' => l10n.blockTypeSummary,
+      'analogy' => l10n.blockTypeAnalogy,
+      _ => blockType.toUpperCase(),
+    };

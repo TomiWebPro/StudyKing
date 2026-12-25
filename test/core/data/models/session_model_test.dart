@@ -245,12 +245,6 @@ void main() {
         expect(a == Object(), isFalse);
       });
 
-      test('hashCode is consistent', () {
-        const a = TutorMetadata(topicTitle: 'T', confidenceRating: 3);
-        const b = TutorMetadata(topicTitle: 'T', confidenceRating: 3);
-        expect(a.hashCode, b.hashCode);
-      });
-
       test('hashCode differs for different values', () {
         final a = TutorMetadata(topicTitle: 'A', totalMessages: 1);
         final b = TutorMetadata(topicTitle: 'B', totalMessages: 2);
@@ -569,8 +563,9 @@ void main() {
         expect(json['subjectId'], 'subject-1');
         expect(json['topicId'], 'topic-1');
         expect(json['type'], 'tutoring');
-        expect(json['startTime'], now.toIso8601String());
-        expect(json['endTime'], now.add(const Duration(hours: 1)).toIso8601String());
+        expect(json['startTime'], now.toUtc().toIso8601String());
+        expect(json['endTime'],
+            now.add(const Duration(hours: 1)).toUtc().toIso8601String());
         expect(json['plannedDurationMinutes'], 60);
         expect(json['actualDurationMs'], 3600000);
         expect(json['questionsAnswered'], 10);
@@ -578,7 +573,7 @@ void main() {
         expect(json['completed'], isTrue);
         expect(json['sourceId'], 'source-1');
         expect(json['tags'], ['important']);
-        expect(json['createdAt'], now.toIso8601String());
+        expect(json['createdAt'], now.toUtc().toIso8601String());
       });
 
       test('serializes with null optionals', () {
@@ -1006,7 +1001,9 @@ void main() {
         expect(restored.id, original.id);
         expect(restored.studentId, original.studentId);
         expect(restored.type, original.type);
-        expect(restored.startTime, original.startTime);
+        // toJson serializes UTC, so compare instants, not zones.
+        expect(restored.startTime.millisecondsSinceEpoch,
+            original.startTime.millisecondsSinceEpoch);
         expect(restored.questionsAnswered, original.questionsAnswered);
         expect(restored.correctAnswers, original.correctAnswers);
       });

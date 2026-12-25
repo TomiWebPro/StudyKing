@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -7,6 +8,23 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 void main() {
   group('QuestionTypeLocalized', () {
     final AppLocalizations l10n = AppLocalizationsEn();
+
+    test('delegates to the shared questionTypeLabel mapping', () {
+      for (final type in QuestionType.values) {
+        expect(
+          type.localizedLabel(l10n),
+          questionTypeLabel(type, l10n),
+          reason: 'localizedLabel must not diverge from questionTypeLabel for $type',
+        );
+      }
+    });
+
+    test('uses the specific ARB keys instead of a generic default', () {
+      expect(QuestionType.canvas.localizedLabel(l10n), 'Canvas');
+      expect(QuestionType.graphDrawing.localizedLabel(l10n), 'Graph Drawing');
+      expect(QuestionType.fileUpload.localizedLabel(l10n), 'File Upload');
+      expect(QuestionType.audioRecording.localizedLabel(l10n), 'Audio Recording');
+    });
 
     test('singleChoice returns Multiple Choice', () {
       expect(QuestionType.singleChoice.localizedLabel(l10n), 'Multiple Choice');
@@ -20,10 +38,6 @@ void main() {
       expect(QuestionType.typedAnswer.localizedLabel(l10n), 'Text Answer');
     });
 
-    test('canvas returns Diagram', () {
-      expect(QuestionType.canvas.localizedLabel(l10n), 'Diagram');
-    });
-
     test('essay returns Essay', () {
       expect(QuestionType.essay.localizedLabel(l10n), 'Essay');
     });
@@ -34,10 +48,6 @@ void main() {
 
     test('mathExpression returns Math', () {
       expect(QuestionType.mathExpression.localizedLabel(l10n), 'Math');
-    });
-
-    test('graphDrawing returns Graph', () {
-      expect(QuestionType.graphDrawing.localizedLabel(l10n), 'Graph');
     });
 
     test('fileUpload returns File Upload', () {
@@ -77,14 +87,6 @@ void main() {
             returnsNormally,
           );
         }
-      });
-
-      test('future enum value would need switch update (compile-time check)', () {
-        // This test ensures that if QuestionType gains new values,
-        // the switch in localizedLabel will be non-exhaustive at compile time.
-        // For now, verify all current values produce distinct or expected labels.
-        final valueCount = QuestionType.values.length;
-        expect(valueCount, greaterThanOrEqualTo(10));
       });
     });
   });

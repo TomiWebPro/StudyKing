@@ -708,6 +708,94 @@ void main() {
       });
     });
 
+    group('LessonBlock structured options', () {
+      test('defaults to null so legacy blocks keep the dash fallback', () {
+        final block = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+        );
+        expect(block.options, isNull);
+      });
+
+      test('serializes options in toJson', () {
+        final block = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+          options: const ['A', 'B'],
+        );
+        expect(block.toJson()['options'], ['A', 'B']);
+      });
+
+      test('serializes a null options field for legacy blocks', () {
+        final block = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+        );
+        expect(block.toJson()['options'], isNull);
+      });
+
+      test('fromJson decodes a persisted options array', () {
+        final json = {
+          'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
+          'type': 4, 'content': 'Q', 'options': ['A', 'B'],
+        };
+        expect(LessonBlock.fromJson(json).options, ['A', 'B']);
+      });
+
+      test('fromJson keeps a missing options key as null (legacy)', () {
+        final json = {
+          'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
+          'type': 4, 'content': 'Q',
+        };
+        expect(LessonBlock.fromJson(json).options, isNull);
+      });
+
+      test('fromJson keeps an explicit empty array as an empty list', () {
+        final json = {
+          'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
+          'type': 4, 'content': 'Q', 'options': <String>[],
+        };
+        final options = LessonBlock.fromJson(json).options;
+        expect(options, isNotNull);
+        expect(options, isEmpty);
+      });
+
+      test('fromJson ignores a non-list options value', () {
+        final json = {
+          'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
+          'type': 4, 'content': 'Q', 'options': 'A||B',
+        };
+        expect(LessonBlock.fromJson(json).options, isNull);
+      });
+
+      test('roundtrip preserves options', () {
+        final original = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+          options: const ['A', 'B', 'C'],
+        );
+        final restored = LessonBlock.fromJson(original.toJson());
+        expect(restored.options, ['A', 'B', 'C']);
+      });
+
+      test('copyWith preserves options when not passed', () {
+        final block = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+          options: const ['A'],
+        );
+        expect(block.copyWith(content: 'Q2').options, ['A']);
+      });
+
+      test('copyWith updates options', () {
+        final block = LessonBlock(
+          id: 'b1', subjectId: 's1', lessonId: 'l1',
+          type: LessonBlockType.quiz, content: 'Q',
+        );
+        expect(block.copyWith(options: const ['X', 'Y']).options, ['X', 'Y']);
+      });
+    });
+
     group('LessonBlock Hive extension', () {
       test('is a HiveObject', () {
         final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');

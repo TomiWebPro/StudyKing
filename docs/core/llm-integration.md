@@ -28,6 +28,26 @@ final config = LlmConfiguration(
 );
 ```
 
+## Optional document preparation with Jev
+
+In **Settings → API Keys → Document preparation with Jev**, enter a separate TypeSafe key and save. Clear the key and save to disable Jev. Native platforms use secure storage. Web keeps the key in session memory. Enabling this feature sends extracted material and candidate topic names to TypeSafe, even with a local primary LLM.
+
+[Jev 1.16](https://docs.typesafe.ai/models) can choose **unsure** for every decision. That choice always defers to the existing LLM path, as do missing or invalid answers, errors, timeouts after five seconds, and scores below the cutoffs. The chosen option’s probability and the model’s confidence must both meet the cutoff. These initial cutoffs have not been calibrated on StudyKing materials.
+
+| Decision | Cutoff | Effect |
+|---|---|---|
+| Choose an existing topic | 90% | Skip the classification call for that source or chunk. Up to 254 topics fit alongside the unsure option. |
+| Identify a chunk containing only boilerplate | 98% | Skip its summary and question calls. Omit it from lesson, slide and flashcard prompts only when the chunk index covers the original text. |
+| Confirm section boundaries in a mentor import | 98% | Use the existing headings and bodies directly. Unstructured input and rejected splits go to the LLM parser. |
+
+Topic selection and screening share one request per chunk. If there are no candidate topics, Jev can still screen the chunks. Uncertain material stays in the LLM input. If every chunk is flagged, all chunks are retained. The source library keeps the original text, chunk indices and page references.
+
+Every classifier answer - Jev's exact candidate title or the LLM's free text - is resolved to one canonical candidate topic before it is counted, so case or punctuation variants ("Biology", "biology.") never split the vote. Votes are tallied per classifier, and the stored confidence has one documented meaning: the winning vote count divided by every chunk attempted, with failures counting against it. The classifier(s) that earned the winning votes are stored alongside it as provenance (`jev`, `llm`, `jev+llm`).
+
+The Jev classifier is described in one place (`JevClassifierDescriptor`: endpoint, model, credential service id, timeout, thresholds and pricing). Its key uses the same generic per-service credential API as other services, and the usage meter prices any model through a model→pricing lookup instead of a classifier-specific branch.
+
+The usage meter records reported Jev tokens under ingestion, including decisions followed by an LLM call. Cost estimates use TypeSafe's standard endpoint input rate and free output. The existing LLMs still write all study materials and extract new syllabus topics.
+
 ## Core Services
 
 ### LlmService (`lib/core/services/llm/llm_chat_service.dart`)

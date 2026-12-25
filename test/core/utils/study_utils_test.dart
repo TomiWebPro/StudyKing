@@ -3,14 +3,26 @@ import 'package:studyking/core/utils/study_utils.dart';
 
 void main() {
   group('calculateAdherenceScore', () {
-    test('returns 1.0 when both planned values are zero', () {
+    test('returns 0.0 when nothing was planned (rest day, #520)', () {
+      // A rest day has no planned work: scoring it 1.0 inflated the
+      // average and streaks just for existing.
       final score = calculateAdherenceScore(
         plannedQuestions: 0,
         actualQuestions: 0,
         plannedMinutes: 0,
         actualMinutes: 0,
       );
-      expect(score, 1.0);
+      expect(score, 0.0);
+    });
+
+    test('a rest-day session never scores as full adherence', () {
+      final score = calculateAdherenceScore(
+        plannedQuestions: 0,
+        actualQuestions: 10,
+        plannedMinutes: 0,
+        actualMinutes: 30,
+      );
+      expect(score, lessThan(1.0));
     });
 
     test('returns 1.0 when actual matches planned exactly', () {

@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
 
@@ -15,18 +16,35 @@ class QuestionAdapter extends TypeAdapter<Question> {
     return Question(
       id: fields[0] as String,
       text: fields[1] as String,
-      type: fields[2] as QuestionType,
+      type: AdapterDecodeUtils.enumByIndex(
+        QuestionType.values,
+        fields[2],
+        fallback: QuestionType.singleChoice,
+        context: 'Question.type',
+      ),
       difficulty: fields[3] as int? ?? 1,
       subjectId: fields[4] as String,
       topicId: fields[5] as String,
-      variantIds: (fields[6] as List?)?.cast<String>() ?? [],
-      sourceIds: (fields[7] as List?)?.cast<String>() ?? [],
-      options: (fields[8] as List?)?.cast<String>() ?? [],
+      variantIds: AdapterDecodeUtils.filterTypedList<String>(
+        fields[6],
+        context: 'Question.variantIds',
+      ),
+      sourceIds: AdapterDecodeUtils.filterTypedList<String>(
+        fields[7],
+        context: 'Question.sourceIds',
+      ),
+      options: AdapterDecodeUtils.filterTypedList<String>(
+        fields[8],
+        context: 'Question.options',
+      ),
       allowedAnswerTypes: fields[9] as String? ?? '',
       markscheme: fields[10],
       model: fields[11] as String?,
       topic: fields[12] as String?,
-      tags: (fields[13] as List?)?.cast<String>() ?? [],
+      tags: AdapterDecodeUtils.filterTypedList<String>(
+        fields[13],
+        context: 'Question.tags',
+      ),
       explanation: fields[14] as String?,
       difficultyText: fields[15] as String?,
       createdAt: fields[16] as DateTime,
@@ -34,22 +52,37 @@ class QuestionAdapter extends TypeAdapter<Question> {
       nextReview: fields[18] as DateTime?,
       variantGroupId: fields[19] as String? ?? '',
       srDataJson: fields[20] as String?,
-      validationStatus: fields[21] == null
-          ? ValidationStatus.pending
-          : ValidationStatus.values[fields[21] as int],
+      validationStatus: AdapterDecodeUtils.enumByIndex(
+        ValidationStatus.values,
+        fields[21],
+        fallback: ValidationStatus.pending,
+        context: 'Question.validationStatus',
+      ),
+      answerVerification: AdapterDecodeUtils.enumByIndex(
+        AnswerVerification.values,
+        fields[22],
+        fallback: AnswerVerification.unverified,
+        context: 'Question.answerVerification',
+      ),
+      verificationSource: AdapterDecodeUtils.enumByIndex(
+        VerificationSource.values,
+        fields[23],
+        fallback: VerificationSource.none,
+        context: 'Question.verificationSource',
+      ),
     );
   }
 
   @override
   void write(BinaryWriter writer, Question obj) {
     writer
-      ..writeByte(22)
+      ..writeByte(24)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
       ..write(obj.text)
       ..writeByte(2)
-      ..write(obj.type)
+      ..write(obj.type.index)
       ..writeByte(3)
       ..write(obj.difficulty)
       ..writeByte(4)
@@ -87,7 +120,11 @@ class QuestionAdapter extends TypeAdapter<Question> {
       ..writeByte(20)
       ..write(obj.srDataJson)
       ..writeByte(21)
-      ..write(obj.validationStatus.index);
+      ..write(obj.validationStatus.index)
+      ..writeByte(22)
+      ..write(obj.answerVerification.index)
+      ..writeByte(23)
+      ..write(obj.verificationSource.index);
   }
 
   @override

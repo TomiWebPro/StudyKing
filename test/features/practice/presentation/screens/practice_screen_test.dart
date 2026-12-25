@@ -13,10 +13,16 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/gradient_container.dart';
+import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -27,12 +33,13 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
-import 'dart:io';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -106,6 +113,18 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
     return Result.success(attempts);
   }
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudentAndSubject(
+    String studentId,
+    String subjectId,
+  ) async {
+    return Result.success(
+      attempts
+          .where((a) => a.studentId == studentId && a.subjectId == subjectId)
+          .toList(),
+    );
+  }
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -120,6 +139,14 @@ class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     return Result.success(_questions);
+  }
+
+  @override
+  Future<Result<Question?>> get(String id) async {
+    for (final question in _questions) {
+      if (question.id == id) return Result.success(question);
+    }
+    return Result.success(null);
   }
 }
 
@@ -153,6 +180,31 @@ class _ThrowingQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getAll() async =>
       throw StateError('offline');
+}
+
+/// Attempt repository whose read reports a failed result (#3369).
+class _FailingAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.failure('Attempt box not open');
+}
+
+/// Mastery service whose weak-topic read reports a failed result (#3369).
+class _FailingWeakTopicsMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async => Result.failure('Mastery box not open');
+}
+
+/// Mastery service whose at-risk read reports a failed result (#3369).
+class _FailingAtRiskMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
+    String studentId, {
+    double threshold = 0.5,
+  }) async => Result.failure('Mastery box not open');
 }
 
 /// Question repository whose read fails once, then succeeds (#1809).
@@ -243,13 +295,21 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> weakTopics;
   final List<QuestionMasteryState> atRiskQuestions;
+  final List<MasteryState> allMastery;
   _FakeMasteryGraphService([
     this.weakTopics = const [],
     this.atRiskQuestions = const [],
+    this.allMastery = const [],
   ]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAllQuestionMastery(
+    String studentId,
+  ) async =>
+      Result.success(const []);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
@@ -266,7 +326,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
-    return Result.success([]);
+    return Result.success(allMastery);
   }
 }
 
@@ -302,6 +362,18 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   }
 }
 
+class _ActivityTracker extends _FakeStudyProgressTracker {
+  _ActivityTracker({required this.accuracy, required this.weeklyActivity});
+
+  final int accuracy;
+  final int weeklyActivity;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    return Result.success({'accuracy': accuracy, 'weeklyActivity': weeklyActivity});
+  }
+}
+
 class _RetryTracker extends _FakeStudyProgressTracker {
   _RetryTracker(this.throwsOnLoad);
 
@@ -318,12 +390,28 @@ class _RetryTracker extends _FakeStudyProgressTracker {
   }
 }
 
+/// Stats change between calls, so a test can prove the activity section
+/// reloads after a session route pops instead of keeping first-load values.
+class _ChangingTracker extends _FakeStudyProgressTracker {
+  int calls = 0;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    calls++;
+    if (calls == 1) {
+      return Result.success({'accuracy': 10, 'weeklyActivity': 1});
+    }
+    return Result.success({'accuracy': 85, 'weeklyActivity': 42});
+  }
+}
+
 class _FakeSessionRepository extends SessionRepository {
-  _FakeSessionRepository() : super();
+  _FakeSessionRepository([this.sessions = const []]);
+  final List<Session> sessions;
   @override
-  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success([]);
+  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success(sessions);
   @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
+  Future<Result<List<Session>>> getAll() async => Result.success(sessions);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -331,6 +419,42 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student-id');
   @override
   Future<Result<void>> init() async => Result.success(null);
+}
+
+/// In-memory stand-in for the Hive-backed plan store: the practice screen
+/// reads the active plan's rest days for the streak walk (#3958).
+class _FakePlanRepository extends PlanRepository {
+  PersonalLearningPlan? plan;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      Result.success(plan);
+}
+
+/// A one-day plan whose only day is a planned rest day.
+PersonalLearningPlan _planWithRestDay(DateTime restDay) {
+  final days = [
+    DailyPlan(
+      date: restDay,
+      dayNumber: 1,
+      priorityTopics: const [],
+      reviewQuestionIds: const [],
+      stretchGoalQuestionIds: const [],
+      targetQuestions: 0,
+      targetMinutes: 0,
+      isRestDay: true,
+    ),
+  ];
+  return PersonalLearningPlan(
+    studentId: 'test-student-id',
+    generatedAt: restDay,
+    dailyPlans: days,
+    summary: PlanSummary.fromDailyPlans(days),
+    recommendations: const [],
+  );
 }
 
 class _FailingSubjectRepo extends SubjectRepository {
@@ -364,12 +488,53 @@ class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
   }
 }
 
+/// #3969: a topic read can fail independently of the Hive box being open.
+class _FakeTopicRepository extends TopicRepository {
+  _FakeTopicRepository({this.topics = const [], this.failure});
+
+  final List<Topic> topics;
+  final String? failure;
+  final List<String> requestedSubjectIds = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    requestedSubjectIds.add(subjectId);
+    if (failure != null) return Result.failure(failure!);
+    return Result.success(
+      topics.where((t) => t.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+/// #3969: a prerequisite check that fails for specific topics only.
+class _FailingPrerequisiteCheckService extends _FakePrerequisiteCheckService {
+  _FailingPrerequisiteCheckService(this.failingTopicIds) : super(const {});
+
+  final Set<String> failingTopicIds;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkedTopicIds.add(topicId);
+    if (failingTopicIds.contains(topicId)) {
+      return Result.failure('prerequisite read failed');
+    }
+    return Result.success(const PrerequisiteCheckResult(isReady: true));
+  }
+}
+
 class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
   _FakeSourceRepository(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -401,10 +566,25 @@ Widget _buildTestApp({
   StudyProgressTracker? tracker,
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
+  TopicRepository? topicRepo,
   SourceRepository? sourceRepo,
+  ThemeData? theme,
+  Locale? locale,
+  TextScaler? textScaler,
+  SessionRepository? sessionRepo,
+  PlanRepository? planRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
+  final screen = PracticeScreen(prerequisiteCheckService: prerequisiteService);
+  final home = textScaler == null
+      ? screen
+      : Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+            child: screen,
+          ),
+        );
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsRepositoryNotifier(subjectRepo)),
@@ -421,15 +601,20 @@ Widget _buildTestApp({
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
-      sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+      sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
+      planRepositoryProvider.overrideWithValue(planRepo ?? _FakePlanRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      topicRepositoryProvider.overrideWithValue(
+        topicRepo ?? _FakeTopicRepository(),
+      ),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      home: PracticeScreen(prerequisiteCheckService: prerequisiteService),
+      locale: locale ?? const Locale('en'),
+      home: home,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : const [],
       onGenerateRoute: (settings) {
         if (settings.name == '/practice-session') {
@@ -460,24 +645,6 @@ Widget _buildTestApp({
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (_) {}
-    try { HiveInitializer.registerAdapters(); } catch (_) {}
-    try { await Hive.openBox('sessions_typed'); } catch (_) {}
-    try { await Hive.openBox('mastery_states'); } catch (_) {}
-    try { await Hive.openBox('questions'); } catch (_) {}
-    try { await Hive.openBox('attempts'); } catch (_) {}
-    try { await Hive.openBox('topics'); } catch (_) {}
-    try { await Hive.openBox('sources'); } catch (_) {}
-    try { await Hive.openBox('subjects'); } catch (_) {}
-  });
-  tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (_) {}
-    try { tempDir.deleteSync(recursive: true); } catch (_) {}
-  });
-
   group('PracticeScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       final box = _FakeSubjectBox();
@@ -498,6 +665,20 @@ void main() {
       expect(find.textContaining('No Practice'), findsWidgets);
       expect(find.text(_kAddSubjectsAndQuestions), findsOneWidget);
       expect(find.text(_kAddSubject), findsOneWidget);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final box = _FakeSubjectBox();
+      await tester.pumpWidget(_buildTestApp(subjectRepo: _FakeSubjectRepository(box)));
+      await tester.pumpAndSettle();
+
+      box.addSubject(Subject(id: 's1', name: 'Physics'));
+      ProviderScope.containerOf(tester.element(find.byType(PracticeScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text(_kAddSubjectsAndQuestions), findsNothing);
     });
 
     testWidgets('weak-areas failure logs warning and shows error snackbar',
@@ -685,6 +866,69 @@ void main() {
 
       expect(find.textContaining('Spaced Repetition'), findsWidgets);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    group('pending mistake review', () {
+      testWidgets(
+          'lists earlier-session mistakes and starts a redo session (#2898)',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+        final question = _makeQuestion(id: 'q1', subjectId: '1');
+        final qRepo = _FakeQuestionRepository([question]);
+        final attemptRepo = _FakeAttemptRepository([
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'test-student-id',
+            questionId: 'q1',
+            subjectId: '1',
+            isCorrect: false,
+            timestamp: DateTime(2026, 1, 1),
+            userAnswer: 'wrong',
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: qRepo,
+          attemptRepo: attemptRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        // The uncorrected mistake from the earlier session is reachable.
+        expect(find.text('Review Mistakes'), findsOneWidget);
+        expect(find.text('Question'), findsWidgets);
+
+        await tester.tap(find.text('Redo Incorrect Questions'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Practice Session'), findsOneWidget);
+      });
+
+      testWidgets('shows a message when there are no pending mistakes',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        expect(find.text('No mistakes to review'), findsOneWidget);
+      });
     });
 
     group('spaced repetition subject selector', () {
@@ -914,12 +1158,14 @@ void main() {
         box.addSubject(_subject(id: '1', name: 'Math'));
         final repo = _FakeSubjectRepository(box);
         final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final topicRepo = _FakeTopicRepository();
         final observer = TestNavigatorObserver();
 
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: repo,
           questionRepo: questionRepo,
           navigatorObserver: observer,
+          topicRepo: topicRepo,
         ));
         await tester.pumpAndSettle();
 
@@ -938,6 +1184,9 @@ void main() {
         final sessionPushes = observer.pushedRoutes
             .where((route) => route.settings.name == '/practice-session');
         expect(sessionPushes, hasLength(1));
+        // The launch resolved topics through the injected provider, never a
+        // directly constructed Hive-backed TopicRepository.
+        expect(topicRepo.requestedSubjectIds, ['1']);
         expect(find.text('Practice Session'), findsOneWidget);
       });
 
@@ -1073,6 +1322,49 @@ void main() {
       });
     });
 
+    group('activity refresh after session (#1731)', () {
+      testWidgets(
+          'returning from a practice session refreshes the activity section without pull-to-refresh',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final tracker = _ChangingTracker();
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'q1', subjectId: '1'),
+          ]),
+          scorer: FakeReadinessScorer(),
+          tracker: tracker,
+        ));
+        await tester.pumpAndSettle();
+
+        // First load shows the initial (stale-to-be) stats.
+        expect(tracker.calls, 1);
+        expect(find.text('10%'), findsWidgets);
+
+        // Start a practice session via the FAB subject selector and pop
+        // the session route, which runs _onSessionResult.
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Practice Session'), findsOneWidget);
+
+        Navigator.of(tester.element(find.text('Practice Session'))).pop();
+        await tester.pumpAndSettle();
+
+        // _loadActivity ran again: the new stats replace the old ones.
+        expect(tracker.calls, greaterThanOrEqualTo(2));
+        expect(find.text('85%'), findsOneWidget);
+        expect(find.text('42 questions'), findsOneWidget);
+        expect(find.text('10%'), findsNothing);
+      });
+    });
+
     group('no questions banner', () {
       testWidgets('shows no-questions banner when questions exist in repo but empty', (tester) async {
         final box = _FakeSubjectBox();
@@ -1102,6 +1394,115 @@ void main() {
 
         expect(find.textContaining('Questions Today'), findsWidgets);
         expect(find.textContaining('Due for Review'), findsWidgets);
+      });
+    });
+
+    group('KPI value scale', () {
+      Future<void> pumpScreen(
+        WidgetTester tester, {
+        required Size size,
+        double textScale = 1.0,
+        Locale locale = const Locale('en'),
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          tracker: _ActivityTracker(accuracy: 80, weeklyActivity: 25),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Finder cardFor(String label) =>
+          find.ancestor(of: find.text(label), matching: find.byType(MetricCard));
+      Finder valueTextFor(String label) =>
+          find.descendant(of: cardFor(label), matching: find.byType(Text)).first;
+      Finder valueBoxFor(String label) =>
+          find.ancestor(of: valueTextFor(label), matching: find.byType(FittedBox)).first;
+
+      /// Mismatches of the shared KPI value height (and per-row caption
+      /// baseline) for [labels]; empty means the layout is consistent. The
+      /// test asserts on the result so the assertion lives in the test body.
+      List<String> sharedValueHeightProblems(
+        WidgetTester tester,
+        List<String> labels, {
+        required int perRow,
+      }) {
+        final problems = <String>[];
+        final heights = [
+          for (final label in labels) tester.getSize(valueBoxFor(label)).height,
+        ];
+        for (final height in heights.skip(1)) {
+          if ((height - heights.first).abs() > 1.0) {
+            problems.add('$labels: $heights');
+          }
+        }
+        for (var start = 0; start < labels.length; start += perRow) {
+          final row = labels.skip(start).take(perRow).toList();
+          for (final label in row.skip(1)) {
+            final dy = tester.getTopLeft(find.text(label)).dy;
+            final firstDy = tester.getTopLeft(find.text(row.first)).dy;
+            if ((dy - firstDy).abs() > 1.0) {
+              problems.add(
+                'caption baseline of $label vs ${row.first}: $dy vs $firstDy',
+              );
+            }
+          }
+        }
+        return problems;
+      }
+
+      testWidgets('375px at 2.0x gives every activity KPI value one height', (tester) async {
+        await pumpScreen(tester, size: const Size(375, 800), textScale: 2.0);
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 2,
+          ),
+          isEmpty,
+        );
+      });
+
+      testWidgets('375px at 2.0x shares the value height in es too', (tester) async {
+        await pumpScreen(
+          tester,
+          size: const Size(375, 800),
+          textScale: 2.0,
+          locale: const Locale('es'),
+        );
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Precisión', 'Esta semana', 'Racha actual'],
+            perRow: 2,
+          ),
+          isEmpty,
+        );
+      });
+
+      testWidgets('1200px keeps every activity KPI value at full scale', (tester) async {
+        await pumpScreen(tester, size: const Size(1200, 800));
+        for (final label in ['Accuracy', 'This Week', 'Current Streak']) {
+          expect(
+            tester.getSize(valueBoxFor(label)).height,
+            closeTo(tester.getSize(valueTextFor(label)).height, 0.1),
+            reason: '$label is scaled down at 1200px',
+          );
+        }
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 3,
+          ),
+          isEmpty,
+        );
       });
     });
 
@@ -1909,6 +2310,189 @@ void main() {
       });
     });
 
+    // #3369: a failed launcher read must surface an error, not an empty
+    // state that tells the student there is nothing to practise.
+    group('failure-as-empty (#3369)', () {
+      Future<List<String>> tapAndCollectLogs(
+        WidgetTester tester, {
+        required String launcher,
+      }) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          await tester.ensureVisible(find.textContaining(launcher));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining(launcher));
+          await tester.pump();
+          await tester.pumpAndSettle();
+        } finally {
+          debugPrint = original;
+        }
+        return logs;
+      }
+
+      testWidgets('at-risk read failure shows error, not no-weak-areas',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingAtRiskMasteryService(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load at-risk questions')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('attempts read failure shows error, not insufficient',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          attemptRepo: _FailingAttemptRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load attempts for weak-areas practice')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('weak-topics read failure shows error, not empty state',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingWeakTopicsMasteryService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load weak topics')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('at-risk says when nothing was answered yet', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text(AppLocalizationsEn().noAnswersForWeakAreas), findsOneWidget);
+        expect(find.text(AppLocalizationsEn().noWeakAreasFound), findsNothing);
+      });
+
+      testWidgets('successful empty at-risk read keeps the empty message',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(const [], const [], [
+            MasteryState(
+              studentId: 'test-student-id',
+              topicId: 'strong',
+              lastAttempt: DateTime(2020),
+              lastUpdated: DateTime(2020),
+            ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsOneWidget,
+        );
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
+      });
+
+      testWidgets('successful weak-topics read keeps the insufficient message',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.textContaining('Need at least'), findsOneWidget);
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
+      });
+    });
+
     // #637: Source Practice used to ignore the selected source and serve an
     // arbitrary set of the whole subject.
     group('source practice (#637)', () {
@@ -2042,5 +2626,541 @@ void main() {
         expect(args.orderedQuestionIds, contains('original-q'));
       });
     });
+
+    // #227: from sm up each KPI card owns a full column, so the KPI ink must
+    // be centered in the card; at xs it must stay start-aligned as before.
+    group('KPI alignment (#227)', () {
+      // Painted KPI ink: icon + value (the FittedBox's fitted box, since the
+      // Text inside it reports its unscaled layout rect) + label text.
+      Rect inkBounds(WidgetTester tester, Finder card) {
+        final rects = <Rect>[];
+        void add(Finder finder) {
+          for (final element in finder.evaluate()) {
+            final box = element.renderObject! as RenderBox;
+            rects.add(box.localToGlobal(Offset.zero) & box.size);
+          }
+        }
+
+        add(find.descendant(of: card, matching: find.byType(Icon)));
+        add(find.descendant(of: card, matching: find.byType(FittedBox)));
+        for (final element
+            in find.descendant(of: card, matching: find.byType(Text)).evaluate()) {
+          if (element.findAncestorWidgetOfExactType<FittedBox>() != null) {
+            continue;
+          }
+          final box = element.renderObject! as RenderBox;
+          rects.add(box.localToGlobal(Offset.zero) & box.size);
+        }
+        return rects.reduce((a, b) => a.expandToInclude(b));
+      }
+
+      for (final width in [375.0, 768.0, 1200.0, 1920.0]) {
+        final xs = width < ResponsiveUtils.xsMax;
+        testWidgets(
+            'KPI ink ${xs ? 'hugs the start' : 'is centered'} at ${width.toInt()}px',
+            (tester) async {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+          await tester.pumpWidget(
+            _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+          );
+          await tester.pumpAndSettle();
+
+          final cards = find.byType(MetricCard);
+          expect(cards, findsWidgets);
+          for (var i = 0; i < cards.evaluate().length; i++) {
+            final card = cards.at(i);
+            final cardRect = tester.getRect(
+              find.descendant(
+                of: card,
+                matching: find.byType(GradientContainer),
+              ),
+            );
+            final ink = inkBounds(tester, card);
+            if (xs) {
+              // The wrapped label already spans the card width at 375px, so
+              // the union center cannot distinguish alignment; the icon is
+              // the unambiguous start-aligned child.
+              final icon = tester.getRect(
+                find.descendant(of: card, matching: find.byType(Icon)),
+              );
+              expect(icon.center.dx, lessThan(cardRect.center.dx - 8),
+                  reason: 'KPI card $i should stay start-aligned at '
+                      '${width}px');
+            } else {
+              expect(
+                (ink.center.dx - cardRect.center.dx).abs(),
+                lessThanOrEqualTo(8),
+                reason: 'KPI card $i should be centered at ${width}px',
+              );
+            }
+          }
+        });
+      }
+
+      testWidgets('streak bridges a planned rest day (#3958)', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final now = DateTime.now();
+        final restDay = DateTime(now.year, now.month, now.day - 1);
+        final studyDay = DateTime(now.year, now.month, now.day - 2);
+        final planRepo = _FakePlanRepository()
+          ..plan = _planWithRestDay(restDay);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            planRepo: planRepo,
+            sessionRepo: _FakeSessionRepository([
+              Session(
+                id: 'study-before-rest',
+                studentId: 'test-student-id',
+                startTime: studyDay.add(const Duration(hours: 9)),
+                actualDurationMs: 10 * 60 * 1000,
+                completed: true,
+              ),
+            ]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Without the rest day the walk would see yesterday missing and
+        // report 0; the planned rest day keeps the run before it.
+        expect(
+          find.ancestor(
+            of: find.text('1 day'),
+            matching: find.byType(MetricCard),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('KPI content stays centered and overflow-free at 2.0x text',
+          (tester) async {
+        tester.view.physicalSize = const Size(768, 800);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(
+          _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+        );
+        await tester.pumpAndSettle();
+
+        final cards = find.byType(MetricCard);
+        expect(cards, findsWidgets);
+        for (var i = 0; i < cards.evaluate().length; i++) {
+          final card = cards.at(i);
+          final cardRect = tester.getRect(
+            find.descendant(of: card, matching: find.byType(GradientContainer)),
+          );
+          final ink = inkBounds(tester, card);
+          expect(
+            (ink.center.dx - cardRect.center.dx).abs(),
+            lessThanOrEqualTo(8),
+            reason: 'KPI card $i should be centered at 2.0x text',
+          );
+        }
+        expect(tester.takeException(), isNull);
+      });
+    });
   });
+
+  group('PracticeScreen - Recent Sessions row (#231)', () {
+    Session recentSession() => Session(
+          id: 'session-recent-1',
+          studentId: 'test-student-id',
+          subjectId: '1',
+          startTime: DateTime(2025, 1, 3, 9),
+          endTime: DateTime(2025, 1, 3, 9, 30),
+          completed: true,
+          questionsAnswered: 10,
+          correctAnswers: 8,
+        );
+
+    Future<void> pumpWithSession(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Mathematics'));
+      await tester.pumpWidget(_buildTestApp(
+        subjectRepo: _FakeSubjectRepository(box),
+        sessionRepo: _FakeSessionRepository([recentSession()]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder recentRow() => find
+        .ancestor(of: find.text('80%'), matching: find.byType(Row))
+        .first;
+
+    testWidgets(
+        'desktop groups metadata with the subject and emphasizes the score',
+        (tester) async {
+      await pumpWithSession(tester, const Size(1200, 2000));
+
+      expect(find.text('Recent Sessions'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
+
+      final texts = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .evaluate()
+          .map((e) => e.widget as Text)
+          .toList();
+      // Subject, date and score in reading order.
+      expect(texts, hasLength(3));
+      expect(texts.first.data, 'Mathematics');
+
+      final subjectStyle = texts[0].style!;
+      final dateStyle = texts[1].style!;
+      final scoreStyle = texts[2].style!;
+      expect(subjectStyle.color, isNot(dateStyle.color));
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(
+        scoreStyle.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
+
+      // Metadata follows the subject instead of the far edge.
+      final dateDx = tester.getTopLeft(find.text(texts[1].data!)).dx;
+      expect(dateDx, lessThan(600));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phone keeps the metadata right-aligned', (tester) async {
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      expect(find.text('80%'), findsOneWidget);
+      final dateText = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .at(1);
+      final dateDx = tester.getTopLeft(dateText).dx;
+      expect(dateDx, greaterThan(187));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('large text stacks a demoted date under an emphasized score',
+        (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      final scoreFinder = find.text('80%');
+      expect(scoreFinder, findsOneWidget);
+      final scoreStyle = tester.widget<Text>(scoreFinder).style!;
+
+      final wrap = find
+          .ancestor(of: scoreFinder, matching: find.byType(Wrap))
+          .first;
+      final dateStyle = tester
+          .widget<Text>(
+            find.descendant(of: wrap, matching: find.byType(Text)).first,
+          )
+          .style!;
+
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(dateStyle.color, scoreStyle.color);
+      expect(tester.takeException(), isNull);
+    });
+  });
+    group('mastery chips (#230)', () {
+      final mastery = [
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'weak-topic',
+          accuracy: 0.3,
+          totalAttempts: 5,
+          correctAttempts: 1,
+          masteryLevel: MasteryLevel.novice,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'medium-topic',
+          accuracy: 0.6,
+          totalAttempts: 10,
+          correctAttempts: 6,
+          masteryLevel: MasteryLevel.proficient,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'strong-topic',
+          accuracy: 0.9,
+          totalAttempts: 15,
+          correctAttempts: 13,
+          masteryLevel: MasteryLevel.expert,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+      ];
+
+      Widget masteryApp({Locale? locale, TextScaler? textScaler}) {
+        return _buildTestApp(
+          subjectRepo: _FakeSubjectRepository(
+            _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math')),
+          ),
+          masteryService: _FakeMasteryGraphService(const [], const [], mastery),
+          locale: locale,
+          textScaler: textScaler,
+        );
+      }
+
+      // Diameter of the leading level dot (StatusBadge.indicatorSize).
+      const double dotDiameter = 8;
+
+      Finder indicatorDots() => find.descendant(
+        of: find.byType(StatusBadge),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is SizedBox &&
+              widget.width == dotDiameter &&
+              widget.child is DecoratedBox,
+        ),
+      );
+
+      Finder chipOf(Finder dot) =>
+          find.ancestor(of: dot, matching: find.byType(StatusBadge)).first;
+
+      testWidgets('each level carries a full-opacity dot on a neutral chip', (
+        tester,
+      ) async {
+        await tester.pumpWidget(masteryApp());
+        await tester.pumpAndSettle();
+
+        final scheme = Theme.of(
+          tester.element(find.byType(PracticeScreen)),
+        ).colorScheme;
+
+        final dots = indicatorDots();
+        expect(dots, findsNWidgets(3));
+        final dotColors = <Color>[];
+        for (var i = 0; i < 3; i++) {
+          final dot = dots.at(i);
+          final sized = tester.widget<SizedBox>(dot);
+          expect(sized.height, dotDiameter);
+          final decoration =
+              (sized.child! as DecoratedBox).decoration as BoxDecoration;
+          expect(decoration.shape, BoxShape.circle);
+          expect(decoration.color!.a, 1.0);
+          dotColors.add(decoration.color!);
+
+          final chip = chipOf(dot);
+          final label = tester.widget<Text>(
+            find.descendant(of: chip, matching: find.byType(Text)).first,
+          );
+          expect(label.style!.color, scheme.onSurface);
+
+          // The chip itself is neutral: no level tint behind the label.
+          final chipBackground =
+              (tester
+                          .widget<DecoratedBox>(
+                            find
+                                .descendant(
+                                  of: chip,
+                                  matching: find.byType(DecoratedBox),
+                                )
+                                .first,
+                          )
+                          .decoration
+                      as BoxDecoration)
+                  .color;
+          expect(chipBackground, scheme.surfaceContainerHighest);
+        }
+        // The three levels are carried by the full-opacity dot colors.
+        expect(dotColors.toSet(), {
+          scheme.error,
+          scheme.tertiary,
+          scheme.primary,
+        });
+
+        // The levels stay distinguishable: every dot pair differs by at
+        // least 12/255 in one channel.
+        for (var i = 0; i < dotColors.length; i++) {
+          for (var j = i + 1; j < dotColors.length; j++) {
+            final a = dotColors[i];
+            final b = dotColors[j];
+            final maxDelta =
+                [
+                  (a.r - b.r).abs(),
+                  (a.g - b.g).abs(),
+                  (a.b - b.b).abs(),
+                ].reduce((x, y) => x > y ? x : y) *
+                255;
+            expect(maxDelta, greaterThanOrEqualTo(12));
+          }
+        }
+      });
+
+      testWidgets('desktop keeps the same chip colors and heights', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(375, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(masteryApp());
+        await tester.pumpAndSettle();
+
+        List<double> chipHeights() => [
+          for (var i = 0; i < indicatorDots().evaluate().length; i++)
+            tester.getSize(chipOf(indicatorDots().at(i))).height,
+        ];
+        List<Color> chipColors() => [
+          for (var i = 0; i < indicatorDots().evaluate().length; i++)
+            (tester
+                        .widget<DecoratedBox>(
+                          find.descendant(
+                            of: indicatorDots().at(i),
+                            matching: find.byType(DecoratedBox),
+                          ),
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .color!,
+        ];
+
+        final phoneHeights = chipHeights();
+        final phoneColors = chipColors();
+        expect(phoneHeights, hasLength(3));
+
+        tester.view.physicalSize = const Size(1200, 900);
+        await tester.pumpAndSettle();
+
+        expect(chipHeights(), phoneHeights);
+        expect(chipColors(), phoneColors);
+      });
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        testWidgets(
+          '${locale.languageCode} phone 2.0x text scale wraps the chip row '
+          'without overflow',
+          (tester) async {
+            tester.view.physicalSize = const Size(375, 900);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            await tester.pumpWidget(
+              masteryApp(locale: locale, textScaler: TextScaler.linear(2)),
+            );
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(indicatorDots(), findsNWidgets(3));
+            for (var i = 0; i < 3; i++) {
+              expect(
+                tester.getSize(chipOf(indicatorDots().at(i))).width,
+                lessThanOrEqualTo(375),
+              );
+            }
+          },
+        );
+      }
+    });
+
+    // #3969: a failed topic or prerequisite read must abort the launch
+    // instead of being treated as "no topics, no prerequisites".
+    group('prerequisite gate failures (#3969)', () {
+      Future<void> pumpPractice(
+        WidgetTester tester, {
+        required _FakeTopicRepository topicRepo,
+        PrerequisiteCheckService? prerequisiteService,
+        NavigatorObserver? observer,
+      }) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          navigatorObserver: observer,
+          prerequisiteService: prerequisiteService,
+          topicRepo: topicRepo,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Iterable<Route<dynamic>> sessionPushes(TestNavigatorObserver observer) =>
+          observer.pushedRoutes
+              .where((route) => route.settings.name == '/practice-session');
+
+      testWidgets(
+          'topic read failure reports an error and does not start practice',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final topicRepo = _FakeTopicRepository(failure: 'topics unavailable');
+        await pumpPractice(
+          tester,
+          topicRepo: topicRepo,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(topicRepo.requestedSubjectIds, contains('1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets(
+          'prerequisite check failure for one topic aborts the launch',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final prereq = _FailingPrerequisiteCheckService({'t1'});
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: prereq,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(prereq.checkedTopicIds, contains('t1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets('successful reads still start practice', (tester) async {
+        final observer = TestNavigatorObserver();
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: _FakePrerequisiteCheckService(const {}),
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(sessionPushes(observer), hasLength(1));
+      });
+    });
 }

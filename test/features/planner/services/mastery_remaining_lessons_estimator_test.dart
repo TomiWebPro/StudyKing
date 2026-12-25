@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 
 void main() {
@@ -135,6 +136,102 @@ void main() {
       ]);
       // (1.0 + 0.0) / 2 = 0.5
       expect(result.data!.masteryProgress, closeTo(0.5, 0.0001));
+    });
+  });
+
+  group('lesson pacing (#3313)', () {
+    test('due questions delegate to the supplied pace', () {
+      const pace = QuestionPace(minutesPerQuestion: 1.0, sampleSize: 12);
+      final noDue = MasteryRemainingLessonsEstimator.estimateForTopic(
+        const RemainingLessonsTopicInput(
+          masteryLevel: MasteryLevel.developing,
+        ),
+        lessonDurationMinutes: 30,
+        pace: pace,
+      );
+      final withDue = MasteryRemainingLessonsEstimator.estimateForTopic(
+        const RemainingLessonsTopicInput(
+          masteryLevel: MasteryLevel.developing,
+          dueQuestionCount: 10,
+        ),
+        lessonDurationMinutes: 30,
+        pace: pace,
+      );
+      // 30 questions per lesson -> ceil(10/30) = 1.
+      expect(withDue.data!.lessonsRemaining - noDue.data!.lessonsRemaining, 1);
+      expect(withDue.data!.paceIsAssumed, isFalse);
+      expect(withDue.data!.paceSampleSize, 12);
+    });
+
+    test('duration changes the due-question conversion at a fixed pace', () {
+      const pace = QuestionPace(minutesPerQuestion: 2.0);
+      const input = RemainingLessonsTopicInput(
+        masteryLevel: MasteryLevel.developing,
+        dueQuestionCount: 10,
+      );
+      final short = MasteryRemainingLessonsEstimator.estimateForTopic(
+        input,
+        lessonDurationMinutes: 15,
+        pace: pace,
+      );
+      final long = MasteryRemainingLessonsEstimator.estimateForTopic(
+        input,
+        lessonDurationMinutes: 60,
+        pace: pace,
+      );
+      // 8 questions per lesson -> 2 lessons vs 30 -> 1.
+      expect(short.data!.lessonsRemaining - long.data!.lessonsRemaining, 1);
+    });
+
+    test('sparse pace is flagged as assumed', () {
+      final result = MasteryRemainingLessonsEstimator.estimateForTopic(
+        const RemainingLessonsTopicInput(
+          masteryLevel: MasteryLevel.developing,
+          dueQuestionCount: 4,
+        ),
+        lessonDurationMinutes: 30,
+        pace: const QuestionPace(minutesPerQuestion: 1.5, sampleSize: 2),
+      );
+
+      expect(result.data!.paceIsAssumed, isTrue);
+      expect(result.data!.paceSampleSize, 2);
+    });
+
+    test('no due questions never flags the pace', () {
+      final result = MasteryRemainingLessonsEstimator.estimateForTopic(
+        const RemainingLessonsTopicInput(masteryLevel: MasteryLevel.developing),
+        lessonDurationMinutes: 30,
+        pace: const QuestionPace.fallback(),
+      );
+
+      expect(result.data!.paceIsAssumed, isFalse);
+    });
+
+    test('subject estimate sums the per-topic range', () {
+      const pace = QuestionPace(
+        minutesPerQuestion: 1.5,
+        standardErrorMinutes: 0.5,
+        sampleSize: 12,
+      );
+      final result = MasteryRemainingLessonsEstimator.estimateForSubject(
+        const [
+          RemainingLessonsTopicInput(
+            masteryLevel: MasteryLevel.developing,
+            dueQuestionCount: 100,
+          ),
+          RemainingLessonsTopicInput(
+            masteryLevel: MasteryLevel.novice,
+            dueQuestionCount: 7,
+          ),
+        ],
+        lessonDurationMinutes: 30,
+        pace: pace,
+      );
+
+      expect(result.data!.lessonsRemainingMax,
+          greaterThan(result.data!.lessonsRemainingMin));
+      expect(result.data!.lessonsRemaining,
+          result.data!.lessonsRemainingMax);
     });
   });
 }

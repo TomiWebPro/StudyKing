@@ -18,6 +18,24 @@ Widget buildApp(Widget widget, {TestNavigatorObserver? navigatorObserver}) {
   );
 }
 
+/// Two-page [TabBarView] so a test can switch a page offscreen and back,
+/// which disposes it unless its State opts into keep-alive.
+Widget buildTabbedApp(Widget first) {
+  return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
+    home: DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        body: TabBarView(
+          children: [first, const Center(child: Text('Other tab'))],
+        ),
+      ),
+    ),
+  );
+}
+
 void _setLargeViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 1920);
   tester.view.devicePixelRatio = 1.0;
@@ -189,6 +207,53 @@ void main() {
     }
   });
 
+  testWidgets('phone keeps the screen gutter, desktop the 840 column', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // (viewport width, expected grid width, expected gutter)
+    const cases = [(375.0, 351.0, 12.0), (1200.0, 840.0, 32.0)];
+    for (final (width, expectedGrid, gutter) in cases) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        buildApp(
+          CalendarViewWidget(
+            key: ValueKey(width),
+            plan: createEmptyPlan(),
+            asOf: DateTime(2026, 6, 15),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grid = find.byType(GridView);
+      expect(tester.getSize(grid).width, expectedGrid, reason: '$width px');
+      expect(
+        tester.getTopLeft(grid).dx,
+        (width - expectedGrid) / 2,
+        reason: 'grid stays centred at $width px',
+      );
+      // Month header chevrons stay inside the gutter.
+      expect(
+        tester.getTopLeft(find.byIcon(Icons.chevron_left)).dx,
+        greaterThanOrEqualTo(gutter),
+      );
+      expect(
+        tester.getTopRight(find.byIcon(Icons.chevron_right)).dx,
+        lessThanOrEqualTo(width - gutter),
+      );
+      // Weekday headers stay centred over their day columns.
+      const prefixes = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      for (var i = 0; i < prefixes.length; i++) {
+        expect(
+          tester.getCenter(find.textContaining(prefixes[i])).dx,
+          closeTo(tester.getTopLeft(grid).dx + (i + 0.5) * expectedGrid / 7, 1),
+          reason: '${prefixes[i]} header over column $i at $width px',
+        );
+      }
+    }
+  });
+
   setUp(() async {
     Intl.defaultLocale = 'en';
     await initializeDateFormatting();
@@ -301,6 +366,33 @@ void main() {
       await tester.tap(find.byIcon(Icons.chevron_right));
       await tester.pumpAndSettle();
       expect(find.text(nextExpected), findsOneWidget);
+    });
+
+    testWidgets('browsed month survives a tab round-trip (keep-alive)',
+        (tester) async {
+      _setLargeViewport(tester);
+      final now = DateTime.now();
+      final nextMonth = DateTime(now.year, now.month + 1);
+      await tester.pumpWidget(buildTabbedApp(
+        CalendarViewWidget(plan: createPlan()),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      expect(find.text(DateFormat.yMMM().format(nextMonth)), findsOneWidget);
+
+      final controller = DefaultTabController.of(
+        tester.element(find.byType(TabBarView)),
+      );
+      controller.animateTo(1);
+      await tester.pumpAndSettle();
+      controller.animateTo(0);
+      await tester.pumpAndSettle();
+
+      // Without AutomaticKeepAliveClientMixin the offscreen page is
+      // disposed and `_currentMonth` is re-seeded to the current month.
+      expect(find.text(DateFormat.yMMM().format(nextMonth)), findsOneWidget);
     });
 
     testWidgets('renders day headers', (tester) async {

@@ -1,4 +1,10 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -14,6 +20,7 @@ import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -21,6 +28,8 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_topics_tab.dart';
@@ -32,11 +41,17 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Test/preview override for the current student id, forwarded to the
+  /// history/stats tabs so their sessions are scoped per student (#1774)
+  /// without touching the StudentIdService singleton in widget tests.
+  final String? fixedStudentId;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.fixedStudentId,
   });
 
   @override
@@ -62,7 +77,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.initState();
     _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
-    _loadSourceCount();
+    unawaited(_loadSourceCount());
   }
 
   Future<void> _loadSourceCount() async {
@@ -116,16 +131,43 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
+    final archive = R99Style.maybeOf(context);
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
+            expandedHeight: archive != null
+                ? null
+                : (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
             floating: false,
             pinned: true,
-            backgroundColor: color.withValues(alpha: 0.1),
-            flexibleSpace: FlexibleSpaceBar(
+            backgroundColor: archive?.background ?? color.withValues(alpha: 0.1),
+            // The volume itself: its binding, its title, its shelf mark.
+            toolbarHeight: archive == null
+                ? kToolbarHeight
+                : MediaQuery.textScalerOf(context).scale(92).clamp(92.0, 168.0),
+            titleSpacing: archive == null
+                ? null
+                : Navigator.canPop(context)
+                ? 4
+                : 24,
+            title: archive == null ? null : _volume(theme, archive, color),
+            actions: archive == null
+                ? null
+                : [
+                    Semantics(
+                      label: l10n.settings,
+                      child: IconButton(
+                        key: _menuButton,
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: l10n.moreOptions,
+                        onPressed: _showMoreOptions,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+            flexibleSpace: archive != null ? null : FlexibleSpaceBar(
               title: Text(
                                     _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -210,14 +252,11 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     ],
                                   ),
                                 ),
-                                Semantics(
-                                  label: l10n.settings,
-                                  child: IconButton(
-                                    icon: const Icon(Icons.more_vert),
-                                    color: theme.colorScheme.onPrimary,
-                                    tooltip: l10n.moreOptions,
-                                    onPressed: () => _showMoreOptions(),
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.more_vert),
+                                  color: theme.colorScheme.onPrimary,
+                                  tooltip: l10n.moreOptions,
+                                  onPressed: () => _showMoreOptions(),
                                 ),
                               ],
                             ),
@@ -240,7 +279,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
                 Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
                 Tab(icon: const Icon(Icons.topic), text: l10n.topics),
-                Tab(icon: const Icon(Icons.source), text: l10n.sources),
+                Tab(
+                  icon: const Icon(Icons.description_outlined),
+                  text: l10n.sources,
+                ),
                 Tab(icon: const Icon(Icons.history), text: l10n.historyTab),
                 Tab(icon: const Icon(Icons.bar_chart), text: l10n.statsTab),
               ],
@@ -269,10 +311,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     subjectId: widget.subject.id,
                     onSessionTap: (session) => _showSessionDetails(session),
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                   SubjectStatsTab(
                     subjectId: widget.subject.id,
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                 ],
               ),
@@ -282,6 +326,39 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       ),
     );
   }
+
+  Widget _volume(ThemeData theme, R99Style style, Color cloth) => Row(
+    spacing: 18,
+    children: [
+      R99Spine(color: cloth, width: 18, height: 66, tag: _subject.id),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _subject.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: style.text,
+                height: 1.12,
+              ),
+            ),
+            if (_subject.code case final code?)
+              Text(
+                code,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: style.textMuted,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   void _startPractice({required bool isSpacedRepetition}) {
     if (!mounted) return;
@@ -295,13 +372,64 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
+  final _menuButton = GlobalKey();
+
+  /// Shows [entries] in a sheet. On a wide window the foot of it is far from
+  /// the button, so there the 1999 interface opens them right below that.
+  void _openMenu(WidgetBuilder entries) {
+    final button = _menuButton.currentContext?.findRenderObject();
+    if (button is! RenderBox || MediaQuery.sizeOf(context).width < 700) {
+      showModalBottomSheet(context: context, builder: entries);
+      return;
+    }
+    final corner = button.localToGlobal(button.size.bottomRight(Offset.zero));
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.transparent,
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      transitionBuilder: (context, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+      pageBuilder: (context, animation, _) => LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          children: [
+            PositionedDirectional(
+              top: corner.dy + 4,
+              end: Directionality.of(context) == TextDirection.rtl
+                  ? corner.dx - button.size.width
+                  : constraints.maxWidth - corner.dx,
+              width: 300,
+              child: SizeTransition(
+                sizeFactor: CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                ),
+                alignment: Alignment.topCenter,
+                child: Material(
+                  color: Theme.of(context).popupMenuTheme.color,
+                  shape: Theme.of(context).popupMenuTheme.shape,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: entries(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showMoreOptions() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
-      context: context,
+    _openMenu(
       // StatefulBuilder so the source entry can switch between the count,
       // the failure/retry row and nothing when a retry finishes (#2246).
-      builder: (context) => StatefulBuilder(
+      (context) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -332,7 +460,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Semantics(
                   label: l10n.viewSources,
                   child: ListTile(
-                    leading: const Icon(Icons.source),
+                    leading: const Icon(Icons.description_outlined),
                     title: Text(l10n.sourcesCountLabel(_sourceCount)),
                     onTap: () {
                       Navigator.pop(context);
@@ -478,28 +606,54 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
 
   Future<void> _confirmDelete() async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteSubject),
-        content: Text(l10n.deleteSubjectConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: AppTheme.destructiveButtonStyle(context),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
     try {
       final repo = await ref.read(subjectsRepositoryProvider.future);
-      final deleteResult = await repo.delete(widget.subject.id);
+      // Count first so the dialog can say exactly what a delete destroys and
+      // what history it keeps. A failed read must not be shown as "nothing
+      // to delete" (#2246 pattern).
+      final dependentsResult = await repo.getDependents(_subject.id);
+      if (!mounted) return;
+      if (dependentsResult.isFailure) {
+        _logger.w(
+            'Failed to read dependents of subject ${_subject.id}: ${dependentsResult.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
+      final dependents = dependentsResult.data!;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.deleteSubject),
+          content: Text(
+            dependents.isEmpty
+                ? l10n.deleteSubjectConfirmation
+                : l10n.deleteSubjectDependents(
+                    dependents.topics,
+                    dependents.lessons,
+                    dependents.questions,
+                    dependents.sources,
+                    dependents.masteryStates,
+                    dependents.sessions,
+                    dependents.attempts,
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: AppTheme.destructiveButtonStyle(context),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final deleteResult = await repo.deleteSubject(_subject.id);
       if (deleteResult.isFailure) {
         _logger.w('Delete subject failed: ${deleteResult.error}');
         if (!mounted) return;
@@ -508,11 +662,27 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
         );
         return;
       }
+      final report = deleteResult.data!;
+      // The subject row and its provider are gone: drop cached reads so no
+      // surface keeps rendering the deleted subject or its topic titles.
+      ref.invalidate(subjectsRepositoryProvider);
+      ref.invalidate(topicTitlesProvider);
+      ref.read(subjectsRevisionProvider.notifier).state++;
       if (!mounted) return;
       _refreshSubjects();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.deleteSubject)),
-      );
+      if (report.hasFailures) {
+        // The subject is deleted but part of its content could not be
+        // cleaned up: surface it instead of a silent success.
+        _logger.w(
+            'Subject ${_subject.id} deleted with cleanup failures: ${report.failures}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.deleteSubject)),
+        );
+      }
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
@@ -531,6 +701,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.sessionDetails),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -542,12 +713,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             if (correct > 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(l10n.correctOf(correct, questions)),
-                  ],
-                ),
+                child: Text(l10n.correctOf(correct, questions)),
               ),
           ],
         ),
@@ -565,10 +731,18 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label),
-          Text(value, style: const TextStyle(fontWeight: AppWeight.emphasis)),
+          Expanded(child: Text(label)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: AppWeight.emphasis),
+            ),
+          ),
         ],
       ),
     );
@@ -597,7 +771,11 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
 
 class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
   static final Logger _logger = const Logger('SubjectDetailScreen.SubjectSourcesTab');
-  SourceRepository get _sourceRepo => widget.sourceRepository ?? SourceRepository();
+  // One repository instance for the whole tab lifetime; falls back to the
+  // shared ingestion provider instead of constructing a new repository on
+  // every access.
+  late final SourceRepository _sourceRepo =
+      widget.sourceRepository ?? ref.read(ingestionSourceRepositoryProvider);
   List<_SourceItem> _items = [];
   bool _isLoading = true;
   bool _loadFailed = false;
@@ -718,7 +896,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: statusColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: AppRadius.circularXs,
                       ),
                       child: Text(
                         processingStatusLabel(item.status, l10n),

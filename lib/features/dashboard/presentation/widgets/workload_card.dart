@@ -46,6 +46,14 @@ class WorkloadCard extends StatelessWidget {
     }
 
     final totalLessons = workload!.estimatedLessonsRemaining;
+    final hasRange =
+        workload!.estimatedLessonsMax > workload!.estimatedLessonsMin;
+    // Round up (#2056): the estimator returns fractional lessons (e.g.
+    // 0.625) and truncating showed "0 lessons" while topics still needed
+    // attention. A non-zero estimate must never display as zero.
+    final singleLessons = workload!.estimatedLessonsMax > 0
+        ? workload!.estimatedLessonsMax
+        : totalLessons.ceil();
     final topicsNeedingAttention = workload!.topicWorkloads
         .where((t) => t.estimatedLessonsRemaining > 0)
         .toList();
@@ -63,7 +71,12 @@ class WorkloadCard extends StatelessWidget {
                 text: TextSpan(
                   style: AppTheme.kpiStyle(context),
                   children: [
-                    TextSpan(text: l10n.lessonsCount(totalLessons.toInt())),
+                    TextSpan(
+                      text: hasRange
+                          ? l10n.lessonsRange(workload!.estimatedLessonsMin,
+                              workload!.estimatedLessonsMax)
+                          : l10n.lessonsCount(singleLessons),
+                    ),
                   ],
                 ),
               ),
@@ -76,6 +89,15 @@ class WorkloadCard extends StatelessWidget {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
+          if (workload!.paceIsAssumed) ...[
+            const SizedBox(height: 4),
+            Text(
+              l10n.lessonPaceAssumed,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           if (topicsNeedingAttention.isNotEmpty) ...[
             const SizedBox(height: 12),
             ...topicsNeedingAttention

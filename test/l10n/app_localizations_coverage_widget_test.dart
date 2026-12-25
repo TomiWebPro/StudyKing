@@ -170,9 +170,6 @@ void main() {
                     Text(l10n.suggestedPromptQuiz),
                     Text(l10n.suggestedPromptMath),
                     Text(l10n.semanticsMessageInput),
-                    Text(l10n.fallbackExplainResponse),
-                    Text(l10n.fallbackQuizResponse),
-                    Text(l10n.fallbackMathResponse),
                     Text(l10n.fallbackGeneralResponse),
                   ],
                 ),
@@ -260,7 +257,7 @@ void main() {
       );
 
       expect(find.text('StudyKing'), findsOneWidget);
-      expect(find.text('v1.0.0'), findsOneWidget);
+      expect(find.text('Version unavailable'), findsOneWidget);
       expect(find.text('\u00a9 2026 StudyKing.'), findsOneWidget);
       expect(find.text('unknown-model'), findsOneWidget);
       expect(find.text('Unknown'), findsOneWidget);

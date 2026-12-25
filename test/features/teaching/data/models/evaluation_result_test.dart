@@ -70,6 +70,37 @@ void main() {
       );
     });
 
+    group('fromJson rejects out-of-range scores (#2110)', () {
+      test('rejects a 0-100 scale score (85)', () {
+        expect(
+          () => EvaluationResult.fromJson({'score': 85, 'explanation': 'x'}),
+          throwsFormatException,
+        );
+      });
+
+      test('rejects a negative score (-1)', () {
+        expect(
+          () => EvaluationResult.fromJson({'score': -1, 'explanation': 'x'}),
+          throwsFormatException,
+        );
+      });
+
+      test('rejects a score above 1 (1.5)', () {
+        expect(
+          () => EvaluationResult.fromJson({'score': 1.5, 'explanation': 'x'}),
+          throwsFormatException,
+        );
+      });
+
+      test('accepts the 0..1 boundary and interior values', () {
+        for (final value in <num>[0, 0.0, 0.5, 0.7, 1, 1.0]) {
+          final result =
+              EvaluationResult.fromJson({'score': value, 'explanation': 'x'});
+          expect(result.score, value.toDouble());
+        }
+      });
+    });
+
     test('fromJson defaults missing optional fields when score is present', () {
       final result = EvaluationResult.fromJson({'score': 0.5});
       expect(result.score, 0.5);
@@ -80,12 +111,12 @@ void main() {
 
     test('fromJson handles int values for score and partialCredit', () {
       final result = EvaluationResult.fromJson({
-        'score': 8,
+        'score': 1,
         'explanation': 'Int score',
-        'partialCredit': 2,
+        'partialCredit': 1,
       });
-      expect(result.score, 8.0);
-      expect(result.partialCredit, 2.0);
+      expect(result.score, 1.0);
+      expect(result.partialCredit, 1.0);
     });
 
     test('fromJson handles int values in conceptBreakdown', () {
@@ -279,6 +310,62 @@ void main() {
         'correctAnswer': null,
       });
       expect(result.correctAnswer, isNull);
+    });
+
+    test('fromJson drops non-string options instead of deferring a cast error', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.9,
+        'explanation': 'Great.',
+        'options': ['Alpha', 42, null, true, 'Beta'],
+      });
+      // Iterating must not throw a later TypeError.
+      expect(result.options, ['Alpha', 'Beta']);
+      expect(result.options!.join(','), 'Alpha,Beta');
+    });
+
+    test('fromJson yields null conceptBreakdown for a List-shaped value', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': [0.5, 0.9],
+      });
+      expect(result.conceptBreakdown, isNull);
+      expect(result.score, 0.7);
+    });
+
+    test('fromJson yields null conceptBreakdown for string scores', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': {'A': 'high', 'B': 'low'},
+      });
+      expect(result.conceptBreakdown, isNull);
+    });
+
+    test('fromJson keeps valid conceptBreakdown entries and drops malformed ones', () {
+      final result = EvaluationResult.fromJson({
+        'score': 0.7,
+        'explanation': 'OK',
+        'conceptBreakdown': {'A': 0.5, 'B': 'high', 3: 0.2},
+      });
+      expect(result.conceptBreakdown, {'A': 0.5});
+    });
+
+    test('fromJson does not throw on malformed non-score scalar fields', () {
+      // Score keeps master's strict contract (#2110, covered above); the
+      // remaining scalars degrade instead of throwing a deferred cast error.
+      final result = EvaluationResult.fromJson({
+        'score': 0.5,
+        'explanation': 42,
+        'partialCredit': 'half',
+        'correctAnswer': 42,
+        'type': 42,
+      });
+      expect(result.score, 0.5);
+      expect(result.explanation, '');
+      expect(result.partialCredit, isNull);
+      expect(result.correctAnswer, isNull);
+      expect(result.exerciseType, isNull);
     });
   });
 }

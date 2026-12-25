@@ -130,6 +130,14 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsNothing);
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
+
+      // Retry re-runs the read (the unawaited reload) and the section
+      // recovers to the caught-up state once the fake succeeds.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
   });
 }

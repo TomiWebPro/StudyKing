@@ -61,7 +61,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -118,9 +117,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
 import 'package:studyking/features/lessons/presentation/topic_list_screen.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
-import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
-import 'package:studyking/features/practice/presentation/screens/review_answers_screen.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -141,7 +138,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
+import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
 
@@ -152,7 +149,7 @@ import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_h
 /// Wraps a screen in the app theme for the current matrix cell. Locale,
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
-  data: theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+  data: goldenTheme(theme),
   child: screen,
 );
 
@@ -237,7 +234,7 @@ class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async =>
@@ -258,7 +255,7 @@ class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -400,8 +397,12 @@ class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeDataBackupService extends DataBackupService {
@@ -415,7 +416,7 @@ class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Lesson?>> get(String id) async =>
@@ -496,7 +497,7 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async =>
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async =>
       Result.success([]);
 }
 
@@ -620,34 +621,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
     ),
   ),
   ScreenGoldenEntry(
-    name: 'review_answers_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ReviewAnswersScreen(
-        questions: [
-          _question('q1', 'What is 2 + 2?', explanation: 'Two plus two.'),
-          _question('q2', 'What is the capital of France?'),
-        ],
-        answerRecords: [
-          PracticeAnswerRecord(
-            questionId: 'q1',
-            questionType: QuestionType.singleChoice,
-            isCorrect: true,
-            timeSpent: const Duration(seconds: 10),
-            userAnswer: '4',
-          ),
-          PracticeAnswerRecord(
-            questionId: 'q2',
-            questionType: QuestionType.singleChoice,
-            isCorrect: false,
-            timeSpent: const Duration(seconds: 20),
-            userAnswer: 'Lyon',
-          ),
-        ],
-      ),
-    ),
-  ),
-  ScreenGoldenEntry(
     name: 'topic_list_screen',
     directionSensitive: true,
     build: (locale, theme, scale) => _themed(
@@ -668,9 +641,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
     name: 'subject_list_screen',
     directionSensitive: true,
-    // Pre-existing layout limit: the subject card's title Row
-    // (subject_list_screen.dart:218) overflows by ~1.3px at 2.0x text scale.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -740,10 +710,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_tracker_screen',
-    // Pre-existing layout limit: the tracker's header rows overflow at
-    // 1.5x/2.0x text scale on a 375px surface. The golden captures the
-    // overflow stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -982,7 +948,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
+          localeProvider.overrideWith((ref) => Locale(locale.languageCode)),
           settingsRepositoryProvider.overrideWithValue(
             _FakeSettingsRepository(),
           ),
@@ -999,10 +965,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'topic_detail_screen',
-    // Pre-existing layout limit: the topic header row overflows at 2.0x text
-    // scale in es on a 375px surface. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(

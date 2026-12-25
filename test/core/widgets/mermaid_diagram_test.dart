@@ -4,10 +4,11 @@ import 'package:studyking/core/widgets/mermaid_diagram.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
-  Widget buildApp(Widget widget) => MaterialApp(
+  Widget buildApp(Widget widget, {Locale locale = const Locale('en')}) =>
+      MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
+        locale: locale,
         home: Scaffold(body: widget),
       );
 
@@ -40,17 +41,24 @@ void main() {
       expect(find.text('Pets'), findsOneWidget);
     });
 
-    testWidgets('renders bar chart values and axis labels', (tester) async {
-      await tester.pumpWidget(buildApp(MermaidDiagram(
-        spec: 'barChart\nQ1 30\nQ2 45',
-      )));
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('bar values fit above axis labels at ${scale}x (#3460)',
+          (tester) async {
+        await tester.pumpWidget(buildApp(MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: MermaidDiagram(spec: 'barChart\nQ1 30\nQ2 45'),
+        )));
 
-      expect(find.text('Q1'), findsOneWidget);
-      expect(find.text('Q2'), findsOneWidget);
-      expect(find.text('30'), findsOneWidget);
-      expect(find.text('45'), findsOneWidget);
-      expect(find.byIcon(Icons.bar_chart), findsOneWidget);
-    });
+        expect(tester.takeException(), isNull);
+        expect(find.text('Q1'), findsOneWidget);
+        expect(find.text('Q2'), findsOneWidget);
+        expect(find.text('30'), findsOneWidget);
+        expect(find.text('45'), findsOneWidget);
+        expect(find.byIcon(Icons.bar_chart), findsOneWidget);
+        expect(tester.getBottomLeft(find.text('45')).dy,
+            lessThan(tester.getTopLeft(find.text('Q2')).dy));
+      });
+    }
 
     testWidgets('renders markdown table with headers and cells', (tester) async {
       await tester.pumpWidget(buildApp(MermaidDiagram(
@@ -62,6 +70,58 @@ void main() {
       expect(find.text('a'), findsOneWidget);
       expect(find.text('b'), findsOneWidget);
       expect(find.byIcon(Icons.table_chart), findsOneWidget);
+    });
+
+    testWidgets('table title shows the Table key, not the View data key',
+        (tester) async {
+      const spec = '| H1 | H2 |\n| --- | --- |\n| a | b |';
+
+      await tester.pumpWidget(buildApp(MermaidDiagram(spec: spec)));
+      expect(find.text('Table'), findsOneWidget);
+      expect(find.text('View data'), findsNothing);
+
+      await tester.pumpWidget(buildApp(
+        MermaidDiagram(spec: spec),
+        locale: const Locale('es'),
+      ));
+      expect(find.text('Tabla'), findsOneWidget);
+      expect(find.text('Ver datos'), findsNothing);
+    });
+
+    testWidgets('empty chart states keep English fallbacks in en',
+        (tester) async {
+      await tester.pumpWidget(buildApp(MermaidDiagram(spec: 'pie')));
+      expect(find.text('Pie Chart'), findsOneWidget);
+      expect(find.text('No data'), findsOneWidget);
+
+      await tester.pumpWidget(buildApp(MermaidDiagram(spec: 'barChart')));
+      expect(find.text('Bar Chart'), findsOneWidget);
+      expect(find.text('No data'), findsOneWidget);
+    });
+
+    testWidgets('empty chart states localize titles and empty text in es',
+        (tester) async {
+      const es = Locale('es');
+
+      await tester.pumpWidget(buildApp(MermaidDiagram(spec: 'pie'), locale: es));
+      expect(find.text('Gráfico circular'), findsOneWidget);
+      expect(find.text('Sin datos'), findsOneWidget);
+
+      await tester
+          .pumpWidget(buildApp(MermaidDiagram(spec: 'barChart'), locale: es));
+      expect(find.text('Gráfico de barras'), findsOneWidget);
+      expect(find.text('Sin datos'), findsOneWidget);
+    });
+
+    testWidgets('flowchart title fallback localizes in es', (tester) async {
+      await tester.pumpWidget(buildApp(
+        MermaidDiagram(spec: 'flowchart TD\nA[Start] --> B[End]'),
+        locale: const Locale('es'),
+      ));
+
+      expect(find.text('Diagrama de flujo'), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('End'), findsOneWidget);
     });
 
     testWidgets(
@@ -77,6 +137,46 @@ void main() {
       expect(find.text('sequenceDiagram'), findsOneWidget);
       // The raw body must NOT be dumped as code.
       expect(find.text('Alice calls Bob to explain fractions'), findsNothing);
+    });
+  });
+
+  group('text-scale overflow (#4167)', () {
+    void usePhoneViewportAt2x(WidgetTester tester) {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+
+    testWidgets('long diagram title does not overflow at 2x on 375dp',
+        (tester) async {
+      usePhoneViewportAt2x(tester);
+
+      const title =
+          'Distribution of Study Time Across Every Subject This Term';
+      await tester.pumpWidget(buildApp(MermaidDiagram(
+        spec: 'pie title $title\n"Dogs" : 50\n"Cats" : 50',
+      )));
+      await tester.pumpAndSettle();
+
+      expect(find.text(title), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long pie legend label does not overflow at 2x on 375dp',
+        (tester) async {
+      usePhoneViewportAt2x(tester);
+
+      const label = 'A Very Long Legend Label That Keeps Going And Going';
+      await tester.pumpWidget(buildApp(MermaidDiagram(
+        spec: 'pie title Pets\n"$label" : 50\n"Cats" : 50',
+      )));
+      await tester.pumpAndSettle();
+
+      expect(find.text('$label (50%)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

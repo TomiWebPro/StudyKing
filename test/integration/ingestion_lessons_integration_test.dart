@@ -39,7 +39,7 @@ class _FakeLessonRepo extends LessonRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 void main() {

@@ -1,18 +1,21 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 
 class ExamConfig {
   final int durationMinutes;
@@ -97,8 +100,14 @@ class ExamResult {
     final byTopic = <String, List<bool>>{};
     for (final r in questionResults) {
       if (r.wasSkipped) continue;
-      byTopic.putIfAbsent(r.question.topicId, () => []);
-      byTopic[r.question.topicId]!.add(r.isCorrect);
+      // Prefer the human-readable topic name; unknown topics fall back
+      // to the machine id so every answered question is still counted.
+      final topicLabel = r.question.topic;
+      final topic = (topicLabel == null || topicLabel.normalized.isEmpty)
+          ? r.question.topicId
+          : topicLabel;
+      byTopic.putIfAbsent(topic, () => []);
+      byTopic[topic]!.add(r.isCorrect);
     }
     return byTopic.map((topic, results) => MapEntry(
       topic,
@@ -107,9 +116,13 @@ class ExamResult {
   }
 
   double get averageTimePerQuestionMs {
-    if (questionResults.isEmpty) return 0.0;
-    final total = questionResults.fold<int>(0, (sum, r) => sum + r.timeSpentMs);
-    return total / questionResults.length;
+    // Skipped questions are recorded with 0 ms and would dilute the
+    // average (and make nearly every answered question look slow);
+    // average over answered results only.
+    final answered = questionResults.where((r) => !r.wasSkipped).toList();
+    if (answered.isEmpty) return 0.0;
+    final total = answered.fold<int>(0, (sum, r) => sum + r.timeSpentMs);
+    return total / answered.length;
   }
 
   Map<String, dynamic> toJson() => {
@@ -150,10 +163,19 @@ class ExamSessionService {
   final StudentIdService _studentIdService;
   final Clock _clock;
   final LlmAnswerEvaluator? _evaluator;
+  final PlanAdherenceOrchestrator? _planOrchestrator;
 
   Timer? _examTimer;
   DateTime _examStartTime = DateTime.now();
   bool _isActive = false;
+
+  /// Set once this exam's adherence has been recorded, so a retried
+  /// [finishExam] cannot double-count the same exam. Reset in [startExam]
+  /// because the service is an app-lifetime singleton.
+  bool _hasRecordedAdherence = false;
+
+  /// In-flight finish save, shared by duplicate [finishExam] calls.
+  Future<Result<ExamResult>>? _finishInFlight;
 
   final ValueNotifier<Duration> timeRemainingNotifier = ValueNotifier(Duration.zero);
   final ValueNotifier<bool> examActiveNotifier = ValueNotifier(false);
@@ -163,13 +185,19 @@ class ExamSessionService {
     required StudentIdService studentIdService,
     Clock? clock,
     LlmAnswerEvaluator? evaluator,
+    PlanAdherenceOrchestrator? planOrchestrator,
   })  : _sessionRepo = sessionRepo,
         _studentIdService = studentIdService,
         _clock = clock ?? SystemClock(),
-        _evaluator = evaluator;
+        _evaluator = evaluator,
+        _planOrchestrator = planOrchestrator;
 
   bool get isActive => _isActive;
   DateTime get examStartTime => _examStartTime;
+
+  /// The current time on the same clock the countdown uses, so callers
+  /// deciding whether a resumed exam is still live agree with the timer.
+  DateTime get now => _clock.now();
 
   List<Question> selectQuestions({
     required List<Question> pool,
@@ -285,8 +313,20 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    // It is capped at the exam's own duration: a draft older than the time
+    // limit is already over, and the downtime between launches must never
+    // be credited to the saved session or its countdown (#3707).
+    final now = _clock.now();
+    final duration = Duration(minutes: config.durationMinutes);
+    final start = startedAt ?? now;
+    _examStartTime =
+        now.difference(start) > duration ? now.subtract(duration) : start;
+    // A resumed exam is a new exam as far as adherence is concerned: the
+    // once-per-exam guard must not leak from the previous exam (singleton).
+    _hasRecordedAdherence = false;
     _isActive = true;
     examActiveNotifier.value = true;
     timeRemainingNotifier.value = Duration(minutes: config.durationMinutes);
@@ -363,12 +403,29 @@ class ExamSessionService {
     required ExamConfig config,
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
+  }) {
+    // Share the in-flight save between duplicate calls (manual finish racing
+    // an auto-submit): a second call must never persist the same exam twice.
+    final inFlight = _finishInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _finishExamInternal(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+    _finishInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_finishInFlight, future)) _finishInFlight = null;
+    });
+  }
+
+  Future<Result<ExamResult>> _finishExamInternal({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    required bool autoSubmitted,
   }) async {
     try {
-      _examTimer?.cancel();
-      _isActive = false;
-      examActiveNotifier.value = false;
-
       final endTime = _clock.now();
       final result = ExamResult(
         config: config,
@@ -378,7 +435,18 @@ class ExamSessionService {
         wasAutoSubmitted: autoSubmitted,
       );
 
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      // A failed read used to collapse to '' and persist the exam session
+      // under no student, hiding it from every per-student history/export
+      // query. Surface the failure instead of masking it.
+      final studentIdResult = _studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        _logger.w(
+          'Student id unavailable; not saving exam session or result',
+          studentIdResult.error,
+        );
+        return Result.failure(studentIdResult.error ?? 'Student id unavailable');
+      }
       final session = Session(
         id: 'exam_${_examStartTime.millisecondsSinceEpoch}',
         studentId: studentId,
@@ -387,7 +455,9 @@ class ExamSessionService {
         startTime: _examStartTime,
         endTime: endTime,
         actualDurationMs: endTime.difference(_examStartTime).inMilliseconds,
-        questionsAnswered: questionResults.length,
+        // Skipped questions were never answered: counting them inflates the
+        // denominator of getSubjectStats' average score (#2180).
+        questionsAnswered: questionResults.where((r) => !r.wasSkipped).length,
         correctAnswers: result.totalCorrect,
         completed: true,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
@@ -398,11 +468,27 @@ class ExamSessionService {
         return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
-      final examSaveResult = await _saveExamResult(result);
+      final examSaveResult = await _saveExamResult(result, studentId);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
       }
+
+      // Feed the exam into plan adherence once both writes succeeded, so an
+      // exam-only study day is not invisible to adherence stats and streaks
+      // (#3418). Non-fatal: an adherence failure must never fail the finish.
+      await _recordAdherence(
+        studentId: studentId,
+        endTime: endTime,
+        questionResults: questionResults,
+      );
+
+      // Tear the exam down only once both writes succeeded: on failure the
+      // exam must stay active with its countdown running so the student can
+      // keep answering and retry the save (#1352).
+      _examTimer?.cancel();
+      _isActive = false;
+      examActiveNotifier.value = false;
 
       return Result.success(result);
     } catch (e, stackTrace) {
@@ -411,8 +497,60 @@ class ExamSessionService {
     }
   }
 
-  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
+  Future<void> _recordAdherence({
+    required String studentId,
+    required DateTime endTime,
+    required List<ExamQuestionResult> questionResults,
+  }) async {
+    final orchestrator = _planOrchestrator;
+    if (orchestrator == null) return;
+    // Guarded like the save-once flag: a retried finish must not
+    // double-count the exam. Set before the await so a failed write is not
+    // retried either (same contract as practice_session_screen).
+    if (_hasRecordedAdherence) return;
+    _hasRecordedAdherence = true;
     try {
+      final elapsedMinutes = endTime.difference(_examStartTime).inMinutes;
+      final answered = questionResults.where((r) => !r.wasSkipped).length;
+      final result = await orchestrator.recordActivity(
+        studentId: studentId,
+        actualQuestions: answered,
+        actualMinutes: elapsedMinutes.clamp(1, 480),
+      );
+      if (result.isFailure) {
+        _logger.w('Failed to record exam adherence', result.error);
+      }
+    } catch (e) {
+      _logger.w('Failed to record exam adherence', e);
+    }
+  }
+
+  /// Saved exam results belonging to the current student.
+  ///
+  /// The box is shared by every profile, so an unfiltered listing mixed
+  /// students after a `setStudentId` or a restored/remapped backup (#2111,
+  /// the same cross-student leak as #1497 for sessions). Entries saved by
+  /// current code carry their own `studentId`; entries saved before student
+  /// scoping are attributed through the exam session row persisted with the
+  /// same `exam_<startTime>` id. Entries that cannot be attributed are
+  /// skipped (logged), never shown to every profile.
+  ///
+  /// [studentIdService] is injectable for tests; production uses the shared
+  /// service. An unreadable/empty id is a failure, never an empty filter
+  /// that silently falls back to all rows (#1498).
+  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults({
+    StudentIdService? studentIdService,
+  }) async {
+    try {
+      final idService = studentIdService ?? StudentIdService.shared;
+      await idService.init();
+      final idResult = idService.getStudentId();
+      if (idResult.isFailure) {
+        return Result.failure(idResult.error ?? 'Student id unavailable');
+      }
+      final studentId = idResult.data ?? '';
+      if (studentId.isEmpty) return Result.failure('Student id unavailable');
+
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       // Hive rebuilds stored maps as Map<dynamic, dynamic> after an app
       // restart, so casting the values to Map<String, dynamic> directly
@@ -427,6 +565,14 @@ class ExamSessionService {
           return Result.failure('Corrupted exam result entry');
         }
         final entry = Map<String, dynamic>.from(value);
+        final owner = _savedExamOwner(entry);
+        if (owner != studentId) {
+          _logger.d(
+            'Skipping exam result ${entry['id']} owned by '
+            '${owner ?? 'an unattributable student'}',
+          );
+          continue;
+        }
         final result = entry['result'];
         if (result is Map) {
           entry['result'] = Map<String, dynamic>.from(result);
@@ -453,12 +599,44 @@ class ExamSessionService {
     }
   }
 
-  Future<Result<void>> _saveExamResult(ExamResult result) async {
+  /// The student id a saved exam entry belongs to, or null when it cannot
+  /// be attributed.
+  ///
+  /// Entries saved by current code carry their own `studentId`. Entries
+  /// saved before student scoping (#2111) do not; the exam session saved in
+  /// the same [finishExam] call uses the same `exam_<startTime>` id and
+  /// carries `studentId`, so it is the only reliable owner for legacy rows.
+  /// Unknown ownership returns null: an exam that may belong to another
+  /// profile must not be shown to everyone.
+  static String? _savedExamOwner(Map<String, dynamic> entry) {
+    final stored = entry['studentId'];
+    if (stored is String && stored.isNotEmpty) return stored;
+    final examId = entry['id'];
+    if (examId is! String || !Hive.isBoxOpen(HiveBoxNames.sessionsTyped)) {
+      return null;
+    }
+    try {
+      final session = Hive.box<Session>(HiveBoxNames.sessionsTyped).get(examId);
+      return session?.studentId;
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not resolve the owner of legacy exam result $examId',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  Future<Result<void>> _saveExamResult(ExamResult result, String studentId) async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final id = 'exam_${result.startTime.millisecondsSinceEpoch}';
       final data = <String, dynamic>{
         'id': id,
+        // Persisted at the top level so backup restore can remap it and the
+        // history read can scope the shared box to one student (#2111).
+        'studentId': studentId,
         'result': result.toJson(),
         'questionResults': result.questionResults.map((qr) => qr.toJson()).toList(),
         'questionIds': result.questionResults.map((qr) => qr.question.id).toList(),

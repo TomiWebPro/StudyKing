@@ -81,12 +81,14 @@ void main() {
     });
 
     group('validateQuestion (persisted-question rules)', () {
-      test('valid persisted question passes and maps to approved', () {
+      test('valid persisted question passes and stays pending, never approved',
+          () {
         final reasons = validator.validateQuestion(_question());
         expect(reasons, isEmpty);
+        // #3309: structural validity says nothing about the answer key.
         expect(
           validator.statusForReasons(reasons),
-          ValidationStatus.approved,
+          ValidationStatus.pending,
         );
       });
 
@@ -103,6 +105,24 @@ void main() {
       test('key not in options maps to needsReview', () {
         final reasons =
             validator.validateQuestion(_question(correctAnswer: '5'));
+        expect(reasons, contains('correct answer not in options'));
+      });
+
+      test('multi-choice comma key resolving every option passes', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta', 'Gamma'],
+          correctAnswer: 'Alpha,Gamma',
+        ));
+        expect(reasons, isEmpty);
+      });
+
+      test('multi-choice key with a label outside options is flagged', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta'],
+          correctAnswer: 'Alpha,Delta',
+        ));
         expect(reasons, contains('correct answer not in options'));
       });
 

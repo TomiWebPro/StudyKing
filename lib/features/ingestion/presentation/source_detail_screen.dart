@@ -1,4 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,6 +78,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   List<Topic> _topics = [];
   List<Question> _questions = [];
   List<StudyGuide> _studyGuides = [];
+  /// True when the auxiliary topic list could not be read. The source itself
+  /// still renders; the topic card shows an inline error with retry (#2604).
+  bool _topicsLoadFailed = false;
   bool _isLoading = true;
   _SourceLoadError? _error;
   bool _isReprocessing = false;
@@ -149,20 +154,19 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         subject = subjectResult.data;
       }
 
+      // The topic list only feeds the topic picker: a failed read must not
+      // blank out the source the student actually opened. It is reported
+      // inline in the topic card instead (#2604).
       List<Topic> topics = [];
+      var topicsLoadFailed = false;
       if (source.subjectId.isNotEmpty) {
         final topicsResult = await _topicRepo.getBySubject(source.subjectId);
         if (topicsResult.isFailure) {
           _logger.w('Failed to load topics for source ${source.id}: ${topicsResult.error}');
-          if (mounted) {
-            setState(() {
-              _isLoading = false;
-              _error = _SourceLoadError.somethingWentWrong;
-            });
-          }
-          return;
+          topicsLoadFailed = true;
+        } else {
+          topics = topicsResult.data ?? [];
         }
-        topics = topicsResult.data ?? [];
       }
 
       List<Question> questions = [];
@@ -192,6 +196,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           _source = source;
           _subject = subject;
           _topics = topics;
+          _topicsLoadFailed = topicsLoadFailed;
           _questions = questions;
           _studyGuides = studyGuides;
           _isLoading = false;
@@ -275,17 +280,34 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         return;
       }
 
-      final updated = source.copyWith(generatedStudyGuideId: guide.id);
-      final saveResult = await _sourceRepo.save(source.id, updated);
-      if (saveResult.isFailure) {
-        // The guide itself is already persisted; only the back-link failed.
-        _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+      final updatedGuides = [guide, ..._studyGuides].take(3).toList();
+      // The source may have changed while the LLM call was in flight (topic
+      // edit, reprocess): re-read it and merge only the new guide id so the
+      // newer copy is not overwritten by the pre-generation snapshot (#1316).
+      final latestResult = await _sourceRepo.get(source.id);
+      final latest = latestResult.data;
+      if (latestResult.isFailure || latest == null) {
+        _logger.w(
+          'Failed to re-read source ${source.id} before linking study guide ${guide.id}',
+          latestResult.error,
+        );
+        if (!mounted) return;
+        setState(() => _studyGuides = updatedGuides);
+      } else {
+        final updated = latest.copyWith(generatedStudyGuideId: guide.id);
+        final saveResult = await _sourceRepo.save(source.id, updated);
+        if (saveResult.isFailure) {
+          // The guide itself is already persisted; only the back-link failed.
+          _logger.w('Failed to link study guide ${guide.id} to source ${source.id}', saveResult.error);
+        }
+        if (!mounted) return;
+        setState(() {
+          _studyGuides = updatedGuides;
+          // Only adopt the merged copy after a successful save: adopting it
+          // on failure would show a source state that was never persisted.
+          if (saveResult.isSuccess) _source = updated;
+        });
       }
-      if (!mounted) return;
-      setState(() {
-        _source = updated;
-        _studyGuides = [guide, ..._studyGuides].take(3).toList();
-      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.studyGuideReady)),
       );
@@ -359,7 +381,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         router.resolve(LlmTaskType.summarization);
       final generationModelId =
         router.resolve(LlmTaskType.generation);
-      final oldIds = _keepOldQuestions ? <String>[] : List<String>.from(source.generatedQuestionIds);
       final result = await pipeline.reprocessSource(
         source,
         classificationModelId: classificationModelId,
@@ -368,12 +389,13 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         // Always regenerate questions on reprocess: a source whose
         // question stage failed (empty bank) must be able to retry it,
         // and an existing bank is regenerated too (keep-old only controls
-        // whether the old IDs are deleted via oldQuestionIds above).
+        // whether the existing bank stays linked).
         generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
-        oldQuestionIds: oldIds,
+        oldQuestionIds: List<String>.from(source.generatedQuestionIds),
+        keepOldQuestions: _keepOldQuestions,
       );
 
       if (!mounted) return;
@@ -555,6 +577,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// What there is to read. A source that was only saved has not been
+  /// processed, but text that was pasted is there as it came. A file or an
+  /// address is no text.
+  static String _textOf(Source source) {
+    if (source.extractedText.isNotEmpty) return source.extractedText;
+    final isAddress =
+        source.sourceUrl.isNotEmpty || source.content.startsWith('file://');
+    return isAddress ? '' : source.content;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -603,8 +635,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             )
             .toList()
         : chunks;
-    final extractedTextHasMatch =
-        source.extractedText.normalized.contains(searchQuery);
+    final text = _textOf(source);
+    final extractedTextHasMatch = text.normalized.contains(searchQuery);
 
     return Scaffold(
       appBar: AppBar(
@@ -643,7 +675,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -668,7 +709,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -723,7 +764,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -749,23 +790,68 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: topic != null
-                              ? Text(topic.title)
-                              : Text(l10n.notYetClassified, style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: topic != null
+                                  ? Text(topic.title)
+                                  : Text(
+                                      // Keep the assigned topic id visible
+                                      // when the auxiliary list failed,
+                                      // instead of claiming the source is
+                                      // unclassified (#2604).
+                                      _topicsLoadFailed &&
+                                              source.topicId.isNotEmpty
+                                          ? source.topicId
+                                          : l10n.notYetClassified,
+                                      style: TextStyle(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant),
+                                    ),
+                            ),
+                            if (_topics.isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.edit, size: 20),
+                                tooltip: l10n.edit,
+                                onPressed: () => _showTopicPicker(),
+                              ),
+                            if (topic == null && _topics.isNotEmpty)
+                              TextButton(
+                                onPressed:
+                                    _isReprocessing ? null : _classifyNow,
+                                child: Text(l10n.classifyNow),
+                              ),
+                          ],
                         ),
-                        if (_topics.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.edit, size: 20),
-                            tooltip: l10n.edit,
-                            onPressed: () => _showTopicPicker(),
-                          ),
-                        if (topic == null && _topics.isNotEmpty)
-                          TextButton(
-                            onPressed: _isReprocessing ? null : _classifyNow,
-                            child: Text(l10n.classifyNow),
+                        if (_topicsLoadFailed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 18,
+                                  color: theme.colorScheme.error,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    l10n.failedToLoadTopics,
+                                    style:
+                                        theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: _reloadTopics,
+                                  child: Text(l10n.retry),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -843,7 +929,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 ),
 
                 const SizedBox(height: 16),
-                _SectionHeader(title: l10n.extractedTextCount(source.extractedText.length)),
+                _SectionHeader(title: l10n.extractedTextCount(text.length)),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -857,7 +943,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             hintText: l10n.searchInText,
                             prefixIcon: const Icon(Icons.search, size: 20),
                             isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            border: OutlineInputBorder(borderRadius: AppRadius.circularSm),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           ),
                         ),
@@ -869,7 +955,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
-                              child: source.extractedText.isEmpty
+                              child: text.isEmpty
                                   ? Text(
                                       l10n.noExtractedText,
                                       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -882,10 +968,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                                       : isSearching
                                           ? _buildHighlightedText(
                                               context,
-                                              source.extractedText,
+                                              text,
                                               searchQuery,
                                             )
-                                          : Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+                                          : Text(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                             ),
                           ),
                         ),
@@ -908,7 +994,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1061,7 +1147,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: theme.colorScheme.tertiaryContainer.withValues(alpha: 0.5),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppRadius.circularSm,
                         ),
                         child: Row(
                           children: [
@@ -1107,6 +1193,28 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// Retries only the auxiliary topic read after an inline failure, without
+  /// reloading (or blanking) the whole source (#2604).
+  Future<void> _reloadTopics() async {
+    final source = _source;
+    if (source == null || source.subjectId.isEmpty) return;
+    final topicsResult = await _topicRepo.getBySubject(source.subjectId);
+    if (!mounted) return;
+    if (topicsResult.isFailure) {
+      _logger.w(
+          'Failed to reload topics for source ${source.id}: ${topicsResult.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(AppLocalizations.of(context)!.failedToLoadTopics)),
+      );
+      return;
+    }
+    setState(() {
+      _topics = topicsResult.data ?? [];
+      _topicsLoadFailed = false;
+    });
+  }
+
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet<void>(
@@ -1127,8 +1235,21 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             Flexible(
               child: ListView(
                 children: [
+                  // #2484: allow clearing a wrong classification back to
+                  // "not yet classified" by persisting an empty topicId.
+                  ListTile(
+                    title: Text(l10n.none),
+                    trailing: (_source?.topicId.isEmpty ?? false)
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _updateTopic('');
+                    },
+                  ),
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
+                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1204,11 +1325,12 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
-    // singleton) so it cannot re-save this source by id after the delete
-    // and resurrect the deleted record.
+    // Cancel the in-flight pipeline run that owns this source (e.g. bulk
+    // ingestion on the shared singleton) so it cannot re-save this source by
+    // id after the delete and resurrect the deleted record. Scoped by source:
+    // the global cancel() would abort unrelated runs too (#3329).
     try {
-      ref.read(contentPipelineProvider).cancel();
+      ref.read(contentPipelineProvider).cancelForSource(widget.sourceId);
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }
@@ -1411,13 +1533,15 @@ class _FigureCard extends StatelessWidget {
         children: [
           if (figure.hasBytes)
             ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(12),
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppRadius.resolve(AppRadius.md)),
               ),
               child: Image.memory(
                 figure.bytes,
                 width: double.infinity,
                 fit: BoxFit.contain,
+                // The caption below names the figure (#3785).
+                excludeFromSemantics: true,
                 errorBuilder: (context, error, stackTrace) {
                   return Padding(
                     padding: const EdgeInsets.all(16),

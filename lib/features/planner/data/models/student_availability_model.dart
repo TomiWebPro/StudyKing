@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 
 @HiveType(typeId: 35)
 class StudentAvailabilityModel extends HiveObject {
@@ -74,11 +75,12 @@ class StudentAvailabilityModel extends HiveObject {
   }
 
   bool isAvailableOn(DateTime date) {
-    if (blackoutDates.any((b) =>
-        b.year == date.year && b.month == date.month && b.day == date.day)) {
+    // Compare local calendar days: a blackout parsed from a UTC ISO string
+    // (restore/import) must block the matching local day, not its UTC day.
+    if (blackoutDates.any((b) => b.isSameLocalCalendarDay(date))) {
       return false;
     }
-    return preferredStudyDays.contains(date.weekday);
+    return preferredStudyDays.contains(date.localCalendarDay.weekday);
   }
 
   int get preferredStudyHoursPerDay => preferredEndHour - preferredStartHour;

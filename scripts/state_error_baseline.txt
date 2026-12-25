@@ -1,0 +1,15 @@
+lib/core/data/database_migration.dart 3
+lib/core/data/hive_initializer.dart 1
+lib/core/data/hive_type_ids.dart 1
+lib/core/data/repository.dart 2
+lib/core/services/learning_method_analytics_service.dart 1
+lib/core/services/llm/llm_chat_service.dart 1
+lib/core/services/secure_api_key_service.dart 1
+lib/features/dashboard/providers/dashboard_data_providers.dart 1
+lib/features/focus_mode/data/repositories/focus_session_repository.dart 1
+lib/features/focus_mode/providers/focus_mode_providers.dart 1
+lib/features/ingestion/services/page_metadata.dart 1
+lib/features/practice/presentation/screens/practice_screen.dart 4
+lib/features/settings/presentation/settings_screen.dart 1
+lib/features/subjects/presentation/subject_list_screen.dart 1
+lib/features/subjects/providers/subjects_list_provider.dart 1

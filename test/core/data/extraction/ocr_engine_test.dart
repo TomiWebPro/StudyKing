@@ -2,20 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 
 void main() {
-  group('OcrMode.label', () {
-    test('fast label is Fast', () {
-      expect(OcrMode.fast.label, 'Fast');
-    });
-
-    test('accurate label is Accurate', () {
-      expect(OcrMode.accurate.label, 'Accurate');
-    });
-
-    test('hybrid label is Hybrid', () {
-      expect(OcrMode.hybrid.label, 'Hybrid');
-    });
-  });
-
   group('OcrMode.fromString', () {
     test('parses fast', () {
       expect(OcrMode.fromString('fast'), OcrMode.fast);

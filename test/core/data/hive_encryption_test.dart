@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -114,6 +115,17 @@ void main() {
     const storage = HiveInitializer.dataKeyStorage;
     const keyName = 'studyking_data_key_v1';
 
+    // The secure-storage test mock ignores Android storage namespaces, so
+    // both storages share one entry, as on desktop platforms. Pin the
+    // platform to match, otherwise the Android-only legacy-cleanup path
+    // would delete the live key inside this shared mock (#3517).
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    });
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     Future<void> withTempHive(Future<void> Function(Directory dir) body) async {
       final dir = await Directory.systemTemp.createTemp();
       Hive.init(dir.path);
@@ -203,6 +215,38 @@ void main() {
       });
     });
 
+    test(
+      'a mangled stored key is a permanent failure, not a raw crash',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('sentinel', 'encrypted');
+          await HiveInitializer.closeAll();
+
+          for (final mangled in <String>[
+            'not-base64',
+            base64Encode(<int>[1, 2, 3]),
+          ]) {
+            await storage.write(key: keyName, value: mangled);
+            await expectLater(
+              HiveInitializer.box<dynamic>('settings'),
+              throwsA(
+                isA<HiveKeyUnavailableException>().having(
+                  (e) => e.kind.isPermanent,
+                  'kind.isPermanent',
+                  isTrue,
+                ),
+              ),
+              reason: 'stored key "$mangled" must be a permanent failure',
+            );
+            // Only the confirmed reset may replace an unusable key: a
+            // failed open must never silently re-provision it.
+            expect(await storage.read(key: keyName), mangled);
+          }
+        });
+      },
+    );
+
     test('closeAll closes Hive and surfaces the startup error', () async {
       await withTempHive((dir) async {
         final box = await HiveInitializer.box<dynamic>('settings');
@@ -267,6 +311,47 @@ void main() {
           contains('bad'),
         );
       });
+    });
+  });
+
+  group('HiveKeyUnavailableException kinds (#3403)', () {
+    test('every constructor carries its kind', () {
+      expect(
+        const HiveKeyUnavailableException.missingKey().kind,
+        HiveKeyFailureKind.missingKey,
+      );
+      expect(
+        HiveKeyUnavailableException.unreadable(StateError('keystore')).kind,
+        HiveKeyFailureKind.unreadable,
+      );
+      expect(
+        const HiveKeyUnavailableException.unwritable().kind,
+        HiveKeyFailureKind.unwritable,
+      );
+      expect(
+        const HiveKeyUnavailableException.manifestMissing().kind,
+        HiveKeyFailureKind.manifestMissing,
+      );
+      expect(
+        HiveKeyUnavailableException.keyMismatch(StateError('bad key')).kind,
+        HiveKeyFailureKind.keyMismatch,
+      );
+    });
+
+    test('only unrecoverable kinds are permanent', () {
+      const permanent = {
+        HiveKeyFailureKind.missingKey,
+        HiveKeyFailureKind.manifestMissing,
+        HiveKeyFailureKind.keyMismatch,
+      };
+      for (final kind in HiveKeyFailureKind.values) {
+        expect(
+          kind.isPermanent,
+          permanent.contains(kind),
+          reason: '$kind must ${permanent.contains(kind) ? '' : 'not '}'
+              'offer a destructive reset',
+        );
+      }
     });
   });
 }

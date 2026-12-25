@@ -85,7 +85,15 @@ class OverallStats {
 }
 
 class WeeklyTrendEntry {
+  /// ISO week-year of [weekStart] (not necessarily its calendar year).
   final int week;
+
+  /// ISO week number (1..53) of [weekStart].
+  final int weekNumber;
+
+  /// Monday midnight that starts this entry's calendar week.
+  final DateTime? weekStart;
+
   final int month;
   final int attempts;
   final int accuracy;
@@ -94,6 +102,8 @@ class WeeklyTrendEntry {
 
   const WeeklyTrendEntry({
     this.week = 0,
+    this.weekNumber = 0,
+    this.weekStart,
     this.month = 0,
     this.attempts = 0,
     this.accuracy = 0,
@@ -104,12 +114,22 @@ class WeeklyTrendEntry {
   factory WeeklyTrendEntry.fromMap(Map<String, dynamic> map) {
     return WeeklyTrendEntry(
       week: (map['week'] as num?)?.toInt() ?? 0,
+      weekNumber: (map['weekNumber'] as num?)?.toInt() ?? 0,
+      weekStart: _parseWeekStart(map['weekStart']),
       month: (map['month'] as num?)?.toInt() ?? 0,
       attempts: (map['attempts'] as num?)?.toInt() ?? 0,
       accuracy: (map['accuracy'] as num?)?.toInt() ?? 0,
       improvement: (map['improvement'] as num?)?.toDouble() ?? 0.0,
       isGap: map['isGap'] == true,
     );
+  }
+
+  /// The tracker emits [DateTime] week starts; ISO strings are accepted
+  /// for maps that crossed a serialization boundary.
+  static DateTime? _parseWeekStart(Object? value) {
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
   }
 }
 
@@ -241,12 +261,16 @@ class SyllabusBreakdown {
 class ChecklistProgress {
   final bool hasSubjects;
   final bool hasSources;
+
+  /// Without one there is nothing to practise, whatever has been uploaded.
+  final bool hasQuestions;
   final bool hasPracticeSessions;
   final bool hasScheduledLessons;
 
   const ChecklistProgress({
     this.hasSubjects = false,
     this.hasSources = false,
+    this.hasQuestions = false,
     this.hasPracticeSessions = false,
     this.hasScheduledLessons = false,
   });

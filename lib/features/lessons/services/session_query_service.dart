@@ -2,6 +2,8 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/data/repositories/session_repository.dart';
+import '../../../core/utils/study_time.dart';
 
 class SessionQueryService {
   final DatabaseService _database;
@@ -11,7 +13,13 @@ class SessionQueryService {
   }) : _database = database;
 
   Future<Result<List<Session>>> getLessonsForStudent(String studentId) async {
-    return _database.sessionRepository.getByStudent(studentId);
+    final result = await _database.sessionRepository.getByStudent(studentId);
+    if (result.isFailure) return Result.failure(result.error);
+    return Result.success(result.data!
+        .where((s) =>
+            SessionRepository.isLessonSession(s) &&
+            SessionRepository.sessionActuallyHappened(s))
+        .toList());
   }
 
   Future<Result<List<Session>>> getLessonsByTopic(
@@ -61,28 +69,25 @@ class SessionQueryService {
     return Result.success(completed / lessons.length);
   }
 
+  /// All study time, including practice, focus and manual sessions.
   Future<Result<int>> getTotalStudyMinutes(String studentId) async {
-    final lessonsResult = await getLessonsForStudent(studentId);
-    if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
-    final totalMs = lessons.fold<int>(0, (sum, s) {
-      final int durationMs;
-      if (s.actualDurationMs > 0) {
-        durationMs = s.actualDurationMs;
-      } else if (s.endTime != null) {
-        final spanMs = s.endTime!.difference(s.startTime).inMilliseconds;
-        durationMs = spanMs < 0 ? 0 : spanMs;
-      } else {
-        durationMs = (s.plannedDurationMinutes ?? 0) * Duration.millisecondsPerMinute;
-      }
-      return sum + durationMs;
-    });
+    final result = await _database.sessionRepository.getByStudent(studentId);
+    if (result.isFailure) return Result.failure(result.error);
+    final sessions = result.data!;
+    // Canonical study-time rule (#2562 architect-marker:
+    // canonical-study-time, folding in #2241): see
+    // [creditedStudyDurationMs]. A dismissed never-started lesson credits
+    // 0, a running session only its capped elapsed time, and planned
+    // minutes are never studied minutes.
+    final now = DateTime.now();
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 
   Future<Result<int>> getRemainingLessonCount(
       String studentId, String subjectId) async {
-    final result = await _database.sessionRepository.getByStudent(studentId);
+    final result = await getLessonsForStudent(studentId);
     if (result.isFailure) return Result.failure(result.error);
     final lessons = result.data!;
     final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
@@ -120,25 +125,23 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final now = DateTime.now();
-    // "Recent" means lessons that already happened: never a booking for
-    // tomorrow (getUpcomingLessons owns future sessions) and never a
-    // cancelled one.
     final lessons = lessonsResult.data!
-        .where((s) =>
-            !s.startTime.isAfter(now) && s.status != SessionStatus.cancelled)
+        .where((s) => !s.startTime.isAfter(now))
         .toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
   }
 
   Future<Result<List<Session>>> getUpcomingLessons(String studentId) async {
-    final lessonsResult = await getLessonsForStudent(studentId);
-    if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
+    final result = await _database.sessionRepository.getByStudent(studentId);
+    if (result.isFailure) return Result.failure(result.error);
     final now = DateTime.now();
-    return Result.success(lessons
+    return Result.success(result.data!
         .where((s) =>
-            s.startTime.isAfter(now) && !s.completed && s.endTime == null)
+            SessionRepository.isLessonSession(s) &&
+            s.status != SessionStatus.cancelled &&
+            !SessionRepository.sessionActuallyHappened(s) &&
+            s.startTime.isAfter(now) && s.endTime == null)
         .toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime)));
   }

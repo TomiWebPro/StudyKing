@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -22,6 +23,11 @@ class SubjectStatsTab extends StatefulWidget {
   final MasteryStateRepository? masteryStateRepository;
   final StudentIdService? studentIdService;
 
+  /// Test/preview override for the current student id; when set (and
+  /// non-empty) it wins over [studentIdService] / the shared singleton,
+  /// avoiding Hive I/O in widget tests (AGENTS.md).
+  final String? fixedStudentId;
+
   const SubjectStatsTab({
     super.key,
     required this.subjectId,
@@ -29,6 +35,7 @@ class SubjectStatsTab extends StatefulWidget {
     this.topicRepository,
     this.masteryStateRepository,
     this.studentIdService,
+    this.fixedStudentId,
   });
 
   @override
@@ -56,7 +63,27 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
     unawaited(_syllabusProgressFuture.then((_) {}, onError: (_) {}));
   }
 
+  Future<String> _resolveStudentId() async {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final studentIdService =
+        widget.studentIdService ?? StudentIdService.shared;
+    if (widget.studentIdService == null) {
+      await studentIdService.init();
+    }
+    final result = studentIdService.getStudentId();
+    final studentId = result.data ?? '';
+    if (result.isFailure || studentId.isEmpty) {
+      throw Exception(result.error ?? 'Student id unavailable');
+    }
+    return studentId;
+  }
+
   Future<List<Session>> _loadSessions() async {
+    // Scope by the current student as well as the subject (#1774): the
+    // sessions box is global, so filtering by subject alone would
+    // aggregate every student's sessions into these stats.
+    final studentId = await _resolveStudentId();
     final sessionRepo = widget.sessionRepository ?? SessionRepository();
     final result = await sessionRepo.getAll();
     if (result.isFailure) {
@@ -65,7 +92,10 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
       throw error;
     }
     final sessions = result.data ?? [];
-    return sessions.where((s) => s.subjectId == widget.subjectId).toList();
+    return sessions
+        .where(
+            (s) => s.subjectId == widget.subjectId && s.studentId == studentId)
+        .toList();
   }
 
   Future<_SyllabusProgressData> _loadSyllabusProgress() async {
@@ -84,15 +114,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
         return const _SyllabusProgressData(totalTopics: 0, masteredCount: 0);
       }
 
-      final studentIdService = widget.studentIdService ?? StudentIdService.shared;
-      if (widget.studentIdService == null) {
-        await studentIdService.init();
-      }
-      final studentIdResult = studentIdService.getStudentId();
-      final studentId = studentIdResult.data ?? '';
-      if (studentIdResult.isFailure || studentId.isEmpty) {
-        throw Exception(studentIdResult.error ?? 'Student id unavailable');
-      }
+      final studentId = await _resolveStudentId();
 
       final masteryRepo = widget.masteryStateRepository ?? MasteryStateRepository();
       if (widget.masteryStateRepository == null) {
@@ -243,7 +265,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(l10n.overallScore),
+                          Expanded(child: Text(l10n.overallScore)),
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
@@ -353,7 +375,22 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('${l10n.mastered} ${data.masteredCount} / ${data.totalTopics}'),
+                        Expanded(
+                          child: Text(
+                            l10n.masteredOfTotal(
+                              formatDecimal(
+                                data.masteredCount.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                              formatDecimal(
+                                data.totalTopics.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                            ),
+                          ),
+                        ),
                         Text(
                           formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                           style: TextStyle(
@@ -365,7 +402,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     ),
                     const SizedBox(height: 8),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: AppRadius.circularXs,
                       child: LinearProgressIndicator(
                         value: progress,
                         minHeight: 6,

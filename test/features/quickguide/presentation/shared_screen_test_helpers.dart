@@ -15,17 +15,27 @@ class FakeLlmService extends LlmService {
   bool shouldThrow = false;
   final List<String> chunks = [];
   bool streamConsumed = false;
+  /// Number of times [chatStream] was entered. Unlike [streamConsumed]
+  /// (set only when the fake stream completes) this distinguishes
+  /// "never called" from "called and threw".
+  int chatStreamCalls = 0;
   Duration chunkDelay = Duration.zero;
   String? capturedSystemPrompt;
   String? capturedModelId;
   String? capturedFeature;
   ConversationMemory? capturedMemory;
+  String? capturedMessage;
+  List<Map<String, String>>? capturedSentMessages;
 
-  FakeLlmService({String apiKey = 'fake-key-for-testing'})
-      : super(
+  FakeLlmService({
+    String apiKey = 'fake-key-for-testing',
+    LlmProvider provider = LlmProvider.openRouter,
+    String baseUrl = '',
+  }) : super(
           config: LlmConfiguration(
-            provider: LlmProvider.openRouter,
+            provider: provider,
             apiKey: apiKey,
+            baseUrl: baseUrl,
           ),
         );
 
@@ -40,17 +50,62 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
+    chatStreamCalls++;
     if (shouldThrow) throw Exception('Simulated LLM error');
     capturedSystemPrompt = systemPrompt;
     capturedModelId = modelId;
     capturedFeature = feature;
     capturedMemory = memory;
+    capturedMessage = message;
+    // Snapshot the messages exactly as LlmService._buildMessages would
+    // assemble them at call time: history from memory/history, then the
+    // single `message` user turn appended last.
+    final historySnapshot = memory != null
+        ? ConversationMemory.fromConversationMessages(memory.getHistory())
+        : <Map<String, String>>[...?history];
+    capturedSentMessages = [
+      ...historySnapshot,
+      {'role': 'user', 'content': message},
+    ];
     for (final chunk in chunks) {
       await Future<void>.delayed(chunkDelay);
       yield chunk;
     }
     streamConsumed = true;
+  }
+
+  /// The screen consumes typed events; wrap [chatStream] so every fake that
+  /// controls the text stream (including subclasses overriding it) keeps
+  /// working unchanged.
+  @override
+  Stream<LlmStreamEvent> chatStreamEvents({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) {
+    return chatStream(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
+    ).map<LlmStreamEvent>((chunk) => LlmStreamContent(chunk));
   }
 }
 

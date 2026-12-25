@@ -176,7 +176,7 @@ void main() {
       expect(redoQuestions, hasLength(2));
 
       final scorer = ReadinessScorer();
-      final scored = await scorer.scoreQuestions(redoQuestions);
+      final scored = (await scorer.scoreQuestions(redoQuestions)).data!;
       expect(scored, hasLength(2));
       expect(scored.every((s) => s.score >= 0.0 && s.score <= 1.0), isTrue);
       expect(scored[0].score, greaterThanOrEqualTo(scored[1].score));

@@ -299,14 +299,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = ConversationMessage(
-          id: id, sessionId: sessionId,
-          role: MessageRole.student, type: MessageType.text,
-          content: content, timestamp: now,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
   });
 
@@ -505,5 +497,42 @@ void main() {
       expect(json['toolResult'], 'Output');
     });
 
+  });
+
+  group('LiveVoiceContext', () {
+    ConversationMessage message({
+      MessageRole role = MessageRole.student,
+      MessageType type = MessageType.text,
+      String content = 'hello',
+      bool isStreaming = false,
+      bool isEvaluation = false,
+    }) => ConversationMessage(
+      id: 'm',
+      sessionId: 's',
+      role: role,
+      type: type,
+      content: content,
+      timestamp: DateTime(2026, 1, 1),
+      isStreaming: isStreaming,
+      isEvaluation: isEvaluation,
+    );
+
+    test('keeps finished plain text from student and mentor', () {
+      expect(message().isLiveVoiceContext, true);
+      expect(message(role: MessageRole.tutor).isLiveVoiceContext, true);
+      expect(message().liveVoiceTurn, (student: true, text: 'hello'));
+      expect(
+        message(role: MessageRole.mentor).liveVoiceTurn,
+        (student: false, text: 'hello'),
+      );
+    });
+
+    test('drops system, non-text, streaming, evaluation and blank', () {
+      expect(message(role: MessageRole.system).isLiveVoiceContext, false);
+      expect(message(type: MessageType.exercise).isLiveVoiceContext, false);
+      expect(message(isStreaming: true).isLiveVoiceContext, false);
+      expect(message(isEvaluation: true).isLiveVoiceContext, false);
+      expect(message(content: '  ').isLiveVoiceContext, false);
+    });
   });
 }

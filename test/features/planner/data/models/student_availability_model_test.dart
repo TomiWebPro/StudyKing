@@ -80,6 +80,44 @@ void main() {
         );
         expect(availability.isAvailableOn(DateTime(2026, 5, 18)), isTrue);
       });
+
+      test('UTC blackout blocks the matching local calendar day', () {
+        final utcBlackout = DateTime.utc(2026, 5, 25, 2);
+        final local = utcBlackout.toLocal();
+        final availability = StudentAvailabilityModel(
+          studentId: studentId,
+          blackoutDates: [utcBlackout],
+        );
+        expect(
+          availability.isAvailableOn(DateTime(local.year, local.month, local.day)),
+          isFalse,
+        );
+      });
+
+      test('UTC blackout does not block a different local day', () {
+        final utcBlackout = DateTime.utc(2026, 5, 25, 2);
+        final local = utcBlackout.toLocal();
+        final sameLocalDay = local.year == 2026 && local.month == 5 && local.day == 25;
+        if (sameLocalDay) return; // UTC zone: UTC and local day coincide.
+        final availability = StudentAvailabilityModel(
+          studentId: studentId,
+          blackoutDates: [utcBlackout],
+        );
+        // Local May 25 must remain available (all weekdays preferred).
+        expect(availability.isAvailableOn(DateTime(2026, 5, 25)), isTrue);
+      });
+
+      test('fromJson UTC blackout blocks the matching local day', () {
+        final restored = StudentAvailabilityModel.fromJson({
+          'studentId': studentId,
+          'blackoutDates': ['2026-05-25T02:00:00.000Z'],
+        });
+        final local = DateTime.utc(2026, 5, 25, 2).toLocal();
+        expect(
+          restored.isAvailableOn(DateTime(local.year, local.month, local.day)),
+          isFalse,
+        );
+      });
     });
 
     group('preferredStudyHoursPerDay', () {
@@ -110,10 +148,7 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = StudentAvailabilityModel(studentId: studentId);
-        expect(a.hashCode, a.hashCode);
-      });
+
     });
 
     group('serialization', () {

@@ -66,9 +66,31 @@ class PrepQueueService extends ChangeNotifier {
   /// Tries to start waiting prep now instead of waiting for quiet hours to end
   /// or the polling timer to fire (student pressed "try now"). Gates still
   /// apply: under CPU pressure or an exhausted budget the job stays queued.
-  Future<void> retryNow() async {
+  /// When [taskId] is given only that waiting task is attempted (the portal's
+  /// per-card "try now"); otherwise the first runnable waiting task is
+  /// attempted, skipping over deferred work instead of stopping at it.
+  Future<void> retryNow([String? taskId]) async {
     for (final executor in _executors) {
-      await executor.retryDeferredNow();
+      if (taskId != null) {
+        await executor.retryTaskNow(taskId);
+      } else {
+        await executor.retryDeferredNow();
+      }
+    }
+  }
+
+  /// Tries to start the specific waiting prep [taskId] now (the student
+  /// pressed "try now" on that card). Only the executor that owns the id is
+  /// asked, and only that task is considered - the oldest task in the queue
+  /// is never run instead (issue #2006). Gates still apply: under CPU
+  /// pressure or an exhausted budget the job stays queued. No-op for an
+  /// unknown or no-longer-waiting id.
+  Future<void> retryTask(String taskId) async {
+    for (final executor in _executors) {
+      final ownsId = executor.queuedTasks.any((task) => task.id == taskId);
+      if (!ownsId) continue;
+      await executor.retryDeferredNow(taskId: taskId);
+      return;
     }
   }
 

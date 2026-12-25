@@ -154,15 +154,14 @@ void main() {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List.fromList(List.filled(256, 0xAB)));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorMessage, contains('Unsupported audio format'));
+      expect(result.failure?.code, AudioChunkErrorCode.unsupportedFormat);
     });
 
     test('fails loud on empty input', () {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List(0));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.emptyAudio);
     });
   });
 
@@ -318,7 +317,7 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.wavChunkSizeAlignsToZero);
     });
 
     test('truncated WAV data chunk returns an error instead of throwing', () {
@@ -333,8 +332,9 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorMessage, contains('truncated'));
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedDataChunk);
+      expect(result.failure?.params['declaredBytes'], 16);
+      expect(result.failure?.params['availableBytes'], 4);
     });
 
     test('streaming WAV data size 0xFFFFFFFF errors instead of throwing', () {
@@ -347,7 +347,7 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedDataChunk);
     });
 
     test('WAV fmt chunk shorter than 16 bytes errors instead of throwing', () {
@@ -367,7 +367,7 @@ void main() {
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
 
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, contains('fmt chunk is truncated'));
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedFmtChunk);
     });
   });
 
@@ -388,7 +388,7 @@ void main() {
 
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
       expect(result.isSuccess, isTrue,
-          reason: result.errorMessage ?? 'expected success');
+          reason: result.failure?.debugDescription ?? 'expected success');
       expect(result.chunks.single.bytes.length, bytes.length);
       expect(result.estimatedDurationSeconds,
           closeTo(12 * 1152 / 44100, 0.001));
@@ -410,7 +410,7 @@ void main() {
 
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
       expect(result.isSuccess, isTrue,
-          reason: result.errorMessage ?? 'expected success');
+          reason: result.failure?.debugDescription ?? 'expected success');
       expect(result.chunks.single.bytes.length, bytes.length);
       expect(result.estimatedDurationSeconds,
           closeTo(12 * 1152 / 44100, 0.001));
@@ -525,7 +525,7 @@ void main() {
 
           final result = AudioChunker(targetSeconds: 30).chunk(bytes);
           expect(result.isSuccess, isTrue,
-              reason: result.errorMessage ?? 'expected success');
+              reason: result.failure?.debugDescription ?? 'expected success');
           expect(result.chunks, hasLength(1));
           expect(result.chunks.single.bytes.length, bytes.length);
           expect(
@@ -542,8 +542,358 @@ void main() {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List.fromList(List.filled(256, 0x5A)));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.unsupportedFormat);
       expect(result.estimatedDurationSeconds, greaterThan(0));
+    });
+  });
+  group('AudioChunker streaming forEachChunk (#1388)', () {
+    Stream<List<int>> sliceStream(
+      Uint8List bytes,
+      int sliceSize,
+      void Function(int emittedSoFar) onSlice,
+    ) async* {
+      var offset = 0;
+      while (offset < bytes.length) {
+        final start = offset;
+        final end = offset + sliceSize < bytes.length
+            ? offset + sliceSize
+            : bytes.length;
+        offset = end;
+        onSlice(offset);
+        yield bytes.sublist(start, end);
+      }
+    }
+
+    test(
+      'consumes input lazily: first chunk emitted before input is drained',
+      () async {
+        final bytes = _buildSyntheticMp3(3444); // ~90s -> 3 chunks at 30s
+        const sliceSize = 16 * 1024;
+        var sourceEmitted = 0;
+        int? emittedAtFirstChunk;
+        var firstChunkBytes = 0;
+        final chunks = <AudioChunk>[];
+
+        final summary = await AudioChunker(targetSeconds: 30).forEachChunk(
+          sliceStream(bytes, sliceSize, (n) => sourceEmitted = n),
+          (chunk) async {
+            emittedAtFirstChunk ??= sourceEmitted;
+            if (chunks.isEmpty) firstChunkBytes = chunk.bytes.length;
+            chunks.add(chunk);
+          },
+        );
+
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+        expect(summary.chunkCount, 3);
+        expect(chunks, hasLength(3));
+        // Laziness: when the first chunk was handed over, only about one
+        // chunk (+ one input window) of the source had been pulled — the
+        // whole recording was not consumed (and so not held) up front.
+        expect(emittedAtFirstChunk, isNotNull);
+        expect(emittedAtFirstChunk, lessThan(bytes.length));
+        expect(
+          emittedAtFirstChunk!,
+          lessThanOrEqualTo(firstChunkBytes + 64 * 1024),
+        );
+        expect(sourceEmitted, bytes.length);
+        // Every frame survives streaming, in order.
+        final joined = BytesBuilder();
+        for (final c in chunks) {
+          joined.add(c.bytes);
+        }
+        expect(joined.toBytes(), bytes);
+      },
+    );
+
+    test(
+      'streaming MP3 matches sync chunking on chunk count and durations',
+      () async {
+        final bytes = _buildSyntheticMp3(1200); // ~31s -> 2 chunks at 30s
+        final streamed = <AudioChunk>[];
+        final summary = await AudioChunker(targetSeconds: 30).forEachChunk(
+          Stream.value(bytes),
+          (chunk) async => streamed.add(chunk),
+        );
+        final sync = AudioChunker(targetSeconds: 30).chunk(bytes);
+
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+        expect(streamed, hasLength(sync.chunks.length));
+        for (var i = 0; i < streamed.length; i++) {
+          expect(streamed[i].bytes, sync.chunks[i].bytes);
+          expect(
+            streamed[i].durationSeconds,
+            closeTo(sync.chunks[i].durationSeconds, 0.001),
+          );
+        }
+        expect(
+          summary.totalDurationSeconds,
+          closeTo(sync.estimatedDurationSeconds!, 0.001),
+        );
+      },
+    );
+
+    test(
+      'streaming WAV splits at sample boundaries with RIFF headers',
+      () async {
+        // 44.1kHz mono 16-bit: byteRate 88200; 1s chunks -> 88200 data bytes.
+        final bytes = _buildSyntheticWav(dataBytes: 200000);
+        final streamed = <AudioChunk>[];
+        final summary = await AudioChunker(targetSeconds: 1).forEachChunk(
+          Stream.value(bytes),
+          (chunk) async => streamed.add(chunk),
+        );
+
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+        expect(summary.chunkCount, 3);
+        expect(streamed, hasLength(3));
+        for (final chunk in streamed) {
+          expect(chunk.bytes.sublist(0, 4), [0x52, 0x49, 0x46, 0x46]); // RIFF
+          expect(AudioChunker().chunk(chunk.bytes).isSuccess, isTrue);
+        }
+        expect(streamed[0].durationSeconds, closeTo(1.0, 0.001));
+        expect(streamed[2].durationSeconds, closeTo(23600 / 88200, 0.001));
+      },
+    );
+
+    test(
+      'streaming unsupported input errors without emitting chunks',
+      () async {
+        var calls = 0;
+        final summary = await AudioChunker().forEachChunk(
+          Stream.value(Uint8List.fromList(List.filled(256, 0xAB))),
+          (chunk) async => calls++,
+        );
+
+        expect(summary.isSuccess, isFalse);
+        expect(summary.failure?.code, AudioChunkErrorCode.unsupportedFormat);
+        expect(calls, 0);
+      },
+    );
+
+    test('streaming empty input errors without emitting chunks', () async {
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream<List<int>>.empty(),
+        (chunk) async => calls++,
+      );
+
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.emptyAudio);
+      expect(calls, 0);
+    });
+
+    test('streaming parses an ID3v2 tag split across tiny input slices',
+        () async {
+      // 10-byte ID3v2 header (synchsafe body size 20) + 20-byte body, then
+      // real frames. 9-byte slices force the "not enough bytes yet" refills
+      // for both the <10-byte header and the post-header frame probe.
+      final tag = Uint8List(30);
+      tag.setRange(0, 3, 'ID3'.codeUnits);
+      tag[3] = 4; // version 2.4
+      tag[9] = 20; // synchsafe body size
+      final frames = _buildSyntheticMp3(60);
+      final bytes = Uint8List.fromList([...tag, ...frames]);
+
+      final chunks = <AudioChunk>[];
+      final summary = await AudioChunker(targetSeconds: 30).forEachChunk(
+        sliceStream(bytes, 9, (_) {}),
+        (chunk) async => chunks.add(chunk),
+      );
+
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+      final joined = BytesBuilder();
+      for (final c in chunks) {
+        joined.add(c.bytes);
+      }
+      expect(joined.toBytes(), frames);
+    });
+
+    test('streaming skips junk bytes between MP3 frames', () async {
+      final before = _buildSyntheticMp3(5);
+      final after = _buildSyntheticMp3(5);
+      final bytes = Uint8List.fromList([...before, 0, 0, 0, 0, ...after]);
+
+      final chunks = <AudioChunk>[];
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(bytes),
+        (chunk) async => chunks.add(chunk),
+      );
+
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+      final joined = BytesBuilder();
+      for (final c in chunks) {
+        joined.add(c.bytes);
+      }
+      // Junk is dropped; every real frame survives in order.
+      expect(joined.toBytes(), Uint8List.fromList([...before, ...after]));
+    });
+
+    test('streaming a truncated sole MP3 frame fails loud with estimate',
+        () async {
+      // A valid frame header with a body shorter than the declared 417-byte
+      // frame: detection says MP3, but no whole frame is ever assembled.
+      final bytes =
+          Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00, 1, 2, 3, 4, 5, 6]);
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(bytes),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.noValidMp3Frames);
+      expect(summary.estimatedDurationSeconds, greaterThan(0));
+    });
+
+    test('streaming WAV without fmt/data chunk fails loud', () async {
+      // Bare RIFF/WAVE header: the header scan runs out of input first.
+      final bytes = Uint8List.fromList([
+        0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45,
+      ]);
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(bytes),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.wavMissingChunks);
+      expect(summary.estimatedDurationSeconds, greaterThan(0));
+    });
+
+    test('streaming WAV with an empty data chunk fails loud', () async {
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(_buildSyntheticWav(dataBytes: 0)),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.wavEmptyDataChunk);
+    });
+
+    test('streaming WAV with zero byte rate fails loud', () async {
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(_buildSyntheticWav(dataBytes: 100, byteRateOverride: 0)),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(
+        summary.failure?.code,
+        AudioChunkErrorCode.wavInvalidByteRateOrBlockAlign,
+      );
+      expect(summary.estimatedDurationSeconds, greaterThan(0));
+    });
+
+    test('streaming WAV whose chunk size aligns to zero fails loud', () async {
+      // byteRate 1 * 30s target = 30-byte chunk, aligned down to 0 by a
+      // 65535-byte block.
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(_buildSyntheticWav(
+          dataBytes: 100,
+          byteRateOverride: 1,
+          blockAlignOverride: 65535,
+        )),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.wavChunkSizeAlignsToZero);
+      expect(summary.estimatedDurationSeconds, greaterThan(0));
+    });
+
+    test('streaming WAV truncated mid-data flushes the partial chunk',
+        () async {
+      // Header declares 1000 data bytes but only 100 are delivered: the data
+      // loop runs dry, then the partial chunk is emitted instead of lost.
+      final full = _buildSyntheticWav(dataBytes: 1000);
+      final truncated = full.sublist(0, 44 + 100);
+
+      final chunks = <AudioChunk>[];
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(truncated),
+        (chunk) async => chunks.add(chunk),
+      );
+
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
+      expect(chunks, hasLength(1));
+      expect(chunks.single.bytes.length, greaterThan(44));
+      expect(chunks.single.durationSeconds, closeTo(100 / 88200, 0.001));
+    });
+
+    test('streaming WAV with declared data but no payload fails loud',
+        () async {
+      // data header declares 1000 bytes but the stream ends right after it.
+      final full = _buildSyntheticWav(dataBytes: 1000);
+      final headerOnly = full.sublist(0, 44);
+
+      var calls = 0;
+      final summary = await AudioChunker().forEachChunk(
+        Stream.value(headerOnly),
+        (chunk) async => calls++,
+      );
+
+      expect(calls, 0);
+      expect(summary.isSuccess, isFalse);
+      expect(summary.failure?.code, AudioChunkErrorCode.wavNoProgress);
+      expect(summary.estimatedDurationSeconds, greaterThan(0));
+    });
+  });
+
+  group('AudioChunkFailure identity', () {
+    test('equals another failure with the same code and params', () {
+      const failure = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+      const same = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+
+      expect(failure, same);
+      expect(failure.hashCode, same.hashCode);
+      expect(failure.debugDescription, contains('wavTruncatedDataChunk'));
+      expect(failure.toString(), contains('AudioChunkFailure'));
+      expect(
+        const AudioChunkFailure(AudioChunkErrorCode.wavNoProgress)
+            .debugDescription,
+        'wavNoProgress',
+      );
+    });
+
+    test('differs when the code or a param differs', () {
+      const failure = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(AudioChunkErrorCode.wavNoProgress)),
+      );
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(
+          AudioChunkErrorCode.wavTruncatedDataChunk,
+          params: {'declaredBytes': 16, 'availableBytes': 8},
+        )),
+      );
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(
+          AudioChunkErrorCode.wavTruncatedDataChunk,
+          params: {'declaredBytes': 16},
+        )),
+      );
     });
   });
 }

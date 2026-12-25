@@ -7,10 +7,14 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
@@ -26,11 +30,15 @@ class _FakeSubjectRepository extends SubjectRepository {
   bool _shouldThrowOnDelete = false;
   bool _shouldFailOnDelete = false;
   bool _shouldFailOnGet = false;
+  bool _shouldFailOnDependents = false;
+  SubjectDependents _dependents = const SubjectDependents();
 
   void addSubject(Subject subject) => _subjects[subject.id] = subject;
   void setThrowOnDelete(bool value) => _shouldThrowOnDelete = value;
   void setFailOnDelete(bool value) => _shouldFailOnDelete = value;
   void setFailOnGet(bool value) => _shouldFailOnGet = value;
+  void setFailOnDependents(bool value) => _shouldFailOnDependents = value;
+  void setDependents(SubjectDependents value) => _dependents = value;
 
   @override
   Future<Result<List<Subject>>> getAll() async =>
@@ -40,6 +48,23 @@ class _FakeSubjectRepository extends SubjectRepository {
   Future<Result<Subject?>> get(String key) async {
     if (_shouldFailOnGet) return Result.failure('Hive read failed');
     return Result.success(_subjects[key]);
+  }
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async {
+    if (_shouldFailOnDependents) return Result.failure('Hive read failed');
+    return Result.success(_dependents);
+  }
+
+  @override
+  Future<Result<SubjectDeletionReport>> deleteSubject(
+    String subjectId, {
+    SubjectDeletePolicy policy = SubjectDeletePolicy.cascadeContent,
+  }) async {
+    if (_shouldThrowOnDelete) throw Exception('Delete failed');
+    if (_shouldFailOnDelete) return Result.failure('Hive write failed');
+    _subjects.remove(subjectId);
+    return Result.success(const SubjectDeletionReport());
   }
 
   @override
@@ -90,7 +115,7 @@ class _FakeSourceRepository extends SourceRepository {
   void setSources(List<Source> sources) => _sources = sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
@@ -98,6 +123,29 @@ class _FakeSourceRepository extends SourceRepository {
     if (_fail) return Result.failure('Failed to load sources');
     return Result.success(_sources);
   }
+}
+
+class _TrackingSourceRepository extends SourceRepository {
+  int initCalls = 0;
+  int getBySubjectCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Source>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    return Result.success([]);
+  }
+}
+
+class _FakeLessonRepository extends LessonRepository {
+  @override
+  Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -177,14 +225,19 @@ final _testSubjectMinimal = Subject(
   createdAt: DateTime(2024, 1, 1),
 );
 
-Widget _buildTestApp() {
+Widget _buildTestApp({ThemeData? theme}) {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -198,6 +251,7 @@ Widget _buildTestAppMinimal() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubjectMinimal,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -212,20 +266,32 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
 }
 
-Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
+Widget _buildTestAppWithSessionRepo(
+  SessionRepository sessionRepo, {
+  Locale? locale,
+  double textScale = 1.0,
+}) {
   return ProviderScope(
     child: MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -233,6 +299,9 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
 
 Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -240,6 +309,7 @@ Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
       home: SubjectDetailScreen(
         sourceRepository: sourceRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -249,6 +319,7 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -256,6 +327,7 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -317,6 +389,29 @@ void main() {
       expect(find.byType(Tab), findsNWidgets(6));
     });
 
+    testWidgets('overflow button is announced as More options, not Settings', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpAndSettle();
+
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(SubjectDetailScreen)),
+      )!;
+      // The tooltip is the accessible name of this icon button; the removed
+      // Semantics wrapper used to announce it as "Settings". Exact-string
+      // matching would miss that wrapper's merged label, so match it as a
+      // pattern: pre-fix one node's label contains "Settings", at head none.
+      final node = tester.getSemantics(find.byIcon(Icons.more_vert));
+      expect(node.tooltip, l10n.moreOptions);
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape(l10n.settings))),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+
     testWidgets('tab bar does not override the theme indicator or label colours', (
       tester,
     ) async {
@@ -346,6 +441,40 @@ void main() {
 
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
     });
+
+    for (final wide in [true, false]) {
+      testWidgets(
+        'the 1999 menu opens ${wide ? 'below its button' : 'at the foot'}',
+        (tester) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = wide ? const Size(1440, 900) : const Size(390, 844);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final button = tester.getRect(find.byIcon(Icons.more_vert));
+
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          final entry = tester.getRect(find.byType(ListTile).first);
+          if (wide) {
+            expect(entry.top - button.bottom, inInclusiveRange(0, 60));
+            expect(entry.right, closeTo(button.right, 40));
+          } else {
+            expect(find.byType(BottomSheet), findsOneWidget);
+          }
+
+          await tester.tapAt(const Offset(20, 20));
+          await tester.pumpAndSettle();
+          expect(find.byIcon(Icons.more_vert), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('tab labels are present on TabBar', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -413,7 +542,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Practice Mode').last);
+      // The spaced-repetition button is labelled l10n.spacedRepetition
+      // (#952); 'Practice Mode' is now only the page title, so tap the
+      // actual button.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);
@@ -430,6 +562,7 @@ void main() {
               sessionRepository: _FakeSessionRepository([
                 _session(id: 's1', subjectId: 'test-id'),
               ]),
+              fixedStudentId: 'student-1',
             ),
           ),
         ),
@@ -511,7 +644,7 @@ void main() {
     });
 
     testWidgets('delete option in bottom sheet shows confirmation dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -539,7 +672,7 @@ void main() {
     });
 
     testWidgets('delete dialog cancel button dismisses dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -567,6 +700,71 @@ void main() {
       expect(find.text('Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'), findsNothing);
     });
 
+    testWidgets('delete dialog lists dependent counts', (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setDependents(const SubjectDependents(
+        topics: 2,
+        lessons: 1,
+        questions: 3,
+        sources: 4,
+        masteryStates: 5,
+        sessions: 6,
+        attempts: 7,
+      ));
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('topics: 2'), findsOneWidget);
+      expect(find.textContaining('lessons: 1'), findsOneWidget);
+      expect(find.textContaining('questions: 3'), findsOneWidget);
+      expect(find.textContaining('sources: 4'), findsOneWidget);
+      expect(find.textContaining('mastery records: 5'), findsOneWidget);
+      expect(find.textContaining('sessions: 6'), findsOneWidget);
+      expect(find.textContaining('attempts: 7'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+    });
+
+    testWidgets('delete dependents read failure shows error and no dialog',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setFailOnDependents(true);
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // A failed count read is shown as an error, never as "nothing to
+      // delete", and the confirmation dialog is not offered.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
+      expect((await subjectRepo.get('test-id')).data, isNotNull);
+    });
+
     testWidgets('delete dialog delete button pops back', (tester) async {
       final subjectRepo = _FakeSubjectRepository();
       subjectRepo.addSubject(Subject(
@@ -584,6 +782,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -753,6 +952,76 @@ void main() {
       expect(find.text('Questions'), findsOneWidget);
     });
 
+    testWidgets('session details dialog does not overflow at 2.0x text scale',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      List<Object> drainExceptions() {
+        final drained = <Object>[];
+        Object? exception;
+        while (true) {
+          exception = tester.takeException();
+          if (exception == null) break;
+          drained.add(exception);
+        }
+        return drained;
+      }
+
+      final repo = _FakeSessionRepository([
+        _session(
+          id: 's1',
+          subjectId: 'test-id',
+          actualDurationMs: 2 * 3600 * 1000 + 23 * 60 * 1000 + 45000,
+        ),
+      ]);
+
+      for (final entry in {'en': 'Session 1', 'es': 'Sesión 1'}.entries) {
+        final locale = Locale(entry.key);
+        await tester.pumpWidget(
+          _buildTestAppWithSessionRepo(repo, locale: locale, textScale: 2.0),
+        );
+        await tester.pump();
+        // History is the 5th of 6 tabs; its label is localized, the index is
+        // not. Drive the controller directly so the tab switch does not
+        // depend on the scroll position of the tab bar at 375dp.
+        final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+        tabBar.controller!.animateTo(4);
+        await tester.pumpAndSettle();
+        // The history list itself already overflows at 2.0x on 375dp (a
+        // separate, pre-existing issue outside the dialog): drain those so
+        // only overflows caused by opening the dialog remain.
+        drainExceptions();
+
+        // Invoke the session tile's callback like the existing tests do for
+        // icon buttons: the tile can sit under the pinned header at 375dp.
+        final sessionTile = find.ancestor(
+          of: find.text(entry.value),
+          matching: find.byType(ListTile),
+        );
+        expect(sessionTile, findsOneWidget);
+        tester.widget<ListTile>(sessionTile).onTap!();
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        expect(
+          drainExceptions(),
+          isEmpty,
+          reason: 'dialog overflowed at 2.0x ($locale)',
+        );
+
+        // Dismiss the dialog before the next locale.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        drainExceptions();
+      }
+    });
+
     testWidgets('history tab shows error state when sessionRepository throws', (tester) async {
       final repo = _FakeSessionRepository.throwing();
       await tester.pumpWidget(_buildTestAppWithSessionRepo(repo));
@@ -776,6 +1045,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -906,6 +1176,32 @@ void main() {
       expect(find.byIcon(Icons.refresh), findsOneWidget);
     });
 
+    testWidgets('sources tab uses the shared ingestion source repository', (tester) async {
+      final trackingRepo = _TrackingSourceRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ingestionSourceRepositoryProvider.overrideWithValue(trackingRepo),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+
+      // The tab must reuse the provider's instance (one per tab) instead of
+      // constructing a fresh SourceRepository on every access.
+      expect(trackingRepo.initCalls, 1);
+      expect(trackingRepo.getBySubjectCalls, 1);
+    });
+
     testWidgets('topics tab renders content', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await tester.pump();
@@ -948,6 +1244,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1001,6 +1298,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1159,6 +1457,7 @@ void main() {
             studentIdServiceProvider.overrideWithValue(
               _FakeStudentIdService(Result.failure('Hive read failed')),
             ),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1202,6 +1501,7 @@ void main() {
           overrides: [
             subjectsRepositoryProvider
                 .overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,

@@ -6,7 +6,21 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class ShimmerWidget extends StatefulWidget {
   final double width;
   final double height;
-  const ShimmerWidget({super.key, required this.width, required this.height});
+
+  /// Whether this block announces itself as a live-region "Loading" node.
+  ///
+  /// Off by default: a loading state is announced once by the container that
+  /// owns it (e.g. [CardListSkeleton], `SummaryRow.loading`), never by every
+  /// shimmer block - a screen with a dozen skeletons would otherwise queue a
+  /// dozen "Loading" announcements.
+  final bool announceLoading;
+
+  const ShimmerWidget({
+    super.key,
+    required this.width,
+    required this.height,
+    this.announceLoading = false,
+  });
 
   @override
   State<ShimmerWidget> createState() => _ShimmerWidgetState();
@@ -57,30 +71,28 @@ class _ShimmerWidgetState extends State<ShimmerWidget>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final colors = Theme.of(context).colorScheme;
+    final block = AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: Color.lerp(colors.surface, colors.outline, _animation.value),
+            borderRadius: AppRadius.circularMd,
+          ),
+        );
+      },
+    );
+    if (!widget.announceLoading) {
+      return ExcludeSemantics(child: block);
+    }
+    final l10n = AppLocalizations.of(context);
     return Semantics(
       liveRegion: true,
       label: l10n?.loading ?? '',
-      child: ExcludeSemantics(
-        child: AnimatedBuilder(
-          animation: _animation,
-          builder: (context, child) {
-            return Container(
-              width: widget.width,
-              height: widget.height,
-              decoration: BoxDecoration(
-                color: Color.lerp(
-                  colors.surface,
-                  colors.outline,
-                  _animation.value,
-                ),
-                borderRadius: AppRadius.circularMd,
-              ),
-            );
-          },
-        ),
-      ),
+      child: ExcludeSemantics(child: block),
     );
   }
 }

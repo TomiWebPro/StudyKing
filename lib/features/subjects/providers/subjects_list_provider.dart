@@ -1,19 +1,28 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 final _subjectListLogger = const Logger('SubjectListProvider');
 
 final subjectListProvider = FutureProvider<List<Subject>>((ref) async {
+  ref.watch(subjectsRevisionProvider);
   try {
     final repo = await ref.watch(subjectsRepositoryProvider.future);
     final result = await repo.getAll();
-    return result.data ?? [];
+    return result.requireData(
+      logger: _subjectListLogger,
+      context: 'Failed to load subject list',
+    );
+  } on ResultReadError {
+    // Already logged with its context by requireData; don't log twice.
+    rethrow;
   } catch (e, st) {
     _subjectListLogger.w('Failed to load subject list', e, st);
-    return [];
+    rethrow;
   }
 });
 

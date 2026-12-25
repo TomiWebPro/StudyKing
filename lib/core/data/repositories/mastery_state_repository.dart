@@ -34,18 +34,25 @@ class MasteryStateRepository extends Repository<MasteryState> {
       }
       final state = stateResult.data;
       if (state != null) {
+        // Backfill a missing subject once a caller knows it (#791); a failed
+        // write must surface instead of silently keeping the unrepaired state.
+        if ((subjectId ?? '').isNotEmpty && state.subjectId.isEmpty) {
+          final repaired = state.copyWith(subjectId: subjectId);
+          final saved = await save(key, repaired);
+          if (saved.isFailure) {
+            return Result.failure(saved.error);
+          }
+          return Result.success(repaired);
+        }
         return Result.success(state);
       }
-      final newState = MasteryState.initial(
+      // A read miss must not materialize durable state (#793): callers that
+      // want to keep the record go through updateMasteryState.
+      return Result.success(MasteryState.initial(
         studentId: studentId,
         topicId: topicId,
         subjectId: subjectId ?? '',
-      );
-      final saved = await save(key, newState);
-      if (saved.isFailure) {
-        return Result.failure(saved.error);
-      }
-      return Result.success(newState);
+      ));
     } catch (e) {
       _logger.w('Error getting mastery state', e);
       return Result.failure(e.toString());
@@ -94,7 +101,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
   }) async {
     try {
       final states = filterBy((s) => s.studentId, studentId)
-          .where((s) => s.accuracy < weakTopicAccuracyThreshold)
+          .where(_isWeakTopic)
           .where((s) => subjectId == null || s.subjectId == subjectId)
           .toList();
       states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
@@ -104,6 +111,12 @@ class MasteryStateRepository extends Repository<MasteryState> {
       return Result.failure(e.toString());
     }
   }
+
+  /// A topic is weak only once it has been attempted (#792): a never-studied
+  /// topic has accuracy 0.0 and would otherwise outrank genuinely struggling
+  /// ones. Shared by [getWeakTopics] and [getMasterySnapshot] so both agree.
+  static bool _isWeakTopic(MasteryState s) =>
+      s.totalAttempts > 0 && s.accuracy < weakTopicAccuracyThreshold;
 
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(
       String studentId) async {
@@ -119,11 +132,20 @@ class MasteryStateRepository extends Repository<MasteryState> {
 
       final masteredTopics =
           topicStates.where((s) => s.masteryLevel.index >= 3).length;
-      final weakTopics = topicStates
-          .where((s) => s.accuracy < weakTopicAccuracyThreshold)
-          .length;
+      final weakTopics = topicStates.where(_isWeakTopic).length;
       final totalAttempts =
           topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
+      // Derive the snapshot age from the states (#532): stamping DateTime.now()
+      // here made every snapshot look fresh, so the stale-topic warning could
+      // never fire. Null when there is nothing to report.
+      DateTime? lastUpdated;
+      for (final s in topicStates) {
+        final stateUpdate =
+            s.lastUpdated.isAfter(s.lastAttempt) ? s.lastUpdated : s.lastAttempt;
+        if (lastUpdated == null || stateUpdate.isAfter(lastUpdated)) {
+          lastUpdated = stateUpdate;
+        }
+      }
 
       return Result.success({
         'totalTopics': topicStates.length,
@@ -143,7 +165,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
                     .map((s) => s.reviewUrgency)
                     .reduce((a, b) => a + b) /
                 topicStates.length,
-        'lastUpdated': DateTime.now().toIso8601String(),
+        'lastUpdated': lastUpdated?.toIso8601String(),
       });
     } catch (e) {
       _logger.w('Error getting mastery snapshot', e);

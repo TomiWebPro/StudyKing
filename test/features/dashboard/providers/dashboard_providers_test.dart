@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
@@ -56,6 +57,16 @@ void main() {
 
       final tracker = container.read(dashboardStudyProgressTrackerProvider);
       expect(tracker, isA<StudyProgressTracker>());
+    });
+
+    test('dashboardStudyProgressTrackerProvider shares the core tracker', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(
+        container.read(dashboardStudyProgressTrackerProvider),
+        same(container.read(studyProgressTrackerProvider)),
+      );
     });
 
     test('dashboardInstrumentationServiceProvider creates InstrumentationService', () {
