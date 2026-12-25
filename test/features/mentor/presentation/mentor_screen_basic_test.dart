@@ -539,4 +539,52 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
   });
+
+  // #3342: the help and progress-report dialog titles were plain Row
+  // children, so their Text painted a RenderFlex overflow at 2.0x (in es the
+  // help title overflows already at 1.5x). Both are Flexible now.
+  group('text scale (#3342)', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets(
+        'help and progress dialogs fit at 2.0x (${locale.languageCode})',
+        (tester) async {
+          tester.view.physicalSize = const Size(375, 800);
+          tester.view.devicePixelRatio = 1.0;
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.view.reset);
+          addTearDown(
+            tester.platformDispatcher.clearTextScaleFactorTestValue,
+          );
+          final l10n = await AppLocalizations.delegate.load(locale);
+          // Real font metrics: the app-bar action fitting measures the title,
+          // and the default test font's em-square widths would make this test
+          // depend on whether an earlier test happened to load the fonts.
+          await tester.runAsync(loadScreenshotFonts);
+
+          await tester.pumpWidget(buildMentorTestApp(locale: locale));
+          await tester.pumpAndSettle();
+
+          // Help is not a primary action, so on mobile it always lives in the
+          // overflow menu.
+          await tester.tap(find.byIcon(Icons.more_vert).first);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(l10n.mentorHelpTitle).last);
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+          await tester.pumpAndSettle();
+
+          // Progress report is a primary action, so the width-aware fitting
+          // keeps it as a direct icon.
+          final progressReport = find.byTooltip(l10n.progressReport);
+          expect(progressReport, findsOneWidget);
+          await tester.tap(progressReport);
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
 }

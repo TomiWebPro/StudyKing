@@ -102,7 +102,10 @@ void main() {
 
       test('returns stored roadmap', () async {
         await repository.saveRoadmap(createTestRoadmap());
-        expect((await repository.loadRoadmap('roadmap-1')).data, isNotNull);
+        final stored = await repository.loadRoadmap('roadmap-1');
+        expect(stored.data?.id, 'roadmap-1');
+        expect(stored.data?.goal, 'Master Algebra');
+        expect(stored.data?.studentId, 'student-1');
       });
     });
 

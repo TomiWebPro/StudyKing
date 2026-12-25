@@ -116,6 +116,24 @@ Question _typedQuestion({String id = 'q1', String topicId = 't1', int difficulty
   );
 }
 
+/// Question without an answer key: submitting it records a *skipped*
+/// result, which is exactly what the #750 restart branch must ignore.
+Question _noKeyQuestion({String id = 'q1'}) {
+  final now = DateTime(2024, 1, 1);
+  return Question(
+    id: id,
+    text: 'Text question $id?',
+    type: QuestionType.typedAnswer,
+    difficulty: 1,
+    subjectId: 'sub1',
+    topicId: 't1',
+    markscheme: null,
+    options: [],
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
 class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
 
@@ -273,6 +291,39 @@ class _FailingMasteryRecorder extends MasteryRecorder {
     attempts++;
     if (shouldFail) return Result.failure('mastery write failed');
     return Result.success(null);
+  }
+}
+
+/// Returns the committed-but-partial failure the recorder produces when the
+/// mastery write succeeded and a follow-up write failed (#3044): retrying
+/// the answer would advance mastery/SM-2 a second time.
+class _PartialMasteryRecorder extends MasteryRecorder {
+  _PartialMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: '
+      'attempt write failed after mastery commit',
+    );
   }
 }
 
@@ -1022,6 +1073,41 @@ void main() {
       expect(find.textContaining('Correct'), findsWidgets);
     });
 
+    testWidgets(
+        'confidence picked before submit reaches the recorded attempt (#635)',
+        (tester) async {
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The rating is asked before submitting, not after the attempt was
+      // already recorded with the default 3.
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
+      await tester.pump();
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordedConfidences, [5]);
+    });
+
     testWidgets('navigates to next question after submission', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [
         _typedQuestion(id: 'q1'),
@@ -1397,6 +1483,104 @@ void main() {
     });
   });
 
+  group('double-tap Next (#1728) and empty answer (#1727)', () {
+    Widget buildAppWithCapturingService(
+      _CapturingExamSessionService service,
+      List<Question> questions,
+    ) {
+      return ProviderScope(
+        overrides: [
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository(questions),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+          // Grading needs a model verdict (#3589); the real evaluator has no
+          // LLM in tests, so provide the standard deterministic grader.
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(subjectId: 'sub1', subjectName: 'Mathematics'),
+        ),
+      );
+    }
+
+    _CapturingExamSessionService capturingService() =>
+        _CapturingExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+        );
+
+    testWidgets(
+        'double-tapping Next before rebuild advances once and saves one result per question',
+        (tester) async {
+      final examService = capturingService();
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Next'));
+      await tester.pump();
+
+      // Two taps dispatched in the same frame, no pump between: the
+      // synchronous re-entry guard must ignore the second one.
+      final nextButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Next'));
+      nextButton.onPressed!();
+      nextButton.onPressed!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
+
+      // Completing the rest single-tap yields exactly one saved result
+      // per question (q2 is not dropped from the persisted results).
+      await _answerQuestion(tester, 'Answer q2');
+      await _goNext(tester);
+      await _answerQuestion(tester, 'Answer q3');
+      await _goNext(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final results = examService.capturedResults!;
+      expect(results.map((r) => r.question.id).toList(), ['q1', 'q2', 'q3']);
+      expect(results.where((r) => r.wasSkipped), isEmpty);
+    });
+
+    testWidgets('whitespace-only answer cannot be submitted in exam',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+
+      final submit = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Submit Answer'),
+      );
+      expect(submit.onPressed, isNull);
+    });
+  });
+
   group('exit during pending submit (#868)', () {
     Widget buildAppWithRecorder(
       _CapturingExamSessionService service,
@@ -1516,6 +1700,43 @@ void main() {
       await tester.tap(find.text('Submit Answer'));
       await tester.pumpAndSettle();
       expect(find.text('Correct!'), findsOneWidget);
+    });
+  });
+
+  group('partial mastery commit (#3044)', () {
+    testWidgets(
+        'a committed-but-partial mastery write keeps the answer and draft',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final recorder = _PartialMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        masteryRecorder: recorder,
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.pumpAndSettle();
+
+      // The post-submit rebuild reads the last result: the committed answer
+      // must still be there or it throws StateError (Bad state: No element).
+      expect(tester.takeException(), isNull);
+      expect(recorder.attempts, 1);
+
+      // The draft is built from _results: it must still carry q1 so a
+      // resume cannot serve the question again and double-advance SM-2.
+      expect(draftRepo.drafts, hasLength(1));
+      expect(
+        draftRepo.drafts.single.answers.map((a) => a.questionId),
+        contains('q1'),
+      );
+
+      // Warned, not retried: feedback is shown and Submit is gone.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsNothing);
+      expect(find.widgetWithText(ElevatedButton, 'Next'), findsOneWidget);
     });
   });
 
@@ -1674,6 +1895,76 @@ void main() {
           expect(find.text('Done'), findsOneWidget);
           expect(find.text('Practice Again'), findsOneWidget);
         });
+
+        testWidgets(
+            'Practice Again restarts a perfect exam with a full timer and no stale results (#750)',
+            (tester) async {
+          await completeOneQuestion(tester);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pump();
+
+          // Restarted in place: question screen, full timer, no sheet.
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+
+          // Finish the restarted exam: the first run's result must not be
+          // persisted a second time.
+          await _answerQuestion(tester, 'Answer q1');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.text('Text question q1?'), findsOneWidget);
+        });
+
+        testWidgets(
+            'Practice Again opens the review sheet and Redo restarts when there are mistakes (#750)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'definitely wrong');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pumpAndSettle();
+          expect(find.text('Redo Incorrect Questions'), findsOneWidget);
+          expect(find.text('Dismiss'), findsOneWidget);
+
+          final redo = find.text('Redo Incorrect Questions');
+          await tester.ensureVisible(redo);
+          await tester.pump();
+          await tester.tap(redo);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
+        });
+
+        testWidgets(
+            'Practice Again restarts directly when every answer was skipped (#750)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [_noKeyQuestion()]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'anything');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pump();
+
+          // Skipped answers are not mistakes: no sheet, direct restart.
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
+        });
       });
 
       group('confidence selector', () {
@@ -1682,7 +1973,10 @@ void main() {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
+          await tester.pumpAndSettle();
 
+          // Asked before the attempt is recorded so the rating can feed
+          // the mastery grade (#635).
           expect(find.text('How confident are you?'), findsOneWidget);
 
           await _answerQuestion(tester, 'Answer q1');
