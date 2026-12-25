@@ -4026,14 +4026,22 @@ void main() {
 
         test('returns success with consecutive low days from records', () async {
           final today = DateTime.now().dateOnly;
+          // Today is still accumulating, so a low record today never
+          // extends the walk (canonical streak semantics, #351): the
+          // two completed low days before it are the streak.
           await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh-1', studentId: 'student1',
+            id: 'adh-0', studentId: 'student1',
             date: today,
             adherenceScore: 0.3,
           ));
           await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh-2', studentId: 'student1',
+            id: 'adh-1', studentId: 'student1',
             date: DateTime(today.year, today.month, today.day - 1),
+            adherenceScore: 0.3,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-2', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 2),
             adherenceScore: 0.4,
           ));
           final result = await svc.getConsecutiveLowAdherenceDays('student1');

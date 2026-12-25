@@ -790,8 +790,7 @@ _FakeErrorPlannerService _createErrorService({
 ProviderContainer _createContainer({
   PlannerService? service,
   List<Override> extraOverrides = const [],
-}) {
-  final overrides = <Override>[
+}) {  final overrides = <Override>[
     plannerServiceProvider.overrideWithValue(
       service ?? _createService(),
     ),
@@ -800,6 +799,17 @@ ProviderContainer _createContainer({
   final container = ProviderContainer(overrides: overrides);
   addTearDown(container.dispose);
   return container;
+}
+
+class _FakePlansService extends PlannerService {
+  Result<List<PersonalLearningPlan>> _result = Result.success(const []);
+
+  _FakePlansService() : super(fixedStudentId: 'test-student');
+
+  void setResult(Result<List<PersonalLearningPlan>> result) => _result = result;
+
+  @override
+  Future<Result<List<PersonalLearningPlan>>> getPlans() async => _result;
 }
 
 void main() {
@@ -3336,6 +3346,58 @@ void main() {
 
       final progress = await container.read(planProgressProvider.future);
       expect(progress.todayProgress, 1.5);
+    });
+  });
+
+  group('plansProvider', () {
+    PersonalLearningPlan buildPlan() => PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        );
+
+    test('returns the loaded plans', () async {
+      final plan = buildPlan();
+      final service = _FakePlansService()
+        ..setResult(Result.success([plan]));
+      final container = _createContainer(service: service);
+
+      final plans = await container.read(plansProvider.future);
+
+      expect(plans, [plan]);
+    });
+
+    test('a genuinely empty plan list stays empty', () async {
+      final container = _createContainer(service: _FakePlansService());
+
+      expect(await container.read(plansProvider.future), isEmpty);
+    });
+
+    test('surfaces a failed plan-list read as an error, not []', () async {
+      // #2370: a failed read must not be indistinguishable from
+      // "no plans", which silently hides the plan switcher.
+      final service = _FakePlansService()
+        ..setResult(Result.failure('plan box read failed'));
+      final container = _createContainer(service: service);
+
+      await expectLater(
+        container.read(plansProvider.future),
+        throwsA(predicate(
+          (e) => e.toString().contains('plan box read failed'),
+        )),
+      );
+      final state = container.read(plansProvider);
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
     });
   });
 }

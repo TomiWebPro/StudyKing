@@ -23,6 +23,8 @@ export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressP
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
 export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData, adherenceSummaryProvider, todayAdherenceProvider;
 
+final _logger = const Logger('PlannerProviders');
+
 final plannerServiceProvider = Provider<PlannerService>((ref) {
   final locale = ref.watch(localeProvider);
   final l10n = ref.watch(l10nProvider);
@@ -49,10 +51,22 @@ final activePlanIdProvider = StateProvider<String?>((ref) => null);
 
 /// All persisted plans for the current student. Recomputes whenever the active
 /// plan id changes (plan created, switched, or deleted).
+///
+/// A failed read surfaces as an [AsyncError], never as an empty list:
+/// `[]` means "this student has no plans", so collapsing a failure into
+/// it would silently hide the plan switcher exactly like a genuine
+/// empty account (architect direction on #2370
+/// `failure-as-empty-provider-reads`). The switcher renders a retry
+/// affordance from the error state.
 final plansProvider = FutureProvider<List<PersonalLearningPlan>>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final result = await service.getPlans();
+  if (result.isFailure) {
+    final error = result.error ?? 'Failed to load plans';
+    _logger.w('Failed to load plans: $error');
+    throw Exception(error);
+  }
   return result.data ?? [];
 });
 

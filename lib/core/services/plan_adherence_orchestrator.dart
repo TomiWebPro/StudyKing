@@ -306,7 +306,7 @@ class PlanAdherenceOrchestrator {
   }
 
   /// Minutes missed over the current low-adherence streak: for each day in
-  /// the streak (same calendar-day walk as
+  /// the streak (same complete-day shared walk as
   /// [PlanAdherenceRepository.getConsecutiveLowAdherenceDays]), add
   /// `max(0, planned - actual)` using that day's own target — the record's
   /// planned minutes, else the plan's per-day target for that date (0 on
@@ -342,19 +342,14 @@ class PlanAdherenceOrchestrator {
           day.date.dateOnly: day.targetMinutes,
       };
 
-      // Canonical streak semantics (#351): the low-adherence streak
-      // days (today-or-yesterday anchor) come from study_streak.dart;
-      // at most [lowDays] of them are summed (mirrors the repository
-      // streak in PlanAdherenceRepository). Day scores come from the
-      // canonical per-day mean, so no raw-row re-aggregation.
-      final lowDaySet = inputs.dayScores.entries
-          .where((e) => e.value < lowAdherenceThreshold)
-          .map((e) => e.key)
-          .toSet();
-      final streakDays = currentStreakDays(
-        lowDaySet,
+      // Complete-day semantics (#2303, canonical-streak-semantics):
+      // the low-adherence window mirrors the repository streak exactly
+      // (partial today never extends; a finished today ends the run;
+      // rest days stay neutral), and day scores come from the canonical
+      // per-day mean, so no raw-row re-aggregation.
+      final streakDays = lowAdherenceStreakDays(
+        inputs.dayScores,
         DateTime.now(),
-        evaluatedDays: inputs.dayScores.keys.toSet(),
         restDays: restDays,
       ).take(lowDays);
 
@@ -648,6 +643,23 @@ class PlanAdherenceOrchestrator {
         );
       }
       final planId = await _resolveActivePlanId(studentId);
+      // Distinguish "no adherence data" from "zero adherence" (#2395): the
+      // average alone is 0.0 for both, but a student with no records should
+      // get a neutral factor while a student who actually scored 0 must get
+      // the strongest cut. Scope the emptiness check exactly like the
+      // average below (plan when one is active, student-wide otherwise).
+      final recordsResult = planId != null
+          ? await _adherenceRepository.getByPlan(studentId, planId)
+          : await _adherenceRepository.getByStudent(studentId);
+      if (recordsResult.isFailure) {
+        _logger.w('_calculateAdjustmentFactor failed to read adherence '
+            'records', recordsResult.error);
+        return Result.failure(
+            recordsResult.error ?? 'Failed to read adherence records');
+      }
+      if ((recordsResult.data ?? const []).isEmpty) {
+        return Result.success(1.0);
+      }
       final avgResult = await _averageForPlan(studentId, planId);
       if (avgResult.isFailure) {
         // Unknown adherence must not move targets: a failed read is not a
@@ -661,7 +673,8 @@ class PlanAdherenceOrchestrator {
         return Result.success(1.0);
       }
       final avg = avgResult.data ?? 0.0;
-      if (avg <= 0.0) return Result.success(0.7);
+      // Monotonic in adherence: 0.0 never yields a heavier plan than
+      // 0.1 (both clamp to the 0.5 floor).
       return Result.success((avg + 0.3).clamp(0.5, 1.0));
     } catch (e) {
       _logger.w('_calculateAdjustmentFactor failed', e);
