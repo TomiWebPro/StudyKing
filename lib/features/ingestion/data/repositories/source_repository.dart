@@ -29,16 +29,13 @@ class SourceRepository extends Repository<Source> {
     }, context: 'SourceRepository.init');
   }
 
-  Future<Result<void>> _ensureReady() async {
-    if (isOpen) return Result.success(null);
-    return init();
-  }
+  Future<Result<void>> _ensureReady() => ensureOpen();
 
   Future<Result<void>> create(Source source) async {
-    final readyResult = await _ensureReady();
-    if (readyResult.isFailure) {
-      _logger.w('Failed to initialize sources box', readyResult.error);
-      return Result.failure(readyResult.error);
+    final ready = await _ensureReady();
+    if (ready.isFailure) {
+      _logger.w('Failed to open sources box for create ${source.id}', ready.error);
+      return Result.failure(ready.error);
     }
     final result = await save(source.id, source);
     if (result.isFailure) {
@@ -75,10 +72,10 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
     try {
-      final readyResult = await _ensureReady();
-      if (readyResult.isFailure) {
-        _logger.w('Failed to initialize sources box', readyResult.error);
-        return Result.failure(readyResult.error);
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
       }
       return Result.success(filterBy((s) => s.subjectId, subjectId));
     } catch (e) {
@@ -89,10 +86,10 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByTopic(String topicId) async {
     try {
-      final readyResult = await _ensureReady();
-      if (readyResult.isFailure) {
-        _logger.w('Failed to initialize sources box', readyResult.error);
-        return Result.failure(readyResult.error);
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
       }
       return Result.success(filterBy((s) => s.topicId, topicId));
     } catch (e) {
@@ -103,10 +100,10 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     try {
-      final readyResult = await _ensureReady();
-      if (readyResult.isFailure) {
-        _logger.w('Failed to initialize sources box', readyResult.error);
-        return Result.failure(readyResult.error);
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
       }
       return Result.success(filterBy((s) => s.studentId, studentId));
     } catch (e) {
@@ -117,10 +114,10 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByType(String sourceType) async {
     try {
-      final readyResult = await _ensureReady();
-      if (readyResult.isFailure) {
-        _logger.w('Failed to initialize sources box', readyResult.error);
-        return Result.failure(readyResult.error);
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
       }
       return Result.success(box.values.where((s) => s.type.name == sourceType).toList());
     } catch (e) {
@@ -131,10 +128,10 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStatus(ProcessingStatus status) async {
     try {
-      final readyResult = await _ensureReady();
-      if (readyResult.isFailure) {
-        _logger.w('Failed to initialize sources box', readyResult.error);
-        return Result.failure(readyResult.error);
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
       }
       return Result.success(box.values.where((s) => s.statusEnum == status).toList());
     } catch (e) {
@@ -149,6 +146,14 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getFailed() async {
     return getByStatus(ProcessingStatus.failed);
+  }
+
+  /// Emits whenever a record in the sources box changes (create, update,
+  /// delete), so reactive UI can refresh derived counts instead of showing a
+  /// one-shot snapshot taken in initState (#611).
+  Stream<void> watchChanges() async* {
+    await _ensureReady();
+    yield* box.watch().map((_) {});
   }
 
   Future<Result<List<Source>>> getCompleted() async {

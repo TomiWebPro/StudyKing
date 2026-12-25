@@ -287,6 +287,7 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
   final engine = WhisperApiAsrEngine(
     apiKey: apiKey.reveal(),
     baseUrl: baseUrl,
+    model: ApiConfig.whisperModel,
     allowLocalHttp: provider == LlmProvider.custom,
   );
   // The engine is shared by the pipeline, the standalone extractor and the
@@ -316,7 +317,10 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
       llmService: llmService,
       modelId: evaluationModelId,
     ),
-    transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
+    transcriptionService: WhisperTranscriptionService(
+      asrEngine: asrEngine,
+      language: ref.watch(localeProvider).languageCode,
+    ),
     messages: ValidationMessagesForEvaluator.english,
   );
 });
