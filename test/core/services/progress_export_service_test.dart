@@ -1273,7 +1273,15 @@ void main() {
 
         final result = await failingService().shareComprehensiveJSON("student1", "file", l10n);
 
-        expect(result.isSuccess || result.isFailure, isTrue);
+        expect(result.isSuccess, isTrue);
+        // SharePlus binds to SharePlatform.instance on first use, so the
+        // capturing platform installed in setUpAll is the one that receives
+        // the payload (a freshly assigned instance would never be consulted).
+        expect(sharePlatform.calls, hasLength(1),
+            reason: 'the JSON must reach the share sheet, not abort early');
+        expect(sharePlatform.calls.single.files, hasLength(1));
+        expect(sharePlatform.calls.single.files!.single.mimeType,
+            'application/json');
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
         expect(warnings, isNotEmpty);
         expect(warnings.any((l) => l.contains('getBadges')), isTrue);

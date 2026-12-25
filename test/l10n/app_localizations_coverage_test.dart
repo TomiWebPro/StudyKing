@@ -114,7 +114,7 @@ void main() {
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Version unavailable');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 
@@ -356,7 +356,7 @@ void main() {
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Versión no disponible');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 

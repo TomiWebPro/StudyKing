@@ -432,5 +432,5 @@ class _FakeTutorSessionRepo extends TutorSessionRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }

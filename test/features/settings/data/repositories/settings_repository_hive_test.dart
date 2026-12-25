@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -164,6 +165,87 @@ void main() {
         final repo = SettingsRepository();
         final result = await repo.init();
         expect(result.isSuccess, isTrue);
+      });
+    });
+
+    group('credential migration with corrupt values', () {
+      test('non-String legacy secret is skipped with a log and init still succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 12345);
+        await box.put('apiKey_openai', 'sk-openai-valid');
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'openai')).data, 'sk-openai-valid');
+        expect(box.get('apiKey'), 12345);
+        expect(box.get('apiKey_openai'), isNull);
+      });
+
+      test('non-String backup secret is skipped while the primary still migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-primary-valid');
+        await box.put('backupApiKey', 7);
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-primary-valid');
+        expect(box.get('apiKey'), isNull);
+        expect(box.get('backupApiKey'), 7);
+      });
+
+      test('non-String secret inside the settings record is preserved and init succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
+      });
+
+      test('settings record with non-String keys does not fail init', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <dynamic, dynamic>{1: 'opaque', 'themeMode': 1});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('valid legacy secret survives an empty-String record entry, then migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': ''});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        // The record's empty entry migrates nothing (secure storage skips
+        // empty values), so the top-level credential must not be deleted.
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        expect((await repository.getApiKey(service: 'default')).data, anyOf(isNull, isEmpty));
+
+        // Convergence on the next init: the empty record entry is dropped, so
+        // the legacy value becomes the merged one and is migrated normally.
+        await repository.init();
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-top-level-valid');
+        expect(box.get('apiKey'), isNull);
+      });
+
+      test('valid legacy secret survives a corrupt record entry', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
       });
     });
 
@@ -430,6 +512,14 @@ void main() {
           equals('ollama'),
         );
       });
+
+      test('fails instead of defaulting when stored provider is not a String', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 42);
+        final result = await repository.getProvider();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+      });
     });
 
     group('getSettings', () {
@@ -504,6 +594,43 @@ void main() {
 
         final stored = box.get('settings');
         expect(stored, isA<Map>());
+      });
+
+      test('migrates legacy raw SR/focus keys into the typed record',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('srMinIntervalDays', 3);
+        await box.put('srMaxIntervalDays', 90);
+        await box.put('srDailyReviewLimit', 10);
+        await box.put('dailyCapMinutes', 60);
+        await box.put('autoBackupIntervalDays', 7);
+
+        final result = await repository.getSettings();
+
+        expect(result.isSuccess, isTrue);
+        final settings = result.data!;
+        expect(settings.srMinIntervalDays, 3);
+        expect(settings.srMaxIntervalDays, 90);
+        expect(settings.srDailyReviewLimit, 10);
+        expect(settings.dailyCapMinutes, 60);
+        expect(settings.autoBackupIntervalDays, 7);
+
+        // Persisted in the typed record: later reads use it, not the raw keys.
+        final stored = box.get('settings') as Map;
+        expect(stored['srMinIntervalDays'], 3);
+        expect(stored['dailyCapMinutes'], 60);
+      });
+
+      test('typed values win over legacy raw keys', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('settings', SettingsBox(dailyCapMinutes: 30).toJson());
+        await box.put('dailyCapMinutes', 60);
+
+        final result = await repository.getSettings();
+
+        expect(result.data!.dailyCapMinutes, 30);
       });
 
       test('reads persisted settings from JSON storage', () async {
@@ -583,6 +710,24 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('the interface style survives turning experimental mode off', () async {
+        await repository.updateSettings(
+          const SettingsUpdate(
+            experimentalModeEnabled: true,
+            uiStyle: AppUiStyle.archive1999,
+          ),
+        );
+        var settings = (await repository.getSettings()).data!;
+        expect(settings.effectiveUiStyle, AppUiStyle.archive1999);
+
+        await repository.updateSettings(
+          const SettingsUpdate(experimentalModeEnabled: false),
+        );
+        settings = (await repository.getSettings()).data!;
+        expect(settings.effectiveUiStyle, AppUiStyle.standard);
+        expect(settings.uiStyleEnum, AppUiStyle.archive1999);
       });
 
       test('concurrent updateSettings calls do not lose each other (#2611)', () async {
@@ -808,6 +953,104 @@ void main() {
         expect((await repository.getApiKey(service:'default')).data,'sk-existing');
         expect(settings.fontSize, equals(18.0));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
+      });
+
+      test('interleaved updateSettings calls persist every field', () async {
+        // Without serialization both calls read the same snapshot and the
+        // last writer clobbers the other's field.
+        final results = await Future.wait([
+          repository.updateSettings(SettingsUpdate(fontSize: 22.0)),
+          repository.updateSettings(SettingsUpdate(themeMode: ThemeMode.dark)),
+        ]);
+        expect(results.every((result) => result.isSuccess), isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(22.0));
+        expect(settings.themeMode, equals(ThemeMode.dark.index));
+      });
+
+      test('interleaved updateSettings and updateStats preserve both', () async {
+        final results = await Future.wait([
+          repository.updateSettings(SettingsUpdate(fontSize: 22.0)),
+          repository.updateStats(sessionCount: 7),
+        ]);
+        expect(results.every((result) => result.isSuccess), isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(22.0));
+        expect(settings.totalSessionCount, equals(7));
+      });
+    });
+
+    group('write failure leaves settings and keys consistent', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('box write failure leaves the previous key and settings unchanged',
+          () async {
+        await repository.updateSettings(
+          SettingsUpdate(apiKey: 'sk-old', fontSize: 18.0),
+        );
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-old');
+
+        final realBox = await Hive.openBox(HiveBoxNames.settings);
+        final flakyBox = _FlakyWriteBox(realBox);
+        final repo = SettingsRepository(keys: SecureApiKeyService());
+        expect((await repo.init()).isSuccess, isTrue);
+        repo.attachBoxes(settings: flakyBox);
+
+        flakyBox.failNextPut = true;
+        final result = await repo.updateSettings(
+          SettingsUpdate(apiKey: 'sk-new', fontSize: 24.0),
+        );
+
+        expect(result.isFailure, isTrue);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(18.0));
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-old');
+        expect((await repository.getSettings()).data!.apiKey, isEmpty);
+      });
+
+      test('key save failure rolls the settings document back', () async {
+        await repository.updateSettings(SettingsUpdate(fontSize: 18.0));
+
+        final realBox = await Hive.openBox(HiveBoxNames.settings);
+        final repo = SettingsRepository(keys: _FailingSaveApiKeyService());
+        expect((await repo.init()).isSuccess, isTrue);
+        repo.attachBoxes(settings: _FlakyWriteBox(realBox));
+
+        final result = await repo.updateSettings(
+          SettingsUpdate(apiKey: 'sk-new', fontSize: 24.0),
+        );
+
+        expect(result.isFailure, isTrue);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(18.0));
+      });
+
+      test('profile pointer write failure restores the previous profile',
+          () async {
+        await repository.saveProfileData(
+          UserProfile(id: 'p1', name: 'Original'),
+        );
+
+        final realBox = await Hive.openBox(HiveBoxNames.profile);
+        final flakyBox = _FlakyWriteBox(realBox)
+          ..failNextPut = true
+          ..putsBeforeFailure = 1; // let the record write succeed, fail the pointer
+        final repo = SettingsRepository();
+        expect((await repo.init()).isSuccess, isTrue);
+        repo.attachBoxes(profile: flakyBox);
+
+        final result = await repo.saveProfileData(
+          UserProfile(id: 'p2', name: 'New'),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(realBox.get('current_profile'), equals('p1'));
+        expect(realBox.containsKey('p2'), isFalse);
+        expect((realBox.get('p1') as UserProfile).name, equals('Original'));
       });
     });
 
@@ -1596,6 +1839,79 @@ class _FakeSettingsBox implements Box<dynamic> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Wraps a real Hive box and fails a write on demand, simulating a disk or
+/// Hive error without mocking the framework.
+class _FlakyWriteBox implements Box<dynamic> {
+  _FlakyWriteBox(this._inner);
+
+  final Box<dynamic> _inner;
+
+  /// When true, the next write throws (after [putsBeforeFailure] writes).
+  bool failNextPut = false;
+
+  /// Number of writes to let through before [failNextPut] takes effect.
+  int putsBeforeFailure = 0;
+
+  Future<void> _write(Future<void> Function() write) async {
+    if (failNextPut) {
+      if (putsBeforeFailure > 0) {
+        putsBeforeFailure--;
+      } else {
+        failNextPut = false;
+        throw HiveError('injected box write failure');
+      }
+    }
+    await write();
+  }
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  Iterable<dynamic> get keys => _inner.keys;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  bool containsKey(dynamic key) => _inner.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) =>
+      _write(() => _inner.put(key, value));
+
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) =>
+      _write(() => _inner.putAll(entries));
+
+  @override
+  Future<void> delete(dynamic key) => _inner.delete(key);
+
+  @override
+  Future<void> deleteAll(Iterable keys) => _inner.deleteAll(keys);
+
+  @override
+  Future<int> clear() => _inner.clear();
+
+  @override
+  Future<void> compact() => _inner.compact();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+/// Secure-storage fake whose primary-key write always fails.
+class _FailingSaveApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('sk-old');
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async =>
+      Result.failure('injected key save failure');
 }
 
 /// Secure storage whose key writes always fail, to drive the

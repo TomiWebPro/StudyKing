@@ -173,7 +173,7 @@ void main() {
 
   group('AppTheme.bottomSheetShape', () {
     test('has correct border radius', () {
-      const shape = AppTheme.bottomSheetShape;
+      final shape = AppTheme.bottomSheetShape;
       expect(shape.borderRadius, BorderRadius.vertical(top: Radius.circular(16)));
     });
 
@@ -289,6 +289,20 @@ void main() {
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
       expect(theme.navigationRailTheme.minWidth, 80);
+    });
+
+    test('largeTouchTargets leaves navigation destinations alone', () {
+      for (final large in [false, true]) {
+        final theme = AppTheme.lightTheme(largeTouchTargets: large);
+        // Navigation destinations are already >= 64dp tall in Material 3,
+        // so the 48->56dp control bump must not resize the bar or the rail.
+        expect(theme.navigationBarTheme.height, isNull);
+        expect(theme.navigationRailTheme.minWidth, 80);
+        expect(
+          theme.iconButtonTheme.style!.minimumSize!.resolve({})!.height,
+          large ? 56 : 48,
+        );
+      }
     });
 
     test('bottomSheet theme uses the static shape', () {
