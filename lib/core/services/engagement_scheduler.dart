@@ -347,6 +347,10 @@ class EngagementScheduler {
   /// Keeps the OS daily-reminder alarm in sync with the persisted
   /// settings: registers the alarm at the persisted time-of-day when
   /// daily reminders are enabled and cancels it when they are disabled.
+  /// The master [SettingsBox.studyRemindersEnabled] flag is part of the
+  /// spec, so turning notifications off cancels the already-armed alarm
+  /// instead of leaving it firing, and turning them back on re-registers
+  /// it at the persisted time.
   ///
   /// The master "study reminders" switch is part of the armed spec: it
   /// only hides the sub-toggles in the settings UI while

@@ -78,6 +78,34 @@ void main() {
       expect(restored.planAdjustmentNotificationsEnabled, isFalse);
     });
 
+    test('serializes and deserializes SR/focus configuration fields', () {
+      final settings = SettingsBox(
+        srMinIntervalDays: 3,
+        srMaxIntervalDays: 90,
+        srDailyReviewLimit: 10,
+        dailyCapMinutes: 60,
+        autoBackupIntervalDays: 7,
+      );
+
+      final restored = SettingsBox.fromJson(settings.toJson());
+
+      expect(restored.srMinIntervalDays, 3);
+      expect(restored.srMaxIntervalDays, 90);
+      expect(restored.srDailyReviewLimit, 10);
+      expect(restored.dailyCapMinutes, 60);
+      expect(restored.autoBackupIntervalDays, 7);
+    });
+
+    test('SR/focus configuration defaults when absent from stored json', () {
+      final restored = SettingsBox.fromJson({});
+
+      expect(restored.srMinIntervalDays, 1);
+      expect(restored.srMaxIntervalDays, 365);
+      expect(restored.srDailyReviewLimit, 0);
+      expect(restored.dailyCapMinutes, 0);
+      expect(restored.autoBackupIntervalDays, 0);
+    });
+
     test('fromJson applies defaults for missing/null values', () {
       final restored = SettingsBox.fromJson({
         'apiKey': null,

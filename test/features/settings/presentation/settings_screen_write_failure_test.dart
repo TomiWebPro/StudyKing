@@ -61,10 +61,10 @@ void main() {
     });
 
     testWidgets(
-        'failing daily-cap write is surfaced and sheet stays open (#2265)',
+        'failing daily-cap write is surfaced and the sheet stays open',
         (tester) async {
-      fakeRepo.failAuxiliaryWrite = true;
-      addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 
@@ -80,22 +80,23 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       // Sheet did not close as if saved.
       expect(find.text('90 minutes'), findsOneWidget);
-      expect(fakeRepo.auxiliaryValues.containsKey('dailyCapMinutes'), isFalse);
+      expect(fakeRepo.settings.dailyCapMinutes, 0);
     });
 
     testWidgets(
-        'awaited daily-cap write persists and closes sheet (#2265)',
+        'daily-cap selection persists through the controller and closes the sheet',
         (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 
       await scrollToWidget(tester, find.text('Daily Study Cap'));
       await tester.tap(find.text('Daily Study Cap'));
       await tester.pumpAndSettle();
+      expect(find.text('90 minutes'), findsOneWidget);
 
       await tester.tap(find.text('30 minutes').last);
       await tester.pumpAndSettle();
 
-      expect(fakeRepo.auxiliaryValues['dailyCapMinutes'], 30);
+      expect(fakeRepo.settings.dailyCapMinutes, 30);
       // Sheet closed: its options are gone.
       expect(find.text('90 minutes'), findsNothing);
     });
@@ -126,8 +127,8 @@ void main() {
 
     testWidgets('failing SR config write is surfaced and keeps the sheet open',
         (tester) async {
-      fakeRepo.failAuxiliaryWrite = true;
-      addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 

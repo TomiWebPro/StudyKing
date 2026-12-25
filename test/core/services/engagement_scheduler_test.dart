@@ -3663,6 +3663,59 @@ void main() {
         expect(notif.dailyReminders, isEmpty);
       });
 
+      test('turning the master notifications toggle off cancels the armed daily reminder',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+        notif.dailyReminders.clear();
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        expect(notif.dailyReminders, isEmpty);
+      });
+
+      test('turning the master toggle back on re-schedules the alarm at the persisted time',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+        expect(notif.dailyReminders, isEmpty);
+        // The first sync applies the disabled spec, cancelling any stale
+        // OS alarm left over from before the master toggle was flipped.
+        expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
+        notif.cancelledIds.clear();
+
+        await scheduler.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        ));
+
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 7);
+        expect(notif.dailyReminders.single.minute, 30);
+        expect(notif.cancelledIds, isEmpty);
+      });
+
       setUpAll(() {
         tz_data.initializeTimeZones();
       });

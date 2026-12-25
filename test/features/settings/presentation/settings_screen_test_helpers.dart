@@ -84,40 +84,7 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
-    settings = SettingsBox(
-      apiKey: update.apiKey ?? settings.apiKey,
-      apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
-      selectedModel: update.selectedModel ?? settings.selectedModel,
-      themeMode: update.themeMode?.index ?? settings.themeMode,
-      fontSize: update.fontSize ?? settings.fontSize,
-      totalSessionCount: settings.totalSessionCount,
-      totalStudyTimeMs: settings.totalStudyTimeMs,
-      totalQuestions: settings.totalQuestions,
-      studyRemindersEnabled: update.studyRemindersEnabled ?? settings.studyRemindersEnabled,
-      requestTimeoutSeconds: update.requestTimeoutSeconds ?? settings.requestTimeoutSeconds,
-      sessionDurationMinutes: update.sessionDurationMinutes ?? settings.sessionDurationMinutes,
-      highContrastEnabled: update.highContrastEnabled ?? settings.highContrastEnabled,
-      largeTouchTargets: update.largeTouchTargets ?? settings.largeTouchTargets,
-      reduceMotion: update.reduceMotion ?? settings.reduceMotion,
-      boldText: update.boldText ?? settings.boldText,
-      revisionRemindersEnabled: update.revisionRemindersEnabled ?? settings.revisionRemindersEnabled,
-      lessonNotificationsEnabled: update.lessonNotificationsEnabled ?? settings.lessonNotificationsEnabled,
-      overworkAlertsEnabled: update.overworkAlertsEnabled ?? settings.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled ?? settings.planAdjustmentNotificationsEnabled,
-      weeklyDigestEnabled: update.weeklyDigestEnabled ?? settings.weeklyDigestEnabled,
-      breakDurationSeconds: update.breakDurationSeconds ?? settings.breakDurationSeconds,
-      dailyReminderHour: update.dailyReminderHour ?? settings.dailyReminderHour,
-      dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
-      firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
-      dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
-      llmProviderName: update.llmProviderName ?? settings.llmProviderName,
-      lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
-      lastLlmError: update.lastLlmError ?? settings.lastLlmError,
-      ocrMode: update.ocrMode ?? settings.ocrMode,
-      experimentalModeEnabled:
-          update.experimentalModeEnabled ?? settings.experimentalModeEnabled,
-      uiStyle: update.uiStyle?.storageKey ?? settings.uiStyle,
-    );
+    settings = update.applyTo(settings);
     return Result.success(null);
   }
 
