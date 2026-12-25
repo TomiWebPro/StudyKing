@@ -1876,6 +1876,10 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
+  "addAnswerBeforeSubmitting": "Agregue una respuesta antes de enviar.",
+  "@addAnswerBeforeSubmitting": {
+    "description": "Error message when answer is empty"
+  },
   "type": "Tipo",
   "@type": {
     "description": "Label for type field"

@@ -306,6 +306,10 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
     preferredModelId: evaluationModelId,
   );
   final asrEngine = ref.watch(whisperAsrEngineProvider);
+  // The student reads these verdicts. Localize them once the app locale is
+  // resolved; before the first frame `l10nProvider` is null and the English
+  // defaults keep the previous behavior (#3573).
+  final l10n = ref.watch(l10nProvider);
   return LlmAnswerEvaluator(
     llmClient: LlmGradingMultimodalClient(
       llmService: llmService,
@@ -321,6 +325,8 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
       asrEngine: asrEngine,
       language: ref.watch(localeProvider).languageCode,
     ),
-    messages: ValidationMessagesForEvaluator.english,
+    messages: l10n == null
+        ? ValidationMessagesForEvaluator.english
+        : ValidationMessagesForEvaluator.fromLocalizations(l10n),
   );
 });

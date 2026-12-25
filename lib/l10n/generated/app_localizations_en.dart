@@ -1567,6 +1567,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
+  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
+
+  @override
   String get type => 'Type';
 
   @override
