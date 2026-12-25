@@ -417,7 +417,8 @@ void _expectSelectedKey(WidgetTester tester, int number) {
 }
 
 void main() {
-  test('Spanish answer key labels identify the option (#3424)', () {
+  testWidgets('Spanish answer key labels identify the option (#3424)',
+      (tester) async {
     final es = lookupAppLocalizations(const Locale('es'));
     expect(es.markOptionCorrect(2), 'Marcar la opción 2 como correcta');
   });
