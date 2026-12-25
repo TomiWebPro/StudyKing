@@ -21,6 +21,7 @@ Question _q({
   QuestionType type = QuestionType.singleChoice,
   String markschemeText = 'A',
   String topicId = 'topic-a',
+  String? topic,
   List<String> options = const [],
   String? explanation,
   int difficulty = 1,
@@ -33,6 +34,7 @@ Question _q({
     difficulty: difficulty,
     subjectId: 'subject-a',
     topicId: topicId,
+    topic: topic,
     markscheme: Markscheme(
       questionId: id,
       correctAnswer: markschemeText,
@@ -220,6 +222,51 @@ void main() {
         );
         expect(result.topicBreakdown, isEmpty);
       });
+
+      test('uses the human-readable topic name when available', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1', topic: 'Algebra'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: 'Geometry'),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['Algebra', 'Geometry']));
+        expect(result.topicBreakdown.containsKey('t1'), isFalse);
+        expect(result.topicBreakdown['Algebra'], 1.0);
+        expect(result.topicBreakdown['Geometry'], 0.0);
+      });
+
+      test('falls back to the topic id when the name is missing or blank', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: '   '),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['t1', 't2']));
+      });
     });
 
     group('averageTimePerQuestionMs', () {
@@ -241,6 +288,41 @@ void main() {
         final result = ExamResult(
           config: const ExamConfig(durationMinutes: 30, questionCount: 0, subjectId: 's'),
           questionResults: [],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 0.0);
+      });
+
+      test('skipped questions do not lower the average', () {
+        // 8 of 10 auto-submitted as skipped with 0 ms: the average must
+        // still be the mean of the answered questions (15 s), not 3 s.
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 10, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: true, timeSpentMs: 10000),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: true, timeSpentMs: 20000),
+            for (var i = 3; i <= 10; i++)
+              ExamQuestionResult(
+                question: _q(id: 'q$i', text: 'Q'),
+                isCorrect: false,
+                timeSpentMs: 0,
+                wasSkipped: true,
+              ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 15000.0);
+      });
+
+      test('returns 0.0 when every question was skipped', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+          ],
           startTime: DateTime.now(),
           endTime: DateTime.now(),
         );
