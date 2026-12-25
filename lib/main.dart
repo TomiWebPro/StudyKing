@@ -72,6 +72,7 @@ import 'features/focus_mode/presentation/focus_timer_screen.dart';
 import 'features/focus_mode/providers/focus_mode_providers.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
 import 'features/onboarding/presentation/onboarding_dialog.dart';
+import 'core/widgets/settings_load_error_banner.dart';
 import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
@@ -1960,10 +1961,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       focusRemaining: R99Style.maybeOf(context) == null
           ? null
           : ref.watch(focusCountdownProvider),
-      banner: _apiKeyBannerEligible &&
+      // A failed settings load (#2646) renders above the API-key banner:
+      // running on defaults is the more fundamental problem, and both can
+      // be active at once.
+      banner: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SettingsLoadErrorBanner(),
+          if (_apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
-              !providerConfig.canUseProvider
-          ? ApiKeyBanner(
+              !providerConfig.canUseProvider)
+            ApiKeyBanner(
               onDismiss: () {
                 unawaited(
                   _persistBannerDismissal(
@@ -1977,8 +1985,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                   _persistBannerDismissal(_bannerPermanentlyDismissedKey, true),
                 );
               },
-            )
-          : null,
+            ),
+        ],
+      ),
     );
   }
 }

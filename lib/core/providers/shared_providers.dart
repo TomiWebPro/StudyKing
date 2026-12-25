@@ -1,4 +1,6 @@
-// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -112,12 +114,57 @@ void _notifySetters<T>(
   }
 }
 
+/// Status of the persisted-settings load (#2646).
+enum SettingsLoadStatus { initial, loading, loaded, error }
+
+/// Explicit, renderable state of the persisted-settings load (#2646).
+///
+/// A failed repository read must be distinguishable from a successful load
+/// of empty settings: consumers render [isError] as an error with a retry
+/// action instead of silently running on defaults.
+@immutable
+class SettingsLoadState {
+  const SettingsLoadState(this.status, {this.error});
+
+  const SettingsLoadState.initial() : this(SettingsLoadStatus.initial);
+  const SettingsLoadState.loading() : this(SettingsLoadStatus.loading);
+  const SettingsLoadState.loaded() : this(SettingsLoadStatus.loaded);
+  const SettingsLoadState.failed(String? error)
+      : this(SettingsLoadStatus.error, error: error);
+
+  final SettingsLoadStatus status;
+  final String? error;
+
+  bool get isInitial => status == SettingsLoadStatus.initial;
+  bool get isLoading => status == SettingsLoadStatus.loading;
+  bool get isLoaded => status == SettingsLoadStatus.loaded;
+  bool get isError => status == SettingsLoadStatus.error;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SettingsLoadState &&
+      other.status == status &&
+      other.error == error;
+
+  @override
+  int get hashCode => Object.hash(status, error);
+
+  @override
+  String toString() =>
+      'SettingsLoadState(${status.name}${error == null ? '' : ', error: $error'})';
+}
+
 class SettingsController extends StateNotifier<SettingsBox> {
   static final Logger _logger = const Logger('SettingsController');
   final SettingsRepository _repository;
   bool _hasLoadedOnce = false;
 
-  Future<void>? _loadFuture;
+  Future<Result<void>>? _loadFuture;
+
+  /// Explicit load state so a failed load is rendered as an error with a
+  /// retry instead of silently pinning defaults (#2646).
+  final ValueNotifier<SettingsLoadState> loadState =
+      ValueNotifier(const SettingsLoadState.initial());
 
   /// Incremented when settings are supplied explicitly, so a load that was
   /// already in flight cannot overwrite them when it eventually returns.
@@ -134,10 +181,12 @@ class SettingsController extends StateNotifier<SettingsBox> {
       : super(initialSettings ?? SettingsBox()) {
     if (initialSettings != null) {
       _hasLoadedOnce = true;
-      _loadFuture = Future.value();
+      _loadFuture = Future.value(Result<void>.success(null));
+      loadState.value = const SettingsLoadState.loaded();
     } else {
-      // No explicit settings — load settings asynchronously
-      loadSettings();
+      // No explicit settings - load settings asynchronously. A failure is
+      // recorded in [loadState] so consumers can render it and retry.
+      unawaited(loadSettings());
     }
   }
 
@@ -150,36 +199,60 @@ class SettingsController extends StateNotifier<SettingsBox> {
   void applyPreloadedSettings(SettingsBox settings) {
     _loadGeneration++;
     _hasLoadedOnce = true;
-    _loadFuture = Future.value();
+    _loadFuture = Future.value(Result<void>.success(null));
+    loadState.value = const SettingsLoadState.loaded();
     state = settings;
   }
 
   SettingsBox get currentState => state;
 
   /// Loads persisted settings once; concurrent and later callers await the
-  /// same load instead of reading pre-load defaults. A failed load is not
-  /// memoized: the next call retries it (#2017).
-  Future<void> loadSettings() {
+  /// same load instead of reading pre-load defaults.
+  ///
+  /// A repository failure is returned as [Result.failure] and recorded in
+  /// [loadState]; it is never cached as a successful load, so the next call
+  /// retries (#2017, #2646).
+  Future<Result<void>> loadSettings() {
     return _loadFuture ??= _loadSettings();
   }
 
-  Future<void> _loadSettings() async {
-    if (_hasLoadedOnce) return;
+  Future<Result<void>> _loadSettings() async {
+    if (_hasLoadedOnce) return Result<void>.success(null);
     final generation = _loadGeneration;
+    loadState.value = const SettingsLoadState.loading();
     final result = await _repository.getSettings();
-    if (generation != _loadGeneration) return;
-    // The provider may have been invalidated while the load was in flight;
-    // assigning state on a disposed notifier throws (#624).
-    if (!mounted) return;
-    if (result.isSuccess && result.data != null) {
-      _hasLoadedOnce = true;
-      state = result.data!;
-    } else {
-      _logger.w('Error loading settings: ${result.error}');
-      // Drop the completed future so the next loadSettings() retries instead
-      // of returning the cached failure forever (#2017).
-      _loadFuture = null;
+    if (!mounted) {
+      // The provider may have been invalidated while the load was in flight;
+      // assigning state on a disposed notifier throws (#624).
+      return Result<void>.failure('SettingsController was disposed');
     }
+    if (generation != _loadGeneration) {
+      // applyPreloadedSettings won the race; its settings are authoritative.
+      return Result<void>.success(null);
+    }
+    final loaded = result.data;
+    if (result.isSuccess && loaded != null) {
+      _hasLoadedOnce = true;
+      state = loaded;
+      loadState.value = const SettingsLoadState.loaded();
+      return Result<void>.success(null);
+    }
+    final error = result.error ?? 'Settings repository returned no settings';
+    _logger.w(
+      'Failed to load settings; keeping defaults and exposing a retryable error',
+      error,
+    );
+    loadState.value = SettingsLoadState.failed(error);
+    // Drop the completed future so the next loadSettings() retries instead
+    // of returning the cached failure forever (#2017).
+    _loadFuture = null;
+    return Result<void>.failure(error);
+  }
+
+  @override
+  void dispose() {
+    loadState.dispose();
+    super.dispose();
   }
 
   Future<Result<void>> updateSettings(
@@ -248,6 +321,15 @@ class SettingsController extends StateNotifier<SettingsBox> {
 
 final settingsProvider = StateNotifierProvider<SettingsController, SettingsBox>((ref) {
   return SettingsController(ref.watch(settingsRepositoryProvider));
+});
+
+/// Explicit load state of the persisted settings (#2646).
+///
+/// Consumers render [SettingsLoadState.isError] with a retry action instead
+/// of showing defaults as if they were the user's settings.
+final settingsLoadStateProvider =
+    Provider<ValueListenable<SettingsLoadState>>((ref) {
+  return ref.watch(settingsProvider.notifier).loadState;
 });
 
 final llmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);

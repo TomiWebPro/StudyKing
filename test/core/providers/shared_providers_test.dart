@@ -344,6 +344,92 @@ void main() {
       });
     });
 
+    group('SettingsController explicit load state (#2646)', () {
+      test('starts loading and ends loaded after a successful load', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        expect(controller.loadState.value.isLoading, isTrue);
+        final result = await controller.loadSettings();
+        expect(result.isSuccess, isTrue);
+        expect(controller.loadState.value.isLoaded, isTrue);
+      });
+
+      test('a failed load is an error, never loaded, and is retried', () async {
+        final repo = _FlakySettingsRepository(
+          SettingsBox(selectedModel: 'recovered'),
+        );
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        final failed = await controller.loadSettings();
+        expect(failed.isFailure, isTrue);
+        expect(controller.loadState.value.isError, isTrue);
+        expect(controller.loadState.value.isLoaded, isFalse);
+        expect(controller.loadState.value.error, 'settings box not open');
+        expect(
+          controller.state.selectedModel,
+          '',
+          reason: 'defaults must not be reported as loaded settings',
+        );
+
+        // The failure must not be memoized: the next read retries and can
+        // reach the loaded state.
+        final retried = await controller.loadSettings();
+        expect(retried.isSuccess, isTrue);
+        expect(controller.loadState.value.isLoaded, isTrue);
+        expect(controller.state.selectedModel, 'recovered');
+      });
+
+      test('concurrent callers share a single failed load too', () async {
+        final repo = _FlakySettingsRepository(SettingsBox());
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        final first = controller.loadSettings();
+        final second = controller.loadSettings();
+        final results = await Future.wait([first, second]);
+        expect(results.every((result) => result.isFailure), isTrue);
+        expect(repo.getSettingsCallCount, 1);
+        expect(controller.loadState.value.isError, isTrue);
+      });
+
+      test('preloaded settings are loaded state and skip the repository',
+          () async {
+        final repo = _ControlledSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(selectedModel: 'preloaded-model'),
+        );
+        addTearDown(controller.dispose);
+
+        expect(controller.loadState.value.isLoaded, isTrue);
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 0);
+      });
+
+      test('applyPreloadedSettings supersedes a failed load', () async {
+        final repo = _FlakySettingsRepository(SettingsBox());
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        await controller.loadSettings();
+        expect(controller.loadState.value.isError, isTrue);
+
+        controller.applyPreloadedSettings(
+          SettingsBox(selectedModel: 'preloaded-model'),
+        );
+        expect(controller.loadState.value.isLoaded, isTrue);
+        expect(controller.state.selectedModel, 'preloaded-model');
+
+        // The superseded failure is not retried afterwards.
+        final result = await controller.loadSettings();
+        expect(result.isSuccess, isTrue);
+        expect(repo.getSettingsCallCount, 1);
+      });
+    });
+
     group('SettingsController disposal safety (#624)', () {
       late _DisposalSettingsRepository repo;
 

@@ -183,6 +183,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settings => 'Ajustes';
 
   @override
+  String get settingsLoadFailedUsingDefaults =>
+      'No se pudieron cargar sus ajustes. Se usarán los valores predeterminados.';
+
+  @override
   String get studyPlannerShort => 'Planificador';
 
   @override
