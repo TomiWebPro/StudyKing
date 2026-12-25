@@ -7,6 +7,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -49,6 +50,46 @@ class _SubjectLessonsTabState extends ConsumerState<SubjectLessonsTab> {
     if (oldWidget.subjectId != widget.subjectId ||
         oldWidget.lessonRepository != widget.lessonRepository) {
       _lessonsFuture = _loadLessons();
+    }
+  }
+
+  /// Opens the lesson detail for [lesson] with the real topic title (#2598):
+  /// the lesson title is not the topic title, and LessonDetailScreen forwards
+  /// it to the tutor (greeting and persisted TutorSession.topicTitle).
+  Future<void> _openLesson(Lesson lesson) async {
+    var topicTitle = lesson.title;
+    try {
+      final topicResult =
+          await ref.read(topicRepositoryProvider).get(lesson.topicId);
+      if (topicResult.isFailure) {
+        _logger.w(
+          'Failed to resolve topic ${lesson.topicId} for lesson ${lesson.id}',
+          topicResult.error,
+        );
+      } else if (topicResult.data != null) {
+        topicTitle = topicResult.data!.title;
+      }
+    } catch (e) {
+      _logger.w(
+        'Failed to resolve topic ${lesson.topicId} for lesson ${lesson.id}',
+        e,
+      );
+    }
+    if (!mounted) return;
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.lessonDetail,
+      arguments: LessonDetailArgs(
+        lessonId: lesson.id,
+        topicId: lesson.topicId,
+        topicTitle: topicTitle,
+        subjectId: widget.subjectId,
+      ),
+    );
+    // Lessons created or approved from the detail/tutor flow must appear on
+    // return without rebuilding the whole tab (#3819).
+    if (mounted) {
+      _reloadLessons();
     }
   }
 
@@ -153,24 +194,7 @@ class _SubjectLessonsTabState extends ConsumerState<SubjectLessonsTab> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 trailing: DirectionalChevron(),
-                onTap: () async {
-                  await Navigator.pushNamed(
-                    context,
-                    AppRoutes.lessonDetail,
-                    arguments: LessonDetailArgs(
-                      lessonId: lesson.id,
-                      topicId: lesson.topicId,
-                      topicTitle: lesson.title,
-                      subjectId: widget.subjectId,
-                    ),
-                  );
-                  // Lessons created or approved from the detail/tutor flow
-                  // must appear on return without rebuilding the whole tab
-                  // (#3819).
-                  if (mounted) {
-                    _reloadLessons();
-                  }
-                },
+                onTap: () => _openLesson(lesson),
               ),
             );
           },

@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 import '../../../../helpers/hive_test_utils.dart';
 
@@ -203,6 +204,40 @@ void main() {
       await box.close();
     });
 
+    test('write/read round-trip preserves answer verification (#3309)',
+        () {
+      final created = DateTime(2026, 5, 12);
+      final question = Question(
+        id: 'q7',
+        text: 'What is 7+7?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub7',
+        topicId: 'top7',
+        createdAt: created,
+        updatedAt: created,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
+      );
+
+      final cache = _writtenCache(question);
+      expect(cache[_fieldSlot(cache, 22)], AnswerVerification.verified.index);
+      expect(cache[_fieldSlot(cache, 23)], VerificationSource.humanReview.index);
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.answerVerification, AnswerVerification.verified);
+      expect(restored.verificationSource, VerificationSource.humanReview);
+    });
+
+    test('legacy frames without answer verification use safe defaults', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      // The legacy format ends after field 21.
+      final end = _fieldSlot(cache, 21);
+      cache.removeWhere((slot, _) => slot > end);
+      cache[0] = end ~/ 2;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.answerVerification, AnswerVerification.unverified);
+      expect(restored.verificationSource, VerificationSource.none);
+    });
+
     test(
       'write/read round-trip defaults to pending when field absent',
       () async {
@@ -245,6 +280,33 @@ void main() {
         expect(box.get(question.id)!.type, type, reason: type.name);
       }
       await box.close();
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(8); // number of fields
+      writer.writeByte(0);
+      writer.write('q1');
+      writer.writeByte(1);
+      writer.write('What is 2+2?');
+      writer.writeByte(2);
+      writer.write(QuestionType.typedAnswer);
+      writer.writeByte(4);
+      writer.write('math');
+      writer.writeByte(5);
+      writer.write('arithmetic');
+      writer.writeByte(16);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(17);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(21);
+      writer.write(99); // out-of-range ValidationStatus index
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'q1');
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
 
     test('write persists field 2 as the int index, not the enum', () {

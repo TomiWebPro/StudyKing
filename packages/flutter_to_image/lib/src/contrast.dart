@@ -66,7 +66,7 @@ bool isAccessibleAAA(Color foreground, Color background) =>
 /// `((v + 0.055) / 1.055) ^ 2.4`.
 double _linearise(double value) {
   final v = value.clamp(0.0, 1.0);
-  return v <= 0.04045 ? (v / 12.92) : pow(v, 2.4).toDouble();
+  return v <= 0.04045 ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4).toDouble();
 }
 
 double _relativeLuminance(Color color) {
