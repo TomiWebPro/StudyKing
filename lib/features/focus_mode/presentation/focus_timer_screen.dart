@@ -61,6 +61,7 @@ class FocusTimerScreen extends ConsumerStatefulWidget {
 class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('FocusTimerScreen');
   late final StudyTimerService _service;
+  bool _initializationStarted = false;
 
   bool _initialized = false;
   int _selectedMinutes = 25;
@@ -128,7 +129,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // duration above 180 would otherwise trip the Slider assert (#2672).
       _selectedMinutes = widget.defaultDurationMinutes!.clamp(1, 180);
     }
-    _initService();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // MainScreen mounts all tabs up front and disables tickers offstage.
+    // A hidden mount must not consume the student's first Focus visit.
+    if (_initializationStarted || !TickerMode.valuesOf(context).enabled) return;
+    _initializationStarted = true;
+    unawaited(_initService());
   }
 
   @override
@@ -2200,8 +2210,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
-              height: 56,
               child: FilledButton.icon(
+                // Minimum height only: the button must grow with its
+                // label instead of clipping it at large text scales
+                // (#3459).
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                ),
                 onPressed: _starting ? null : _startFocus,
                 icon: const Icon(Icons.play_arrow),
                 label: Text(

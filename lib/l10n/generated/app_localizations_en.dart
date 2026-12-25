@@ -683,6 +683,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get colorBlueGrey => 'Blue Grey';
 
   @override
+  String get colorBlack => 'Black';
+
+  @override
+  String get colorRed => 'Red';
+
+  @override
+  String get colorBrown => 'Brown';
+
+  @override
+  String get colorGrey => 'Grey';
+
+  @override
+  String get colorDefaultInk => 'Default ink';
+
+  @override
+  String get strokeWidthThin => 'Thin stroke';
+
+  @override
+  String get strokeWidthMedium => 'Medium stroke';
+
+  @override
+  String get strokeWidthThick => 'Thick stroke';
+
+  @override
   String get profile => 'Profile';
 
   @override
@@ -1492,6 +1516,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quickGuideIsThinking => 'Quick Guide is thinking...';
 
   @override
+  String get assistantResponding => 'Assistant is responding';
+
+  @override
+  String get assistantResponseComplete => 'Response complete';
+
+  @override
   String get suggestedPrompts => 'Suggested prompts';
 
   @override
@@ -1931,7 +1961,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 60%)';
+  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 70%)';
 
   @override
   String get uploadContent => 'Upload Content';
@@ -2700,6 +2730,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Accuracy Trend';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Accuracy trend over the last $count attempts: $correct correct ($percent accuracy), latest $last.';
+  }
 
   @override
   String get loadingSyllabusProgress => 'Loading syllabus progress...';
@@ -4145,6 +4185,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendar => 'Calendar';
 
   @override
+  String get calendarRestDay => 'Rest day';
+
+  @override
+  String get calendarMilestoneDeadline => 'Milestone deadline';
+
+  @override
   String get redistribute => 'Redistribute';
 
   @override
@@ -4482,6 +4528,11 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 day',
     );
     return 'Welcome back! You\'ve been away for $_temp0.';
+  }
+
+  @override
+  String welcomeBackExtendedDays(int days) {
+    return 'Welcome back! It\'s been $days days - let\'s start with one short, focused session.';
   }
 
   @override
@@ -5175,6 +5226,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backupBoxDbVersion => 'DB Version';
 
   @override
+  String get backupBoxBulkIngestionJobs => 'Bulk Ingestion';
+
+  @override
+  String get backupBoxConceptMaps => 'Concept Maps';
+
+  @override
+  String get backupBoxFlashcards => 'Flashcards';
+
+  @override
+  String get backupBoxIdleTasks => 'Idle Tasks';
+
+  @override
+  String get backupBoxLearningPreferences => 'Learning Preferences';
+
+  @override
+  String get backupBoxLessonFeedback => 'Lesson Feedback';
+
+  @override
+  String get backupBoxLessonRecaps => 'Lesson Recaps';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions => 'Plan Advisor Suggestions';
+
+  @override
+  String get backupBoxPlanContext => 'Plan Context';
+
+  @override
+  String get backupBoxStudyGuides => 'Study Guides';
+
+  @override
   String get apiKeyPlaintextWarning =>
       'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.';
 
@@ -5606,6 +5687,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get reprocess => 'Reprocess';
+
+  @override
+  String get sourceProcessingInterrupted =>
+      'Processing was interrupted by an app restart. Reprocess this source to continue.';
 
   @override
   String sourcesCount(int count) {
@@ -6047,6 +6132,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get answerOptions => 'Answer Options';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Mark option $number as correct';
+  }
+
+  @override
   String get addOption => 'Add Option';
 
   @override
@@ -6157,6 +6247,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Import failed: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'The backup was restored, but its legacy API keys could not be saved: $error';
   }
 
   @override
@@ -7155,6 +7250,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Upload a photo of your work';
+
+  @override
+  String get describeYourGraphAnswer => 'Describe your graph answer...';
 
   @override
   String get interpretingImage => 'Interpreting image…';

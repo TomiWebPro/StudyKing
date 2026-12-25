@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
@@ -10,7 +11,7 @@ class _FakeEngagementNudgeRepository extends EngagementNudgeRepository {
   final Map<String, EngagementNudgeModel> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
@@ -288,6 +289,17 @@ void main() {
     tearDown(() async {
       await repository.box.close();
       await Hive.deleteBoxFromDisk('engagement_nudges');
+    });
+
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await repository.box.close();
+      final wrongBox = await Hive.openBox(HiveBoxNames.engagementNudges);
+      final result = await repository.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repository.init()).isSuccess, isTrue);
     });
 
     test('init opens box and supports CRUD', () async {

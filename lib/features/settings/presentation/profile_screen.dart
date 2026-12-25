@@ -656,6 +656,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               final settingsRepository = ref.read(settingsRepositoryProvider);
               final purgeSteps = <String, Future<Result<void>> Function()>{
                 'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                // The auto-backup generations are a readable copy of the study
+                // data, so they are deleted with it (#3715).
+                'backup files': () =>
+                    ref.read(dataBackupServiceProvider).purgeBackupFiles(),
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,

@@ -114,8 +114,76 @@ class SourceRepository extends Repository<Source> {
     return getByStatus(ProcessingStatus.failed);
   }
 
+  /// Emits whenever a record in the sources box changes (create, update,
+  /// delete), so reactive UI can refresh derived counts instead of showing a
+  /// one-shot snapshot taken in initState (#611).
+  Stream<void> watchChanges() async* {
+    await _ensureReady();
+    yield* box.watch().map((_) {});
+  }
+
   Future<Result<List<Source>>> getCompleted() async {
     return getByStatus(ProcessingStatus.completed);
+  }
+
+  /// Reconciles sources left in a non-terminal processing status by a
+  /// previous process (#3739).
+  ///
+  /// The pipeline rewrites the Source row per stage, so a process killed
+  /// mid-run (OOM, swipe-away, crash) leaves the last stage behind: no
+  /// `finally` path runs on process death. Nothing reads those rows on the
+  /// next launch ([getPending] has no production caller) and the library
+  /// renders them as in progress forever. At startup nothing can still be
+  /// processing them, so they are marked [ProcessingStatus.failed] - the
+  /// library and detail screens already offer Reprocess for failed sources -
+  /// with [reason] as the retryable explanation.
+  ///
+  /// Sources in [keepSourceIds] are skipped: they belong to work that is
+  /// restored and continues after startup (a queued bulk-ingestion job).
+  ///
+  /// Returns the number of sources reconciled.
+  Future<Result<int>> reconcileInterruptedSources({
+    Set<String> keepSourceIds = const {},
+    String reason = 'Processing was interrupted by an app restart',
+  }) async {
+    try {
+      await _ensureReady();
+      final interrupted = box.values.where((source) {
+        if (keepSourceIds.contains(source.id)) return false;
+        final status = source.statusEnum;
+        return status != ProcessingStatus.completed &&
+            status != ProcessingStatus.failed;
+      }).toList();
+      var reconciled = 0;
+      for (final source in interrupted) {
+        final saved = await save(
+          source.id,
+          source.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+            errorMessage: source.errorMessage.isEmpty
+                ? reason
+                : '${source.errorMessage} $reason',
+          ),
+        );
+        if (saved.isFailure) {
+          _logger.w(
+            'Failed to reconcile interrupted source ${source.id}',
+            saved.error,
+          );
+          return Result.failure(
+            saved.error ?? 'Failed to save interrupted source ${source.id}',
+          );
+        }
+        reconciled++;
+      }
+      if (reconciled > 0) {
+        _logger.i('Marked $reconciled interrupted source(s) as failed');
+      }
+      return Result.success(reconciled);
+    } catch (e) {
+      _logger.w('Failed to reconcile interrupted sources', e);
+      return Result.failure(e.toString());
+    }
   }
 
   /// Searches the chunks of all of a student's ingested sources for [query].

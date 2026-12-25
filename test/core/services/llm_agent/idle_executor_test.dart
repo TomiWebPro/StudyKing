@@ -3873,6 +3873,52 @@ void main() {
   });
 
   group('IdleExecutor prep attribution (issue #575)', () {
+    test('nested prep totals do not duplicate metered calls', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(llmTaskManager: manager, usageMeter: meter);
+      addTearDown(executor.dispose);
+
+      await executor.enqueuePrepTool(
+        'nested ingestion',
+        () async {
+          for (final feature in ['inner_prep', 'llm_call']) {
+            final id = manager.createTask(feature: feature, modelId: 'test');
+            manager.startTask(id);
+            manager.completeTaskWithTokenSplit(
+              id,
+              tokensUsed: 100,
+              inputTokens: 70,
+              outputTokens: 30,
+              estimatedCost: 0.01,
+            );
+            if (feature == 'inner_prep') {
+              manager.markAggregatedParent(id);
+            } else {
+              meter.recordUsage(
+                id: id,
+                feature: feature,
+                modelId: 'test',
+                inputTokens: 70,
+                outputTokens: 30,
+                taskType: 'classification',
+              );
+            }
+          }
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
+      expect(meter.getRecords(), hasLength(1));
+      final outer = manager.tasks.singleWhere((t) => t.modelId == 'background');
+      expect(outer.tokensUsed, 100);
+      expect(outer.estimatedCost, 0.01);
+    });
+
     test('concurrent foreground LLM work is not charged to the prep task',
         () async {
       final manager = LlmTaskManager();
@@ -3988,6 +4034,96 @@ void main() {
 
       executor.dispose();
     });
+  });
+
+  group('IdleExecutor enqueue visibility while running (#576)', () {
+    // The task portal (PrepQueueService) only rebuilds from executor
+    // notifications. Enqueuing behind a running task mutates and persists the
+    // queue, but _tryExecuteNext early-returns on _isExecuting - so without a
+    // notification the queued job stays invisible until the running one ends.
+    test(
+      'enqueue behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueue('queued behind the running task', () async {});
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason:
+              'a task queued behind a running one must be visible '
+              'immediately, not only when the running task finishes',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('queued behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
+
+    test(
+      'enqueuePrepTool behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueuePrepTool(
+          'prep behind the running task',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'lesson_prep',
+          taskType: 'lesson_prep',
+        );
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason: 'prep queued behind a running job must reach the portal too',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('prep behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
   });
 
   group('IdleExecutor gate/reconstructor exception containment (#1931)', () {

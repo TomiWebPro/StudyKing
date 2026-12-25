@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
@@ -522,6 +524,39 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('answer controls name the option and expose selection (#3424)',
+        (tester) async {
+      await openCreateDialog(tester, topicRepo: _SessionTopics());
+      for (final multiple in [false, true]) {
+        if (multiple) {
+          final type = find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(DropdownButton<String>),
+          ).first;
+          await tester.ensureVisible(type);
+          await tester.tap(type);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.multipleSelect).last);
+          await tester.pumpAndSettle();
+        }
+        final controls = multiple ? find.byType(Checkbox) : find.byType(Radio<int?>);
+        expect(controls, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          await tester.ensureVisible(controls.at(i));
+          await tester.pumpAndSettle();
+          final label = find.bySemanticsLabel(_l10n.markOptionCorrect(i + 1));
+          expect(label, findsOneWidget);
+          expect(tester.getSemantics(label).getSemanticsData().flagsCollection.isChecked,
+              CheckedState.isFalse);
+        }
+        await tester.tap(controls.last);
+        await tester.pumpAndSettle();
+        final selected = find.bySemanticsLabel(_l10n.markOptionCorrect(2));
+        expect(tester.getSemantics(selected).getSemanticsData().flagsCollection.isChecked,
+            CheckedState.isTrue);
+      }
+    });
+
     testWidgets('successful loads still populate topics and sources',
         (tester) async {
       await openCreateDialog(
@@ -843,6 +878,32 @@ void main() {
         await tester.pump();
 
         final button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNotNull);
+      });
+
+      testWidgets('submit is enabled for graphDrawing after typing a description (#3738)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Sketch y = 2x + 1',
+              type: QuestionType.graphDrawing,
+              markschemeText: 'a line with slope 2 through (0,1)',
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        var button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNull);
+
+        final field = find.byType(TextField);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, 'a rising line crossing the y axis at 1');
+        await tester.pump();
+
+        button = tester.widget<FilledButton>(find.byType(FilledButton));
         expect(button.onPressed, isNotNull);
       });
 

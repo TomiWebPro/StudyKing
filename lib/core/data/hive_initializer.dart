@@ -2,7 +2,8 @@
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
@@ -303,33 +304,103 @@ class HiveInitializer {
 
   /// Reads the Hive data key, migrating the one written by older builds
   /// into [dataKeyStorage] on first run after the update.
-  static Future<String?> _readDataKey() async {
+  static Future<String?> _readDataKey() => _readDataKeyFrom(
+    dataKeyStorage,
+    _legacyDataKeyStorage,
+    // Only Android gives the isolated storage its own namespace. On other
+    // platforms both instances address the same underlying entry, so
+    // "cleaning up" a legacy copy found next to a current key would delete
+    // the live key.
+    retryLegacyCleanup:
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+  );
+
+  /// [readDataKeyForTest] lets tests inject storages into the migration
+  /// logic without touching the real secure storage.
+  @visibleForTesting
+  static Future<String?> readDataKeyForTest({
+    required FlutterSecureStorage dataKeyStorage,
+    required FlutterSecureStorage legacyDataKeyStorage,
+    bool retryLegacyCleanup = true,
+  }) => _readDataKeyFrom(
+    dataKeyStorage,
+    legacyDataKeyStorage,
+    retryLegacyCleanup: retryLegacyCleanup,
+  );
+
+  /// Migrates a legacy key into the isolated storage.
+  ///
+  /// Only a failed write or verification of the migrated key is fatal: the
+  /// key is then the only way to decrypt the boxes. Deleting the legacy
+  /// copy is best-effort (#3517) because the verified copy is already
+  /// usable, and it is retried on later launches while it still exists.
+  static Future<String?> _readDataKeyFrom(
+    FlutterSecureStorage dataKey,
+    FlutterSecureStorage legacyDataKey, {
+    required bool retryLegacyCleanup,
+  }) async {
+    String? current;
     try {
-      final current = await dataKeyStorage.read(key: _keyName);
-      if (current != null) return current;
+      current = await dataKey.read(key: _keyName);
     } catch (e) {
       _logger.w('Failed to read the Hive data key from secure storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
     }
+    if (current != null) {
+      // A previous migration may have failed to delete the legacy copy;
+      // retry that cleanup without ever blocking startup on it.
+      if (retryLegacyCleanup) {
+        await _deleteLegacyDataKey(legacyDataKey, 'after an earlier migration');
+      }
+      return current;
+    }
+    String? legacy;
     try {
-      final legacy = await _legacyDataKeyStorage.read(key: _keyName);
-      if (legacy == null) return null;
-      await dataKeyStorage.write(key: _keyName, value: legacy);
-      final migrated = await dataKeyStorage.read(key: _keyName);
-      if (migrated == legacy) {
-        // Verified copy: drop the unprotected original so an API-key
-        // storage reset can no longer take the data key with it.
-        await _legacyDataKeyStorage.delete(key: _keyName);
-      } else {
+      legacy = await legacyDataKey.read(key: _keyName);
+    } catch (e) {
+      // Cannot tell "no legacy key" from "unreadable legacy key"; a null
+      // return would provision a fresh key over existing encrypted data.
+      _logger.w('Failed to read the legacy Hive data key', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+    if (legacy == null) return null;
+    try {
+      await dataKey.write(key: _keyName, value: legacy);
+      final migrated = await dataKey.read(key: _keyName);
+      if (migrated != legacy) {
         // Keep the key that is known to open the data, and drop the bad copy
         // so the next launch copies it again (#4009).
         _logger.w('The copied Hive data key does not match the original');
-        await dataKeyStorage.delete(key: _keyName);
+        await dataKey.delete(key: _keyName);
+        return legacy;
       }
-      return legacy;
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
+    }
+    await _deleteLegacyDataKey(legacyDataKey, 'after migration');
+    return legacy;
+  }
+
+  /// Drops the legacy copy once the isolated one is verified, so an
+  /// API-key storage reset can no longer take the data key with it.
+  ///
+  /// Never fatal: a failure here leaves the verified key usable and the
+  /// cleanup is retried on the next launch (#3517).
+  static Future<void> _deleteLegacyDataKey(
+    FlutterSecureStorage legacyDataKey,
+    String reason,
+  ) async {
+    try {
+      if (await legacyDataKey.read(key: _keyName) == null) return;
+      await legacyDataKey.delete(key: _keyName);
+    } catch (e, stack) {
+      _logger.w(
+        'Failed to delete the legacy Hive data key ($reason); '
+        'will retry on a later launch',
+        e,
+        stack,
+      );
     }
   }
 

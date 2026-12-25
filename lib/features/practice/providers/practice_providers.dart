@@ -19,6 +19,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider;
 
 export 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 
@@ -100,6 +101,7 @@ final examSessionServiceProvider = Provider<ExamSessionService>((ref) {
     sessionRepo: ref.watch(sessionRepositoryProvider),
     studentIdService: ref.watch(studentIdServiceProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    planOrchestrator: ref.watch(planOrchestratorProvider),
   );
 });
 

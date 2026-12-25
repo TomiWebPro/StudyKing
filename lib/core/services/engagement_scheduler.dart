@@ -268,14 +268,20 @@ class EngagementScheduler {
 
   /// The daily-reminder spec last successfully applied to the OS alarm.
   ///
-  /// The identity is the resolved zone id plus the local wall-clock time and
+  /// The alarm captures localized text at scheduling time, so include the
+  /// locale alongside the resolved zone id, local wall-clock time and
   /// the enabled flag: flutter_local_notifications binds the repeating alarm
   /// to the zone it was armed in, so the same time in a new zone is a
   /// different schedule that must be re-armed (#1576). The DST policy is
   /// fixed (repeat at the same wall-clock time via
   /// `DateTimeComponents.time`), so it is not a separate field.
-  ({bool enabled, int hour, int minute, String zoneId})?
-      _lastAppliedDailyReminder;
+  ({
+    bool enabled,
+    int hour,
+    int minute,
+    String zoneId,
+    String locale,
+  })? _lastAppliedDailyReminder;
 
   /// Future of the daily-reminder sync currently running, if any, and whether
   /// another sync was requested while it ran. Together they serialize
@@ -492,11 +498,13 @@ class EngagementScheduler {
       location = resolved;
       zoneId = resolved.name;
     }
+    final localization = _l10n;
     final spec = (
       enabled: current.enabled,
       hour: current.hour,
       minute: current.minute,
       zoneId: zoneId,
+      locale: enabled ? localization.localeName : '',
     );
     if (spec == _lastAppliedDailyReminder) return Result.success(null);
     try {
@@ -510,8 +518,8 @@ class EngagementScheduler {
       if (spec.enabled) {
         final scheduleResult = await _notificationService.showDailyReminder(
           id: NotificationIds.dailyReminder,
-          title: _l10n.dailyReminderNotificationTitle,
-          body: _l10n.dailyReminderNotificationBody,
+          title: localization.dailyReminderNotificationTitle,
+          body: localization.dailyReminderNotificationBody,
           remindAt: TimeOfDay(hour: spec.hour, minute: spec.minute),
           payload: 'daily_reminder',
           location: location,
@@ -553,12 +561,14 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
+    final localeChanged = _l10n.localeName != l10n.localeName;
     _l10n = l10n;
     _planOrchestrator?.updateLocalization(l10n);
     final triggers = _proactiveTriggers;
     if (triggers != null) {
       await triggers.updateLocalization(l10n);
     }
+    if (localeChanged) await _syncDailyReminderSchedule();
     return Result.success(null);
   }
 
@@ -630,7 +640,17 @@ class EngagementScheduler {
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
-      await _nudgeRepository.init();
+      final nudgeInitResult = await _nudgeRepository.init();
+      if (nudgeInitResult.isFailure) {
+        _logger.w(
+          'EngagementNudgeRepository init failed: ${nudgeInitResult.error}',
+        );
+        final failure = Result<void>.failure(
+          nudgeInitResult.error ?? 'EngagementNudgeRepository init failed',
+        );
+        _initResult = failure;
+        return failure;
+      }
       // Bound the nudge box: without a caller, deleteOld never ran and the
       // box grew with every batch forever (#475).
       if (_nudgeRepository.isOpen) {
@@ -997,8 +1017,13 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
-      await sendProactiveTriggerNudges();
+      // Arm first: the arm pass persists `reminderScheduled` for every lesson
+      // whose OS one-shot alarm was actually armed, so the send pass that
+      // follows skips those lessons instead of double-firing a foreground
+      // nudge for the same lesson (#3709). A suppressed/failed arm leaves the
+      // flag unset and the foreground nudge still fires.
       await armProactiveLessonReminders();
+      await sendProactiveTriggerNudges();
       await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
@@ -2170,8 +2195,10 @@ class EngagementScheduler {
       _proactiveTimer?.cancel();
       _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
-        await sendProactiveTriggerNudges();
+        // Arm before send so a lesson that just got its OS alarm is skipped
+        // by the foreground nudge pass in the same tick (#3709).
         await armProactiveLessonReminders();
+        await sendProactiveTriggerNudges();
       });
       return Result.success(null);
     } catch (e) {

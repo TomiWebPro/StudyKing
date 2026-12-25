@@ -112,6 +112,7 @@ class _FakeReprocessPipeline extends ContentPipeline {
   final List<String> cancelForSourceCalls = <String>[];
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
+  bool? lastKeepOldQuestions;
   Completer<Result<Source>>? gate;
   /// Optional staged progress emissions (#3861 tests): each entry is
   /// emitted through `onProgress` and then waits for the matching gate.
@@ -149,8 +150,10 @@ class _FakeReprocessPipeline extends ContentPipeline {
     ],
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
+    bool keepOldQuestions = false,
   }) async {
     reprocessCalls++;
+    lastKeepOldQuestions = keepOldQuestions;
     lastGenerateQuestions = generateQuestions;
     lastOldQuestionIds =
         oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
@@ -1613,54 +1616,60 @@ void main() {
       expect(pipeline.lastOldQuestionIds, isEmpty);
     });
 
-    testWidgets(
-        'source with an existing bank keeps regeneration and old-ID '
-        'semantics', (tester) async {
-      final sourceWithQuestions = Source(
-        id: 'src1',
-        title: 'Physics Textbook',
-        type: SourceType.pdf,
-        subjectId: 'sub1',
-        studentId: 'stu1',
-        processingStatus: 'completed',
-        generatedQuestionIds: ['sq1'],
-        createdAt: DateTime(2024, 1, 15),
-      );
-      final generatedQuestion = Question(
-        id: 'sq1',
-        text: 'What is Newton\'s first law?',
-        type: QuestionType.typedAnswer,
-        difficulty: 2,
-        subjectId: 'sub1',
-        topicId: '',
-        createdAt: DateTime(2024, 1, 15),
-        updatedAt: DateTime(2024, 1, 15),
-      );
-      final store = {'src1': sourceWithQuestions};
-      final pipeline = _FakeReprocessPipeline(store);
+    for (final keep in [false, true]) {
+      testWidgets(
+          'source with an existing bank keeps regeneration and old-ID '
+          'semantics (keep: $keep)', (tester) async {
+        final sourceWithQuestions = Source(
+          id: 'src1',
+          title: 'Physics Textbook',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          generatedQuestionIds: ['sq1'],
+          createdAt: DateTime(2024, 1, 15),
+        );
+        final generatedQuestion = Question(
+          id: 'sq1',
+          text: 'What is Newton\'s first law?',
+          type: QuestionType.typedAnswer,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: '',
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+        final store = {'src1': sourceWithQuestions};
+        final pipeline = _FakeReprocessPipeline(store);
 
-      await tester.pumpWidget(_buildWidget(
-        sourceId: 'src1',
-        sourceRepo: _FakeSourceRepo(store),
-        subjectRepo: _FakeSubjectRepo(),
-        topicRepo: _FakeTopicRepo(),
-        questionRepo: _FakeQuestionRepo([generatedQuestion]),
-        pipeline: pipeline,
-      ));
-      await tester.pump(const Duration(seconds: 1));
+        await tester.pumpWidget(_buildWidget(
+          sourceId: 'src1',
+          sourceRepo: _FakeSourceRepo(store),
+          subjectRepo: _FakeSubjectRepo(),
+          topicRepo: _FakeTopicRepo(),
+          questionRepo: _FakeQuestionRepo([generatedQuestion]),
+          pipeline: pipeline,
+        ));
+        await tester.pump(const Duration(seconds: 1));
 
-      final button = find.text('Reprocess');
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      // Keep-old unchecked (default): old IDs are passed for deletion.
-      await tester.tap(find.text('Continue Anyway'));
-      await tester.pumpAndSettle();
+        final button = find.text('Reprocess');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        if (keep) {
+          await tester.tap(find.text('Keep old questions'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pumpAndSettle();
 
-      expect(pipeline.reprocessCalls, 1);
-      expect(pipeline.lastGenerateQuestions, isTrue);
-      expect(pipeline.lastOldQuestionIds, ['sq1']);
-    });
+        expect(pipeline.reprocessCalls, 1);
+        expect(pipeline.lastGenerateQuestions, isTrue);
+        expect(pipeline.lastOldQuestionIds, ['sq1']);
+        expect(pipeline.lastKeepOldQuestions, keep);
+      });
+    }
   });
 
   group('SourceDetailScreen - delete failure (#701)', () {

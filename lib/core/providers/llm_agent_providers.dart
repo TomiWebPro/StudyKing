@@ -791,6 +791,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final llmService = ref.watch(llmServiceProvider);
   final modelId = ref.watch(mentorModelIdProvider);
   final tools = ref.watch(llmAgentToolsProvider);
+  final confirmationGate = ref.watch(confirmationGateProvider);
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
@@ -841,6 +842,10 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: idleExecutor,
+    // Same gate instance the plan-mutation tools use: the loop marks each
+    // student turn so a token can never be consumed in the turn that minted
+    // it (#3708).
+    confirmationGate: confirmationGate,
   );
 
   // Issue #1827: prep tools the agent deferred are persisted with a payload

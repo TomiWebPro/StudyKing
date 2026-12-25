@@ -331,13 +331,48 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     // Defensive: _typeFilter is only ever set from QuestionType.index or
     // cleared, so a malformed value is unreachable from the UI today.
     final parsed = int.tryParse(_typeFilter);
-    if (parsed == null ||
-        parsed < 0 ||
-        parsed >= QuestionType.values.length) {
+    if (parsed == null || parsed < 0 || parsed >= QuestionType.values.length) {
       _logger.w('Ignoring malformed question type filter: $_typeFilter');
       return l10n.allTypes;
     }
     return questionTypeLabel(QuestionType.values[parsed], l10n);
+  }
+
+  /// Keeps every owning source's [Source.generatedQuestionIds] index in sync
+  /// with the question bank after [question] is deleted ([linked] false) or
+  /// restored by undo ([linked] true) (#3754).
+  ///
+  /// The index is a denormalized backlink, so a failed source write is logged
+  /// and skipped - it never rolls back the question change that already
+  /// succeeded. [_allSources] is updated in place so filter chips and source
+  /// names reflect the pruned index without another disk read.
+  Future<void> _syncSourceQuestionIndex(
+    Question question, {
+    required bool linked,
+  }) async {
+    for (final sourceId in question.sourceIds) {
+      final index = _allSources.indexWhere((s) => s.id == sourceId);
+      if (index == -1) continue;
+      final source = _allSources[index];
+      final hasQuestion = source.generatedQuestionIds.contains(question.id);
+      if (hasQuestion == linked) continue;
+      final updatedIds = linked
+          ? [...source.generatedQuestionIds, question.id]
+          : source.generatedQuestionIds
+                .where((id) => id != question.id)
+                .toList();
+      final updated = source.copyWith(generatedQuestionIds: updatedIds);
+      final saveResult = await _sourceRepo.save(source.id, updated);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to ${linked ? 're-link' : 'prune'} question '
+          '${question.id} in source ${source.id}',
+          saveResult.error,
+        );
+        continue;
+      }
+      _allSources[index] = updated;
+    }
   }
 
   Future<void> _deleteQuestion(Question question) async {
@@ -364,6 +399,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       }
       return;
     }
+    await _syncSourceQuestionIndex(question, linked: false);
     if (mounted) {
       setState(() {
         _allQuestions.removeWhere((q) => q.id == question.id);
@@ -387,6 +423,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 }
                 return;
               }
+              await _syncSourceQuestionIndex(question, linked: true);
               if (mounted) setState(() => _allQuestions.add(question));
             },
           ),
@@ -400,6 +437,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final result = await _questionRepo.setValidationStatus(
       question.id,
       ValidationStatus.approved,
+      // A human approving the question is what verifies its key (#3309).
+      answerVerification: AnswerVerification.verified,
+      verificationSource: VerificationSource.humanReview,
     );
     if (result.isFailure) {
       _logger.w('Failed to approve question ${question.id}', result.error);
@@ -416,6 +456,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       if (idx != -1) {
         _allQuestions[idx] = _allQuestions[idx].copyWith(
           validationStatus: ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
           updatedAt: DateTime.now(),
         );
       }
@@ -487,6 +529,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       } else {
         deletedIds.add(id);
       }
+    }
+    // Prune every source index that advertised a deleted question. Bulk
+    // delete has no undo, so this is the only chance to keep the backlinks
+    // honest (#3754).
+    final deletedQuestions = _allQuestions
+        .where((q) => deletedIds.contains(q.id))
+        .toList();
+    for (final question in deletedQuestions) {
+      await _syncSourceQuestionIndex(question, linked: false);
     }
     if (mounted) {
       setState(() {
@@ -755,11 +806,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       await importFile(filePath);    } catch (e) {
       _logger.w('Failed to pick import file', e);
       if (!mounted) return;
-      final l10n = AppLocalizations.of(context) ??
+      final l10n =
+          AppLocalizations.of(context) ??
           lookupAppLocalizations(const Locale('en'));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.somethingWentWrong)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
     }
   }
 
@@ -839,9 +891,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final csvResult = importResult.data;
     if (csvResult == null) {
       _logger.w('CSV import returned null payload');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.somethingWentWrong)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
       return;
     }
     final outcome = await _saveImportedQuestions(csvResult.questions);
@@ -1168,7 +1220,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -1237,6 +1292,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
@@ -1750,6 +1806,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         updatedAt: DateTime.now(),
         // Manually created by the student — trusted immediately.
         validationStatus: ValidationStatus.approved,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
       );
 
       final saveResult = await _questionRepo.create(question);
@@ -1936,7 +1994,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -2005,6 +2066,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {

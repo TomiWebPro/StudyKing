@@ -387,6 +387,32 @@ void main() {
         );
       });
 
+      test('a second service preserves an in-flight backup (#3571)', () async {
+        // Encryption runs in an isolate after the staging directory is created.
+        final first = service.exportAllData(
+          boxData: {'first': [{'id': 1}]},
+          encryptionPassword: 'test-password',
+        );
+        final staging = await Stream.periodic(const Duration(milliseconds: 1))
+            .asyncMap((_) => tempDir.list().where((entry) =>
+                path.basename(entry.path).startsWith('.studyking-backup-'))
+                .toList())
+            .firstWhere((entries) => entries.isNotEmpty)
+            .timeout(const Duration(seconds: 10));
+
+        final second = DataBackupService().exportAllData(
+          boxData: {'second': [{'id': 2}]},
+        );
+        final results = await Future.wait([first, second]);
+        for (final result in results) {
+          expect(result.isSuccess, isTrue, reason: result.error);
+        }
+        expect(await staging.single.exists(), isFalse);
+        expect(readBackupFile(results.last.data!), contains('second'));
+        expect(await File(path.join(tempDir.path, 'studyking_backup.1.skbak'))
+            .exists(), isTrue);
+      });
+
       test('sweeps stale staging directories from a killed export (#1610)',
           () async {
         final stale = Directory(path.join(tempDir.path, '.studyking-backup-killed'));
@@ -2611,6 +2637,83 @@ void main() {
         // Nothing was cleared: the snapshot failure happened first.
         expect(attempts.toMap(), {'a1': 'keep-attempt'});
       });
+    });
+
+    group('purgeBackupFiles', () {
+      Directory documentsDir() =>
+          Directory(path.join(tempDir.path, 'documents'));
+
+      test(
+        'deletes every auto-backup generation and keeps other files (#3715)',
+        () async {
+          final docs = documentsDir();
+          await docs.create(recursive: true);
+          final backups = [
+            File(path.join(docs.path, 'studyking_backup.skbak')),
+            File(path.join(docs.path, 'studyking_backup.1.skbak')),
+            File(path.join(docs.path, 'studyking_backup.2.skbak')),
+            File(path.join(docs.path, 'studyking_backup.json')),
+          ];
+          for (final file in backups) {
+            await file.writeAsBytes([1, 2, 3]);
+          }
+          final unrelated = File(path.join(docs.path, 'notes.txt'));
+          await unrelated.writeAsString('keep me');
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isSuccess, isTrue);
+          for (final file in backups) {
+            expect(await file.exists(), isFalse, reason: file.path);
+          }
+          expect(
+            await unrelated.exists(),
+            isTrue,
+            reason: 'only the auto-backup slot is purged',
+          );
+        },
+      );
+
+      test('succeeds when no backup file exists', () async {
+        final result = await service.purgeBackupFiles();
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test(
+        'removes stale staging directories holding plaintext fragments',
+        () async {
+          final docs = documentsDir();
+          await docs.create(recursive: true);
+          final stale = Directory(
+            path.join(docs.path, '.studyking-backup-killed'),
+          );
+          await stale.create();
+          await File(
+            path.join(stale.path, 'backup'),
+          ).writeAsString('{"plaintext":true}');
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isSuccess, isTrue);
+          expect(await stale.exists(), isFalse);
+        },
+      );
+
+      test(
+        'returns a failure instead of throwing when the directory is unavailable',
+        () async {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(pathChannel, (MethodCall call) async {
+                throw PlatformException(code: 'unavailable');
+              });
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('Could not purge backup files'));
+        },
+      );
     });
 
     group('clearStorageKey', () {
