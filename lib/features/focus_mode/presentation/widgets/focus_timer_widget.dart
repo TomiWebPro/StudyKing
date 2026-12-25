@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -111,6 +113,7 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
     final isComplete = widget.isActive && remaining <= 0;
     final progressColor = AppTheme.progressColor(progress, context);
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -127,7 +130,10 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                 builder: (context, child) {
                   final disableAnimations = MediaQuery.disableAnimationsOf(context) || widget.reduceMotion;
                   // The marks of the dial already move with the time.
-                  if (widget.isPaused || disableAnimations || archive != null) {
+                  if (widget.isPaused ||
+                      disableAnimations ||
+                      archive != null ||
+                      city != null) {
                     return child!;
                   }
                   final ringOpacity = _pulseController.value * 0.15;
@@ -171,6 +177,12 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                                 progress: progress,
                                 color: archive.accentText,
                               )
+                            : city != null
+                            ? N77CountFrame(
+                                style: city,
+                                progress: progress,
+                                color: city.signal,
+                              )
                             : CircularProgressIndicator(
                           value: progress,
                           strokeWidth: 12,
@@ -203,6 +215,8 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                                         context,
                                         archive,
                                       ).apply(fontSizeFactor: 1.6)
+                                    : city != null
+                                    ? N77Type.style(size: 52, color: city.text)
                                     : theme.textTheme.displaySmall?.copyWith(
                                   fontWeight: AppWeight.emphasis,
                                   color: isComplete ? cs.primary : null,

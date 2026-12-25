@@ -522,7 +522,9 @@ class IdleExecutor with InitGate {
   /// [addTaskReconstructor] (e.g. when the agent that registered it is
   /// disposed). No-op when it was never registered.
   void removeTaskReconstructor(TaskReconstructor reconstructor) {
-    _taskReconstructors.remove(reconstructor);
+    _taskReconstructors.removeWhere(
+      (entry) => entry.reconstruct == reconstructor,
+    );
   }
 
   /// Registers a callback invoked by [cancelQueuedTask] when a waiting task

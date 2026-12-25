@@ -8,7 +8,8 @@ typedef GeoPlace = ({double latitude, double longitude});
 /// Where the sun stands for somebody on the ground.
 @immutable
 class Sun {
-  const Sun({required this.height, this.rising = true});
+  const Sun({required this.height, this.rising = true, double? turn})
+    : turn = turn ?? (rising ? -45 : 45);
 
   /// The sun at [time] over [place].
   ///
@@ -41,12 +42,25 @@ class Sun {
       height: height * 180 / math.pi,
       // Before noon it still is on its way to the south.
       rising: math.sin(hour) < 0,
+      turn: math.atan2(math.sin(hour), math.cos(hour)) * 180 / math.pi,
     );
   }
+
+  /// Where somebody may be of whom only the clock is known: the hours it is
+  /// ahead tell how far east, and most people live nearer to the middle of the
+  /// north than to anywhere else.
+  static GeoPlace by(DateTime clock) => (
+    latitude: 40,
+    longitude: clock.timeZoneOffset.inMinutes / 4,
+  );
 
   /// In degrees over the horizon; less than nothing when it is down.
   final double height;
   final bool rising;
+
+  /// How far it has gone round since noon, in degrees: 15 in an hour, and less
+  /// than nothing in the morning.
+  final double turn;
 
   /// What can be seen of the sun is gone when its middle stands here: it is a
   /// disc, and the air bends its light.
@@ -56,10 +70,13 @@ class Sun {
 
   @override
   bool operator ==(Object other) =>
-      other is Sun && other.height == height && other.rising == rising;
+      other is Sun &&
+      other.height == height &&
+      other.rising == rising &&
+      other.turn == turn;
 
   @override
-  int get hashCode => Object.hash(height, rising);
+  int get hashCode => Object.hash(height, rising, turn);
 
   @override
   String toString() =>

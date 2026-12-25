@@ -1,7 +1,12 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_carry.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/widgets/n77/n77_turn.dart';
 import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 import 'package:studyking/core/widgets/r99/r99_cover.dart';
 import 'package:studyking/core/widgets/r99/r99_dusk.dart';
@@ -9,8 +14,11 @@ import 'package:studyking/core/widgets/r99/r99_dusk.dart';
 /// Lets a page that replaces another one turn in like a leaf of a book, after
 /// the other has been turned away. Two pages are never on screen together.
 ///
-/// What is in [child] keeps its place in the tree. It asks [pageOf] which page
-/// to show, because the old one stays until it has left.
+/// In the 2077 interface it is the pages themselves that move, each in its own
+/// [R99Place]; see [N77Turn].
+///
+/// What is in [child] keeps its place in the tree. It asks [shownOf] which
+/// pages to show, because the old one stays until it has left.
 class R99PageTurn extends StatefulWidget {
   const R99PageTurn({
     super.key,
@@ -44,6 +52,15 @@ class R99PageTurn extends StatefulWidget {
   /// The page on screen, or null where none is turned.
   static int? pageOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_OnScreen>()?.page;
+
+  /// All pages of which something is on screen, or null where none is turned.
+  static Set<int>? shownOf(BuildContext context) {
+    final on = context.dependOnInheritedWidgetOfExactType<_OnScreen>();
+    return on?.shown ?? (on?.page == null ? null : {on!.page!});
+  }
+
+  static N77Turn? _turnOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_OnScreen>()?.turn;
 
   @override
   State<R99PageTurn> createState() => _R99PageTurnState();
@@ -80,12 +97,47 @@ class _R99PageTurnState extends State<R99PageTurn>
   bool _forward = true;
   bool _opened = false;
 
+  /// Set where the pages move by themselves and are not turned.
+  N77Turn? _turn;
+  Set<int>? _all;
+
+  void _look() {
+    final shown = _turn?.shown;
+    if (mounted && !setEquals(shown, _all)) setState(() => _all = shown);
+  }
+
+  void _setTurn(N77Turn? turn) {
+    final old = _turn;
+    _turn = turn?..addListener(_look);
+    _all = turn?.shown;
+    // The pages still listen to it in this frame.
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final page = widget.page;
+    if (N77Style.maybeOf(context) == null || page == null) {
+      if (_turn != null) _setTurn(null);
+    } else {
+      if (_turn == null) {
+        _setTurn(N77Turn(this, page: page, cover: widget.cover));
+        _shown = page;
+        _out.value = 0;
+        _in.value = 1;
+      }
+      final cover = R99Cover.maybeOf(context);
+      _turn!
+        ..stand = cover?.stand
+        ..foot = cover?.foot;
+    }
     if (_opened) return;
     _opened = true;
     if (widget.page == null ||
+        _turn != null ||
         !R99Conductor.leads(context) ||
         MediaQuery.disableAnimationsOf(context)) {
       return;
@@ -101,11 +153,18 @@ class _R99PageTurnState extends State<R99PageTurn>
   void didUpdateWidget(R99PageTurn oldWidget) {
     super.didUpdateWidget(oldWidget);
     final from = oldWidget.page, to = widget.page;
+    _turn?.cover = widget.cover;
     if (to == from) return;
     if (from == null || to == null || MediaQuery.disableAnimationsOf(context)) {
       _shown = to;
       _out.value = 0;
       _in.value = 1;
+      if (to == null) {
+        _setTurn(null);
+      } else {
+        _turn?.jump(to);
+        _all = _turn?.shown;
+      }
       return;
     }
     R99Conductor.wait(context, _go);
@@ -114,6 +173,10 @@ class _R99PageTurnState extends State<R99PageTurn>
   void _go() {
     final from = _shown, to = widget.page;
     if (!mounted || from == null || to == null) return;
+    if (_turn case final turn?) {
+      setState(() => _shown = to);
+      return turn.go(to, context.findRenderObject() as RenderBox?);
+    }
     if (to == from) {
       // It is wanted again before it has left.
       if (_out.value > 0) {
@@ -152,6 +215,7 @@ class _R99PageTurnState extends State<R99PageTurn>
 
   @override
   void dispose() {
+    _turn?.dispose();
     _in.dispose();
     _out.dispose();
     super.dispose();
@@ -159,9 +223,11 @@ class _R99PageTurnState extends State<R99PageTurn>
 
   @override
   Widget build(BuildContext context) {
-    final aside = _forward && _shown != widget.cover ? widget.aside : 0.0;
+    final turn = _turn;
+    final beside = _shown != widget.cover ? widget.aside : 0.0;
+    final aside = _forward ? beside : 0.0;
     return FadeTransition(
-      opacity: _opacity,
+      opacity: turn == null ? _opacity : kAlwaysCompleteAnimation,
       child: AnimatedBuilder(
         animation: _leaves,
         builder: (context, child) {
@@ -169,7 +235,9 @@ class _R99PageTurnState extends State<R99PageTurn>
           return Transform(
             alignment: _forward ? Alignment.centerLeft : Alignment.centerRight,
             origin: Offset(aside, 0),
-            transform: leaves > 0
+            transform: turn != null
+                ? Matrix4.identity()
+                : leaves > 0
                 ? r99Leaf(
                     1 - Curves.easeOut.transform(math.min(1, leaves)),
                     forward: !_forward,
@@ -182,19 +250,37 @@ class _R99PageTurnState extends State<R99PageTurn>
             child: child,
           );
         },
-        child: _OnScreen(page: _shown, child: widget.child),
+        child: CustomPaint(
+          foregroundPainter: turn == null ? null : N77CarryPainter(turn.carry),
+          child: _OnScreen(
+            page: _shown,
+            shown: _all,
+            turn: turn,
+            child: widget.child,
+          ),
+        ),
       ),
     );
   }
 }
 
 class _OnScreen extends InheritedWidget {
-  const _OnScreen({required this.page, required super.child});
+  const _OnScreen({
+    required this.page,
+    this.shown,
+    this.turn,
+    required super.child,
+  });
 
   final int? page;
+  final Set<int>? shown;
+  final N77Turn? turn;
 
   @override
-  bool updateShouldNotify(_OnScreen oldWidget) => oldWidget.page != page;
+  bool updateShouldNotify(_OnScreen oldWidget) =>
+      oldWidget.page != page ||
+      oldWidget.turn != turn ||
+      !setEquals(oldWidget.shown, shown);
 }
 
 class _Gone extends Animatable<double> {
@@ -232,6 +318,7 @@ class R99Plan extends InheritedWidget {
     this.active = true,
     required this.aside,
     required this.band,
+    this.rail = 0,
     required super.child,
   });
 
@@ -239,6 +326,9 @@ class R99Plan extends InheritedWidget {
   /// its state when the interface changes.
   final bool active;
   final double aside, band;
+
+  /// Width of the navigation, which the room goes on under.
+  final double rail;
 
   static R99Plan? maybeOf(BuildContext context) {
     final plan = context.dependOnInheritedWidgetOfExactType<R99Plan>();
@@ -249,26 +339,42 @@ class R99Plan extends InheritedWidget {
   bool updateShouldNotify(R99Plan oldWidget) =>
       oldWidget.active != active ||
       oldWidget.aside != aside ||
-      oldWidget.band != band;
+      oldWidget.band != band ||
+      oldWidget.rail != rail;
 }
 
 /// Gives a page its place in the [R99Plan]. Every tab keeps its own, so none
 /// of them is laid out again when another one is opened.
 class R99Place extends StatelessWidget {
-  const R99Place({super.key, required this.cover, required this.child});
+  const R99Place({
+    super.key,
+    required this.cover,
+    this.page,
+    required this.child,
+  });
 
   /// Whether the page lies on the open room, and not on a sheet.
   final bool cover;
+
+  /// The number of the page, for a change that moves the pages one by one.
+  final int? page;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final active = R99Plan.maybeOf(context) != null;
-    return R99Aside(
-      active: active && !cover,
-      child: R99CoverTab(
-        active: cover,
-        child: R99Dusk(active: active, child: child),
+    final plan = R99Plan.maybeOf(context);
+    final active = plan != null;
+    return N77Leaf(
+      turn: R99PageTurn._turnOf(context),
+      page: page,
+      from: plan?.aside ?? 0,
+      wall: cover,
+      child: R99Aside(
+        active: active && !cover,
+        child: R99CoverTab(
+          active: cover,
+          child: R99Dusk(active: active, child: child),
+        ),
       ),
     );
   }
@@ -302,7 +408,7 @@ class R99Aside extends StatelessWidget {
                   .removePadding(removeTop: band > 0),
         child: R99OnSheet(
           active: plan != null || R99OnSheet.of(context),
-          child: child,
+          child: N77Margin(child: child),
         ),
       ),
     );

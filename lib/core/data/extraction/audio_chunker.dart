@@ -233,7 +233,7 @@ class AudioChunker {
     );
 
     try {
-      // --- Container detection (mirrors [_detectContainer]) -----------------
+      // --- Container detection (mirrors [detectContainer]) ------------------
       AudioContainer? container;
       var mp3Skip = 0;
       while (container == null) {

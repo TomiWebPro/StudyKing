@@ -2645,8 +2645,36 @@ class AppLocalizationsEs extends AppLocalizations {
       'Lluvia, grano de película y una torre del reloj';
 
   @override
+  String get interfaceStyle2077 => '2077';
+
+  @override
+  String get interfaceStyle2077Description =>
+      'Una ciudad en la ventana, luz sobre la mesa';
+
+  @override
+  String get cityArrivalCaption => 'El tiempo corre hacia adelante';
+
+  @override
+  String cityCoverDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'repasos pendientes',
+      one: 'repaso pendiente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cityCoverClear => 'Nada pendiente';
+
+  @override
+  String get cityCoverClearNote =>
+      'Practique algo nuevo o vuelva a un tema que le guste.';
+
+  @override
   String get interfaceStyleHighContrastNote =>
-      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver los demás estilos.';
 
   @override
   String get interfaceStyleReplay => 'Repetir la apertura';
@@ -2918,6 +2946,30 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get subjectDue => 'Pendientes';
+
+  @override
+  String get subjectLastStudied => 'Último estudio';
+
+  @override
+  String get mentorAskNext => '¿Qué debo estudiar ahora?';
+
+  @override
+  String get mentorAskWeek => 'Planifica mi semana';
+
+  @override
+  String get mentorAskProgress => '¿Cómo voy?';
+
+  @override
+  String get mentorAskMove => 'Cambia una de mis lecciones';
+
+  @override
+  String get mentorAskGoal => 'Fija una meta para este trimestre';
+
+  @override
+  String get mentorAskMotivation => 'Dame ánimo';
 
   @override
   String get mentorWelcomeBody =>
@@ -4423,6 +4475,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get localeEs => 'Español';
 
   @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
+
+  @override
   String get welcomeToStudyKing => 'Bienvenido a StudyKing';
 
   @override
@@ -5495,6 +5553,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get focusFirstVisitHelp =>
       'El Modo de Enfoque tiene dos modos: Práctica (centro de estudio con sesiones de práctica integradas y completas) y Temporizador (temporizador de enfoque silencioso). Los tipos de sesión (Práctica Rápida, Repetición Espaciada, Áreas Débiles, Enfoque Libre) afectan qué preguntas aparecen en la práctica integrada. El modo Temporizador es para enfoque sin distracciones sin preguntas. Las estadísticas de sesión aparecen abajo.';
+
+  @override
+  String get focusFirstVisitShort =>
+      'Estudio mide el tiempo, Práctica pregunta';
 
   @override
   String get contentManagement => 'Gestión de contenido';

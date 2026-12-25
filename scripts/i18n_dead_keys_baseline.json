@@ -161,7 +161,6 @@
     "progressCsvGenerated": "referenced only from test/",
     "progressExportedCsv": "referenced only from test/",
     "questionTypeNotSupported": "referenced only from test/",
-    "questionsCountMetric": "referenced only from test/",
     "questionsCountPlural": "referenced only from test/",
     "questionsDueForReview": "referenced only from test/",
     "quickGuideIsThinking": "referenced only from test/",

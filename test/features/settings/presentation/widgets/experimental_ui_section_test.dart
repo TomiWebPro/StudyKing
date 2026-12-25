@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
+import 'package:studyking/core/widgets/n77/n77_arrival.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
@@ -78,6 +79,8 @@ Future<void> _pump(
 /// The name of the style; the picture above it has the year on its wall too.
 final Finder _archiveName = find.text('1999').last;
 
+final Finder _cityName = find.text('2077').last;
+
 _HostState _host(WidgetTester tester) => tester.state(find.byType(_Host));
 
 void main() {
@@ -91,6 +94,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Standard'), findsOneWidget);
     expect(_archiveName, findsOneWidget);
+    expect(_cityName, findsOneWidget);
   });
 
   testWidgets('turning the mode on does not change the interface by itself', (
@@ -120,6 +124,31 @@ void main() {
     expect(find.byType(R99Rewind), findsNothing);
   });
 
+  testWidgets('picking 2077 stores it behind the way into it', (tester) async {
+    await _pump(tester, enabled: true, still: false);
+    await tester.tap(_cityName);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pump();
+    expect(find.byType(N77Arrival), findsOneWidget);
+    expect(find.byType(R99Rewind), findsNothing);
+    expect(_host(tester).selected, AppUiStyle.standard);
+
+    Future<void> run(int frames) async {
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+    }
+
+    await run(20);
+    expect(_host(tester).selected, AppUiStyle.city2077);
+    await run(130);
+    expect(find.byType(N77Arrival), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('with reduced motion it is stored at once', (tester) async {
     await _pump(tester, enabled: true);
     await tester.tap(_archiveName);
@@ -128,6 +157,15 @@ void main() {
     expect(_host(tester).selected, AppUiStyle.archive1999);
     expect(find.byType(R99Rewind), findsNothing);
     expect(find.text('Replay the opening'), findsNothing);
+  });
+
+  testWidgets('with reduced motion 2077 is there at once too', (tester) async {
+    await _pump(tester, enabled: true);
+    await tester.tap(_cityName);
+    await tester.pump();
+
+    expect(_host(tester).selected, AppUiStyle.city2077);
+    expect(find.byType(N77Arrival), findsNothing);
   });
 
   testWidgets('going back to standard needs no ceremony', (tester) async {

@@ -2,8 +2,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
@@ -26,6 +29,8 @@ extension _AppLocaleLabel on AppLocale {
   String localizedLabel(AppLocalizations l10n) => switch (this) {
     AppLocale.en => l10n.localeEn,
     AppLocale.es => l10n.localeEs,
+    AppLocale.zh => l10n.localeZh,
+    AppLocale.de => l10n.localeDe,
   };
 }
 
@@ -410,14 +415,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           setState(() => _avatarIconKey = iconKey);
           Navigator.pop(context);
         },
-        borderRadius: BorderRadius.circular(_avatarOptionSize / 2),
+        customBorder: _avatarShape(16),
         child: Container(
           width: _avatarOptionSize,
           height: _avatarOptionSize,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isSelected ? primary : colorScheme.surfaceContainerHighest,
-            border: Border.all(
+          decoration: _avatarPlate(
+            16,
+            isSelected ? primary : colorScheme.surfaceContainerHighest,
+            BorderSide(
               color: isSelected ? primary : colorScheme.outlineVariant,
               width: isSelected ? 3 : 1.5,
             ),
@@ -454,6 +459,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  Decoration _avatarPlate(
+    double cut,
+    Color color, [
+    BorderSide edge = BorderSide.none,
+  ]) => N77Style.maybeOf(context) == null
+      ? BoxDecoration(
+          shape: BoxShape.circle,
+          color: color,
+          border: edge == BorderSide.none ? null : Border.fromBorderSide(edge),
+        )
+      : ShapeDecoration(
+          shape: _avatarShape(cut).copyWith(side: edge),
+          color: color,
+        );
+
+  /// Round, or without its corners where nothing is round.
+  OutlinedBorder _avatarShape(double cut) => N77Style.maybeOf(context) == null
+      ? const CircleBorder()
+      : N77CutBorder(
+          cuts: N77Cuts(
+            topLeft: cut,
+            topRight: cut,
+            bottomRight: cut,
+            bottomLeft: cut,
+          ),
+        );
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -484,7 +516,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     if (_error != null || _errorIsLocalized) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.profile)),
+        appBar: AppBar(title: N77Head(l10n.profile)),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -518,7 +550,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.profile),
+        title: N77Head(l10n.profile),
         actions: [
           if (_isSaving)
             ResponsiveUtils.loaderInTouchTarget()
@@ -544,13 +576,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: InkWell(
                   key: const Key('avatarPickerTrigger'),
                   onTap: _pickAvatar,
-                  borderRadius: BorderRadius.circular(50),
+                  customBorder: _avatarShape(24),
                   child: Container(
                     width: 100,
                     height: 100,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                    decoration: _avatarPlate(
+                      24,
+                      Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
                     ),
                     child: _avatarIconKey != null
                         ? Icon(

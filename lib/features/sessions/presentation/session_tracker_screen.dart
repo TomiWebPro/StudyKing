@@ -2,8 +2,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -568,6 +573,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     super.build(context);
     final theme = Theme.of(context);
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     final l10n = AppLocalizations.of(context)!;
     final subjectDropdown = safeDropdown<String>(
       items: _subjects.map(
@@ -582,7 +588,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     if (_isLoading) {
       return Scaffold(
         appBar: AppBar(
-          title: Text(l10n.studySessionTracker),
+          title: N77Head(l10n.studySessionTracker),
         ),
         body: const LoadingIndicator(),
       );
@@ -591,7 +597,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     if (_hasError) {
       return Scaffold(
         appBar: AppBar(
-          title: Text(l10n.studySessionTracker),
+          title: N77Head(l10n.studySessionTracker),
         ),
         body: Center(
           child: Column(
@@ -624,7 +630,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(l10n.studySessionTracker),
+        title: N77Head(l10n.studySessionTracker),
       ),
       body: SafeArea(
         child: Padding(
@@ -640,6 +646,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                 borderRadius: AppRadius.lg,
                 padding: ResponsiveUtils.cardPadding(context),
                 child: Column(
+                  crossAxisAlignment: city == null
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -670,8 +679,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       child: ExcludeSemantics(
                         child: Text(
                           _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
-                          // In 1999 only the running time is set large.
-                          style: archive != null && !_isTrackingSession
+                          // With a room only the running time is set large.
+                          style: hasRoomBehind(context) && !_isTrackingSession
                               ? theme.textTheme.headlineSmall
                               : theme.textTheme.displayLarge?.copyWith(
                             fontWeight: AppWeight.title,
@@ -690,7 +699,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                           decoration: InputDecoration(
                             labelText: l10n.subject,
                             border: const OutlineInputBorder(),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: city == null ? 8 : 12,
+                            ),
                             isDense: true,
                           ),
                           items: subjectDropdown.items,
@@ -705,30 +717,36 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                     Wrap(
                       spacing: 12,
                       runSpacing: 12,
-                      alignment: WrapAlignment.center,
+                      alignment: city == null
+                          ? WrapAlignment.center
+                          : WrapAlignment.start,
                       children: [
                         ElevatedButton.icon(
                           onPressed: _isTrackingSession ? null : _startSession,
                           icon: const Icon(Icons.play_arrow),
                           label: Text(l10n.start),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: archive?.accent ?? (_isTrackingSession ? theme.disabledColor : theme.colorScheme.primary),
-                            foregroundColor: archive?.onAccent ?? theme.colorScheme.onPrimary,
+                          style: R99Press.on(context, ElevatedButton.styleFrom(
+                            backgroundColor: archive?.accent ?? city?.act ?? (_isTrackingSession ? theme.disabledColor : theme.colorScheme.primary),
+                            foregroundColor: archive?.onAccent ?? city?.onAct ?? theme.colorScheme.onPrimary,
                             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                            minimumSize: const Size(48, 48),
-                          ),
+                            minimumSize: city == null || _isTrackingSession
+                                ? const Size(48, 48)
+                                : ResponsiveUtils.breakpointOf(context).isXs
+                                ? const Size.fromHeight(48)
+                                : const Size(N77Key.width, 48),
+                          )),
                         ),
                         if (_isTrackingSession)
                           ElevatedButton.icon(
                             onPressed: _isEndingSession ? null : _endSession,
                             icon: const Icon(Icons.stop),
                             label: Text(l10n.end),
-                            style: ElevatedButton.styleFrom(
+                            style: R99Press.on(context, ElevatedButton.styleFrom(
                               backgroundColor: theme.colorScheme.error,
                               foregroundColor: theme.colorScheme.onError,
                               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                               minimumSize: const Size(48, 48),
-                            ),
+                            )),
                           ),
                       ],
                     ),
@@ -809,7 +827,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   Widget _buildRecentSessionsList(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
     if (_allSessions.isEmpty) {
-      if (R99Style.maybeOf(context) != null) {
+      if (hasRoomBehind(context)) {
         return EmptyStateWidget(
           icon: Icons.history,
           title: l10n.noSessionsYet,
@@ -844,6 +862,21 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         final icon = sessionIcon(session.type);
         final color = sessionColor(session.type, theme);
 
+        if (N77Style.maybeOf(context) case final city?) {
+          return N77Row(
+            style: city,
+            leading: N77Tile(style: city, icon: icon),
+            title: l10n.sessionNumber(_sortedSessions.length - position),
+            subtitle: Text(formatDateFromContext(context, session.startTime)),
+            trailing: Text(
+              formatDurationFromContext(
+                context,
+                Duration(milliseconds: session.actualDurationMs),
+              ),
+              style: N77Type.style(size: 17, color: city.text),
+            ),
+          );
+        }
         if (R99Style.maybeOf(context) case final archive?) {
           return R99LedgerRow(
             style: archive,

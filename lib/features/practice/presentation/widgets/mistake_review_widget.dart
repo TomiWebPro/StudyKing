@@ -294,6 +294,7 @@ class _MistakeCard extends StatelessWidget {
                   if (onTryVariant != null && mistake.variantCount > 0) ...[
                     Expanded(
                       child: FilledButton.tonalIcon(
+                        style: AppTheme.tonalButtonStyle(context),
                         onPressed: () => onTryVariant!(mistake),
                         icon: const Icon(Icons.copy_all, size: AppIconSize.inline),
                         label: Text(l10n.tryVariant),

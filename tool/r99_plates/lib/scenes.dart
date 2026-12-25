@@ -323,10 +323,28 @@ Hour hourOf(String name, bool day) => day
 // Objects
 
 class Prop {
-  Prop(this.shapes, [this.rects = const []]);
+  Prop(this.shapes, [this.rects = const [], this.marks = const []]);
   final List<Shape> shapes;
   final List<RectLight> rects;
+
+  /// What is drawn on them, for a picture that is made of plain faces.
+  final List<Mark> marks;
 }
+
+/// Something on the front of a shape: where its middle is there, how far before
+/// the middle of the shape, and half its width and height. An arch stands on
+/// top of that.
+enum MarkKind { dark, lit, label }
+
+typedef Mark = ({
+  Shape on,
+  MarkKind kind,
+  double x,
+  double y,
+  double z,
+  double w,
+  double h,
+});
 
 typedef Label = ({double x, double w, double h, bool lit});
 
@@ -866,8 +884,10 @@ const double _catalogueYaw = -0.40, _catalogueSize = 1.2;
 /// drawers are a flight of stairs to a small lit door.
 ///
 /// With [cut] the lid is two leaves, the second one last in the list, for the
-/// two leaves of a roof.
-Prop drawerStairs(bool day, {bool cut = false}) {
+/// two leaves of a roof. When it is [plain], the door and the labels are not
+/// painted on but told apart.
+Prop drawerStairs(bool day, {bool cut = false, bool plain = false}) {
+  final marks = <Mark>[];
   const w = 0.86, d = 0.50, row = 0.205;
   final s = _Set(
     plinthX,
@@ -949,7 +969,7 @@ Prop drawerStairs(bool day, {bool cut = false}) {
     final out = pull[i], front = d / 2 + out;
     void face(double x, double y, double z, int f, Surf o) {
       grain(x * (i.isOdd ? -1 : 1) + i * 7.3, y + i * 1.37, z + i, f, o);
-      if (f != 4) return;
+      if (f != 4 || plain) return;
       final rim = math.min(fw - x.abs(), fh - y.abs());
       if (rim < 0.016) {
         // A cock bead all around, with dirt in the corner behind it.
@@ -1013,7 +1033,25 @@ Prop drawerStairs(bool day, {bool cut = false}) {
       }
     }
 
-    s.box(face, 0, cy, front, fw, fh, 0.011);
+    final front_ = s.box(face, 0, cy, front, fw, fh, 0.011);
+    if (plain) {
+      void mark(MarkKind kind, double x, double y, double w, double h) =>
+          marks.add((
+            on: front_,
+            kind: kind,
+            x: x * s.k,
+            y: y * s.k,
+            z: 0.011 * s.k,
+            w: w * s.k,
+            h: h * s.k,
+          ));
+      if (i == rows - 1) {
+        const foot = -fh + 0.004;
+        mark(MarkKind.lit, 0, (0.018 + foot) / 2, 0.034, (0.018 - foot) / 2);
+      }
+      mark(MarkKind.label, -0.24, 0.018, 0.068, 0.03);
+      mark(MarkKind.label, 0.24, 0.018, 0.068, 0.03);
+    }
     if (i < rows - 1) {
       for (final c in const [-0.24, 0.24]) {
         s.turned(
@@ -1091,14 +1129,16 @@ Prop drawerStairs(bool day, {bool cut = false}) {
   );
   return Prop([
     Group(s.shapes, plinthX, plinthTop + 0.45, plinthZ, 1.15),
-  ], day ? const [] : [lit]);
+  ], day ? const [] : [lit], marks);
 }
 
 /// Practice: a pencil set upright is a lighthouse; its shavings are the sea.
 ///
 /// With [cut] the tower is a stack of its bands, which the frames between two
-/// plates move one by one.
-Prop pencilLight(bool day, {bool cut = false}) {
+/// plates move one by one. When it is [plain], the paint is as good as new, and
+/// the door and the windows are told apart.
+Prop pencilLight(bool day, {bool cut = false, bool plain = false}) {
+  final marks = <Mark>[];
   final s = _Set(plinthX, plinthTop, plinthZ, 0.22, 1.24);
   const r = 0.135;
   final rust = Lin(0x9C4524),
@@ -1111,6 +1151,12 @@ Prop pencilLight(bool day, {bool cut = false}) {
     final v = (y + body / 2) / body;
     final band = (v * 4.999).floor();
     final c = band.isEven ? rust : cream;
+    if (plain) {
+      o
+        ..rgb(c.r * 0.9, c.g * 0.9, c.b * 0.9)
+        ..shine(0.3);
+      return;
+    }
     final k = 0.74 + 0.34 * fbm(x * 8, y * 22, z * 8);
     o
       ..rgb(c.r * k, c.g * k, c.b * k)
@@ -1178,6 +1224,20 @@ Prop pencilLight(bool day, {bool cut = false}) {
         [0, -1, 0, body / bands / 2],
       ],
     );
+  }
+  if (plain) {
+    void hole(MarkKind kind, double y, double w, double h) => marks.add((
+      on: s.shapes.last,
+      kind: kind,
+      x: 0,
+      y: y * s.k,
+      z: r * math.cos(math.pi / 6) * s.k,
+      w: w * s.k,
+      h: h * s.k,
+    ));
+    hole(MarkKind.dark, -body / 2 + 0.055, 0.026, 0.045);
+    hole(MarkKind.dark, -body / 2 + 0.28, 0.014, 0.018);
+    hole(MarkKind.lit, body / 2 - 0.17, 0.014, 0.018);
   }
   // An eraser for a rock.
   s.box(
@@ -1305,7 +1365,7 @@ Prop pencilLight(bool day, {bool cut = false}) {
   );
   return Prop([
     Group(s.shapes, plinthX, plinthTop + 0.7, plinthZ, 1.1),
-  ], day ? const [] : [side(-0.6, -0.8), side(0.6, 0.8)]);
+  ], day ? const [] : [side(-0.6, -0.8), side(0.6, 0.8)], marks);
 }
 
 /// Mentor: a desk lamp bent over an open book, like somebody explaining it.
@@ -1742,11 +1802,17 @@ Look dayLook() => Look(
 );
 
 /// The object of a tab by itself.
-Prop props(String name, bool day, {bool cut = false, double? sand}) =>
+Prop props(
+  String name,
+  bool day, {
+  bool cut = false,
+  bool plain = false,
+  double? sand,
+}) =>
     switch (name) {
       'home' => booksHouse(day),
-      'subjects' => drawerStairs(day, cut: cut),
-      'practice' => pencilLight(day, cut: cut),
+      'subjects' => drawerStairs(day, cut: cut, plain: plain),
+      'practice' => pencilLight(day, cut: cut, plain: plain),
       'mentor' => lampTeacher(day),
       'focus' => hourglass(day, left: sand),
       _ => throw ArgumentError(name),

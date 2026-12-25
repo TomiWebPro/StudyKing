@@ -3,9 +3,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1503,6 +1509,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
   }
 
+  /// As wide as [width], or as there is room.
+  static Widget _wideAs(double? width, Widget child) => width == null
+      ? Expanded(child: child)
+      : SizedBox(width: width, child: child);
+
   Future<bool> _onWillPop() async {
     if (_isSessionComplete) return true;
     final l10n = AppLocalizations.of(context)!;
@@ -1706,7 +1717,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
       return Scaffold(
         appBar: AppBar(
-          title: Text(widget.args.isSpacedRepetition
+          title: N77Head(widget.args.isSpacedRepetition
               ? l10n.spacedRepetitionMode
               : l10n.practice),
         ),
@@ -1735,7 +1746,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       final l10n = AppLocalizations.of(context)!;
       return Scaffold(
         appBar: AppBar(
-          title: Text(widget.args.isSpacedRepetition
+          title: N77Head(widget.args.isSpacedRepetition
               ? l10n.spacedRepetitionMode
               : l10n.practice),
         ),
@@ -1825,8 +1836,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
 
     final question = _questions[_currentIndex];
-    final progress = (_currentIndex + 1) / _questions.length;
     final l10n = AppLocalizations.of(context)!;
+    final city = N77Style.maybeOf(context) != null;
+    final phone = ResponsiveUtils.breakpointOf(context).isXs;
+    // In 2077 the bar shows what is done, and is empty at the beginning.
+    final progress =
+        (city && !_isSubmitted ? _currentIndex : _currentIndex + 1) /
+        _questions.length;
 
     return PopScope(
       canPop: false,
@@ -1839,21 +1855,38 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         }
       },
       child: Scaffold(
-      floatingActionButton: FloatingActionButton.small(
-        onPressed: _showCreateQuestionDialog,
-        tooltip: l10n.createQuestion,
-        child: const Icon(Icons.add),
-      ),
+      // In the interface of 2077 there is one yellow thing on a page, and here
+      // that is the answer.
+      floatingActionButton: city
+          ? null
+          : R99Style.maybeOf(context) != null
+          ? R99Floating(
+              onPressed: _showCreateQuestionDialog,
+              tooltip: l10n.createQuestion,
+              small: true,
+              icon: const Icon(Icons.add),
+            )
+          : FloatingActionButton.small(
+              onPressed: _showCreateQuestionDialog,
+              tooltip: l10n.createQuestion,
+              child: const Icon(Icons.add),
+            ),
       appBar: AppBar(
-        title: Text(widget.args.isSpacedRepetition
-            ? l10n.practiceModeType(l10n.spacedRepetitionMode, question.type.localizedLabel(l10n))
-            : l10n.practiceModeType(l10n.practice, question.type.localizedLabel(l10n))),
+        // The kind of the question stands on its card as well.
+        title: N77Head(
+          city && phone
+              ? (widget.args.isSpacedRepetition ? l10n.spacedRepetitionMode : l10n.practice)
+              : widget.args.isSpacedRepetition
+              ? l10n.practiceModeType(l10n.spacedRepetitionMode, question.type.localizedLabel(l10n))
+              : l10n.practiceModeType(l10n.practice, question.type.localizedLabel(l10n)),
+          fact: _facts(l10n),
+        ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(4),
           child: Semantics(
             liveRegion: true,
             label: l10n.sessionProgressLabel(_currentIndex + 1, _questions.length),
-            child: LinearProgressIndicator(value: progress),
+            child: N77Bar.or(context, LinearProgressIndicator(value: progress)),
           ),
         ),
         actions: [
@@ -1862,12 +1895,20 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             tooltip: l10n.askTutorHelp,
             onPressed: _askTutorForHelp,
           ),
+          if (city)
+            IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: l10n.createQuestion,
+              onPressed: _showCreateQuestionDialog,
+            ),
         ],
       ),
       body: SafeArea(
         child: Column(
           children: [
-            FocusTraversalOrder(
+            // With a large title they stand below it, and leave the room to the
+            // question.
+            if (N77Head.of(context) == null) FocusTraversalOrder(
               order: const NumericFocusOrder(1),
               child: PracticeSessionStatsBar(
                 elapsedTime: _elapsedTimeFormatted ?? formatDurationFromContext(context, Duration.zero),
@@ -1920,8 +1961,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                   order: const NumericFocusOrder(3),
                                   child: Row(
                                     children: [
-                                      Expanded(
-                                        child: Semantics(
+                                      _wideAs(
+                                        city && !phone ? N77Key.width : null,
+                                        Semantics(
                                           label: l10n.submitAnswer,
                                           child: FilledButton(
                                             onPressed: _currentAnswer?.trim().isNotEmpty == true && !_isSubmitting
@@ -1959,7 +2001,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                           );
                                         },
                                       ),
-                                      if (_currentAnswer?.trim().isNotEmpty != true) ...[
+                                      if (city && _currentAnswer?.trim().isNotEmpty != true) ...[
+                                        const SizedBox(width: 16),
+                                        TextButton(
+                                          onPressed: _nextQuestion,
+                                          style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+                                          child: Text(l10n.skip),
+                                        ),
+                                      ] else if (_currentAnswer?.trim().isNotEmpty != true) ...[
                                         const SizedBox(width: 12),
                                         Expanded(
                                           child: Semantics(
@@ -2033,6 +2082,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       ),
       ),
     );
+  }
+
+  /// How far it is and how it goes, below a large title.
+  String _facts(AppLocalizations l10n) {
+    String figure(int n) => formatCompactNumber(n, l10n.localeName);
+    return [
+      '${figure(_currentIndex + 1)}/${figure(_questions.length)}',
+      _elapsedTimeFormatted ?? formatDurationFromContext(context, Duration.zero),
+      l10n.correctCountLabel(_correctAnswers),
+    ].join(' · ');
   }
 
   Widget _buildConfidenceSelector() {
@@ -2233,9 +2292,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
               fallback: QuestionType.singleChoice.name,
             );
             final difficultyDropdown = safeDropdown<String>(
-              items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                value: d,
-                child: Text(d[0].toUpperCase() + d.substring(1)),
+              items: ['easy', 'medium', 'hard'].indexed.map((level) => DropdownMenuItem(
+                value: level.$2,
+                child: Text(difficultyWord(level.$1 + 1, l10n)),
               )),
               current: selectedDifficulty,
               fallback: 'easy',
