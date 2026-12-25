@@ -30,6 +30,11 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   final Map<String, MasteryState> _masteryStates = {};
   final List<TopicDependency> _dependencies = [];
 
+  /// When set, mastery reads fail with [masteryFailureMessage] so tests can
+  /// prove failures are propagated instead of masked as empty success.
+  bool failOnGetAllMasteryStates = false;
+  String masteryFailureMessage = 'mastery read failed';
+
   void addMasteryState(MasteryState state) {
     _masteryStates['${state.studentId}_${state.topicId}'] = state;
   }
@@ -41,6 +46,9 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (failOnGetAllMasteryStates) {
+      return Result.failure(masteryFailureMessage);
+    }
     return Result.success(
       _masteryStates.values.where((s) => s.studentId == studentId).toList(),
     );
