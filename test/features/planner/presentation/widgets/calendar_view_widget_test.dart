@@ -189,6 +189,53 @@ void main() {
     }
   });
 
+  testWidgets('phone keeps the screen gutter, desktop the 840 column', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // (viewport width, expected grid width, expected gutter)
+    const cases = [(375.0, 351.0, 12.0), (1200.0, 840.0, 32.0)];
+    for (final (width, expectedGrid, gutter) in cases) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        buildApp(
+          CalendarViewWidget(
+            key: ValueKey(width),
+            plan: createEmptyPlan(),
+            asOf: DateTime(2026, 6, 15),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grid = find.byType(GridView);
+      expect(tester.getSize(grid).width, expectedGrid, reason: '$width px');
+      expect(
+        tester.getTopLeft(grid).dx,
+        (width - expectedGrid) / 2,
+        reason: 'grid stays centred at $width px',
+      );
+      // Month header chevrons stay inside the gutter.
+      expect(
+        tester.getTopLeft(find.byIcon(Icons.chevron_left)).dx,
+        greaterThanOrEqualTo(gutter),
+      );
+      expect(
+        tester.getTopRight(find.byIcon(Icons.chevron_right)).dx,
+        lessThanOrEqualTo(width - gutter),
+      );
+      // Weekday headers stay centred over their day columns.
+      const prefixes = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      for (var i = 0; i < prefixes.length; i++) {
+        expect(
+          tester.getCenter(find.textContaining(prefixes[i])).dx,
+          closeTo(tester.getTopLeft(grid).dx + (i + 0.5) * expectedGrid / 7, 1),
+          reason: '${prefixes[i]} header over column $i at $width px',
+        );
+      }
+    }
+  });
+
   setUp(() async {
     Intl.defaultLocale = 'en';
     await initializeDateFormatting();

@@ -173,7 +173,8 @@ class FakeExerciseEvaluator extends ExerciseEvaluator {
   double score;
 
   /// When true the evaluator reports a failure, which the manager records as
-  /// an unevaluable placeholder (score 0.5, `evaluable: false`).
+  /// an unevaluable placeholder (score 0.5, `evaluable: false`); such
+  /// placeholders must never enter aggregates (#1010).
   bool shouldFail = false;
 
   FakeExerciseEvaluator({this.score = 0.8})
@@ -1011,7 +1012,7 @@ class CapturingIdleExecutor extends IdleExecutor {
   bool disposed = false;
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -1032,10 +1033,11 @@ class CapturingIdleExecutor extends IdleExecutor {
       estimatedInputTokens: estimatedInputTokens,
       estimatedOutputTokens: estimatedOutputTokens,
     ));
+    return Result.success(null);
   }
 
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -1043,6 +1045,7 @@ class CapturingIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     capturedEnqueuedDescriptions.add(description);
+    return Result.success(null);
   }
 
   @override
@@ -2490,7 +2493,7 @@ void main() {
 
       test(
           'unevaluable exercises do not lower the recorded learning-method '
-          'outcome (#2183)', () async {
+          'outcome (#1010, #2183)', () async {
         exerciseEvaluator.score = 0.9;
         final manager = (await tutorService.startLesson(
           studentId: 'student-1',
@@ -2501,7 +2504,6 @@ void main() {
         )).data!;
         manager.transitionToExercise();
         await manager.sendMessage('2x = 4').toList();
-
         // The second answer's evaluator fails: it is recorded with the neutral
         // 0.5 placeholder and evaluable:false, which must not be averaged into
         // the learning-method outcome (0.9, not 0.7).
@@ -2509,12 +2511,49 @@ void main() {
         manager.transitionToExercise();
         await manager.sendMessage('x = 2').toList();
 
+        expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.first.evaluable, isTrue);
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+        expect(manager.evaluatedExercises.last.result.score, closeTo(0.5, 0.0001));
+
         await tutorService.endLesson();
 
         expect(learningAnalytics.blockEngagements, hasLength(1));
         expect(
           learningAnalytics.blockEngagements.single['quizScore'],
           closeTo(0.9, 0.0001),
+        );
+        expect(
+          learningAnalytics.visualPreferences.single['quizScore'],
+          closeTo(0.9, 0.0001),
+        );
+      });
+
+      test(
+          'falls back to session accuracy when no exercise is evaluable '
+          'for the learning-method outcome (#1010)', () async {
+        exerciseEvaluator.shouldFail = true;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        expect(manager.evaluatedExercises.single.evaluable, isFalse);
+
+        await tutorService.endLesson();
+
+        // Session accuracy: the unevaluable placeholder 0.5 counts as
+        // incorrect in-lesson (below the 0.7 mastery threshold), so the
+        // recorded outcome falls back to 0 correct / 1 asked = 0.0 rather
+        // than the 0.5 placeholder.
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.0, 0.0001),
         );
       });
 
@@ -2600,6 +2639,54 @@ void main() {
         // answers recorded), not the default 0 — matching the practice path.
         expect(fakePlan.lastActualQuestions, equals(3));
         expect(fakePlan.lastActualMinutes, greaterThan(0));
+      });
+
+      test('pause/resume lifecycle: background time is not lesson time',
+          () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = MutableClock(DateTime(2026, 1, 1, 10));
+        final fakePlan = FakePlanAdherenceOrchestrator();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: fakePlan,
+          clock: clock,
+        );
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(service.lessonElapsedMinutes, 5);
+
+        // App leaves the foreground: the screen pauses the lesson clock.
+        service.pauseLessonTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          service.lessonElapsedMinutes,
+          5,
+          reason: 'suspended app time must never count as lesson time',
+        );
+
+        // App returns: resume and study five more minutes.
+        service.resumeLessonTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await service.endLesson();
+
+        expect(fakePlan.lastActualMinutes, equals(10),
+            reason: 'adherence gets active lesson minutes, not wall clock');
       });
 
       // ─────────────────────────────────────────────────────────────

@@ -38,11 +38,26 @@ class _CountingPlanRepository extends FakePlanRepository {
   }
 }
 
-PersonalLearningPlan _existingPlan() {
+PersonalLearningPlan _existingPlan({List<DailyPlan>? dailyPlans}) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
   return PersonalLearningPlan(
     studentId: 'test-student',
-    generatedAt: DateTime.now(),
-    dailyPlans: const [],
+    generatedAt: now,
+    dailyPlans: dailyPlans ??
+        [
+          // One past day the student missed entirely, so the app-bar
+          // Redistribute has real missed minutes to move (#2132).
+          DailyPlan(
+            date: DateTime(today.year, today.month, today.day - 2),
+            dayNumber: 1,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+          ),
+        ],
     summary: PlanSummary(
       totalQuestions: 0,
       totalMinutes: 0,
@@ -203,6 +218,80 @@ void main() {
         find.text('Missed workload redistributed over next 3 days'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('redistribute does nothing when nothing was missed', (
+      tester,
+    ) async {
+      await planRepo.savePlan(_existingPlan(dailyPlans: []));
+      await pumpPlanner(tester);
+
+      await _tapAppBarCommand(tester, Icons.refresh, 'Redistribute');
+      await tester.pumpAndSettle();
+
+      // No confirmation for a no-op, and no plan write.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Nothing to redistribute'), findsOneWidget);
+      expect(planRepo.saveCalls, 0);
+    });
+
+    testWidgets('redistribute moves the full missed amount across days', (
+      tester,
+    ) async {
+      // Three missed past days at 60 min each = 180 missed minutes; the old
+      // code always pushed exactly one day's target (60).
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: now,
+        dailyPlans: [
+          for (var i = 1; i <= 3; i++)
+            DailyPlan(
+              date: DateTime(today.year, today.month, today.day - i),
+              dayNumber: i,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+          for (var i = 1; i <= 2; i++)
+            DailyPlan(
+              date: DateTime(today.year, today.month, today.day + i),
+              dayNumber: 3 + i,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 400,
+            ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 50,
+          totalMinutes: 980,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        planDurationDays: 5,
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      ));
+      await pumpPlanner(tester);
+
+      await _tapAppBarCommand(tester, Icons.refresh, 'Redistribute');
+      await tester.pumpAndSettle();
+      await _tapDialogButton(tester, 'Redistribute');
+      await tester.pumpAndSettle();
+
+      final saved = (await planRepo.loadPlan('test-student')).data!;
+      final added = saved.dailyPlans
+          .where((d) => d.date.isAfter(today))
+          .fold<int>(0, (sum, d) => sum + d.targetMinutes - 400);
+      expect(added, 180);
     });
 
     testWidgets('adherence banner regenerate also requires confirmation', (
