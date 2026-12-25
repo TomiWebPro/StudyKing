@@ -5,6 +5,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/classifier_choice.dart';
+import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -865,7 +866,15 @@ class ChunkQuestionResult {
 class QuestionParser {
   static final Logger _logger = const Logger('QuestionParser');
 
-  List<Map<String, dynamic>> parse(String response) {
+  /// Parses an LLM question response into valid question maps, keeping every
+  /// well-formed item and dropping only the malformed ones (#1637).
+  List<Map<String, dynamic>> parse(String response) =>
+      parseWithOutcome(response).items;
+
+  /// Same as [parse] but returns the structured outcome: the valid question
+  /// maps plus one error per dropped element, so callers can surface how many
+  /// items were lost instead of seeing a silently shorter list.
+  ElementDecodeResult<Map<String, dynamic>> parseWithOutcome(String response) {
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
@@ -873,14 +882,32 @@ class QuestionParser {
           .trim();
       final decoded = jsonDecode(cleaned);
       if (decoded is List) {
-        return decoded.cast<Map<String, dynamic>>();
+        return decodeListElementWise<Map<String, dynamic>>(
+          decoded,
+          _asQuestionMap,
+          logger: _logger,
+          context: 'question response',
+        );
       }
       if (decoded is Map && decoded['questions'] is List) {
-        return List<Map<String, dynamic>>.from(decoded['questions']);
+        return decodeListElementWise<Map<String, dynamic>>(
+          decoded['questions'] as List,
+          _asQuestionMap,
+          logger: _logger,
+          context: 'question response (questions wrapper)',
+        );
       }
     } catch (e) {
       _logger.w('Failed to parse question response', e);
     }
-    return [];
+    return const ElementDecodeResult.empty();
+  }
+
+  static Map<String, dynamic> _asQuestionMap(dynamic element) {
+    if (element is Map<String, dynamic>) return element;
+    if (element is Map) return Map<String, dynamic>.from(element);
+    throw FormatException(
+      'Expected a JSON object for a question, got ${element.runtimeType}',
+    );
   }
 }

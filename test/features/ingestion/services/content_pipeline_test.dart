@@ -2299,6 +2299,53 @@ void main() {
       expect(stored.errorMessage, contains('3 chunk(s) failed'));
     });
 
+    test('persists extraction warnings while keeping the extracted text (#2147)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'partial transcript',
+          extractionMethod: 'chunked_asr_partial',
+          warnings: const [
+            '1 of 3 chunk(s) failed ASR transcription: Whisper API error: 429',
+          ],
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.audio,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final src = result.data!;
+      // The partial transcript is kept...
+      expect(src.extractedText, 'partial transcript');
+      // ...and the failed chunk is recorded instead of a clean success.
+      expect(src.errorMessage, contains('1 of 3'));
+      final stored = sourceRepo.getStored(src.id)!;
+      expect(stored.errorMessage, contains('1 of 3'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['warnings'],
+          ['1 of 3 chunk(s) failed ASR transcription: Whisper API error: 429']);
+    });
+
     test('returns DUPLICATE failure when a matching source already exists',
         () async {
       final content = 'shared content';

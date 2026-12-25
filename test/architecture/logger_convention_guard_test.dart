@@ -22,6 +22,8 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
       'used by top-level locale resolution',
   'lib/core/data/atomic_box_batch.dart:_logger':
       'used by top-level batch helpers',
+  'lib/core/utils/element_wise_decode.dart:_logger':
+      'fallback logger for the top-level element-wise decode helpers',
   'lib/core/services/llm_answer_evaluator.dart:_gradingParserLogger':
       'used by the top-level grading response parser',
   'lib/features/settings/presentation/settings_screen.dart:_aboutDialogLogger':

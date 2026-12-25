@@ -1865,6 +1865,36 @@ void main() {
       expect(result.extractionMethod, 'audio_transcription_failed');
       expect(result.errorMessage, contains('pipeline exploded'));
     });
+
+    test('keeps a partial transcript and surfaces the ASR failure as a warning (#2147)',
+        () async {
+      const failure = TranscriptionFailure(
+        TranscriptionErrorCode.chunkedAsrPartial,
+        params: {'failedChunks': 1, 'totalChunks': 3, 'statusCode': 429},
+      );
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: 'Partial transcript from the recording',
+          extractionMethod: 'chunked_asr_partial',
+          failure: failure,
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      // The text is kept instead of being turned into an error...
+      expect(result.isError, isFalse);
+      expect(result.text, 'Partial transcript from the recording');
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      // ...but the failed chunk is not silently discarded.
+      expect(result.warnings, hasLength(1));
+      expect(result.warnings.single, isNotEmpty);
+    });
   });
 
   // --- Figure (image/chart/diagram) extraction (Vision Next-Term §4.1) ---
