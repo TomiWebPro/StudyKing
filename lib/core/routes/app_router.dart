@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/routes/app_page_route.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/dashboard/presentation/screens/topic_detail_screen.dart';
@@ -32,6 +33,8 @@ import 'package:studyking/features/flashcards/presentation/flashcard_review_scre
 
 class AppRoutes {
   AppRoutes._();
+
+  static final Logger _logger = const Logger('AppRouter');
 
   static const String settings = '/settings';
   static const String profile = '/profile';
@@ -210,11 +213,17 @@ Route<dynamic>? onGenerateRoute(
     case AppRoutes.upload:
       final argument = routeSettings.arguments;
       final preselectedSubjectId =
-          argument is String && argument.trim().isNotEmpty ? argument : null;
+          argument is String && argument.trim().isNotEmpty
+              ? argument.trim()
+              : null;
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
         UploadScreen(
           preselectedSubjectId: preselectedSubjectId,
-          fixedStudentId: service.getStudentId().data ?? '',
+          fixedStudentId: studentId,
         ),
         routeSettings,
       );
@@ -240,8 +249,12 @@ Route<dynamic>? onGenerateRoute(
           routeSettings,
         );
       }
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
-        DashboardScreen(studentId: service.getStudentId().data ?? ''),
+        DashboardScreen(studentId: studentId),
         routeSettings,
       );
     case AppRoutes.subjectDetail:
@@ -366,6 +379,23 @@ Route<dynamic>? onGenerateRoute(
     default:
       return _materialPageRoute(const NotFoundScreen(), routeSettings);
   }
+}
+
+/// Resolves the current student id for a route, or `null` when the read fails.
+///
+/// A failed [Result] must never be coerced into `''`: an empty non-null id is
+/// indistinguishable from a real one, disables the screens' provider fallback
+/// and lets the content pipeline save data without an owner (#1626). The
+/// failure is logged and the caller routes to the error page instead.
+String? _resolveStudentId(StudentIdService service, RouteSettings settings) {
+  final result = service.getStudentId();
+  if (result.isFailure) {
+    AppRoutes._logger.w(
+      'Failed to read student id for ${settings.name}: ${result.error}',
+    );
+    return null;
+  }
+  return result.data;
 }
 
 PageRouteBuilder<dynamic> _materialPageRoute(

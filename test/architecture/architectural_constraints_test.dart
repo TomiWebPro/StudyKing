@@ -137,6 +137,10 @@ void main() {
         // Intentional cross-feature imports accepted by the current architecture.
         'lib/features/ingestion/providers/ingestion_providers.dart',
         'lib/features/ingestion/services/content_pipeline.dart',
+        // Shared LLM question decoder (#2156): validates through the question
+        // feature's shared validator, the same intentional dependency as
+        // content_pipeline.dart above.
+        'lib/features/ingestion/data/models/generated_question.dart',
         'lib/features/ingestion/presentation/source_detail_screen.dart',
         'lib/features/ingestion/presentation/upload_screen.dart',
         'lib/features/ingestion/presentation/content_library_screen.dart',
@@ -160,7 +164,6 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart',
         'lib/features/mentor/services/tools/search_questions_tool.dart',
         'lib/features/mentor/services/tools/get_lesson_history_tool.dart',
-        'lib/features/mentor/services/tools/generate_lesson_blocks_tool.dart',
         'lib/features/mentor/services/tools/create_plan_tool.dart',
         'lib/features/mentor/services/tools/modify_plan_tool.dart',
         'lib/features/mentor/services/tools/create_practice_session_tool.dart',
@@ -219,6 +222,22 @@ void main() {
         'lib/features/lessons/presentation/lesson_detail_screen.dart',
       ];
 
+      /// Foreign feature imports of [relativeFile] (empty when it imports only
+      /// its own feature, or no feature at all). Import URIs are normalized
+      /// (#2729), so relative `../features/...` imports are caught too.
+      List<String> crossFeatureImports(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        final currentFeature = relativeFile.split('/')[2]; // lib/features/{feature}/...
+        final imported = <String>[];
+        for (final match in RegExp(
+          r"""import\s+['\"]([^'\"]+)['\"]""",
+        ).allMatches(content)) {
+          final feature = importedFeatureOf(relativeFile, match.group(1)!);
+          if (feature != null && feature != currentFeature) imported.add(feature);
+        }
+        return imported;
+      }
+
       test('no feature imports from other features', () {
         final featureDir = Directory('$libDir/features');
         if (!featureDir.existsSync()) {
@@ -241,22 +260,8 @@ void main() {
         for (final file in featureFiles) {
           if (allowlist.any((a) => file.startsWith(a))) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          // #2729: match every import URI, then normalize package: and
-          // relative (`./`, `../`) forms to a lib-relative path before
-          // comparing features — relative cross-feature imports must not
-          // slip past the guard.
-          final importUris = RegExp(
-            r"""import\s+['\"]([^'\"]+)['\"]""",
-          ).allMatches(content).map((m) => m.group(1)!);
-
-          final currentFeature = file.split('/')[2]; // lib/features/{feature}/...
-
-          for (final uri in importUris) {
-            final importedFeature = importedFeatureOf(file, uri);
-            if (importedFeature != null && importedFeature != currentFeature) {
-              violations.add('$file → $importedFeature');
-            }
+          for (final importedFeature in crossFeatureImports(file)) {
+            violations.add('$file → $importedFeature');
           }
         }
 
@@ -264,6 +269,39 @@ void main() {
           fail('Feature-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        // A stale exemption silently masks a future regression: an entry that
+        // no longer violates the guard must be pruned instead of accumulating.
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          final path = '$projectRoot/$entry';
+          final type = FileSystemEntity.typeSync(path);
+          if (type == FileSystemEntityType.notFound) {
+            stale.add('$entry (missing)');
+            continue;
+          }
+          final files = type == FileSystemEntityType.directory
+              ? Directory(path)
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .map((f) =>
+                      f.path.replaceAll(r'\', '/').substring(projectRoot.length + 1))
+                  .where((f) => f.endsWith('.dart'))
+                  .toList()
+              : [entry];
+          final stillViolates =
+              files.any((f) => crossFeatureImports(f).isNotEmpty);
+          if (!stillViolates) {
+            stale.add('$entry (no cross-feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 
@@ -285,7 +323,6 @@ void main() {
         'lib/core/providers/shared_providers.dart',
         'lib/core/services/instrumentation_service.dart',
         'lib/core/services/mastery_graph_service.dart',
-        'lib/core/services/llm_usage_meter.dart',
         'lib/core/services/badge_service.dart',
         'lib/core/services/engagement_scheduler.dart',
         'lib/core/services/handwriting_recognition_service.dart',
@@ -294,18 +331,25 @@ void main() {
         // Consumes the planner's Hive adherence rows for the shared
         // missed-minutes walk (same reason as the orchestrator above).
         'lib/core/services/missed_minutes_calculator.dart',
-        'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
         'lib/core/widgets/practice_performance_card.dart',
-        'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
         // LLM chat service prices usage via the settings-owned UsageRecord
-        // cost helper, same rationale as llm_usage_meter.dart above (#2729).
+        // cost helper (#2729).
         'lib/core/services/llm/llm_chat_service.dart',
       ];
+
+      /// Number of feature imports in [relativeFile], counted with the same
+      /// #2729 normalization as the guard.
+      int featureImportCount(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        return RegExp(
+          r"""import\s+['\"]([^'\"]+)['\"]""",
+        ).allMatches(content).where((m) => importedFeatureOf(relativeFile, m.group(1)!) != null).length;
+      }
 
       test('no core imports from feature modules', () {
         final coreDir = Directory('$libDir/core');
@@ -329,19 +373,9 @@ void main() {
         for (final file in coreFiles) {
           if (allowlist.any((a) => file == a)) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          // #2729: same normalization as the feature→feature guard —
-          // relative core→feature imports are violations too.
-          final importUris = RegExp(
-            r"""import\s+['\"]([^'\"]+)['\"]""",
-          ).allMatches(content).map((m) => m.group(1)!);
-
-          final featureImportCount = importUris
-              .where((uri) => importedFeatureOf(file, uri) != null)
-              .length;
-
-          if (featureImportCount > 0) {
-            violations.add('$file ($featureImportCount import(s))');
+          final importCount = featureImportCount(file);
+          if (importCount > 0) {
+            violations.add('$file ($importCount import(s))');
           }
         }
 
@@ -349,6 +383,22 @@ void main() {
           fail('Core-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          if (!File('$projectRoot/$entry').existsSync()) {
+            stale.add('$entry (missing)');
+          } else if (featureImportCount(entry) == 0) {
+            stale.add('$entry (no feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 
@@ -513,6 +563,146 @@ void main() {
       });
     });
 
+    group('Nullable service force-unwraps', () {
+      // Baseline allowlist: pre-existing `!` uses on nullable collaborator
+      // fields (type ending in Service/Manager/Repository/Agent/Executor/
+      // Controller, plus the speech/TTS plugins). The value is the exact
+      // number of sites (as counted by the scanner below) that may remain in
+      // the file. The three files fixed for #303 are pinned at 0. Any
+      // *additional* site in an allowlisted file fails this guard, as does
+      // any site in a file not listed here. When an intentional site is
+      // removed, lower the baseline (or delete the entry); never raise one
+      // for new code. Re-measured after merging master d4ba1d45: the entries
+      // at 2 (and readiness_scorer) are master's own growth in files this PR
+      // does not touch; the three #303 files stay pinned at 0.
+      final nullableServiceBaseline = <String, int>{
+        'lib/core/services/voice_service.dart': 0,
+        'lib/features/planner/services/planner_service.dart': 0,
+        'lib/features/teaching/presentation/tutor_screen.dart': 0,
+        // Re-measured after merging master 24df8529c: the two
+        // _sessionRepository! saves in the running-lesson logic come from
+        // master (#2627); #303 does not touch this file.
+        'lib/core/services/engagement_scheduler.dart': 2,
+        'lib/core/services/llm_agent/agent_loop.dart': 1,
+        'lib/core/services/llm_agent/idle_executor.dart': 2,
+        'lib/features/ingestion/presentation/upload_screen.dart': 1,
+        'lib/features/llm_tasks/presentation/llm_task_manager_screen.dart': 2,
+        'lib/features/mentor/presentation/mentor_screen.dart': 2,
+        'lib/features/mentor/services/mentor_context_builder.dart': 3,
+        'lib/features/questions/presentation/widgets/canvas_drawing_widget.dart': 1,
+        'lib/features/quickguide/presentation/quick_guide_screen.dart': 1,
+        'lib/features/practice/services/readiness_scorer.dart': 2,
+        'lib/features/teaching/services/tutor_service.dart': 4,
+      };
+
+      // A nullable field/parameter whose type names a collaborator that
+      // should be injected rather than force-unwrapped. Deliberately
+      // line-based: multi-line initializers and generic wrappers such as
+      // `List<FooService>?` are out of scope, so the scan stays simple and
+      // the non-vacuity check below catches a wholesale regex break.
+      final declarationPattern = RegExp(
+        r'^\s*(?:(?:late|static|final|const)\s+)*'
+        r'([A-Za-z_][\w.]*(?:<[^;=]*>)?)\?\s+'
+        r'(\w+)\s*(?:=[^;]*)?;',
+      );
+      final serviceTypePattern = RegExp(
+        r'^(?:.*\.)?[A-Za-z_]\w*(?:Service|Manager|Repository|Agent|Executor|Controller)$',
+      );
+      const extraServiceTypes = {'SpeechToText', 'FlutterTts'};
+
+      String baseTypeName(String type) {
+        var name = type;
+        final generic = name.indexOf('<');
+        if (generic >= 0) name = name.substring(0, generic);
+        final dot = name.lastIndexOf('.');
+        if (dot >= 0) name = name.substring(dot + 1);
+        return name;
+      }
+
+      // Same comment handling as the throw guard above: a `!` mentioned in
+      // prose must not count as a site.
+      String stripComments(String content) {
+        final out = StringBuffer();
+        var inBlockComment = false;
+        for (final line in content.split('\n')) {
+          var text = line;
+          if (inBlockComment) {
+            final end = text.indexOf('*/');
+            if (end < 0) continue;
+            text = text.substring(end + 2);
+            inBlockComment = false;
+          }
+          final start = text.indexOf('/*');
+          if (start >= 0) {
+            final end = text.indexOf('*/', start + 2);
+            if (end < 0) {
+              inBlockComment = true;
+              text = text.substring(0, start);
+            } else {
+              text = text.substring(0, start) + text.substring(end + 2);
+            }
+          }
+          final slashes = text.indexOf('//');
+          if (slashes >= 0) text = text.substring(0, slashes);
+          out.writeln(text);
+        }
+        return out.toString();
+      }
+
+      test('no force-unwrap on a nullable service field beyond baseline', () {
+        final files = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is File && entity.path.endsWith('.dart')) {
+            files.add(entity.path.replaceAll(r'\', '/'));
+          }
+        }
+
+        final violations = <String>[];
+        var scannedFields = 0;
+        for (final path in files) {
+          final relative = path.substring(projectRoot.length + 1);
+          final content = stripComments(File(path).readAsStringSync());
+          final names = <String>{};
+          for (final line in content.split('\n')) {
+            final match = declarationPattern.firstMatch(line);
+            if (match == null) continue;
+            final type = match.group(1)!;
+            if (serviceTypePattern.hasMatch(type) ||
+                extraServiceTypes.contains(baseTypeName(type))) {
+              names.add(match.group(2)!);
+            }
+          }
+          if (names.isEmpty) continue;
+          scannedFields += names.length;
+          var count = 0;
+          for (final name in names) {
+            count += RegExp('(?<![\\w\$])${RegExp.escape(name)}!(?!=)')
+                .allMatches(content)
+                .length;
+          }
+          final allowed = nullableServiceBaseline[relative] ?? 0;
+          if (count > allowed) {
+            final baseline = nullableServiceBaseline.containsKey(relative)
+                ? ' (allowed baseline: $allowed)'
+                : '';
+            violations.add(
+              '$relative: $count force-unwrap(s) on nullable service '
+              'field(s)$baseline',
+            );
+          }
+        }
+
+        if (scannedFields == 0) {
+          fail('No nullable service fields found under $libDir; '
+              'the force-unwrap guard would be vacuous');
+        }
+        if (violations.isNotEmpty) {
+          fail('Force-unwraps on nullable service fields '
+              '(${violations.length}):\n${violations.join('\n')}');
+        }
+      });
+    });
+
     group('Planner save Result discards (#517)', () {
       // Regression gate for the failure-as-success class: a `savePlan` /
       // `saveRoadmap` Result awaited without being captured can never be
@@ -643,15 +833,42 @@ void main() {
         // Documented synchronous convenience over tryResolve for provider
         // wiring; tryResolve is the Result-returning API.
         'lib/core/services/llm/model_router.dart': 1,
-        // Throw inside Result.capture is converted to a Result.failure.
-        'lib/core/services/secure_api_key_service.dart': 1,
-        // Private _ensureBox helper; every caller in this file catches.
-        'lib/features/ingestion/services/page_metadata.dart': 1,
         // Stream generator rethrows after persisting the partial turn.
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
       };
+
+      // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,
+      // so inline forms such as `if (x) throw ...;` are counted too.
+      final throwPattern = RegExp(r'\bthrow\b|\brethrow\b|\bFuture\.error\b');
+
+      /// `throw`/`rethrow`/`Future.error` sites in [relativeFile], counted
+      /// exactly like the guard below (comment-aware, matches anywhere on a
+      /// line).
+      int rawThrowCount(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        var count = 0;
+        var inBlockComment = false;
+        for (final line in content.split('\n')) {
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) {
+              inBlockComment = true;
+            }
+            continue;
+          }
+          if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+            continue;
+          }
+          count += throwPattern.allMatches(line).length;
+        }
+        return count;
+      }
 
       test('no raw throw in service and repository files', () {
         // Scan every .dart file under a services/repositories tree,
@@ -683,34 +900,10 @@ void main() {
               'the throw guard would be vacuous');
         }
 
-        // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,
-        // so inline forms such as `if (x) throw ...;` are counted too. The
-        // previous `startsWith('throw ')` prefix check missed all of these.
-        final throwPattern = RegExp(r'\bthrow\b|\brethrow\b|\bFuture\.error\b');
-
         final violations = <String>[];
         for (final relative in scannedFiles) {
           final allowed = throwBaselineAllowlist[relative] ?? 0;
-          final content = File('$projectRoot/$relative').readAsStringSync();
-          var count = 0;
-          var inBlockComment = false;
-          for (final line in content.split('\n')) {
-            final trimmed = line.trim();
-            if (inBlockComment) {
-              if (trimmed.contains('*/')) inBlockComment = false;
-              continue;
-            }
-            if (trimmed.startsWith('/*')) {
-              if (!trimmed.substring(2).contains('*/')) {
-                inBlockComment = true;
-              }
-              continue;
-            }
-            if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
-              continue;
-            }
-            count += throwPattern.allMatches(line).length;
-          }
+          final count = rawThrowCount(relative);
 
           if (count > allowed) {
             final baseline = throwBaselineAllowlist.containsKey(relative)
@@ -726,6 +919,240 @@ void main() {
           fail('Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in throwBaselineAllowlist.entries) {
+          final path = '$projectRoot/${entry.key}';
+          if (!File(path).existsSync()) {
+            stale.add('${entry.key} (missing)');
+            continue;
+          }
+          // Entries with baseline 0 are documentation only (the guard
+          // permits no site); for the rest the baseline must still match
+          // reality, so a removed site fails until the baseline is lowered.
+          if (entry.value == 0) continue;
+          final count = rawThrowCount(entry.key);
+          if (count < entry.value) {
+            stale.add('${entry.key} (baseline ${entry.value} > $count site(s))');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
+      });
+    });
+
+    group('Failure masked as empty success (#536)', () {
+      // Per-file baseline of masking sites, measured on master
+      // 2026-12-19 (ea8da2d): 395 `.data ??` lines in 104 files and 10
+      // `.isSuccess ? ...data!` lines in 6 files. The
+      // progress_export_service.dart sites were drained to 0 by #536 and
+      // it must stay absent from both maps. Lower a file's entry when it
+      // is drained; never raise it. A file not listed must have zero
+      // matches.
+      //
+      // Re-measured after merging master ea4ddf62 (2026-12-19T15:30Z) for
+      // four entries raised by master-side changes since ea8da2d, each
+      // verified post-isFailure-guard (the failure branch returns or falls
+      // back explicitly; the `??` only covers a null payload on success):
+      // plan_adherence_repository 1->2 (getAverageAdherence and
+      // getConsecutiveLowAdherenceDays both return the failure first),
+      // mentor_service 13->14 (:224 isFailure return, then the decode),
+      // practice_session_screen 5->6 (:218 logs the failure then falls back
+      // to shuffle), dashboard_data_providers 15->16 (:286 returns early
+      // for the pace estimate).
+      //
+      // Re-measured again after merging master afc1fe63 (2026-12-21): master
+      // advanced the debt since ea4ddf62, raising eight entries and adding
+      // two files. These are master's own counts - this branch's net diff vs
+      // master touches only progress_export_service.dart and this test - so
+      // the raises record master-side debt, not new masking in the PR.
+      // progress_export_service.dart remains absent (drained by #536).
+      //
+      // Re-measured after merging master 0e0a44cbf (2026-12-25): master
+      // advanced the debt since 7832c8e7, raising fourteen entries and
+      // adding five new files. These are master's own counts - this
+      // branch's net diff vs master touches only
+      // progress_export_service.dart and this test - so the raises record
+      // master-side debt, not new masking in the PR.
+      // progress_export_service.dart remains absent (drained by #536).
+      final dataFallbackBaseline = <String, int>{
+        'lib/core/data/repositories/plan_adherence_repository.dart': 6,
+        'lib/core/data/repositories/session_repository.dart': 1,
+        'lib/core/data/repositories/topic_repository.dart': 3,
+        'lib/core/providers/llm_agent_providers.dart': 7,
+        'lib/core/providers/service_providers.dart': 2,
+        'lib/core/routes/app_router.dart': 2,
+        'lib/core/services/badge_service.dart': 1,
+        'lib/core/services/conversation_memory.dart': 2,
+        'lib/core/services/engagement_scheduler.dart': 17,
+        'lib/core/services/instrumentation_service.dart': 5,
+        'lib/core/services/learning_method_analytics_service.dart': 1,
+        'lib/core/services/llm_agent/agent_tool.dart': 1,
+        'lib/core/services/long_term_memory.dart': 1,
+        'lib/core/services/plan_adherence_orchestrator.dart': 10,
+        'lib/core/services/proactive_engagement_triggers.dart': 7,
+        'lib/core/services/study_progress_tracker.dart': 16,
+        'lib/core/utils/result_ui_state.dart': 1,
+        'lib/core/widgets/result_state_view.dart': 1,
+        'lib/features/dashboard/presentation/screens/topic_detail_screen.dart': 1,
+        'lib/features/dashboard/presentation/widgets/next_up_card.dart': 2,
+        'lib/features/dashboard/presentation/widgets/weak_areas_card.dart': 2,
+        'lib/features/dashboard/providers/dashboard_data_providers.dart': 16,
+        'lib/features/dashboard/services/dashboard_service.dart': 7,
+        'lib/features/flashcards/data/repositories/flashcard_repository.dart': 1,
+        'lib/features/flashcards/presentation/flashcard_review_screen.dart': 1,
+        'lib/features/flashcards/providers/flashcard_providers.dart': 1,
+        'lib/features/flashcards/services/flashcard_review_service.dart': 1,
+        'lib/features/focus_mode/presentation/focus_timer_screen.dart': 9,
+        'lib/features/focus_mode/presentation/widgets/inline_practice_widget.dart': 2,
+        'lib/features/focus_mode/services/focus_practice_service.dart': 3,
+        'lib/features/ingestion/data/repositories/source_repository.dart': 1,
+        'lib/features/ingestion/presentation/content_library_screen.dart': 2,
+        'lib/features/ingestion/presentation/source_detail_screen.dart': 4,
+        'lib/features/ingestion/presentation/upload_screen.dart': 6,
+        'lib/features/ingestion/services/content_pipeline.dart': 5,
+        'lib/features/lessons/data/repositories/lesson_repository.dart': 1,
+        'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
+        'lib/features/lessons/services/lesson_agent_service.dart': 1,
+        'lib/features/mentor/presentation/mentor_screen.dart': 5,
+        'lib/features/mentor/services/mentor_context_builder.dart': 11,
+        'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,
+        'lib/features/mentor/services/mentor_schedule_handler.dart': 5,
+        'lib/features/mentor/services/mentor_service.dart': 14,
+        'lib/features/mentor/services/mentor_wellbeing_service.dart': 1,
+        'lib/features/mentor/services/tools/create_plan_tool.dart': 1,
+        'lib/features/mentor/services/tools/create_practice_session_tool.dart': 9,
+        'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart': 1,
+        'lib/features/mentor/services/tools/explain_differently_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_adherence_trends_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_student_stats_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_syllabus_structure_tool.dart': 8,
+        'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart': 6,
+        'lib/features/mentor/services/tools/read_source_content_tool.dart': 3,
+        'lib/features/mentor/services/tools/reconstruct_chart_tool.dart': 1,
+        'lib/features/mentor/services/tools/refresh_mastery_tool.dart': 3,
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart': 1,
+        'lib/features/mentor/services/tools/review_mistakes_tool.dart': 2,
+        'lib/features/mentor/services/tools/revisit_sources_tool.dart': 2,
+        'lib/features/mentor/services/tools/schedule_lesson_tool.dart': 1,
+        'lib/features/mentor/services/tools/search_questions_tool.dart': 1,
+        'lib/features/mentor/services/tools/search_sources_tool.dart': 2,
+        'lib/features/onboarding/providers/onboarding_providers.dart': 2,
+        'lib/features/onboarding/services/onboarding_service.dart': 3,
+        'lib/features/planner/presentation/planner_screen.dart': 2,
+        'lib/features/planner/presentation/widgets/lesson_booking_sheet.dart': 1,
+        'lib/features/planner/presentation/widgets/multi_syllabus_input.dart': 1,
+        'lib/features/planner/presentation/widgets/study_plan_tab.dart': 3,
+        'lib/features/planner/presentation/widgets/subject_progress_tabs.dart': 1,
+        'lib/features/planner/presentation/widgets/syllabus_progress_card.dart': 2,
+        'lib/features/planner/providers/adherence_providers.dart': 2,
+        'lib/features/planner/providers/plan_providers.dart': 2,
+        'lib/features/planner/providers/planner_providers.dart': 13,
+        'lib/features/planner/providers/syllabus_providers.dart': 4,
+        'lib/features/planner/services/action_executor.dart': 3,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 16,
+        'lib/features/planner/services/planner_service.dart': 16,
+        'lib/features/planner/services/syllabus_resolver.dart': 3,
+        'lib/features/practice/presentation/screens/exam_session_screen.dart': 3,
+        'lib/features/practice/presentation/screens/practice_screen.dart': 22,
+        'lib/features/practice/presentation/screens/practice_session_screen.dart': 9,
+        'lib/features/practice/presentation/widgets/weak_areas_sheet.dart': 2,
+        'lib/features/practice/services/exam_session_service.dart': 2,
+        'lib/features/practice/services/mistake_review_service.dart': 3,
+        'lib/features/practice/services/practice_data_service.dart': 6,
+        'lib/features/practice/services/practice_session_service.dart': 1,
+        'lib/features/practice/services/readiness_scorer.dart': 1,
+        'lib/features/practice/services/spaced_repetition_service.dart': 1,
+        'lib/features/questions/presentation/question_bank_screen.dart': 5,
+        'lib/features/sessions/presentation/session_history_screen.dart': 3,
+        'lib/features/sessions/presentation/session_tracker_screen.dart': 4,
+        'lib/features/sessions/services/study_cap_guard.dart': 2,
+        'lib/features/sessions/services/study_timer_service.dart': 10,
+        'lib/features/settings/presentation/api_config_screen.dart': 1,
+        'lib/features/settings/data/repositories/settings_repository.dart': 1,
+        'lib/features/settings/presentation/profile_screen.dart': 1,
+        'lib/features/settings/presentation/settings_screen.dart': 3,
+        'lib/features/subjects/data/repositories/subject_repository.dart': 2,
+        'lib/features/subjects/presentation/subject_detail_screen.dart': 3,
+        'lib/features/subjects/presentation/subject_list_screen.dart': 1,
+        'lib/features/subjects/presentation/subject_selection_screen.dart': 2,
+        'lib/features/subjects/presentation/widgets/subject_history_tab.dart': 3,
+        'lib/features/subjects/presentation/widgets/subject_lessons_tab.dart': 2,
+        'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 5,
+        'lib/features/subjects/presentation/widgets/subject_topics_tab.dart': 3,
+        'lib/features/teaching/data/repositories/lesson_recap_repository.dart': 4,
+        'lib/features/teaching/data/repositories/tutor_session_repository.dart': 1,
+        'lib/features/teaching/services/conversation_intent_resolver.dart': 1,
+        'lib/features/teaching/services/conversation_manager.dart': 2,
+        'lib/features/teaching/services/tutor_service.dart': 8,
+        'lib/main.dart': 6,
+      };
+      final successDataBaseline = <String, int>{
+        'lib/core/services/long_term_memory.dart': 1,
+        'lib/core/services/study_progress_tracker.dart': 1,
+        'lib/features/dashboard/services/dashboard_service.dart': 1,
+        'lib/features/mentor/services/mentor_context_builder.dart': 1,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 2,
+      };
+
+      final dataFallbackPattern = RegExp(r'\.data\s*\?\?');
+      final successDataPattern = RegExp(r'\.isSuccess\s*\?\s*\w+\.data!');
+
+      /// Counts matching lines per lib-relative file for [pattern].
+      Map<String, int> countMaskedLines(RegExp pattern) {
+        final counts = <String, int>{};
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final count =
+              entity.readAsLinesSync().where(pattern.hasMatch).length;
+          if (count > 0) counts[relative] = count;
+        }
+        return counts;
+      }
+
+      void expectWithinBaseline(
+        String label,
+        Map<String, int> actual,
+        Map<String, int> baseline,
+      ) {
+        final violations = <String>[];
+        for (final entry in actual.entries) {
+          final allowed = baseline[entry.key] ?? 0;
+          if (entry.value > allowed) {
+            violations.add(
+                '${entry.key}: ${entry.value} $label site(s) (baseline: $allowed)');
+          }
+        }
+        if (violations.isNotEmpty) {
+          fail('New $label masking sites (§536, propagate the failure '
+              'instead):\n${violations.join('\n')}');
+        }
+      }
+
+      test('no new `.data ??` masking sites in lib/', () {
+        expectWithinBaseline(
+            '.data ??', countMaskedLines(dataFallbackPattern), dataFallbackBaseline);
+      });
+
+      test('no new `.isSuccess ? ...data!` masking sites in lib/', () {
+        expectWithinBaseline('isSuccess ? .data!',
+            countMaskedLines(successDataPattern), successDataBaseline);
+      });
+
+      test('the masking counters detect seeded sites', () {
+        const seeded = 'final a = result.data ?? [];\n'
+            'final b = result.isSuccess ? result.data! : [];\n'
+            'final c = result.data;\n';
+        expect(dataFallbackPattern.allMatches(seeded), hasLength(1));
+        expect(successDataPattern.allMatches(seeded), hasLength(1));
       });
     });
 

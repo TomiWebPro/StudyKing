@@ -55,10 +55,25 @@ class QuestionValidator {
   }) {
     final reasons = <String>[];
 
-    final text = qData['text'] as String? ?? '';
+    String readString(String field, [String fallback = '']) {
+      final value = qData[field];
+      if (value == null) return fallback;
+      if (value is String) return value;
+      reasons.add('invalid $field');
+      return fallback;
+    }
+
+    final rawOptions = qData['options'];
+    if (rawOptions != null &&
+        (rawOptions is! List || rawOptions.any((value) => value is! String))) {
+      reasons.add('invalid options');
+    }
+
+    final text = readString('text');
     if (text.normalized.isEmpty) reasons.add('empty text');
 
-    final typeStr = qData['type'] as String? ?? 'singleChoice';
+    final typeStr =
+        qData['type'] is String ? qData['type'] as String : 'singleChoice';
     if (!allowedTypes.contains(typeStr)) {
       reasons.add('disallowed type: $typeStr');
     }
@@ -67,18 +82,23 @@ class QuestionValidator {
     if (questionType == null) {
       reasons.add('unknown type: $typeStr');
     } else {
-      reasons.addAll(_answerKeyReasons(
-        type: questionType,
-        correctAnswer: qData['correctAnswer'] as String? ?? '',
-        acceptableAnswers: qData['acceptableAnswers'] is List
-            ? (qData['acceptableAnswers'] as List).whereType<String>().toList()
-            : const [],
-        options:
-            (qData['options'] as List<dynamic>?)?.cast<String>() ?? const [],
-      ));
+      reasons.addAll(
+        _answerKeyReasons(
+          type: questionType,
+          correctAnswer: readString('correctAnswer'),
+          acceptableAnswers: qData['acceptableAnswers'] is List
+              ? (qData['acceptableAnswers'] as List)
+                    .whereType<String>()
+                    .toList()
+              : const [],
+          options: rawOptions is List
+              ? rawOptions.whereType<String>().toList()
+              : const [],
+        ),
+      );
     }
 
-    final explanation = qData['explanation'] as String? ?? '';
+    final explanation = readString('explanation');
     if (explanation.normalized.isEmpty) reasons.add('empty explanation');
 
     if (extraValidator != null && !extraValidator(qData)) {

@@ -100,6 +100,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   DateTime? _inlinePracticeStartedAt;
   FocusSession? _lastFocusSession;
   int _inlinePracticeQuestionCount = 10;
+  /// Session type for the current inline practice run; null means the chip
+  /// selection applies. "Review due questions" forces spaced repetition
+  /// without changing the chips (#2196).
+  FocusSessionType? _inlinePracticeTypeOverride;
+  /// Set when the practice reaches its summary, holding what Close would
+  /// persist, so the header X can route through the same completion path
+  /// instead of dropping the FocusSession (#2198).
+  ({int correct, int total, Map<String, TopicAccuracy> perTopic})?
+      _inlinePracticePendingSummary;
 
   /// Subjects that have a question, or null as long as that is not known.
   Set<String>? _withQuestions;
@@ -1743,6 +1752,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _inlinePracticeActive = true;
       _inlinePracticeSubject = subject;
       _inlinePracticeStartedAt = DateTime.now();
+      // The subject sheet starts from the chip selection, never the
+      // spaced-repetition override used by Review due questions (#2196).
+      _inlinePracticeTypeOverride = null;
+      _inlinePracticePendingSummary = null;
     });
   }
 
@@ -1754,9 +1767,42 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _inlinePracticeActive = true;
       _inlinePracticeSubject = null;
       _inlinePracticeStartedAt = DateTime.now();
+      // The button promises due questions: force spaced repetition for
+      // this run regardless of the selected chip (#2196).
+      _inlinePracticeTypeOverride = FocusSessionType.spacedRepetition;
+      _inlinePracticePendingSummary = null;
       if (_inlinePracticeQuestionCount < 50) {
         _inlinePracticeQuestionCount = 50;
       }
+    });
+  }
+
+  /// The practice reached its summary; remember the result Close would
+  /// persist so a header X closes it through the same path (#2198).
+  void _onInlinePracticeSummaryShown(
+      int correct, int total, Map<String, TopicAccuracy> perTopic) {
+    _inlinePracticePendingSummary =
+        (correct: correct, total: total, perTopic: perTopic);
+  }
+
+  Future<void> _closeInlinePracticeFromHeader() async {
+    final pending = _inlinePracticePendingSummary;
+    if (pending != null && !_savingSummary) {
+      // Completed practice: the X must not drop the FocusSession that
+      // Close would persist, and must not persist a second one (#2198).
+      await _onInlinePracticeComplete(
+          pending.correct, pending.total, pending.perTopic);
+      return;
+    }
+    setState(() {
+      _inlinePracticeActive = false;
+      _inlinePracticeSubject = null;
+      _inlinePracticeStartedAt = null;
+      _inlinePracticeTypeOverride = null;
+      _inlinePracticePendingSummary = null;
+      // The baseline belongs to this practice only: closing early must
+      // not leave it for a later session (#619).
+      _masteryBeforeValues = {};
     });
   }
 
@@ -1773,6 +1819,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     // session (#1620).
     final startedAt = _inlinePracticeStartedAt ?? DateTime.now();
     final practicedSubject = _inlinePracticeSubject;
+    final practicedSessionType = _inlinePracticeTypeOverride ?? _sessionType;
     final masteryBefore = Map<String, double>.of(_masteryBeforeValues);
     var studentId = '';
     // Capture every provider-backed dependency synchronously, while the
@@ -1851,7 +1898,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ? <String>[practicedSubject.id]
           : const <String>[],
       masteryChanges: masteryChanges,
-      sessionType: _sessionType,
+      sessionType: practicedSessionType,
       topicBreakdown: topicBreakdown,
     );
 
@@ -1899,6 +1946,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _inlinePracticeActive = false;
         _inlinePracticeSubject = null;
         _inlinePracticeStartedAt = null;
+        _inlinePracticeTypeOverride = null;
+        _inlinePracticePendingSummary = null;
         // Only publish a session that actually persisted: a failed save
         // must never render as the latest practice in the summary (#2018).
         if (saved) {
@@ -2120,14 +2169,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
                   tooltip: l10n.close,
-                  onPressed: () => setState(() {
-                    _inlinePracticeActive = false;
-                    _inlinePracticeSubject = null;
-                    _inlinePracticeStartedAt = null;
-                    // The baseline belongs to this practice only: closing
-                    // early must not leave it for a later session (#619).
-                    _masteryBeforeValues = {};
-                  }),
+                  onPressed: _closeInlinePracticeFromHeader,
                 ),
               ],
             ),
@@ -2140,7 +2182,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   subjectId: subject?.id,
                   topicId: topicId,
                   questionCount: _inlinePracticeQuestionCount,
-                  sessionType: _sessionType,
+                  sessionType: _inlinePracticeTypeOverride ?? _sessionType,
+                  onSummaryShown: _onInlinePracticeSummaryShown,
                   onComplete: _onInlinePracticeComplete,
                 ),
               ),

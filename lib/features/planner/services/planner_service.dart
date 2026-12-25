@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/widgets.dart' show Locale;
+import 'package:flutter/widgets.dart' show Locale, visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -101,6 +101,12 @@ class PlannerService {
   /// exercise cap enforcement without opening the settings Hive box; in
   /// production it reads the student's configured cap via [SettingsService].
   final int Function() _dailyCapMinutesProvider;
+
+  /// Effective lesson-reminder switch: the master notification toggle AND
+  /// the lesson channel toggle (#314). Injectable so tests can exercise the
+  /// notifications-off path without a Hive settings box; in production it
+  /// reads the persisted settings record via [SettingsService].
+  final bool Function() _lessonRemindersEnabledProvider;
   ActionExecutor? _actionExecutor;
 
   /// Action ids with an accept call currently in flight on this
@@ -109,8 +115,7 @@ class PlannerService {
   final Set<String> _acceptingPendingActionIds = {};
 
   ActionExecutor get actionExecutor {
-    _actionExecutor ??= ActionExecutor(plannerService: this);
-    return _actionExecutor!;
+    return _actionExecutor ??= ActionExecutor(plannerService: this);
   }
 
   PlannerService({
@@ -136,9 +141,12 @@ class PlannerService {
     Clock? clock,
     NotificationService? notificationService,
     int Function()? dailyCapMinutesProvider,
+    bool Function()? lessonRemindersEnabledProvider,
   })  : _localeName = localeName,
         _dailyCapMinutesProvider =
             dailyCapMinutesProvider ?? SettingsService.getDailyCapMinutes,
+        _lessonRemindersEnabledProvider = lessonRemindersEnabledProvider ??
+            SettingsService.getLessonRemindersEnabled,
         _notificationService = notificationService,
         planRepo = planRepo ?? PlanRepository(),
         masteryService = masteryService ?? MasteryGraphService(),
@@ -172,6 +180,21 @@ class PlannerService {
     } catch (e) {
       _logger.w('Failed to resolve daily cap minutes; treating cap as disabled', e);
       return 0;
+    }
+  }
+
+  /// Whether lesson reminders may be armed (#314). Fail-open: a broken
+  /// settings source is treated as enabled, which the NotificationService
+  /// delivery gate may still suppress.
+  bool _lessonRemindersEnabled() {
+    try {
+      return _lessonRemindersEnabledProvider();
+    } catch (e) {
+      _logger.w(
+        'Failed to resolve the lesson reminder setting; treating it as enabled',
+        e,
+      );
+      return true;
     }
   }
 
@@ -1100,7 +1123,10 @@ class PlannerService {
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
         status: newPercentage >= 100 ? 'completed' : roadmap.status,
-        plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
+        // Always pass the map, even when empty: copyWith treats null as
+        // "keep", so un-completing the last milestone would otherwise save
+        // the stale completion timestamps back (#555).
+        plannedVsActual: plannedVsActual,
       );
 
       final saveResult = await roadmapRepo.saveRoadmap(updated);
@@ -1275,7 +1301,8 @@ class PlannerService {
       savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
-      if (lessonAgentService != null && topicId.isNotEmpty) {
+      final lessonAgent = lessonAgentService;
+      if (lessonAgent != null && topicId.isNotEmpty) {
         final executor = idleExecutor;
         if (executor != null) {
           // Vision Next-Term §4.1: lesson pre-generation is preparation and
@@ -1293,7 +1320,7 @@ class PlannerService {
           }
         } else {
           try {
-            final lessonResult = await lessonAgentService!.generateLesson(
+            final lessonResult = await lessonAgent.generateLesson(
               subjectId: subjectId,
               topicId: topicId,
               topicTitle: topicTitle,
@@ -1418,6 +1445,17 @@ class PlannerService {
     Session session,
     String topicTitle,
   ) async {
+    final lessonAgent = lessonAgentService;
+    if (lessonAgent == null) {
+      _logger.w(
+        'Lesson pre-generation is not configured; skipping prep for '
+        'session ${session.id}',
+      );
+      return {
+        'success': false,
+        'error': 'Lesson pre-generation is not configured',
+      };
+    }
     try {
       final booked = (await sessionRepo.get(session.id)).data;
       if (booked == null ||
@@ -1426,7 +1464,7 @@ class PlannerService {
           booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lessonResult = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgent.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -1486,6 +1524,16 @@ class PlannerService {
     }
   }
 
+  /// Runs the lesson-prep task body for [session]: generates the lesson and
+  /// links it back. Exposed for tests because the production caller runs it
+  /// inside the [IdleExecutor] closure, so the missing-[lessonAgentService]
+  /// guard in [_generateAndLinkLesson] is unreachable through the public API.
+  @visibleForTesting
+  Future<Map<String, dynamic>> runLessonPrep(
+    Session session,
+    String topicTitle,
+  ) => _generateAndLinkLesson(session, topicTitle);
+
   Future<bool> _persistLessonState(String sessionId, Session session) async {
     final saveResult = await sessionRepo.save(sessionId, session);
     if (saveResult.isFailure) {
@@ -1510,6 +1558,12 @@ class PlannerService {
   Future<Result<bool>> _armLessonReminder(Session session) async {
     final ns = _notificationService;
     if (ns == null) return Result.success(false);
+    if (!_lessonRemindersEnabled()) {
+      // #314: the lesson channel (or the master switch) is off. Never arm an
+      // OS alarm the user disabled; reconcileLessonReminders cancels any
+      // stale one instead.
+      return Result.success(false);
+    }
     if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
@@ -1583,30 +1637,86 @@ class PlannerService {
     return Result.success(true);
   }
 
-  /// Reconciles persisted `reminderScheduled` flags with the alarms the OS
-  /// actually still holds (#476).
+  /// Persists [reminderScheduled] on the stored row for [lessonId],
+  /// re-reading it first so a concurrent lesson-prep link
+  /// (`lessonIds`/`lessonReady`) is not clobbered by a stale snapshot
+  /// (#1578). Returns false (logged) when the row cannot be read or saved.
+  Future<bool> _persistReminderFlag(
+    String lessonId,
+    bool reminderScheduled,
+  ) async {
+    final currentResult = await sessionRepo.get(lessonId);
+    if (currentResult.isFailure) {
+      _logger.w(
+        'Failed to re-read session $lessonId before persisting its reminder '
+        'flag',
+        currentResult.error,
+      );
+      return false;
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session $lessonId disappeared before its reminder flag could be '
+        'persisted',
+      );
+      return false;
+    }
+    if (current.reminderScheduled == reminderScheduled) return true;
+    final updated = current.copyWith(reminderScheduled: reminderScheduled);
+    final saveResult = await sessionRepo.save(updated.id, updated);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled=$reminderScheduled for '
+        '$lessonId',
+        saveResult.error,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /// Reconciles lesson OS alarms and their persisted `reminderScheduled`
+  /// flags with the OS pending set and the effective notification setting
+  /// (#314, #476).
   ///
-  /// The flag is written on a successful arm and otherwise only cleared by a
-  /// reschedule or a completed/cancelled lesson, so an OS-side loss
-  /// (force-stop, reboot, revoked permission, iOS's 64-pending cap) leaves it
-  /// true forever and the foreground engagement timer skips the lesson. Any
-  /// flag whose OS alarm is gone is cleared here so the foreground fallback
-  /// can remind again; a lesson that was re-armed keeps its flag.
+  /// - Notifications off: every lesson still carrying an armed alarm is
+  ///   cancelled and its flag cleared, so switching the toggle off takes
+  ///   effect immediately instead of leaving OS alarms that still fire.
+  /// - Notifications on: a flag whose OS alarm is gone is cleared so the
+  ///   foreground fallback can remind again (#476); an OS alarm whose flag is
+  ///   missing gets the flag persisted so the foreground timer does not
+  ///   double-fire; an upcoming lesson with neither is armed again, so
+  ///   switching the toggle back on restores reminders for lessons booked
+  ///   while it was off.
   ///
-  /// Returns the number of cleared flags.
+  /// Returns the number of lesson reminders changed (armed, cancelled or
+  /// flag repaired).
   Future<Result<int>> reconcileLessonReminders() async {
     final ns = _notificationService;
     if (ns == null) return Result.success(0);
     try {
+      final enabled = _lessonRemindersEnabled();
+      Set<int> pending = const {};
       final pendingResult = await ns.pendingNotificationIds();
       if (pendingResult.isFailure) {
+        if (enabled) {
+          _logger.w(
+            'Failed to read pending notifications for lesson reminder reconciliation',
+            pendingResult.error,
+          );
+          return Result.failure(pendingResult.error);
+        }
+        // Cancelling by flag is still safe with an unreadable pending set:
+        // never leave disabled alarms armed because of a read failure.
         _logger.w(
-          'Failed to read pending notifications for lesson reminder reconciliation',
+          'Failed to read pending notifications while cancelling lesson '
+          'reminders; cancelling flagged lessons only',
           pendingResult.error,
         );
-        return Result.failure(pendingResult.error);
+      } else {
+        pending = pendingResult.data!;
       }
-      final pending = pendingResult.data!;
       final lessonsResult = await getScheduledLessons();
       if (lessonsResult.isFailure) {
         _logger.w(
@@ -1615,24 +1725,53 @@ class PlannerService {
         );
         return Result.failure(lessonsResult.error);
       }
-      var cleared = 0;
+      var changed = 0;
       for (final lesson in lessonsResult.data ?? const <Session>[]) {
-        if (!lesson.reminderScheduled) continue;
-        if (pending.contains(NotificationService.lessonNotificationId(lesson.id))) {
+        final notificationId =
+            NotificationService.lessonNotificationId(lesson.id);
+        final osArmed = pending.contains(notificationId);
+        if (!enabled) {
+          if (!lesson.reminderScheduled && !osArmed) continue;
+          final cancelResult = await ns.cancelLessonReminder(lesson.id);
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel lesson reminder for ${lesson.id} while '
+              'notifications are off',
+              cancelResult.error,
+            );
+            continue;
+          }
+          if (lesson.reminderScheduled) {
+            if (!await _persistReminderFlag(lesson.id, false)) continue;
+          }
+          changed++;
           continue;
         }
-        final updated = lesson.copyWith(reminderScheduled: false);
-        final saveResult = await sessionRepo.save(updated.id, updated);
-        if (saveResult.isFailure) {
+        if (lesson.reminderScheduled) {
+          if (osArmed) continue;
+          if (!await _persistReminderFlag(lesson.id, false)) continue;
+          changed++;
+          continue;
+        }
+        if (osArmed) {
+          // The OS alarm exists but its flag was lost (e.g. a failed flag
+          // write): persist it so the foreground timer does not double-fire.
+          if (!await _persistReminderFlag(lesson.id, true)) continue;
+          changed++;
+          continue;
+        }
+        final armResult = await _armLessonReminder(lesson);
+        if (armResult.isFailure) {
           _logger.w(
-            'Failed to clear stale reminderScheduled for ${lesson.id}',
-            saveResult.error,
+            'Failed to arm lesson reminder for ${lesson.id} during '
+            'reconciliation',
+            armResult.error,
           );
           continue;
         }
-        cleared++;
+        if (armResult.data == true) changed++;
       }
-      return Result.success(cleared);
+      return Result.success(changed);
     } catch (e) {
       _logger.w('Failed to reconcile lesson reminders', e);
       return Result.failure(e.toString());
@@ -1680,10 +1819,12 @@ class PlannerService {
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
       if (saveResult.isFailure) {
         _logger.w(
-          'Failed to persist cancellation of lesson ${cancelled.id}',
+          'Failed to persist cancelled lesson ${cancelled.id}',
           saveResult.error,
         );
-        return Result.failure(saveResult.error);
+        return Result.failure(
+          saveResult.error ?? 'Failed to persist cancelled lesson',
+        );
       }
       return Result.success(true);
     } catch (e) {
@@ -2565,32 +2706,73 @@ class PlannerService {
       final newTotalDays = (currentTotalMinutes / newTargetMinutesPerDay).ceil();
       final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
       if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
-        final compressedPlans = plan.dailyPlans.where((d) => !d.isRestDay).toList();
-        final step = compressedPlans.length / newTotalDays;
+        // Anchor the compressed plan at today (never before the plan's
+        // first day), taken from the injected clock: compressing an old
+        // plan must not rebuild it entirely in the past (#2046).
+        final today = _clock.now().dateOnly;
+        final firstDay = plan.dailyPlans.first.date.dateOnly;
+        final anchor = today.isAfter(firstDay) ? today : firstDay;
+
+        // Keep only the study days still ahead of the student; when the
+        // whole plan is already in the past, keep every study day so the
+        // remaining topics are re-planned instead of silently lost.
+        final remainingStudyDays = plan.dailyPlans
+            .where((d) => !d.isRestDay && !d.date.dateOnly.isBefore(today))
+            .toList();
+        final sourceDays = remainingStudyDays.isNotEmpty
+            ? remainingStudyDays
+            : plan.dailyPlans.where((d) => !d.isRestDay).toList();
+
+        // Never stretch: when fewer study days remain than the new pace
+        // needs, build one day per remaining study day instead of empty
+        // days.
+        final daysToBuild = newTotalDays.clamp(1, sourceDays.length);
+        final step = sourceDays.length / daysToBuild;
+
+        // Rest days still ahead survive inside the new horizon at their
+        // calendar dates instead of being dropped by the rebuild.
+        final restDaysByDate = <DateTime, DailyPlan>{
+          for (final d in plan.dailyPlans)
+            if (d.isRestDay && !d.date.dateOnly.isBefore(anchor))
+              d.date.dateOnly: d,
+        };
+
         final newPlans = <DailyPlan>[];
-        final now = plan.dailyPlans.first.date;
-        for (var i = 0; i < newTotalDays; i++) {
-          final startIdx = (i * step).round();
-          final endIdx = ((i + 1) * step).round().clamp(0, compressedPlans.length);
-          final topics = compressedPlans.sublist(startIdx, endIdx)
-              .expand((d) => d.priorityTopics)
-              .toList();
+        var dayOffset = 0;
+        var builtDays = 0;
+        while (builtDays < daysToBuild) {
+          final date = addCalendarDays(anchor, dayOffset);
+          dayOffset++;
+          final restDay = restDaysByDate.remove(date);
+          if (restDay != null) {
+            newPlans.add(restDay.copyWith(dayNumber: newPlans.length + 1));
+            continue;
+          }
+          final startIdx = (builtDays * step).round();
+          final endIdx = ((builtDays + 1) * step).round().clamp(0, sourceDays.length);
+          final chunk = sourceDays.sublist(startIdx, endIdx);
           newPlans.add(DailyPlan(
-            date: addCalendarDays(now, i),
-            dayNumber: i + 1,
-            priorityTopics: topics,
-            reviewQuestionIds: [],
-            stretchGoalQuestionIds: [],
+            date: date,
+            dayNumber: newPlans.length + 1,
+            priorityTopics: chunk.expand((d) => d.priorityTopics).toList(),
+            reviewQuestionIds:
+                chunk.expand((d) => d.reviewQuestionIds).toSet().toList(),
+            stretchGoalQuestionIds:
+                chunk.expand((d) => d.stretchGoalQuestionIds).toSet().toList(),
             targetQuestions: newTargetMinutesPerDay.toInt() ~/ 4,
             targetMinutes: newTargetMinutesPerDay.round(),
             focus: 'Adjusted pace',
+            // A merged day is completed only when every source day it
+            // carries was completed; the flag is preserved, not reset.
+            isCompleted: chunk.isNotEmpty && chunk.every((d) => d.isCompleted),
           ));
+          builtDays++;
         }
         return Result.success(plan.copyWith(
           targetMinutesPerDay: newTargetMinutesPerDay,
           targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
           dailyPlans: newPlans,
-          planDurationDays: newTotalDays,
+          planDurationDays: newPlans.length,
           // #544: the summary totals must follow the compressed days.
           summary: PersonalLearningPlanService.summaryWithTotalsFrom(
             plan.summary,

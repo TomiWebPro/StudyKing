@@ -79,6 +79,15 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
+  "maxDays": "Ingrese como máximo {max} días",
+  "@maxDays": {
+    "description": "Validation error when the requested plan length exceeds the maximum",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "hoursHelper": "Horas por día (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"
@@ -1876,6 +1885,10 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
+  "addAnswerBeforeSubmitting": "Agregue una respuesta antes de enviar.",
+  "@addAnswerBeforeSubmitting": {
+    "description": "Error message when answer is empty"
+  },
   "type": "Tipo",
   "@type": {
     "description": "Label for type field"
@@ -1887,6 +1900,10 @@
   "syllabusLabel": "Plan de estudios",
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
+  },
+  "subjectSyllabus": "Plan de estudios de {subject}",
+  "@subjectSyllabus": {
+    "description": "Título de la tarjeta de progreso del plan de estudios, combinando el nombre de la materia"
   },
   "textbookLabel": "Libro de texto",
   "@textbookLabel": {
@@ -2318,14 +2335,6 @@
   "@adherenceWeeklyTrend": {
     "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
-  "lowAdherenceDays": "Días bajos",
-  "@lowAdherenceDays": {
-    "description": "Label for days with adherence below the low threshold on the plan adherence card"
-  },
-  "adherenceWeeklyTrend": "Tendencia de 7 días",
-  "@adherenceWeeklyTrend": {
-    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
-  },
   "totalTopics": "Temas totales",
   "@totalTopics": {
     "description": "Label for total topics stat"
@@ -2682,7 +2691,7 @@
     "description": "Button to adjust study plan"
   },
   "@dismiss": {
-    "description": "Button to dismiss a nudge"
+    "description": "Botón para descartar un aviso o una sesión obsoleta"
   },
   "voiceInput": "Entrada de voz",
   "@voiceInput": {
@@ -5835,10 +5844,6 @@
   "@dismissStaleSessionConfirmation": {
     "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
   },
-  "dismiss": "Descartar",
-  "@dismiss": {
-    "description": "Botón afirmativo que descarta la sesión obsoleta"
-  },
   "keepSession": "Conservar sesión",
   "@keepSession": {
     "description": "Botón negativo que conserva la sesión obsoleta"
@@ -6139,6 +6144,10 @@
   "recapNotAvailable": "Aún no hay un resumen disponible para esta lección.",
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
+  },
+  "recapUnavailable": "No se pudo cargar el resumen.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
   },
   "languageInstruction": "IMPORTANTE: Responda en el mismo idioma que el estudiante (locale: {localeName}). No use inglés a menos que el estudiante lo haga.",
   "@languageInstruction": {
@@ -7797,6 +7806,10 @@
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
   },
+  "includeSensitiveData": "Incluir datos sensibles",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
+  },
   "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
@@ -8202,10 +8215,6 @@
    "@inlinePracticeSubtitle": {
      "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
-    "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
-    "@fullPracticeSubtitle": {
-      "description": "Subtitle for full practice session option in focus mode"
-    },
     "timerOnlyDescription": "El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.",
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
@@ -8298,10 +8307,6 @@
     "fileAttached": "Archivo adjunto",
     "@fileAttached": {
       "description": "Button label when a file is attached"
-    },
-    "recordAudio": "Grabar audio",
-    "@recordAudio": {
-      "description": "Semantics label for audio recording button"
     },
     "recordingComplete": "Grabación completa",
     "@recordingComplete": {
@@ -8749,21 +8754,9 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "Clave API requerida",
-    "@apiKeyRequiredForUploadTitle": {
-      "description": "Dialog title when API key is needed for upload"
-    },
-    "apiKeyRequiredForUpload": "Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?",
-    "@apiKeyRequiredForUpload": {
-      "description": "Dialog message when user tries to upload without API key"
-    },
     "configureApiKey": "Configurar clave API",
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
-    },
-    "maybeLater": "Quizás después",
-    "@maybeLater": {
-      "description": "Button label to postpone an action"
     },
     "recommended": "Recomendado",
     "@recommended": {
@@ -9815,6 +9808,7 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
