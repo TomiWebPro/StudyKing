@@ -387,6 +387,32 @@ void main() {
         );
       });
 
+      test('a second service preserves an in-flight backup (#3571)', () async {
+        // Encryption runs in an isolate after the staging directory is created.
+        final first = service.exportAllData(
+          boxData: {'first': [{'id': 1}]},
+          encryptionPassword: 'test-password',
+        );
+        final staging = await Stream.periodic(const Duration(milliseconds: 1))
+            .asyncMap((_) => tempDir.list().where((entry) =>
+                path.basename(entry.path).startsWith('.studyking-backup-'))
+                .toList())
+            .firstWhere((entries) => entries.isNotEmpty)
+            .timeout(const Duration(seconds: 10));
+
+        final second = DataBackupService().exportAllData(
+          boxData: {'second': [{'id': 2}]},
+        );
+        final results = await Future.wait([first, second]);
+        for (final result in results) {
+          expect(result.isSuccess, isTrue, reason: result.error);
+        }
+        expect(await staging.single.exists(), isFalse);
+        expect(readBackupFile(results.last.data!), contains('second'));
+        expect(await File(path.join(tempDir.path, 'studyking_backup.1.skbak'))
+            .exists(), isTrue);
+      });
+
       test('sweeps stale staging directories from a killed export (#1610)',
           () async {
         final stale = Directory(path.join(tempDir.path, '.studyking-backup-killed'));
