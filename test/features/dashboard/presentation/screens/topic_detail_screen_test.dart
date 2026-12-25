@@ -310,7 +310,7 @@ void main() {
       expect(find.text('75%'), findsOneWidget);
     });
 
-    testWidgets('displays total attempts', (tester) async {
+    testWidgets('displays total attempts with an attempts label', (tester) async {
       final service = _FakeMasteryGraphService(allMastery: [
         _state(topicId: 'topic-1', totalAttempts: 12),
       ]);
@@ -321,6 +321,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Re-answering the same question must not inflate a "questions" count:
+      // the value is the attempt count, so the label must say attempts (#542).
+      expect(find.text('Total Attempts'), findsOneWidget);
+      expect(find.text('Total Questions'), findsNothing);
       expect(find.text('12'), findsOneWidget);
     });
 

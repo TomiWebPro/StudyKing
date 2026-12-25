@@ -30,6 +30,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/settings/presentation/backup_box_labels.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -37,6 +38,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
@@ -1784,49 +1786,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  String _boxDisplayName(String boxName) {
-    final l10n = AppLocalizations.of(context)!;
-    switch (boxName) {
-      case HiveBoxNames.subjects: return l10n.backupBoxSubjects;
-      case HiveBoxNames.topics: return l10n.backupBoxTopics;
-      case HiveBoxNames.questions: return l10n.backupBoxQuestions;
-      case HiveBoxNames.sources: return l10n.backupBoxSources;
-      case HiveBoxNames.lessons: return l10n.backupBoxLessons;
-      case HiveBoxNames.lessonBlocks: return l10n.backupBoxLessonBlocks;
-      case HiveBoxNames.sessionsTyped: return l10n.backupBoxSessionsTyped;
-      case HiveBoxNames.sessions: return l10n.backupBoxSessions;
-      case HiveBoxNames.masteryStates: return l10n.backupBoxMasteryStates;
-      case HiveBoxNames.questionMasteryStates: return l10n.backupBoxQuestionMasteryStates;
-      case HiveBoxNames.questionEvaluations: return l10n.backupBoxQuestionEvaluations;
-      case HiveBoxNames.learningPlans: return l10n.backupBoxLearningPlans;
-      case HiveBoxNames.planAdherence: return l10n.backupBoxPlanAdherence;
-      case HiveBoxNames.planAdherenceMetrics: return l10n.backupBoxPlanAdherenceMetrics;
-      case HiveBoxNames.masteryImprovementMetrics: return l10n.backupBoxMasteryImprovementMetrics;
-      case HiveBoxNames.conversations: return l10n.backupBoxConversations;
-      case HiveBoxNames.tutorSessions: return l10n.backupBoxTutorSessions;
-      case HiveBoxNames.topicDependencies: return l10n.backupBoxTopicDependencies;
-      case HiveBoxNames.settings: return l10n.backupBoxSettings;
-      case HiveBoxNames.profile: return l10n.backupBoxProfile;
-      case HiveBoxNames.answers: return l10n.backupBoxAnswers;
-      case HiveBoxNames.attempts: return l10n.backupBoxAttempts;
-      case HiveBoxNames.badges: return l10n.backupBoxBadges;
-      case HiveBoxNames.engagementNudges: return l10n.backupBoxEngagementNudges;
-      case HiveBoxNames.focusSessions: return l10n.backupBoxFocusSessions;
-      case HiveBoxNames.pendingActions: return l10n.backupBoxPendingActions;
-      case HiveBoxNames.progress: return l10n.backupBoxProgress;
-      case HiveBoxNames.tasks: return l10n.backupBoxTasks;
-      case HiveBoxNames.studentAvailability: return l10n.backupBoxStudentAvailability;
-      case HiveBoxNames.roadmaps: return l10n.backupBoxRoadmaps;
-      case HiveBoxNames.llmTasks: return l10n.backupBoxLlmTasks;
-      case HiveBoxNames.llmUsageRecords: return l10n.backupBoxLlmUsageRecords;
-      case HiveBoxNames.agentMemory: return l10n.backupBoxAgentMemory;
-      case HiveBoxNames.examResults: return l10n.backupBoxExamResults;
-      case HiveBoxNames.studentId: return l10n.backupBoxStudentId;
-      case HiveBoxNames.dashboardLayoutPrefs: return l10n.backupBoxDashboardLayout;
-      case HiveBoxNames.dbVersion: return l10n.backupBoxDbVersion;
-      default: return boxName;
-    }
-  }
+  String _boxDisplayName(String boxName) =>
+      backupBoxDisplayName(AppLocalizations.of(context)!, boxName);
 
   Future<void> _importBackup() async {
     if (_importInProgress) return;
@@ -2043,36 +2004,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
       }
 
-      // A legacy settings record may still carry plaintext API keys: older
-      // builds persisted them in the settings JSON. Move them into secure
-      // storage before the restore rewrites the record without them, so a
-      // backup restore cannot silently discard the keys (#1371).
-      final legacyCredentials = DataBackupService.extractLegacyCredentials(
-        filteredData[HiveBoxNames.settings] ?? const [],
-      );
-      if (legacyCredentials.isNotEmpty) {
-        final secure = ref.read(secureApiKeyServiceProvider);
-        for (final entry in legacyCredentials.entries) {
-          final saved = entry.key == 'apiKey'
-              ? await secure.saveApiKey(entry.value)
-              : await secure.saveBackupApiKey(entry.value);
-          if (saved.isFailure) {
-            _logger.w(
-              'Failed to preserve legacy ${entry.key} during restore',
-              saved.error,
-            );
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(l10n.importFailedWithError(
-                  saved.error ?? l10n.somethingWentWrong,
-                )),
-              ));
-            }
-            return;
-          }
-        }
-      }
-
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -2093,6 +2024,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // restores legacy session boxes while db_version is device state, so
       // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
+
+      // A legacy settings record may still carry plaintext API keys: older
+      // builds persisted them in the settings JSON. Move them into secure
+      // storage once the restore actually rewrote the record without them,
+      // so a backup restore cannot silently discard the keys (#1371).
+      // A merge restore skips the settings record (its key always exists) and
+      // a failed restore returns above, so in both cases the current keys
+      // stay untouched (#3368).
+      if (restoreMethod != 'merge') {
+        final legacyCredentials = DataBackupService.extractLegacyCredentials(
+          filteredData[HiveBoxNames.settings] ?? const [],
+        );
+        if (legacyCredentials.isNotEmpty) {
+          final secure = ref.read(secureApiKeyServiceProvider);
+          for (final entry in legacyCredentials.entries) {
+            final saved = entry.key == 'apiKey'
+                ? await secure.saveApiKey(entry.value)
+                : await secure.saveBackupApiKey(entry.value);
+            if (saved.isFailure) {
+              _logger.w(
+                'Failed to preserve legacy ${entry.key} after restore',
+                saved.error,
+              );
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(l10n.legacyApiKeysNotPreserved(
+                    saved.error ?? l10n.somethingWentWrong,
+                  )),
+                ));
+              }
+              break;
+            }
+          }
+        }
+      }
       if (mounted) {
         // One shared account-scoped invalidation list: the same providers are
         // dropped on sign-out and delete-account (see llm_config_reset.dart).
@@ -2705,18 +2671,43 @@ class _FailedUploadsTile extends ConsumerStatefulWidget {
 class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
   static final Logger _logger = const Logger('_FailedUploadsTile');
   int _failedCount = 0;
+  late final SourceRepository _sourceRepo;
+  StreamSubscription<void>? _changesSubscription;
 
   @override
   void initState() {
     super.initState();
-    _loadFailedCount();
+    _sourceRepo = ref.read(sourceRepositoryProvider);
+    unawaited(_watchFailedUploads());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_changesSubscription?.cancel() ?? Future<void>.value());
+    super.dispose();
+  }
+
+  /// Opens the sources box once and keeps the badge live off the box's change
+  /// stream: an upload that fails (or is retried/deleted) while Settings is in
+  /// the stack updates the count instead of leaving the initState snapshot
+  /// (#611).
+  Future<void> _watchFailedUploads() async {
+    try {
+      await _sourceRepo.init();
+      if (!mounted) return;
+      _changesSubscription = _sourceRepo.watchChanges().listen(
+        (_) => _loadFailedCount(),
+        onError: (Object e) => _logger.w('Failed uploads watch stopped', e),
+      );
+      await _loadFailedCount();
+    } catch (e) {
+      _logger.w('Failed to watch failed uploads', e);
+    }
   }
 
   Future<void> _loadFailedCount() async {
     try {
-      final repo = SourceRepository();
-      await repo.init();
-      final failedResult = await repo.getFailed();
+      final failedResult = await _sourceRepo.getFailed();
       if (failedResult.isFailure) {
         _logger.w('Failed to load failed count: ${failedResult.error}');
         return;

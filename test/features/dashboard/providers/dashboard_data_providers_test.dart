@@ -480,7 +480,12 @@ class _FakeSourceRepo extends SourceRepository {
 
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async => Future.value();
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _FailingInitNudgeRepo extends EngagementNudgeRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('nudge box failed');
 }
 
 class _FakeFocusSessionRepo extends FocusSessionRepository {
@@ -860,6 +865,32 @@ void main() {
       final provider = dashboardAdherenceDataProvider('s1');
       await expectLater(container.read(provider.future), throwsStateError);
       expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('degrades gracefully when the nudge repository init fails', () async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+
+      final container = _createContainer(
+        nudgeRepo: _FailingInitNudgeRepo(),
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+
+      await container.read(dashboardInitProvider.future);
+
+      expect(container.read(dashboardInitProvider).hasError, isFalse);
+      expect(
+        logs.any((l) =>
+            l.contains('Dashboard init step failed') &&
+            l.contains('nudge box failed')),
+        isTrue,
+        reason: 'the failed init must be logged, not silently discarded',
+      );
     });
   });
 

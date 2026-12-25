@@ -2044,6 +2044,18 @@ class PlannerService {
             'Active plan changed since the proposal '
             '("$expected" -> "$current"); rejecting pending action $actionId',
           );
+          // The action was claimed (executing) before this check, and a
+          // dismiss/reject only applies to a pending action: revert the
+          // claim first so the rejection is a legal transition and an
+          // in-flight execution is never overwritten as rejected.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert pending action $actionId before rejecting it after plan change',
+              revertResult.error,
+            );
+            return Result.failure(revertResult.error);
+          }
           final rejectResult = await pendingActionRepo.markRejected(actionId);
           if (rejectResult.isFailure) {
             _logger.w(

@@ -14,6 +14,8 @@ import 'package:studyking/core/providers/llm_agent_providers.dart'
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -217,6 +219,41 @@ class _TestSettingsNotifier extends SettingsController {
   }
 }
 
+/// Hand-written usage-meter fake that records every `recordUsage` call, so a
+/// widget test can assert the connection probe is metered exactly once
+/// (issue #3382) without touching Hive.
+class FakeRecordingUsageMeter extends LlmUsageMeter {
+  final List<LlmUsageRecord> recorded = [];
+
+  @override
+  LlmUsageRecord recordUsage({
+    required String id,
+    required String feature,
+    required String modelId,
+    required int inputTokens,
+    required int outputTokens,
+    bool success = true,
+    String? taskType,
+    String? sessionId,
+    DateTime? timestamp,
+  }) {
+    final record = LlmUsageRecord(
+      id: id,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cost: 0,
+      timestamp: timestamp ?? DateTime.now(),
+      success: success,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+    recorded.add(record);
+    return record;
+  }
+}
+
 Widget buildApiConfigScreen({
   String initialApiKey = '',
   String initialBaseUrl = 'https://openrouter.ai/api/v1',
@@ -230,6 +267,8 @@ Widget buildApiConfigScreen({
   bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
+  LlmUsageMeter? usageMeter,
+  LlmTaskManager? taskManager,
   Locale locale = const Locale('en'),
   Widget home = const ApiConfigScreen(),
 }) {
@@ -251,6 +290,9 @@ Widget buildApiConfigScreen({
       backupModelProvider.overrideWith((ref) => initialBackupModel),
       secureApiKeyServiceProvider
           .overrideWith((ref) => secureApiKeyService ?? FakeSecureApiKeyService()),
+      llmUsageMeterProvider
+          .overrideWith((ref) => usageMeter ?? FakeRecordingUsageMeter()),
+      llmTaskManagerProvider.overrideWith((ref) => taskManager ?? LlmTaskManager()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -296,6 +338,8 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
+  LlmUsageMeter? usageMeter,
+  LlmTaskManager? taskManager,
   Locale locale = const Locale('en'),
 }) async {
   tester.view.devicePixelRatio = 1.0;
@@ -314,6 +358,8 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     pushApiConfig: pushApiConfig,
     settingsRepository: settingsRepository,
     secureApiKeyService: secureApiKeyService,
+    usageMeter: usageMeter,
+    taskManager: taskManager,
     locale: locale,
   ));
   await tester.pumpAndSettle();
@@ -2588,6 +2634,91 @@ void main() {
 
         expect(counting.requestCount, 1);
         expect(find.textContaining('Connection successful'), findsOneWidget);
+      });
+    });
+
+    group('Test Connection metering (#3382)', () {
+      testWidgets('successful test records one connection_test usage and a completed task', (tester) async {
+        HttpOverrides.global = _FakeHttpSuccess();
+        addTearDown(() => HttpOverrides.global = null);
+        final meter = FakeRecordingUsageMeter();
+        final taskManager = LlmTaskManager();
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+          usageMeter: meter,
+          taskManager: taskManager,
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(meter.recorded, hasLength(1));
+        expect(meter.recorded.single.feature, 'connection_test');
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.feature, 'connection_test');
+        expect(taskManager.tasks.single.status, LlmTaskStatus.done);
+      });
+
+      testWidgets('failed test records no usage and fails the task', (tester) async {
+        HttpOverrides.global = _FakeNon200HttpOverride();
+        addTearDown(() => HttpOverrides.global = null);
+        final meter = FakeRecordingUsageMeter();
+        final taskManager = LlmTaskManager();
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+          usageMeter: meter,
+          taskManager: taskManager,
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(meter.recorded, isEmpty);
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
+        expect(taskManager.tasks.single.error, 'HTTP 401');
+      });
+
+      testWidgets('blocked endpoint records no usage and creates no task', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+        final meter = FakeRecordingUsageMeter();
+        final taskManager = LlmTaskManager();
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://example.com',
+          initialSelectedModel: 'gpt-4o-mini',
+          usageMeter: meter,
+          taskManager: taskManager,
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 0);
+        expect(meter.recorded, isEmpty);
+        expect(taskManager.tasks, isEmpty);
       });
     });
   });

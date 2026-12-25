@@ -189,6 +189,12 @@ void main() {
         'lib/features/practice/presentation/screens/exam_session_screen.dart',
         'lib/features/practice/presentation/screens/practice_screen.dart',
         'lib/features/practice/presentation/widgets/practice_session_question_card.dart',
+        // Tutor handwriting dialog (#3757): the same intentional teaching ->
+        // questions dependency as practice_session_question_card.dart above
+        // (the drawing canvas widget is owned by the questions feature). The
+        // dialog was split out of the allowlisted tutor_screen.dart, so this
+        // entry preserves the existing policy rather than widening it.
+        'lib/features/teaching/presentation/widgets/drawing_canvas_dialog.dart',
         'lib/features/practice/data/repositories/topic_dependency_repository.dart',
         'lib/features/practice/data/repositories/question_evaluation_repository.dart',
         'lib/features/practice/data/repositories/mastery_graph_repository.dart',
@@ -347,6 +353,18 @@ void main() {
     });
 
     group('Relative import normalization (#2729)', () {
+      // #3373: seeded fixtures are written to a temp directory, never into
+      // the real lib/ tree - a killed run can no longer leave a stray file
+      // behind that breaks the feature→feature guard on the next run (or the
+      // test-conventions mirror check).
+      late Directory fixtureDir;
+      setUp(() {
+        fixtureDir = Directory.systemTemp.createTempSync('arch_guard_fixture_');
+      });
+      tearDown(() {
+        if (fixtureDir.existsSync()) fixtureDir.deleteSync(recursive: true);
+      });
+
       test('relative cross-feature imports resolve to the target feature', () {
         expect(
           importedFeatureOf(
@@ -457,44 +475,41 @@ void main() {
         // cross-feature import must be flagged by the same detection the
         // feature→feature guard above runs; a same-feature relative import
         // in the same file must not be.
-        final fixture = File('$libDir/features/lessons/providers/arch_guard_fixture_2729.dart');
-        try {
-          fixture.writeAsStringSync(
+        final fixture = File('${fixtureDir.path}/arch_guard_fixture_2729.dart')
+          ..writeAsStringSync(
             "import '../../teaching/providers/teaching_providers.dart';\n"
             "import '../services/lesson_agent_service.dart';\n",
           );
-          final content = fixture.readAsStringSync();
-          final importingFile =
-              'lib/features/lessons/providers/arch_guard_fixture_2729.dart';
-          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
-              .allMatches(content)
-              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
-              .where((f) => f != null && f != 'lessons')
-              .toList();
-          expect(flagged, ['teaching']);
-        } finally {
-          if (fixture.existsSync()) fixture.deleteSync();
-        }
+        expect(
+          fixture.path.replaceAll(r'\', '/').startsWith('$projectRoot/lib/'),
+          isFalse,
+          reason: 'a killed run must never leave the fixture in lib/ (#3373)',
+        );
+        final content = fixture.readAsStringSync();
+        final importingFile =
+            'lib/features/lessons/providers/arch_guard_fixture_2729.dart';
+        final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+            .allMatches(content)
+            .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+            .where((f) => f != null && f != 'lessons')
+            .toList();
+        expect(flagged, ['teaching']);
       });
 
       test('seeded relative core-to-feature fixture fails detection', () {
-        final fixture = File('$libDir/core/services/arch_guard_fixture_2729.dart');
-        try {
-          fixture.writeAsStringSync(
+        final fixture = File('${fixtureDir.path}/arch_guard_fixture_2729.dart')
+          ..writeAsStringSync(
             "import '../../features/settings/data/models/settings_model.dart';\n"
             "import '../errors/result.dart';\n",
           );
-          final content = fixture.readAsStringSync();
-          final importingFile = 'lib/core/services/arch_guard_fixture_2729.dart';
-          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
-              .allMatches(content)
-              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
-              .where((f) => f != null)
-              .toList();
-          expect(flagged, ['settings']);
-        } finally {
-          if (fixture.existsSync()) fixture.deleteSync();
-        }
+        final content = fixture.readAsStringSync();
+        final importingFile = 'lib/core/services/arch_guard_fixture_2729.dart';
+        final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+            .allMatches(content)
+            .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+            .where((f) => f != null)
+            .toList();
+        expect(flagged, ['settings']);
       });
     });
 

@@ -8,6 +8,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
 class FakeSessionRepository extends SessionRepository {
@@ -91,6 +92,30 @@ class FakeSessionRepository extends SessionRepository {
       'totalMs': totalMs,
       'totalSessions': sessions.length,
       'completedSessions': completed,
+    });
+  }
+}
+
+/// Mirrors the production [SessionRepository.getTodayStats]: the total folds
+/// [creditedStudyDurationMs], so a running session's wall-clock elapsed time
+/// (pauses included) is already inside `totalMs`.
+class _CanonicalTodayStatsRepository extends FakeSessionRepository {
+  _CanonicalTodayStatsRepository(this._clock);
+
+  final Clock _clock;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getTodayStats(
+      {required String studentId, required SessionType? type}) async {
+    final now = _clock.now();
+    final sessionsResult = await getByDate(studentId, now);
+    final sessions = sessionsResult.data!;
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
+    return Result.success({
+      'totalMs': totalMs,
+      'totalSessions': sessions.length,
+      'completedSessions': sessions.where((s) => s.completed).length,
     });
   }
 }
@@ -865,6 +890,53 @@ void main() {
               .data,
           isTrue,
         );
+      });
+
+      test('does not double count the running session already in today stats',
+          () async {
+        final now = DateTime.now();
+        final clock = _FakeClock(DateTime(now.year, now.month, now.day, 12));
+        final repository = _CanonicalTodayStatsRepository(clock);
+        final service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: clock,
+        );
+        addTearDown(service.dispose);
+        service.setDailyCapMinutes(30);
+        await service.startSession(
+          plannedDurationMinutes: 60,
+          studentId: 'student-1',
+        );
+        clock.advance(const Duration(minutes: 15));
+        // 15 active minutes: the canonical total already credits the running
+        // row, so the old sum reported 30 and fired the dialog halfway.
+        expect((await service.isDailyCapExceededMidSession()).data, isFalse);
+        clock.advance(const Duration(minutes: 15));
+        expect((await service.isDailyCapExceededMidSession()).data, isTrue);
+      });
+
+      test('paused time does not advance the check by wall clock', () async {
+        final now = DateTime.now();
+        final clock = _FakeClock(DateTime(now.year, now.month, now.day, 12));
+        final repository = _CanonicalTodayStatsRepository(clock);
+        final service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: clock,
+        );
+        addTearDown(service.dispose);
+        service.setDailyCapMinutes(30);
+        await service.startSession(
+          plannedDurationMinutes: 60,
+          studentId: 'student-1',
+        );
+        clock.advance(const Duration(minutes: 10));
+        service.pauseSession();
+        // The persisted row keeps accruing wall clock while paused; the
+        // active elapsed is frozen at 10 minutes.
+        clock.advance(const Duration(minutes: 30));
+        expect((await service.isDailyCapExceededMidSession()).data, isFalse);
       });
     });
 

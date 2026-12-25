@@ -201,7 +201,7 @@ class _TopicDetailBody extends StatelessWidget {
               _accuracyColor(state.accuracy, context)),
           const SizedBox(height: 12),
           _statRow(context, [
-            _buildStatBox(context, l10n.totalQuestions, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            _buildStatBox(context, l10n.totalAttempts, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 _levelColor(state.masteryLevel, context)),
             _buildStatBox(context, l10n.correctAnswers, formatDecimal(state.correctAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 cs.primary),

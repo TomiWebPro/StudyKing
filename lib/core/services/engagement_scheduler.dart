@@ -640,7 +640,17 @@ class EngagementScheduler {
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
-      await _nudgeRepository.init();
+      final nudgeInitResult = await _nudgeRepository.init();
+      if (nudgeInitResult.isFailure) {
+        _logger.w(
+          'EngagementNudgeRepository init failed: ${nudgeInitResult.error}',
+        );
+        final failure = Result<void>.failure(
+          nudgeInitResult.error ?? 'EngagementNudgeRepository init failed',
+        );
+        _initResult = failure;
+        return failure;
+      }
       // Bound the nudge box: without a caller, deleteOld never ran and the
       // box grew with every batch forever (#475).
       if (_nudgeRepository.isOpen) {
@@ -1007,8 +1017,13 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
-      await sendProactiveTriggerNudges();
+      // Arm first: the arm pass persists `reminderScheduled` for every lesson
+      // whose OS one-shot alarm was actually armed, so the send pass that
+      // follows skips those lessons instead of double-firing a foreground
+      // nudge for the same lesson (#3709). A suppressed/failed arm leaves the
+      // flag unset and the foreground nudge still fires.
       await armProactiveLessonReminders();
+      await sendProactiveTriggerNudges();
       await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
@@ -2180,8 +2195,10 @@ class EngagementScheduler {
       _proactiveTimer?.cancel();
       _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
-        await sendProactiveTriggerNudges();
+        // Arm before send so a lesson that just got its OS alarm is skipped
+        // by the foreground nudge pass in the same tick (#3709).
         await armProactiveLessonReminders();
+        await sendProactiveTriggerNudges();
       });
       return Result.success(null);
     } catch (e) {

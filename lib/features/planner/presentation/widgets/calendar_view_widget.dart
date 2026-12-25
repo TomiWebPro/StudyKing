@@ -282,8 +282,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
         dailyPlan != null &&
         dailyPlan.priorityTopics.isNotEmpty &&
         widget.onDayTap != null;
-    final dayLabel =
-        '${DateFormat.MMMMd(l10n.localeName).format(date)}${isToday ? ', ${l10n.today}' : ''}';
+    // Carry the state the pixels carry (today, rest day, milestone deadline)
+    // into the semantics label so screen readers announce it (#3536).
+    final dayLabel = <String>[
+      DateFormat.MMMMd(l10n.localeName).format(date),
+      if (isToday) l10n.today,
+      if (isRestDay) l10n.calendarRestDay,
+      if (hasMilestone) l10n.calendarMilestoneDeadline,
+    ].join(', ');
 
     return Semantics(
       button: isTappable,
@@ -352,13 +358,16 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                   ),
                 ),
               if (hasMilestone)
-                Container(
-                  margin: const EdgeInsets.only(top: 2),
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.tertiary,
-                    shape: BoxShape.circle,
+                // Decorative dot: the milestone state is in the day label.
+                ExcludeSemantics(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 2),
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiary,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
             ],
