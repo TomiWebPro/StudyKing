@@ -135,6 +135,7 @@ class _RecordingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     systemPrompts.add(systemPrompt ?? '');
     // Valid JSON without a tool name: the legacy inline-JSON fallback parses
