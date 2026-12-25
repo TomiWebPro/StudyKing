@@ -125,6 +125,23 @@ void main() {
         6: 'Photosynthesis',
       });
       expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(restored.hasKnownGeneratedAt, isFalse);
+    });
+
+    test('legacy frame without the UTC flag decodes as local time', () {
+      final local = DateTime(2026, 3, 4, 5, 6, 7);
+      final recap = LessonRecapAdapter.fromFields({
+        0: 'r5',
+        1: 's5',
+        3: 'student-5',
+        4: 'subj-5',
+        5: 'topic-5',
+        6: 'Topic',
+        16: local.millisecondsSinceEpoch,
+      });
+
+      expect(recap.generatedAt.isUtc, isFalse);
+      expect(recap.generatedAt, local);
     });
   });
 }

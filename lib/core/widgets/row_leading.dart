@@ -4,11 +4,22 @@ import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/utils/responsive.dart';
 
 /// The shared leading elements for document, entity and navigation rows.
 abstract final class RowLeading {
-  static Widget icon(IconData glyph, {Color? color}) =>
-      Icon(glyph, color: color, size: AppIconSize.action);
+  /// A row-leading glyph that follows the shared clamped text-scale rule.
+  ///
+  /// Scales with the user's text size up to 1.5x, exactly like StatTile and
+  /// SectionHeader, so one text scale renders one icon scale. A dense row
+  /// that must keep a fixed size passes one to [DirectionalChevron.size].
+  static Widget icon(IconData glyph, {Color? color}) => Builder(
+    builder: (context) => Icon(
+      glyph,
+      color: color,
+      size: ResponsiveUtils.iconSize(context, AppIconSize.action),
+    ),
+  );
 
   static Widget avatar({
     required Widget child,
@@ -55,6 +66,10 @@ abstract final class RowLeading {
 
 /// Resolve the glyph once. Material chevrons can also mirror themselves,
 /// so paint the chosen direction in LTR to avoid a second flip.
+///
+/// The glyph follows the shared clamped text-scale rule by default (grows
+/// with text up to 1.5x). Pass [size] for a dense row that must keep a fixed
+/// glyph size: an explicit size is used verbatim and does not scale.
 class DirectionalChevron extends StatelessWidget {
   const DirectionalChevron({super.key, this.color, this.size});
   final Color? color;
@@ -69,7 +84,7 @@ class DirectionalChevron extends StatelessWidget {
           ? Icons.chevron_left
           : Icons.chevron_right,
       textDirection: TextDirection.ltr,
-      size: size,
+      size: size ?? ResponsiveUtils.iconSize(context, AppIconSize.action),
       color: color,
     );
   }

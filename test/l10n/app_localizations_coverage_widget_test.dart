@@ -237,7 +237,6 @@ void main() {
                     Text(l10n.unknownProviderName),
                     Text(l10n.examDateOptionalLabel),
                     Text(l10n.lessonFallbackTitle),
-                    Text(l10n.questionTypeDefault),
                     Text('"${l10n.durationSeparator}"'),
                     Text(l10n.errorWithMessage('test')),
                     Text(l10n.semanticsYouSaid('hi')),
@@ -257,13 +256,12 @@ void main() {
       );
 
       expect(find.text('StudyKing'), findsOneWidget);
-      expect(find.text('v1.0.0'), findsOneWidget);
+      expect(find.text('Version unavailable'), findsOneWidget);
       expect(find.text('\u00a9 2026 StudyKing.'), findsOneWidget);
       expect(find.text('unknown-model'), findsOneWidget);
       expect(find.text('Unknown'), findsOneWidget);
       expect(find.text('Exam Date (Optional):'), findsOneWidget);
       expect(find.text('Lesson'), findsOneWidget);
-      expect(find.text('Question'), findsOneWidget);
       expect(find.text('" "'), findsOneWidget);
       expect(find.text('Error: test'), findsOneWidget);
       expect(find.text('You said: hi'), findsOneWidget);

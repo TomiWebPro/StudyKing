@@ -80,16 +80,25 @@ abstract class ConversationIntentResolver {
   /// [phase] and [pendingExerciseQuestion] are context for the model: a reply
   /// that answers a pending exercise is an answer, not a request for a new
   /// exercise, even when it mentions exercise words.
+  ///
+  /// [previousTutorReply] folds the tutor-reply judgement into the same call
+  /// (#3471): when it is given, the decision may also carry
+  /// [ConversationIntent.posesExercise] if that reply actually posed an
+  /// exercise. One LLM decision per turn instead of two.
   Future<Result<ConversationIntentDecision>> classifyStudentMessage({
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
     String? currentSyllabusTitle,
     String localeName = 'en',
   });
 
   /// Classifies the tutor's latest [reply]: does it actually pose an exercise
   /// the student must answer (as opposed to merely mentioning practice)?
+  ///
+  /// Used by the bounded deferred retry (#3473) when the folded judgement in
+  /// [classifyStudentMessage] could not be made.
   Future<Result<ConversationIntentDecision>> classifyTutorReply({
     required String reply,
     String localeName = 'en',
@@ -127,7 +136,9 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
     ConversationIntent.paceFaster,
   };
 
-  /// Intents the model may return for a tutor reply.
+  /// Intents the model may return for a tutor reply. Folded into the student
+  /// classification (#3471) when the previous tutor reply is in context, so
+  /// one LLM call decides both.
   static const Set<ConversationIntent> tutorIntents = {
     ConversationIntent.posesExercise,
   };
@@ -169,7 +180,8 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       'question about Math", "don\'t switch to Math", "what if I switched?" '
       '→ no "syllabusIndex").\n'
       '\n'
-      'Allowed intent value for a TUTOR reply:\n'
+      'Allowed intent value for the PREVIOUS TUTOR REPLY or TUTOR reply '
+      '(only when one is included in the prompt):\n'
       '- "poses_exercise": the tutor actually asks the student to solve or '
       'answer something (a concrete task or question addressed to the '
       'student).\n'
@@ -214,6 +226,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
     String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
@@ -224,6 +237,14 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
             pendingExerciseQuestion.trim().isEmpty
         ? 'none'
         : '"""\n$pendingExerciseQuestion\n"""';
+    final hasPreviousReply = previousTutorReply != null &&
+        previousTutorReply.trim().isNotEmpty;
+    final previous = hasPreviousReply
+        ? 'Previous tutor reply (the student may be responding to it; also '
+            'decide whether it posed an exercise):\n'
+            '"""\n$previousTutorReply\n"""\n'
+            '\n'
+        : '';
     final currentSyllabus = currentSyllabusTitle == null
         ? 'none'
         : jsonEncode(currentSyllabusTitle);
@@ -239,6 +260,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
         'or any other)\n'
         'Pending exercise question awaiting an answer: $pending\n'
         '\n'
+        '$previous'
         'If a pending exercise question is listed and the message attempts '
         'to answer it, do NOT emit "exercise_request" just because the answer '
         'mentions exercise words: it is an answer, not a request for a new '
@@ -247,7 +269,12 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
         'Student message:\n'
         '"""\n$message\n"""';
 
-    return _decide(prompt, studentIntents, 'student');
+    // poses_exercise is only allowed when there is a tutor reply to judge;
+    // otherwise a model that volunteers it is ignored by _parseDecision.
+    final allowed = hasPreviousReply
+        ? <ConversationIntent>{...studentIntents, ...tutorIntents}
+        : studentIntents;
+    return _decide(prompt, allowed, 'student');
   }
 
   @override

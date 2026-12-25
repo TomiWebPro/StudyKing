@@ -6,10 +6,10 @@ import 'package:flutter/widgets.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
+import 'package:studyking/core/widgets/r99/r99_light.dart';
 
-/// Colours of the city, read from the plates, and of the clock up close.
+/// Colours of the clock up close.
 typedef _Tones = ({
-  List<Color> sky,
   Color stone,
   Color stoneByLamp,
   Color ledge,
@@ -21,9 +21,10 @@ typedef _Tones = ({
 
 /// The clock on the tower outside the window, seen from close by.
 ///
-/// The plates show it forty pixels wide, so what the camera sees up close is
+/// The window shows it thirty pixels wide, so what the camera sees up close is
 /// drawn here. All measures are radii of the dial, counted from its middle and
-/// taken from the plates: when the camera goes back, the one becomes the other.
+/// taken from the plates, and so is the light that lies on it: when the camera
+/// goes back, the one becomes the other.
 ///
 /// By night the dial is opal glass with lamps behind it and everything in
 /// front of it stands against the light. By day the light comes from the sky
@@ -32,31 +33,61 @@ class R99Tower {
   /// [pixels] is the radius the dial is made for, in pixels of the screen.
   R99Tower({
     required this.brightness,
+    required R99Hour hour,
     required DialTime time,
     required double pixels,
-  }) : _pixels = math.min(pixels, 600),
+  }) : _hour = hour,
+       _pixels = math.min(pixels, 600),
        _slot = slotFor(time) {
     _city = _drawCity();
-    _face = _bake(_reach * 2, _reach * 2, _pixels, (canvas) {
-      canvas.translate(_reach, _reach);
-      _drawFace(canvas);
+    _near = _bake(_detail.width, _detail.height, _pixels * 0.8, (canvas) {
+      canvas.translate(-_detail.left, -_detail.top);
+      _drawDetail(canvas);
+    });
+    ui.Image face(void Function(Canvas) more) =>
+        _bake(_reach * 2, _reach * 2, _pixels, (canvas) {
+          canvas.translate(_reach, _reach);
+          more(canvas);
+        });
+    _plain = face(_drawFace);
+    _face = face((canvas) {
+      _paintGlass(canvas, _plain, 1);
+      _drawSlot(canvas);
     });
     _digits = _bakeDigits();
-    view = _bake(viewSpan, viewSpan, 40, (canvas) {
+    // As coarse as a drop is small, or its picture would have steps.
+    view = _bake(viewSpan, viewSpan, 12, (canvas) {
       canvas.translate(viewSpan / 2, viewSpan / 2);
-      paintCity(canvas);
-      _paintGlass(canvas, 1);
+      paintSky(canvas);
+      paintWalls(canvas);
+      paintNear(canvas, 1, detail: 0);
+      // Seen through a drop nothing is sharp, and a dial with its marks would
+      // be a second clock.
+      canvas.drawCircle(
+        Offset.zero,
+        1,
+        _blurred(Color.lerp(_tones.glass, _tones.glassEdge, 0.12)!, 0.1),
+      );
     });
   }
 
   final Brightness brightness;
+
+  /// The light over the town while the camera is outside.
+  final R99Hour _hour;
   final double _pixels;
 
   /// Where the year stands on the dial.
   final Rect _slot;
 
   late final ui.Picture _city;
-  late final ui.Image _face, _digits;
+
+  /// The dial with the slot for the year, and without.
+  late final ui.Image _face, _plain, _digits;
+
+  /// What is seen of the stone from close by, on [_detail].
+  late final ui.Image _near;
+  static const Rect _detail = Rect.fromLTRB(-1.89, -1.9, 1.7, 3.6);
 
   /// The whole scene, small, for what is seen through a drop of water.
   late final ui.Image view;
@@ -66,14 +97,6 @@ class R99Tower {
   _Tones get _tones => _night ? _nightTones : _dayTones;
 
   static const _Tones _nightTones = (
-    sky: [
-      Color(0xFF33455B),
-      Color(0xFF4A627A),
-      Color(0xFF5C7A93),
-      Color(0xFF668699),
-      Color(0xFF7791A0),
-      Color(0xFF8AA0A7),
-    ],
     stone: Color(0xFF24272C),
     stoneByLamp: Color(0xFF6A4A2C),
     ledge: Color(0xFF4C5F70),
@@ -84,14 +107,6 @@ class R99Tower {
   );
 
   static const _Tones _dayTones = (
-    sky: [
-      Color(0xFFC1C8C1),
-      Color(0xFFD2D2C9),
-      Color(0xFFDCD8CD),
-      Color(0xFFDEDACF),
-      Color(0xFFE0DACC),
-      Color(0xFFE1DACA),
-    ],
     stone: Color(0xFF97998E),
     stoneByLamp: Color(0xFF7E8077),
     ledge: Color(0xFFBDBDB1),
@@ -106,7 +121,6 @@ class R99Tower {
 
   /// The year stands where neither hand hides it at the end, below the middle
   /// if it can. The hands come back to the place they left, so that is known.
-  @visibleForTesting
   static Rect slotFor(DialTime time) {
     double free(double turns) {
       double away(double hand) {
@@ -179,34 +193,132 @@ class R99Tower {
   // -------------------------------------------------------------------------
   // The city
 
-  late final Paint _sky = Paint()
-    ..shader = ui.Gradient.linear(
-      const Offset(0, -11),
-      const Offset(0, 5.7),
-      _tones.sky,
-      const [0, 0.27, 0.5, 0.7, 0.8, 1],
-    );
+  /// How high in the window a point of the tower is seen, from the sill (0) to
+  /// the top (1).
+  static double _up(double y) => 0.458 - 0.0462 * y;
 
-  /// Sky and tower. The canvas is in radii, with the clock in its origin.
-  ///
-  /// [dusk] takes light from them, as an eye does that looks into the lamps.
-  void paintCity(Canvas canvas, {double dusk = 0}) {
-    const all = Rect.fromLTRB(-90, -90, 90, 90);
+  late final Paint _sky = () {
+    const from = -11.0, to = 5.7, steps = 10;
+    return Paint()
+      ..shader = ui.Gradient.linear(
+        const Offset(0, from),
+        const Offset(0, to),
+        [
+          for (var i = 0; i <= steps; i++)
+            _hour.skyAt(_up(from + (to - from) * i / steps)),
+        ],
+        [for (var i = 0; i <= steps; i++) i / steps],
+      );
+  }();
+
+  static const Rect _all = Rect.fromLTRB(-90, -90, 90, 90);
+
+  /// The sky as the window shows it. The canvas is in radii, with the clock in
+  /// its origin.
+  void paintSky(Canvas canvas) => canvas.drawRect(_all, _sky);
+
+  /// The tower as the window shows it. It [ends] over the roofs of the street
+  /// if there is another below, which has them.
+  void paintWalls(Canvas canvas, {double opacity = 1, bool ends = false}) {
+    if (opacity <= 0) return;
+    if (!ends && opacity >= 1) {
+      canvas.drawPicture(_city);
+      return;
+    }
+    const all = Rect.fromLTRB(-2.2, -7.6, 1.9, 3.5);
     canvas
-      ..drawRect(all, _sky)
-      ..drawPicture(_city);
-    if (dusk <= 0 || !_night) return;
-    canvas.drawRect(
-      all,
-      Paint()..color = const Color(0xFF070B12).withValues(alpha: 0.5 * dusk),
-    );
+      ..saveLayer(all, Paint()..color = Color.fromRGBO(0, 0, 0, opacity))
+      ..drawPicture(_city)
+      ..drawRect(
+        const Rect.fromLTRB(-90, 2.7, 90, 90),
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(
+            const Offset(0, 2.7),
+            const Offset(0, 3.4),
+            const [Color(0xFF000000), Color(0x00000000)],
+          ),
+      )
+      ..restore();
   }
+
+  /// Gives the city the look it has from [near]by: at night the eye looks into
+  /// the lamps, and all that is not lit falls back; by day there is no mist
+  /// between.
+  /// How the stone is cut and worn is seen for as long as [detail] says.
+  void paintNear(Canvas canvas, double near, {double detail = 1}) {
+    if (near <= 0) return;
+    final shade = _night ? const Color(0xFF070A10) : const Color(0xFF3A372F);
+    canvas
+      ..drawRect(
+        _all,
+        Paint()..color = shade.withValues(alpha: (_night ? 0.46 : 0.03) * near),
+      )
+      ..drawPath(
+        _walls,
+        Paint()
+          // Farther down stand the roofs of the street.
+          ..shader =
+              ui.Gradient.linear(const Offset(0, 2.8), const Offset(0, 4), [
+                shade.withValues(alpha: (_night ? 0.5 : 0.24) * near),
+                shade.withValues(alpha: 0),
+              ]),
+      )
+      ..drawImageRect(
+        _near,
+        Offset.zero & Size(_near.width.toDouble(), _near.height.toDouble()),
+        _detail,
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(0, 0, 0, detail),
+      );
+  }
+
+  /// The front of the tower, and the side that is seen of it: it does not look
+  /// straight at the window.
+  static const Rect _front = Rect.fromLTRB(-1.57, -1.9, 1.57, 40),
+      _side = Rect.fromLTRB(-1.89, -1.9, -1.57, 40);
+
+  /// Everything up there as one shape, as the renderer has it.
+  static const List<Rect> _belfry = [
+    Rect.fromLTRB(-1.43, -3.27, 1.27, -2.3),
+    Rect.fromLTRB(-1.68, -3.42, 1.4, -3.2),
+  ];
+  static const List<Rect> _cornice = [
+    Rect.fromLTRB(-1.78, -2.39, 1.76, -1.93),
+    Rect.fromLTRB(-2.03, -2.18, 1.62, -1.69),
+  ];
+
+  /// The frame around the clock.
+  static const Rect _frame = Rect.fromLTRB(-1.25, -1.25, 1.25, 1.25);
+  static const Rect _trim = Rect.fromLTRB(-1.93, 1.9, 1.61, 2.05);
+  static const List<Offset> _roof = [
+    Offset(-1.42, -3.4),
+    Offset(-0.18, -6.66),
+    Offset(1.32, -3.4),
+  ];
+
+  static final Path _walls = Path()
+    ..addPolygon(_roof, true)
+    ..addRect(const Rect.fromLTRB(-0.215, -7.38, -0.145, -6.5))
+    ..addRect(const Rect.fromLTRB(-0.38, -7.25, 0.02, -7.19))
+    ..addOval(Rect.fromCircle(center: const Offset(-0.18, -6.72), radius: 0.11))
+    ..addRect(Rect.fromLTRB(_side.left, _front.top, _front.right, 40))
+    ..addRect(_trim)
+    ..addRect(_belfry.first)
+    ..addRect(_belfry.last)
+    ..addRect(_cornice.first)
+    ..addRect(_cornice.last);
 
   ui.Picture _drawCity() {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    final t = _tones;
-    final body = const Rect.fromLTRB(-1.4, -1.98, 1.4, 40);
+    final hour = _hour;
+    // What the sky and what the lamps give each part: measured on the plates,
+    // where the light has been traced.
+    final roof = hour.wall(0.12, 0.02), bell = hour.wall(0.08, 0.14);
+    final ledge = hour.wall(0.09, 0.27), side = hour.wall(0.12, 0.16);
+    final stone = hour.wall(0.06, 0.36), trim = hour.wall(0, 0.76);
     // Clouds, or the sky would be a sheet of paper.
     final weather = math.Random(7);
     for (var i = 0; i < 14; i++) {
@@ -219,146 +331,428 @@ class R99Tower {
           width: 1.6 + weather.nextDouble() * 2.6,
           height: 0.16 + weather.nextDouble() * 0.4,
         ),
-        _blurred(
-          (i.isEven ? t.sky.first : t.sky.last).withValues(alpha: 0.3),
-          0.22,
-        ),
+        _blurred(hour.skyAt(i.isEven ? 0.95 : 0.2).withValues(alpha: 0.2), 0.3),
       );
     }
-    final walls = Path()
-      ..addRect(body)
-      ..addRect(const Rect.fromLTRB(-1.65, -2.33, 1.65, -1.97))
-      ..addRect(const Rect.fromLTRB(-1.1, -2.45, 1.1, -2.32))
-      ..addRect(const Rect.fromLTRB(-1.1, -3.64, 1.1, -3.14))
-      ..addPolygon(const [
-        Offset(-1.09, -3.6),
-        Offset(0, -6.55),
-        Offset(1.09, -3.6),
-      ], true)
-      ..addRect(const Rect.fromLTRB(-0.04, -7.45, 0.04, -6.3));
+    canvas
+      ..drawPath(_walls, Paint()..color = roof)
+      ..drawPath(
+        // The slates on the side that is turned away.
+        Path()..addPolygon([
+          _roof.first,
+          _roof[1],
+          Offset(_roof.first.dx + 0.3, _roof.first.dy),
+        ], true),
+        Paint()..color = const Color(0x12000000),
+      )
+      ..drawRect(_belfry.last, Paint()..color = bell)
+      ..drawRect(_belfry.first, Paint()..color = bell);
     for (final (from, to) in const [
-      (-1.1, -0.73),
-      (-0.65, -0.5),
-      (-0.15, 0.15),
-      (0.5, 0.65),
-      (0.74, 1.1),
+      (-0.98, -0.54),
+      (-0.27, 0.20),
+      (0.44, 0.76),
     ]) {
-      walls.addRect(Rect.fromLTRB(from, -3.2, to, -2.4));
+      canvas.drawRect(
+        Rect.fromLTRB(from, -3.18, to, -2.36),
+        Paint()..color = hour.wall(0, 0.08),
+      );
     }
     canvas
-      ..drawPath(walls, Paint()..color = t.stone)
+      ..drawRect(_cornice.first, Paint()..color = ledge)
+      ..drawRect(
+        Rect.fromLTRB(
+          _cornice.first.left,
+          _cornice.first.top,
+          _cornice.first.right,
+          _cornice.first.top + 0.03,
+        ),
+        Paint()..color = const Color(0x10FFFFFF),
+      )
+      ..drawRect(
+        _side,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            const Offset(0, -1.9),
+            const Offset(0, 5),
+            [side, side, hour.wall(0.1, 0.3), side],
+            const [0, 0.45, 0.66, 1],
+          ),
+      )
+      // Lamps stand at its foot and shine up the wall.
+      ..drawRect(
+        _front,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            const Offset(0, -1.9),
+            const Offset(0, 4.5),
+            [
+              hour.wall(0.06, 0.3),
+              stone,
+              hour.wall(0.03, 0.56),
+              hour.wall(0, 0.78),
+              hour.wall(0.04, 0.5),
+              stone,
+            ],
+            const [0, 0.3, 0.5, 0.71, 0.86, 1],
+          ),
+      )
       ..save()
-      ..clipRect(body);
+      ..clipRect(_front);
 
-    // Courses of stone: no two blocks took the weather alike.
-    final random = math.Random(1999);
-    const course = 0.31, block = 0.62;
-    final joint = Color.fromRGBO(0, 0, 0, _night ? 0.24 : 0.12);
-    for (var row = 0; row < 24; row++) {
-      final y = body.top + row * course;
-      for (var x = -2.2 + (row.isOdd ? block / 2 : 0); x < 1.6; x += block) {
-        final tone = random.nextDouble() - 0.5;
-        canvas.drawRect(
-          Rect.fromLTWH(x, y, block, course),
+    // From here the courses of the stone are no more than a hint. The frame
+    // around the clock is of other stones.
+    canvas.clipRect(_frame, clipOp: ui.ClipOp.difference);
+    final joint = Color.fromRGBO(0, 0, 0, _night ? 0.12 : 0.06);
+    for (final (block, tone) in _blocks) {
+      canvas
+        ..drawRect(
+          block,
           Paint()
             ..color =
                 (tone > 0 ? const Color(0xFFFFFFFF) : const Color(0xFF000000))
-                    .withValues(alpha: tone.abs() * (_night ? 0.05 : 0.09)),
+                    .withValues(alpha: tone.abs() * 0.06),
+        )
+        ..drawRect(
+          Rect.fromLTWH(block.left, block.top, block.width, 0.01),
+          Paint()..color = joint,
         );
-        canvas
-          ..drawRect(Rect.fromLTWH(x, y, 0.009, course), Paint()..color = joint)
-          ..drawRect(
-            Rect.fromLTWH(x, y + 0.009, block, 0.007),
-            Paint()..color = t.ledge.withValues(alpha: 0.12),
-          );
-      }
-      canvas.drawRect(Rect.fromLTWH(-2, y, 4, 0.01), Paint()..color = joint);
     }
-    // The sky reaches a little way round the corners.
-    for (final side in const [-1.0, 1.0]) {
-      canvas.drawRect(
-        body,
+    canvas
+      ..restore()
+      ..drawRect(_cornice.last, Paint()..color = ledge)
+      // Its end is turned away, and its foot has no sky over it.
+      ..drawRect(
+        Rect.fromLTRB(
+          _cornice.last.left,
+          _cornice.last.top,
+          _front.left,
+          _cornice.last.bottom,
+        ),
+        Paint()..color = const Color(0x18000000),
+      )
+      ..drawRect(
+        Rect.fromLTRB(
+          _cornice.last.left,
+          _cornice.last.bottom - 0.09,
+          _cornice.last.right,
+          _cornice.last.bottom,
+        ),
+        Paint()..color = const Color(0x26000000),
+      )
+      // It throws a shadow on the wall.
+      ..drawRect(
+        const Rect.fromLTRB(-1.89, -1.69, 1.57, -1.41),
         Paint()
           ..shader = ui.Gradient.linear(
-            Offset(1.4 * side, 0),
-            Offset(1.12 * side, 0),
-            [
-              t.sky[2].withValues(alpha: _night ? 0.2 : 0.24),
-              t.sky[2].withValues(alpha: 0),
-            ],
+            const Offset(0, -1.69),
+            const Offset(0, -1.41),
+            const [Color(0x30000000), Color(0x00000000)],
           ),
+      )
+      ..drawRect(_trim, Paint()..color = trim)
+      ..drawRect(
+        const Rect.fromLTRB(-1.89, 2.05, 1.57, 2.12),
+        Paint()..color = const Color(0x1A000000),
+      );
+
+    // A square frame of stone, and in it the panel with the clock.
+    const square = _frame;
+    final panel = Rect.fromCircle(center: Offset.zero, radius: 1.15);
+    canvas
+      ..drawRect(square, Paint()..color = hour.wall(0.05, 0.43))
+      ..drawRect(panel, Paint()..color = hour.wall(0.06, 0.38))
+      ..drawRect(
+        Rect.fromLTRB(panel.left, panel.top, panel.right, panel.top + 0.05),
+        Paint()..color = const Color(0x24000000),
+      )
+      ..drawRect(
+        Rect.fromLTRB(panel.left, panel.top, panel.left + 0.03, panel.bottom),
+        Paint()..color = const Color(0x18000000),
+      );
+    // A narrow window on the stairs.
+    canvas.drawRect(
+      const Rect.fromLTRB(-0.17, 2.82, 0.12, 3.68),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.05
+        ..color = const Color(0x2E000000),
+    );
+    return recorder.endRecording();
+  }
+
+  /// The blocks of the wall, and how pale or dark each one is, from -0.5 to
+  /// 0.5: no two of them took the weather alike.
+  static final List<(Rect, double)> _blocks = () {
+    final random = math.Random(1999);
+    const course = 0.31;
+    return [
+      for (var row = 0; row < 22; row++)
+        for (
+          var x = -1.57 - (row.isOdd ? 0.31 : 0), long = 0.0;
+          x < _front.right;
+          x += long
+        )
+          (
+            Rect.fromLTWH(
+              x,
+              _front.top + row * course,
+              long = 0.62 * (0.75 + 0.5 * random.nextDouble()),
+              course,
+            ),
+            random.nextDouble() - 0.5,
+          ),
+    ];
+  }();
+
+  /// What only somebody sees who is near: how the stone is cut and worn, the
+  /// light that comes through the glass and lies on it, and a round moulding
+  /// inside which the wall is cut back.
+  void _drawDetail(Canvas canvas) {
+    final t = _tones, random = math.Random(41);
+    // By day there is light in every joint.
+    Color ink(double alpha) =>
+        Color.fromRGBO(0, 0, 0, alpha * (_night ? 1 : 0.55));
+    Color chalk(double alpha) =>
+        (_night ? const Color(0xFFC9D3DA) : const Color(0xFFFFFFFF)).withValues(
+          alpha: alpha,
+        );
+    // The side that is turned away has the same courses. They run to where the
+    // eye is, and the blocks of the corner go round it by turns.
+    var long = false;
+    for (var y = _side.top; y < _detail.bottom; y += 0.31, long = !long) {
+      double far(double y, double x) =>
+          y * (1 - 0.055 * (_side.right - x) / _side.width);
+      Path course(double from, double to, double left, double right) =>
+          Path()..addPolygon([
+            Offset(left, far(from, left)),
+            Offset(right, far(from, right)),
+            Offset(right, far(to, right)),
+            Offset(left, far(to, left)),
+          ], true);
+      final cut = _side.left + _side.width * (long ? 0.3 : 0.62);
+      canvas
+        ..drawPath(
+          course(y, y + 0.31, cut, _side.right),
+          Paint()..color = ink(0.18 * random.nextDouble()),
+        )
+        ..drawPath(
+          course(y, y + 0.31, _side.left, cut),
+          Paint()..color = ink(0.18 * random.nextDouble()),
+        )
+        ..drawPath(
+          course(y - 0.014, y, _side.left, _side.right),
+          Paint()..color = ink(0.26),
+        )
+        ..drawPath(
+          course(y, y + 0.31, cut - 0.004, cut + 0.004),
+          Paint()..color = ink(0.26),
+        );
+    }
+    canvas
+      ..drawRect(
+        Rect.fromLTRB(_side.right - 0.02, _side.top, _side.right + 0.012, 4),
+        Paint()..color = chalk(0.1),
+      )
+      ..save()
+      ..clipRect(_front)
+      ..save()
+      ..clipRect(_frame, clipOp: ui.ClipOp.difference);
+    for (final (block, tone) in _blocks) {
+      if (block.top > _detail.bottom) break;
+      final Rect(:left, :top, :right, :bottom) = block;
+      canvas
+        ..drawRect(
+          block,
+          Paint()..color = tone > 0 ? chalk(tone * 0.09) : ink(-tone * 0.2),
+        )
+        // Each one is a little rounded at its edges.
+        ..drawRect(
+          Rect.fromLTRB(left, top + 0.012, right, top + 0.026),
+          Paint()..color = chalk(0.075),
+        )
+        ..drawRect(
+          Rect.fromLTRB(left + 0.01, top, left + 0.02, bottom),
+          Paint()..color = chalk(0.04),
+        )
+        ..drawRect(
+          Rect.fromLTRB(left, bottom - 0.03, right, bottom),
+          Paint()
+            ..shader = ui.Gradient.linear(
+              Offset(0, bottom - 0.03),
+              Offset(0, bottom),
+              [ink(0), ink(0.26)],
+            ),
+        )
+        ..drawRect(
+          Rect.fromLTRB(left - 0.006, top, left + 0.006, bottom),
+          Paint()..color = ink(0.3),
+        );
+    }
+    canvas.restore();
+    // The panel in the frame has large slabs of its own.
+    for (final (i, y) in const [-0.98, -0.32, 0.42, 1.04].indexed) {
+      canvas
+        ..drawRect(
+          Rect.fromLTRB(-1.18, y, 1.18, i == 3 ? 1.18 : [-0.32, 0.42, 1.04][i]),
+          Paint()..color = i.isEven ? ink(0.05) : chalk(0.02),
+        )
+        ..drawRect(
+          Rect.fromLTRB(-1.18, y, 1.18, y + 0.009),
+          Paint()..color = ink(0.24),
+        )
+        ..drawRect(
+          Rect.fromLTRB(-1.18, y + 0.012, 1.18, y + 0.022),
+          Paint()..color = chalk(0.06),
+        );
+    }
+    // Pits, chips and lichen.
+    for (var i = 0; i < 900; i++) {
+      final at = Offset(
+        _front.left + random.nextDouble() * _front.width,
+        _front.top + random.nextDouble() * (_detail.bottom - _front.top),
+      );
+      final size = 0.004 + 0.016 * math.pow(random.nextDouble(), 3);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: at,
+          width: size * (1 + random.nextDouble()),
+          height: size,
+        ),
+        Paint()
+          ..color = i % 3 == 0
+              ? chalk(0.05 + 0.07 * random.nextDouble())
+              : ink(0.08 + 0.2 * random.nextDouble()),
       );
     }
-    if (_night) {
+    // The rain of a hundred years has run down it, from the ledge and from the
+    // corners of the frame.
+    for (var i = 0; i < 26; i++) {
+      final x = i < 6
+          ? (i.isEven ? -1.22 : 1.22) + (random.nextDouble() - 0.5) * 0.16
+          : _front.left + random.nextDouble() * _front.width;
+      final from = i < 6 ? 1.2 : _front.top;
+      final long = 0.5 + 1.3 * random.nextDouble();
       canvas.drawRect(
-        body,
-        _pool(Offset.zero, 2.5, t.stoneByLamp, 0.6, mode: BlendMode.plus),
+        Rect.fromLTWH(x, from, 0.04 + 0.12 * random.nextDouble(), long),
+        Paint()
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.03)
+          ..shader = ui.Gradient.linear(
+            Offset(0, from),
+            Offset(0, from + long),
+            [ink(0.05 + 0.13 * random.nextDouble()), ink(0)],
+          ),
       );
     }
     canvas.restore();
 
-    // A round moulding: the upper half of it looks at the sky, the lower half
-    // at the street. Inside it the wall is cut back to the glass.
+    // The frame stands out a little: its upper and left edges have the sky, the
+    // others lie in the dark.
+    void step(Rect at, double wide, {required bool out}) {
+      final Rect(:left, :top, :right, :bottom) = at;
+      final up = Paint()..color = out ? chalk(0.13) : ink(0.42);
+      final low = Paint()..color = out ? ink(0.36) : chalk(0.1);
+      canvas
+        ..drawRect(Rect.fromLTRB(left, top, right, top + wide), up)
+        ..drawRect(Rect.fromLTRB(left, top, left + wide * 0.7, bottom), up)
+        ..drawRect(Rect.fromLTRB(left, bottom - wide, right, bottom), low)
+        ..drawRect(Rect.fromLTRB(right - wide * 0.7, top, right, bottom), low);
+    }
+
+    // It is one piece, and no joint of the wall goes through it.
+    canvas.drawDRRect(
+      RRect.fromRectAndRadius(_frame, Radius.zero),
+      RRect.fromRectAndRadius(_frame.deflate(0.07), Radius.zero),
+      Paint()
+        ..color = Color.lerp(
+          _hour.wall(0.06, 0.4),
+          const Color(0xFF0A0B0E),
+          _night ? 0.6 : 0.12,
+        )!,
+    );
+    step(_frame, 0.018, out: true);
+    step(Rect.fromCircle(center: Offset.zero, radius: 1.18), 0.03, out: false);
+
+    if (_night) {
+      // What comes through the glass lies on the stone around it.
+      canvas.drawRect(_front, _pool(Offset.zero, 1.95, t.stoneByLamp, 0.62));
+    }
+    final stone = Color.lerp(
+      _hour.wall(0.06, 0.4),
+      const Color(0xFF0A0B0E),
+      _night ? 0.62 : 0.16,
+    )!;
+    Color shaded(double by) => by > 0
+        ? Color.lerp(stone, _night ? t.ledge : const Color(0xFFF4F1E8), by)!
+        : Color.lerp(stone, const Color(0xFF000000), -by)!;
     canvas
       ..drawCircle(
-        const Offset(0, 0.03),
-        1.13,
-        _blurred(
-          const Color(0xFF000000).withValues(alpha: _night ? 0.5 : 0.22),
-          0.05,
-        ),
+        _night ? const Offset(0, 0.04) : const Offset(0.05, 0.12),
+        1.15,
+        _blurred(ink(_night ? 0.6 : 0.34), 0.06),
       )
+      // A ring of cut stones, round like a rope: its upper half looks at the
+      // sky, the lower half at the street.
       ..drawCircle(
         Offset.zero,
         1.105,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.09
+          ..strokeWidth = 0.1
           ..shader = ui.Gradient.linear(
-            const Offset(0, -1.15),
-            const Offset(0, 1.15),
-            [
-              Color.lerp(t.ledge, t.stone, _night ? 0.3 : 0)!,
-              Color.lerp(t.ledge, t.stone, 0.8)!,
-              Color.lerp(
-                t.stone,
-                const Color(0xFF000000),
-                _night ? 0.5 : 0.25,
-              )!,
-            ],
-            const [0, 0.45, 1],
+            const Offset(-0.5, -1.1),
+            const Offset(0.5, 1.1),
+            [shaded(0.34), shaded(0.1), shaded(-0.24), shaded(-0.5)],
+            const [0, 0.35, 0.65, 1],
           ),
-      )
-      ..drawCircle(
-        Offset.zero,
-        1.035,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.075
-          ..shader = _night
-              // The lamps graze it: bright at the glass, gone at its edge.
-              ? ui.Gradient.radial(
-                  const Offset(0, 0.006),
-                  1.08,
-                  const [
-                    Color(0xFF8E6536),
-                    Color(0xFF523B24),
-                    Color(0xFF231C17),
-                  ],
-                  const [0.93, 0.955, 1],
-                )
-              : ui.Gradient.linear(
-                  const Offset(0, -1),
-                  const Offset(0, 1),
-                  const [
-                    Color(0xFF6A6B63),
-                    Color(0xFF85867C),
-                    Color(0xFFB9B9AD),
-                  ],
-                  const [0, 0.55, 1],
-                ),
       );
-    return recorder.endRecording();
+    for (final (r, wide, color) in [
+      (1.078, 0.03, ink(0.2)),
+      (1.128, 0.018, chalk(_night ? 0.1 : 0.3)),
+      (1.151, 0.016, ink(0.45)),
+      (1.062, 0.014, ink(0.5)),
+    ]) {
+      canvas.drawCircle(Offset.zero, r, _blurred(color, 0.006, stroke: wide));
+    }
+    for (var i = 0; i < 20; i++) {
+      final angle = (i + 0.5) * math.pi / 10;
+      final way = Offset(math.sin(angle), math.cos(angle));
+      canvas
+        ..drawLine(
+          way * 1.06,
+          way * 1.152,
+          Paint()
+            ..strokeWidth = 0.012
+            ..color = ink(0.42),
+        )
+        ..drawLine(
+          way * 1.06 + const Offset(0.01, 0.008),
+          way * 1.15 + const Offset(0.01, 0.008),
+          Paint()
+            ..strokeWidth = 0.007
+            ..color = chalk(0.12),
+        );
+    }
+    canvas.drawCircle(
+      Offset.zero,
+      1.03,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.075
+        ..shader = _night
+            // The lamps graze it: bright at the glass, gone at its edge.
+            ? ui.Gradient.radial(
+                const Offset(0, 0.006),
+                1.075,
+                const [Color(0xFF9A6E3C), Color(0xFF5A4028), Color(0xFF241C16)],
+                const [0.925, 0.952, 1],
+              )
+            : ui.Gradient.linear(
+                const Offset(0, -1),
+                const Offset(0, 1),
+                [shaded(-0.42), shaded(-0.24), shaded(0.3)],
+                const [0, 0.55, 1],
+              ),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -451,7 +845,6 @@ class R99Tower {
       )
       ..restore();
     _drawMarks(canvas);
-    _drawSlot(canvas);
   }
 
   void _drawMarks(Canvas canvas) {
@@ -554,7 +947,7 @@ class R99Tower {
         Rect.fromLTWH(0, 0, width * 2, _cell * _cells),
         Paint()..color = const Color(0xFF34332F),
       );
-      void column(double left, double shift, double alpha) {
+      void column(double left, double light) {
         for (var i = 0; i < _cells; i++) {
           final figure = TextPainter(
             text: TextSpan(
@@ -562,7 +955,11 @@ class R99Tower {
               style: R99Type.style(
                 // Laid out large, or it would be rounded to whole units.
                 size: _cell * 100,
-                color: const Color(0xFFF6EDDA).withValues(alpha: alpha),
+                color: Color.lerp(
+                  const Color(0xFFF6EDDA),
+                  const Color(0xFFFFFFFF),
+                  light - 1,
+                )!,
                 weight: FontWeight.w600,
                 height: 1.1,
                 features: R99Type.tabular,
@@ -572,7 +969,7 @@ class R99Tower {
           )..layout();
           canvas
             ..save()
-            ..translate(left, (i + shift) * _cell)
+            ..translate(left, i * _cell)
             ..scale(0.01);
           figure.paint(
             canvas,
@@ -587,14 +984,23 @@ class R99Tower {
         }
       }
 
-      column(0, 0, 1);
+      column(0, 1);
       canvas
         ..save()
-        ..clipRect(Rect.fromLTWH(width, 0, width, _cell * _cells));
-      for (var i = -11; i <= 11; i++) {
-        column(width, i * 0.057, 0.085);
-      }
-      canvas.restore();
+        ..clipRect(Rect.fromLTWH(width, 0, width, _cell * _cells))
+        ..saveLayer(
+          null,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: _cell * 0.004,
+              sigmaY: _cell * 0.4,
+              tileMode: TileMode.decal,
+            ),
+        );
+      column(width, 1.2);
+      canvas
+        ..restore()
+        ..restore();
     });
   }
 
@@ -702,20 +1108,23 @@ class R99Tower {
   // -------------------------------------------------------------------------
   // What moves
 
-  void _paintGlass(Canvas canvas, double opacity) => canvas.drawImageRect(
-    _face,
-    Offset.zero & Size(_face.width.toDouble(), _face.height.toDouble()),
-    const Rect.fromLTRB(-_reach, -_reach, _reach, _reach),
-    Paint()
-      ..filterQuality = FilterQuality.medium
-      ..color = Color.fromRGBO(255, 255, 255, opacity),
-  );
+  void _paintGlass(Canvas canvas, ui.Image glass, double opacity) =>
+      canvas.drawImageRect(
+        glass,
+        Offset.zero & Size(glass.width.toDouble(), glass.height.toDouble()),
+        const Rect.fromLTRB(-_reach, -_reach, _reach, _reach),
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(255, 255, 255, opacity),
+      );
 
   /// The dial with its hands and the year. The canvas is in radii.
   ///
   /// [hours] is what the clock shows, [speed] how many hours go by in a
   /// second. [far] goes to 1 where the hands have to be as broad as those of
-  /// the small clock on the plate.
+  /// the small clock on the plate. A shutter of the same glass goes down before
+  /// the year as [shut] goes to 1, and [dim] is what the lamps behind the dial
+  /// lose. By day there is more [mist] before it the farther away it is.
   void paintFace(
     Canvas canvas, {
     required double hours,
@@ -724,13 +1133,30 @@ class R99Tower {
     required double yearSpeed,
     double opacity = 1,
     double far = 0,
+    double shut = 0,
+    double dim = 0,
+    double mist = 0,
   }) {
     if (opacity <= 0) return;
-    _paintGlass(canvas, opacity);
-    _paintYear(canvas, year, yearSpeed, opacity);
+    if (shut >= 1) {
+      _paintGlass(canvas, _plain, opacity);
+    } else {
+      _paintGlass(canvas, _face, opacity);
+      _paintYear(canvas, year, yearSpeed, opacity);
+      if (shut > 0) _paintShutter(canvas, shut, opacity);
+    }
+    if (dim > 0) {
+      canvas.drawCircle(
+        Offset.zero,
+        1,
+        Paint()..color = Color.fromRGBO(20, 10, 0, dim * opacity),
+      );
+    }
     final time = DialTime.hours(hours);
-    // A shutter that is open for two thirds of a picture.
-    final exposed = speed / 60 * 0.66;
+    // The picture is taken for two thirds of the time it is shown, and for all
+    // of it when a hand goes so far that it would seem to jump.
+    final exposed =
+        speed / 60 * (0.66 + 0.34 * r99Clamp((speed.abs() * 6 - 30) / 20));
     _paintHand(
       canvas,
       time.hour,
@@ -765,6 +1191,74 @@ class R99Tower {
             )!.withValues(alpha: opacity),
             _tones.ironDark.withValues(alpha: opacity),
           ]),
+      );
+    if (_night || mist <= 0) return;
+    canvas.drawCircle(
+      Offset.zero,
+      1.04,
+      Paint()
+        ..color = _hour.wall(0.08, 0.7).withValues(alpha: 0.6 * mist * opacity),
+    );
+  }
+
+  void _paintShutter(Canvas canvas, double shut, double opacity) {
+    // Two leaves meet in the middle, as an eye closes. The year is the last
+    // that is seen, and the first.
+    final whole = _slot.inflate(0.06);
+    final gap = whole.height / 2 * (1 - shut), middle = whole.center.dy;
+    // The last crack is no line of cut digits: the glass closes over it.
+    final crack = 1 - r99Clamp(gap / 0.07);
+    canvas
+      ..save()
+      ..clipRect(whole)
+      ..clipRect(
+        Rect.fromLTRB(whole.left, middle - gap, whole.right, middle + gap),
+        clipOp: ui.ClipOp.difference,
+      );
+    _paintGlass(canvas, _plain, opacity);
+    canvas.restore();
+    if (crack > 0) {
+      canvas
+        ..save()
+        ..clipRect(whole);
+      _paintGlass(canvas, _plain, opacity * crack);
+      canvas.restore();
+    }
+    // The leaves come out from behind the frame, so there is no edge of them
+    // on it.
+    final out = r99Clamp((_slot.height / 2 - gap) / 0.03);
+    final seam = Paint()
+      ..color = _tones.ironDark.withValues(
+        alpha: 0.7 * opacity * (1 - crack) * out,
+      );
+    canvas
+      ..drawRect(
+        Rect.fromLTRB(
+          _slot.left,
+          middle - gap,
+          _slot.right,
+          middle - gap + 0.01,
+        ),
+        seam,
+      )
+      ..drawRect(
+        Rect.fromLTRB(
+          _slot.left,
+          middle + gap - 0.01,
+          _slot.right,
+          middle + gap,
+        ),
+        seam,
+      )
+      ..drawRect(
+        Rect.fromLTRB(
+          _slot.left,
+          middle - gap + 0.01,
+          _slot.right,
+          math.min(middle + gap, middle - gap + 0.045),
+        ),
+        Paint()
+          ..color = Color.fromRGBO(0, 0, 0, 0.32 * opacity * (1 - crack) * out),
       );
   }
 
@@ -912,7 +1406,9 @@ class R99Tower {
   void dispose() {
     _digitShader.dispose();
     _city.dispose();
+    _near.dispose();
     _face.dispose();
+    _plain.dispose();
     _digits.dispose();
     view.dispose();
   }

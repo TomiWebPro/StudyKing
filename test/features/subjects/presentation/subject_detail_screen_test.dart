@@ -267,11 +267,21 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
   );
 }
 
-Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
+Widget _buildTestAppWithSessionRepo(
+  SessionRepository sessionRepo, {
+  Locale? locale,
+  double textScale = 1.0,
+}) {
   return ProviderScope(
     child: MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
@@ -372,6 +382,29 @@ void main() {
 
       expect(find.byType(TabBar), findsOneWidget);
       expect(find.byType(Tab), findsNWidgets(6));
+    });
+
+    testWidgets('overflow button is announced as More options, not Settings', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpAndSettle();
+
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(SubjectDetailScreen)),
+      )!;
+      // The tooltip is the accessible name of this icon button; the removed
+      // Semantics wrapper used to announce it as "Settings". Exact-string
+      // matching would miss that wrapper's merged label, so match it as a
+      // pattern: pre-fix one node's label contains "Settings", at head none.
+      final node = tester.getSemantics(find.byIcon(Icons.more_vert));
+      expect(node.tooltip, l10n.moreOptions);
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape(l10n.settings))),
+        findsNothing,
+      );
+      handle.dispose();
     });
 
     testWidgets('tab bar does not override the theme indicator or label colours', (
@@ -504,7 +537,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Spaced Repetition'));
+      // The spaced-repetition button is labelled l10n.spacedRepetition
+      // (#952); 'Practice Mode' is now only the page title, so tap the
+      // actual button.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);
@@ -896,6 +932,76 @@ void main() {
       expect(find.text('Date'), findsOneWidget);
       expect(find.text('Duration'), findsOneWidget);
       expect(find.text('Questions'), findsOneWidget);
+    });
+
+    testWidgets('session details dialog does not overflow at 2.0x text scale',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      List<Object> drainExceptions() {
+        final drained = <Object>[];
+        Object? exception;
+        while (true) {
+          exception = tester.takeException();
+          if (exception == null) break;
+          drained.add(exception);
+        }
+        return drained;
+      }
+
+      final repo = _FakeSessionRepository([
+        _session(
+          id: 's1',
+          subjectId: 'test-id',
+          actualDurationMs: 2 * 3600 * 1000 + 23 * 60 * 1000 + 45000,
+        ),
+      ]);
+
+      for (final entry in {'en': 'Session 1', 'es': 'Sesión 1'}.entries) {
+        final locale = Locale(entry.key);
+        await tester.pumpWidget(
+          _buildTestAppWithSessionRepo(repo, locale: locale, textScale: 2.0),
+        );
+        await tester.pump();
+        // History is the 5th of 6 tabs; its label is localized, the index is
+        // not. Drive the controller directly so the tab switch does not
+        // depend on the scroll position of the tab bar at 375dp.
+        final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+        tabBar.controller!.animateTo(4);
+        await tester.pumpAndSettle();
+        // The history list itself already overflows at 2.0x on 375dp (a
+        // separate, pre-existing issue outside the dialog): drain those so
+        // only overflows caused by opening the dialog remain.
+        drainExceptions();
+
+        // Invoke the session tile's callback like the existing tests do for
+        // icon buttons: the tile can sit under the pinned header at 375dp.
+        final sessionTile = find.ancestor(
+          of: find.text(entry.value),
+          matching: find.byType(ListTile),
+        );
+        expect(sessionTile, findsOneWidget);
+        tester.widget<ListTile>(sessionTile).onTap!();
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        expect(
+          drainExceptions(),
+          isEmpty,
+          reason: 'dialog overflowed at 2.0x ($locale)',
+        );
+
+        // Dismiss the dialog before the next locale.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        drainExceptions();
+      }
     });
 
     testWidgets('history tab shows error state when sessionRepository throws', (tester) async {

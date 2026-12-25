@@ -80,6 +80,16 @@ class Question extends HiveObject {
   @HiveField(21, defaultValue: ValidationStatus.pending)
   final ValidationStatus validationStatus;
 
+  /// Whether the answer key itself was independently verified (#3309).
+  /// Structural validity ([validationStatus]) is a different question: a
+  /// well-formed question can still have a wrong key.
+  @HiveField(22, defaultValue: AnswerVerification.unverified)
+  final AnswerVerification answerVerification;
+
+  /// Who produced [answerVerification].
+  @HiveField(23, defaultValue: VerificationSource.none)
+  final VerificationSource verificationSource;
+
   Question({
     required this.id,
     required this.text,
@@ -103,6 +113,8 @@ class Question extends HiveObject {
     this.variantGroupId = '',
     this.srDataJson,
     this.validationStatus = ValidationStatus.pending,
+    this.answerVerification = AnswerVerification.unverified,
+    this.verificationSource = VerificationSource.none,
   });
 
   Map<String, dynamic> toJson() => {
@@ -128,6 +140,8 @@ class Question extends HiveObject {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'validationStatus': validationStatus.index,
+    'answerVerification': answerVerification.index,
+    'verificationSource': verificationSource.index,
   };
 
   factory Question.fromJson(Map<String, dynamic> json) {
@@ -179,6 +193,9 @@ class Question extends HiveObject {
       createdAt: createdAt,
       updatedAt: updatedAt,
       validationStatus: _parseValidationStatus(json['validationStatus']),
+      answerVerification:
+          _parseAnswerVerification(json['answerVerification']),
+      verificationSource: _parseVerificationSource(json['verificationSource']),
     );
   }
 
@@ -187,6 +204,20 @@ class Question extends HiveObject {
       return ValidationStatus.values[raw];
     }
     return ValidationStatus.pending;
+  }
+
+  static AnswerVerification _parseAnswerVerification(dynamic raw) {
+    if (raw is int && raw >= 0 && raw < AnswerVerification.values.length) {
+      return AnswerVerification.values[raw];
+    }
+    return AnswerVerification.unverified;
+  }
+
+  static VerificationSource _parseVerificationSource(dynamic raw) {
+    if (raw is int && raw >= 0 && raw < VerificationSource.values.length) {
+      return VerificationSource.values[raw];
+    }
+    return VerificationSource.none;
   }
 
   Question copyWith({
@@ -217,6 +248,8 @@ class Question extends HiveObject {
     bool clearMarkscheme = false,
     bool clearDifficultyText = false,
     ValidationStatus? validationStatus,
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
   }) {
     return Question(
       id: id ?? this.id,
@@ -241,6 +274,8 @@ class Question extends HiveObject {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       validationStatus: validationStatus ?? this.validationStatus,
+      answerVerification: answerVerification ?? this.answerVerification,
+      verificationSource: verificationSource ?? this.verificationSource,
     );
   }
 }
