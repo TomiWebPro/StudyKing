@@ -2299,6 +2299,36 @@ void main() {
 
         expect(find.widgetWithText(OutlinedButton, 'Test Connection'), findsOneWidget);
       });
+
+      testWidgets(
+          'blocked endpoint sends no request and records the failure (#205)',
+          (tester) async {
+        final recording = _RecordingHttpOverride();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://evil.example',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, isEmpty,
+            reason: 'the API key must never be sent to a disallowed endpoint');
+        expect(fakeApiRepo.settings.lastLlmError,
+            'Blocked endpoint: http://evil.example');
+        // Master's UI-level fail-closed guard (#1543) fires before the service
+        // probe, so the snackbar names the endpoint problem instead of a
+        // generic connection failure; the service guard itself is covered in
+        // llm_chat_service_test.dart.
+        expect(find.textContaining('Enter an HTTPS endpoint'), findsOneWidget);
+      });
     });
 
     group('Test Connection endpoint guard (#1543)', () {

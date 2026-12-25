@@ -2,18 +2,15 @@
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -33,7 +30,6 @@ import 'package:studyking/core/providers/llm_agent_providers.dart'
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
-import 'package:studyking/core/constants/llm_defaults.dart';
 
 class ApiConfigScreen extends ConsumerStatefulWidget {
   const ApiConfigScreen({super.key});
@@ -505,178 +501,51 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     setState(() => _isTesting = true);
 
-    // The probe is a real, billable provider call, so it is metered like any
-    // other LLM call (#3382): a short-lived task makes it visible in the task
-    // portal and a usage record attributes its spend to `connection_test`.
-    final taskManager = ref.read(llmTaskManagerProvider);
-    final usageMeter = ref.read(llmUsageMeterProvider);
-    var taskId = '';
-
+    // The probe goes through LlmService so the API key never travels through
+    // a raw HTTP call in the UI layer: the service applies the shared
+    // endpoint guard before building the request (#205). The service also
+    // meters the billable probe as a `connection_test` task (#3382).
+    final service = LlmService(
+      config: LlmConfiguration(
+        provider: provider,
+        apiKey: apiKey,
+        baseUrl: baseUrl,
+        model: _selectedModel,
+      ),
+      taskManager: ref.read(llmTaskManagerProvider),
+      usageMeter: ref.read(llmUsageMeterProvider),
+    );
     try {
-      final stopwatch = Stopwatch()..start();
-      // Effective model computed once so the metered task and the request
-      // body agree on what was actually probed (master's inline fallback in
-      // the body is subsumed by this).
-      final model = _selectedModel.isNotEmpty
-          ? _selectedModel
-          : defaultModelForProvider(provider);
-      taskId = taskManager.createTask(
-        feature: 'connection_test',
-        modelId: model,
-        description: 'Settings connection test (${_providerLabel(provider, l10n)})',
-      );
-      taskManager.startTask(taskId);
-      const probePrompt = 'Reply with exactly: OK';
-      // Single-hop client: a validated provider URL must never redirect the
-      // request to an unvalidated host (#3692). A 3xx is surfaced below as a
-      // failed connection instead of being followed.
-      final client = NoRedirectHttpClient(http.Client());
-      final http.Response response;
-      try {
-        final request = http.Request(
-          'POST',
-          Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        )
-          ..headers.addAll({
-            'Content-Type': 'application/json',
-            if (!isOllama && apiKey.isNotEmpty)
-              'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-          })
-          ..body = jsonEncode({
-            'model': model,
-            'messages': [
-              {'role': 'user', 'content': probePrompt},
-            ],
-            if (isOllama) ...{
-              'stream': false,
-              'options': {'num_predict': 10},
-            } else
-              'max_tokens': 10,
-          });
-        final streamed = await client.send(request).timeout(Timeouts.apiCall);
-        response = await http.Response.fromStream(streamed)
-            .timeout(Timeouts.apiCall);
-      } finally {
-        client.close();
-      }
-      stopwatch.stop();
-
-      // Meter the probe before any UI-lifecycle check: a real provider call
-      // was made, so its spend must be recorded even if the screen is gone.
-      final succeeded = response.statusCode == 200;
-      if (succeeded) {
-        final probeJson = _probeJson(response.body);
-        final inputTokens =
-            _probeInputTokens(probeJson) ?? (probePrompt.length ~/ 4);
-        final outputTokens = _probeOutputTokens(probeJson) ??
-            (_probeContent(probeJson, isOllama: isOllama).length ~/ 4);
-        usageMeter.recordUsage(
-          id: taskId,
-          feature: 'connection_test',
-          modelId: model,
-          inputTokens: inputTokens,
-          outputTokens: outputTokens,
-        );
-        taskManager.completeTaskWithTokenSplit(
-          taskId,
-          tokensUsed: inputTokens + outputTokens,
-          inputTokens: inputTokens,
-          outputTokens: outputTokens,
-        );
-      } else {
-        taskManager.failTask(taskId, 'HTTP ${response.statusCode}');
-      }
+      final result = await service.testConnection();
 
       if (!mounted) return;
-
-      if (succeeded) {
+      if (result.isSuccess) {
+        final latencyMs = result.data!;
         // Store the measured latency; '' clears a previous failure so the
         // health tile flips back to the success state.
-        await _recordConnectionTestResult(
-          latencyMs: stopwatch.elapsedMilliseconds,
-        );
+        await _recordConnectionTestResult(latencyMs: latencyMs);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
+            content: Text(l10n.connectionSuccessful(latencyMs)),
             backgroundColor: successColor,
           ),
         );
       } else {
-        await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
+        final error = result.error ?? l10n.somethingWentWrong;
+        await _recordConnectionTestResult(error: error);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
+            content: Text(l10n.connectionFailed(error)),
             backgroundColor: errorColor,
           ),
         );
       }
-    } catch (e) {
-      _logger.w('Connection test failed', e);
-      if (taskId.isNotEmpty) taskManager.failTask(taskId, e.toString());
-      await _recordConnectionTestResult(error: e.toString());
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-          backgroundColor: errorColor,
-        ),
-      );
     } finally {
+      service.dispose();
       if (mounted) setState(() => _isTesting = false);
     }
-  }
-
-  /// Decodes the connection probe's response body, tolerating a non-JSON
-  /// body (the probe only needs token estimates in that case).
-  Map<String, dynamic>? _probeJson(String body) {
-    if (body.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(body);
-      return decoded is Map<String, dynamic> ? decoded : null;
-    } catch (e) {
-      _logger.w('Connection test body is not JSON; estimating token usage', e);
-      return null;
-    }
-  }
-
-  /// Provider-reported input tokens for the probe, or null when the provider
-  /// returned no usage data (the caller then estimates from the prompt).
-  int? _probeInputTokens(Map<String, dynamic>? json) {
-    final usage = json?['usage'];
-    if (usage is Map && usage['prompt_tokens'] is num) {
-      return (usage['prompt_tokens'] as num).toInt();
-    }
-    final ollamaPromptEval = json?['prompt_eval_count'];
-    return ollamaPromptEval is num ? ollamaPromptEval.toInt() : null;
-  }
-
-  /// Provider-reported output tokens for the probe, or null when the provider
-  /// returned no usage data (the caller then estimates from the content).
-  int? _probeOutputTokens(Map<String, dynamic>? json) {
-    final usage = json?['usage'];
-    if (usage is Map && usage['completion_tokens'] is num) {
-      return (usage['completion_tokens'] as num).toInt();
-    }
-    final ollamaEval = json?['eval_count'];
-    return ollamaEval is num ? ollamaEval.toInt() : null;
-  }
-
-  /// The assistant text of the probe response (OpenAI-compatible or Ollama),
-  /// used only to estimate output tokens when the provider reports none.
-  String _probeContent(Map<String, dynamic>? json, {required bool isOllama}) {
-    if (json == null) return '';
-    if (isOllama) {
-      final message = json['message'];
-      return message is Map ? (message['content'] as String? ?? '') : '';
-    }
-    final choices = json['choices'];
-    if (choices is List && choices.isNotEmpty && choices.first is Map) {
-      final message = (choices.first as Map)['message'];
-      if (message is Map) return message['content'] as String? ?? '';
-    }
-    return '';
   }
 
   Future<void> _loadModels() async {
