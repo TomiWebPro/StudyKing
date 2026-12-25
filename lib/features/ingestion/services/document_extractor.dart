@@ -265,7 +265,6 @@ class DocumentExtractor {
       figures: cappedFigures,
       warnings: result.warnings,
       truncated: true,
-      warnings: result.warnings,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
