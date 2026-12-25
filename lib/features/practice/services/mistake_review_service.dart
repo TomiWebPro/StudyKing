@@ -78,6 +78,14 @@ class MistakeReviewService {
         processedQuestions.add(attempt.questionId);
 
         final questionResult = await _questionRepo.get(attempt.questionId);
+        if (questionResult.isFailure) {
+          // A failed read must not silently drop a mistake (#1892).
+          _logger.w(
+            'Failed to load question ${attempt.questionId} for mistake review',
+            questionResult.error,
+          );
+          return Result.failure(questionResult.error);
+        }
         final question = questionResult.data;
         if (question == null) continue;
 
@@ -119,7 +127,17 @@ class MistakeReviewService {
 
       final pendingMistakes = <MistakeEntry>[];
       for (final entry in questionLastAttempts.entries) {
-        entry.value.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+        // Newest-first. Dart's sort is unstable, so break timestamp ties by
+        // later position in repository order (later-recorded wins) to keep
+        // the outcome deterministic when timestamps are equal.
+        final attempts = entry.value.indexed.toList()
+          ..sort((a, b) {
+            final byTimestamp = b.$2.timestamp.compareTo(a.$2.timestamp);
+            return byTimestamp != 0 ? byTimestamp : b.$1.compareTo(a.$1);
+          });
+        entry.value
+          ..clear()
+          ..addAll(attempts.map((e) => e.$2));
 
         // A question only counts as corrected when the latest correct attempt
         // is at least as new as the latest wrong attempt: an old correct
@@ -147,6 +165,14 @@ class MistakeReviewService {
         final lastAttempt = entry.value.firstWhere((a) => !a.isCorrect);
 
         final questionResult = await _questionRepo.get(entry.key);
+        if (questionResult.isFailure) {
+          // A failed read must not silently drop a pending mistake (#1892).
+          _logger.w(
+            'Failed to load question ${entry.key} for pending mistake review',
+            questionResult.error,
+          );
+          return Result.failure(questionResult.error);
+        }
         final question = questionResult.data;
         if (question == null) continue;
 
@@ -165,7 +191,15 @@ class MistakeReviewService {
     }
   }
 
-  Future<Result<bool>> isQuestionCorrected(String questionId) async {
+  /// Whether [studentId] has ever answered [questionId] correctly.
+  ///
+  /// Scoped to the student: another student's correct attempt on the same
+  /// question must not mark this student's mistake as corrected (the attempt
+  /// repository filters by question only).
+  Future<Result<bool>> isQuestionCorrected(
+    String questionId, {
+    required String studentId,
+  }) async {
     try {
       final attemptsResult = await _attemptRepo.getByQuestion(questionId);
       if (attemptsResult.isFailure) {
@@ -173,7 +207,9 @@ class MistakeReviewService {
         return Result.failure(attemptsResult.error);
       }
       final attempts = attemptsResult.data ?? [];
-      return Result.success(attempts.any((a) => a.isCorrect));
+      return Result.success(
+        attempts.any((a) => a.studentId == studentId && a.isCorrect),
+      );
     } catch (e) {
       _logger.w('Error checking question corrected status', e);
       return Result.failure(e.toString());

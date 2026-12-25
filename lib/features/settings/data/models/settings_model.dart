@@ -49,7 +49,13 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost = UsageRecord.calculateTotalCost(
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      modelId: modelId,
+      timestamp: timestamp,
+    );
 
     return UsageRecord(
       id: id,
@@ -66,10 +72,20 @@ class UsageRecord {
     );
   }
 
-  static TokenPricingConfig pricingConfig = TokenPricingConfig();
-
-  static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
-    return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  /// Estimated cost of a response, priced by [modelId] through the single
+  /// [TokenPricingConfig] table the usage meter reads, falling back to its
+  /// documented default for unknown models (#393).
+  static double calculateTotalCost(
+    int inputTokens,
+    int outputTokens,
+    int cachedTokensCost, {
+    String modelId = '',
+    DateTime? timestamp,
+  }) {
+    final pricing =
+        TokenPricingConfig.pricingFor(modelId, timestamp ?? DateTime.now()) ??
+            const TokenPricingConfig();
+    return pricing.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
@@ -79,10 +95,10 @@ class UsageRecord {
   /// Cost per token, guarded against zero-token records (0/0 would be NaN).
   double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split('T')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
-    timestamp.toIso8601String().split(' ')[0],
+    timestamp.toIso8601String().split('T')[0],
     priceDisplayWithLocale(l10n.localeName),
     formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
   );
@@ -91,65 +107,30 @@ class UsageRecord {
   String toString() => 'UsageRecord(\$: ${formattedTextWithLocale('en')})';
 }
 
-/// In-memory LLM usage and pricing settings.
+/// In-memory LLM pricing settings.
 ///
 /// API keys are deliberately not stored here: secrets live in
 /// `SecureApiKeyService` and are never serialized by settings models.
+///
+/// Pricing is not kept here either: [setModelPricing] registers learned
+/// prices in `TokenPricingConfig`, the single table the usage meter, the
+/// task portal and the preparation caps read (architect
+/// `usage-ledger-single-owner`, #1674).
 class LLMSettingsModel extends ChangeNotifier {
-  final Map<String, ModelPrice> _modelPricing = {};
-  final List<UsageRecord> _usageHistory = [];
   String? _lastCost;
 
-  Map<String, ModelPrice> get modelPricing => Map.unmodifiable(_modelPricing);
-  List<UsageRecord> get usageHistory => List.unmodifiable(_usageHistory);
   String? get lastCost => _lastCost;
 
-  void addUsageRecord(UsageRecord record) {
-    _usageHistory.insert(0, record);
-    notifyListeners();
-  }
-
   void setModelPricing(String modelId, ModelPrice pricing) {
-    _modelPricing[modelId] = pricing;
+    TokenPricingConfig.registerModelPricing(
+      modelId,
+      (_) => TokenPricingConfig(
+        inputCostPerToken: pricing.inputPrice / 1000000,
+        outputCostPerToken: pricing.outputPrice / 1000000,
+        cachedInputCostPerToken: pricing.cacheReadPrice / 1000000,
+      ),
+    );
     _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
-  }
-
-  int getTotalTokens() {
-    return _usageHistory.fold(0, (sum, record) => sum + record.totalTokens);
-  }
-
-  double getTotalCost() {
-    return _usageHistory.fold(0.0, (sum, record) => sum + record.totalCost);
-  }
-
-  double get avgCostPer1000Tokens {
-    final totalTokens = getTotalTokens();
-    if (totalTokens == 0) return 0.0;
-    return (getTotalCost() / totalTokens) * 1000;
-  }
-
-  double get projectedMonthlyCost {
-    if (_usageHistory.isEmpty) return 0.0;
-    return (getTotalCost() / _usageHistory.length * 30);
-  }
-
-  String formatUsageSummary(String localeName) {
-    final totalTokens = getTotalTokens();
-    final totalCost = getTotalCost();
-
-    return 'Usage: ${formatCurrency(totalCost, localeName, minFractionDigits: 2, maxFractionDigits: 2)} over $totalTokens tokens, avg: ${formatCurrency(avgCostPer1000Tokens, localeName, minFractionDigits: 2, maxFractionDigits: 2)} per 1k tokens';
-  }
-
-  String formatUsageSummaryWithL10n(AppLocalizations l10n) {
-    final totalTokens = getTotalTokens();
-    final totalCost = getTotalCost();
-    final localeName = l10n.localeName;
-
-    return l10n.usageSummary(
-      formatCurrency(totalCost, localeName, minFractionDigits: 2, maxFractionDigits: 2),
-      totalTokens.toString(),
-      formatCurrency(avgCostPer1000Tokens, localeName, minFractionDigits: 2, maxFractionDigits: 2),
-    );
   }
 }

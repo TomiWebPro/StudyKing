@@ -115,6 +115,19 @@ class PrepBudgetRepository {
     if (box == null || !box.isOpen) {
       return Result.failure('PrepBudgetRepository: settings box not open');
     }
+    // What is stored now, so a half-done save can be undone (#4025).
+    final keys = [
+      _enabledKey,
+      _capsKey,
+      _quietStartKey,
+      _quietEndKey,
+      _disabledSubjectsKey,
+      _windowKey,
+    ];
+    final before = <String, Object?>{
+      for (final key in keys)
+        if (box.containsKey(key)) key: box.get(key),
+    };
     try {
       // Persist only partition-valid caps (issue #1041): a budget built
       // outside the enforcing setters is clamped before it reaches disk.
@@ -149,6 +162,17 @@ class PrepBudgetRepository {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist prep budget', e);
+      try {
+        for (final key in keys) {
+          if (before.containsKey(key)) {
+            await box.put(key, before[key]);
+          } else {
+            await box.delete(key);
+          }
+        }
+      } catch (restoreError) {
+        _logger.w('Failed to restore the prep budget', restoreError);
+      }
       return Result.failure('Failed to persist prep budget: $e');
     }
   }

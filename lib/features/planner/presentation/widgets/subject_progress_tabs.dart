@@ -126,6 +126,7 @@ class SubjectProgressTabs extends ConsumerWidget {
                   SyllabusProgressCard(
                     studentId: studentId,
                     goal: goal,
+                    embedded: true,
                     masteryStatesOverride: scope?.masteryStates,
                     totalTopicsOverride: scope?.totalTopics,
                   ),

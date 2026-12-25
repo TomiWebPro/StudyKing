@@ -291,7 +291,7 @@ class LessonListLoading extends StatelessWidget {
       ResponsiveUtils.flowMaxWidth,
     ),
     child: CardListSkeleton(
-      heights: List.filled(6, LessonListItem.rowHeight),
+      heights: List.filled(6, LessonListItem.estimatedHeight(context)),
       spacing: ResponsiveUtils.verticalSpacing(context),
     ),
   );

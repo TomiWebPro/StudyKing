@@ -286,13 +286,17 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
             ),
           ),
           if (_hasConflict || _conflictCheckFailed)
-            Padding(
+            // Appears after a pick, so it is announced (#4013).
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Row(
                   children: [
@@ -311,6 +315,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   ],
                 ),
               ),
+            ),
             ),
           Semantics(
             liveRegion: true,

@@ -177,6 +177,11 @@ class SessionRepository extends Repository<Session> {
   /// window-credit rules so there is exactly one.
   static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
+  /// Lesson identity is independent of whether the session has started.
+  /// A non-tutoring session can still carry explicit lesson links (#1518).
+  static bool isLessonSession(Session s) =>
+      s.type == SessionType.tutoring || s.lessonIds.isNotEmpty;
+
   /// Returns per-subject study time (in milliseconds) for today, keyed by
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
@@ -205,6 +210,7 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<bool>> hasSchedulingConflict({
+    required String studentId,
     required DateTime startTime,
     required int durationMinutes,
     String? excludeSessionId,
@@ -213,6 +219,7 @@ class SessionRepository extends Repository<Session> {
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       final all = box.values.toList();
       for (final s in all) {
+        if (s.studentId != studentId) continue;
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
         final sEnd = s.endTime ??
             (s.plannedDurationMinutes != null
@@ -353,6 +360,17 @@ class SessionRepository extends Repository<Session> {
     }, context: 'clearAll');
   }
 
+  /// [getConsecutiveStudyDays] for one student's sessions only.
+  Future<Result<int>> getStudentStudyStreak(
+    String studentId, {
+    Set<DateTime> restDays = const {},
+  }) async =>
+      currentStreakLengthFromSessionsResult(
+        await getByStudent(studentId),
+        _clock.now(),
+        restDays: restDays,
+      );
+
   /// The student's current study streak in days.
   ///
   /// A failed session read is propagated as [Result.failure], never
@@ -360,7 +378,16 @@ class SessionRepository extends Repository<Session> {
   /// (architect-marker: failure-as-empty): consumers must show an
   /// error/unknown state instead of telling the student their streak
   /// is zero.
-  Future<Result<int>> getConsecutiveStudyDays() async {
+  ///
+  /// [restDays] are the active plan's planned rest days (see
+  /// [PersonalLearningPlan.restDays]): they are neutral in the walk, so
+  /// a rest day without study neither breaks nor extends the run
+  /// (#3958). Callers that cannot read the plan keep the default empty
+  /// set - a failed plan read must fall back to today's behaviour, never
+  /// to a zeroed streak.
+  Future<Result<int>> getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
     // Canonical streak semantics (#351/#979): today-or-yesterday
     // anchor and real-study qualifying days live in study_streak.dart,
     // and a failed session read propagates as Result.failure via
@@ -369,6 +396,7 @@ class SessionRepository extends Repository<Session> {
     return currentStreakLengthFromSessionsResult(
       await getAll(),
       _clock.now(),
+      restDays: restDays,
     );
   }
 }

@@ -155,7 +155,7 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
     for (final key in _profile.keys) {
       final value = _profile[key];
       if (value is UserProfile) {
-        _profile['current_profile'] = value.id;
+        // #1130: reads never persist an adopted pointer.
         return Result.success(value);
       }
     }

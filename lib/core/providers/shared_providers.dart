@@ -1,9 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/config/locale_config.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -197,14 +195,18 @@ class SettingsController extends StateNotifier<SettingsBox> {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
+    // #2679: the write succeeded, so reflect it in state before the
+    // best-effort reload. A failed reload must not snap the UI back to the
+    // pre-update value for a change that is already persisted.
+    if (mounted) state = effectiveUpdate.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       if (mounted) state = settingsResult.data!;
       return Result.success(null);
     } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
-      return Result.failure(settingsResult.error);
+      _logger.w('Error loading settings after update (kept the saved values): ${settingsResult.error}');
     }
+    return Result.success(null);
   }
 
   Future<Result<void>> saveApiKey(String key) async {
@@ -274,26 +276,23 @@ Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
   return resolved;
 }
 
+/// The single reactive locale source.
+///
+/// Startup resolves the persisted profile language through
+/// [SettingsRepository.getProfileData] (never by reading a Hive box here)
+/// and seeds it with [setInitialLanguageCode]; the app invalidates this
+/// provider once startup resolves, so a locale read on the first frame is
+/// refreshed to the persisted one without visiting the Profile screen.
 final localeProvider = StateProvider<Locale>((ref) {
   try {
-    if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
-    }
-    if (Hive.isBoxOpen(HiveBoxNames.profile)) {
-      final box = Hive.box(HiveBoxNames.profile);
-      final lang = box.get('language', defaultValue: '') as String;
-      if (lang.isNotEmpty) {
-        return _resolveSupportedLocale(lang, 'saved profile');
-      }
+    final initialCode = _initialLanguageCode;
+    if (initialCode != null && initialCode.isNotEmpty) {
+      return _resolveSupportedLocale(initialCode, 'initial language');
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    for (final supported in AppLocalizations.supportedLocales) {
-      if (supported.languageCode == deviceLocale.languageCode) {
-        return supported;
-      }
-    }
+    return AppLocale.fromLocale(deviceLocale).locale;
   } catch (e) {
-    _localeLogger.w('Failed to get device locale', e);
+    _localeLogger.w('Failed to resolve locale', e);
   }
   _localeLogger.w('Falling back to en locale');
   return const Locale('en');

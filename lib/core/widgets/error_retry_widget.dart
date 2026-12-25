@@ -73,7 +73,7 @@ class ErrorRetryWidget extends StatelessWidget {
                                 size: retryIconSize,
                               ),
                             )
-                          : const Icon(Icons.refresh),
+                          : Icon(Icons.refresh, size: retryIconSize),
                       label: Text(
                         retrying
                             ? l10n?.retrying ?? 'Retrying...'

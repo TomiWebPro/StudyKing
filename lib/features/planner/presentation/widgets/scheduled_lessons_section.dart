@@ -56,11 +56,9 @@ class ScheduledLessonsSection extends ConsumerWidget {
                   ),
                 ),
                 subtitle: Text(
-                  l10n.lessonTimeStatus(
-                    lesson.topicId ?? '',
-                    l10n.lessonDateTime(date, time),
-                    isCompleted ? ', ${l10n.completed}' : '',
-                  ),
+                  // The title already names the lesson; no internal id (#242).
+                  '${l10n.lessonDateTime(date, time)}'
+                  '${isCompleted ? ', ${l10n.completed}' : ''}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 trailing: isCompleted

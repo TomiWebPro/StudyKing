@@ -222,14 +222,40 @@ void main() {
         expect(states, [true, false]);
         expect(service.isListening, isFalse);
 
-        // A recognition error must still reach the error stream.
+        // A transient recognition error must still reach the error
+        // stream, but must not disable the engine (#3964): the mobile
+        // implementations report every error as permanent, so one silent
+        // turn would otherwise kill voice input until an app restart.
         await simulateSttEvent(
           'notifyError',
-          '{"errorMsg": "error_audio", "permanent": false}',
+          '{"errorMsg": "error_audio", "permanent": true}',
         );
         await settle();
         expect(errors, contains('Speech recognition error'));
+        expect(service.isAvailable, isTrue);
+        expect(service.isListening, isFalse);
+
+        // The engine stays usable: a retry can start listening again.
+        final restarted = await service.startListening();
+        expect(restarted.isSuccess, isTrue);
+        expect(service.isListening, isTrue);
+
+        // A permission error is the one kind that must disable the
+        // engine: retrying without the permission cannot succeed.
+        await simulateSttEvent(
+          'notifyError',
+          '{"errorMsg": "error_insufficient_permissions", "permanent": true}',
+        );
+        await settle();
         expect(service.isAvailable, isFalse);
+        expect(service.isListening, isFalse);
+        expect(
+          errors,
+          contains('Microphone permission is required. Please grant access.'),
+        );
+
+        final retried = await service.startListening();
+        expect(retried.isFailure, isTrue);
       });
 
       test('dispose drops late recognition events instead of crashing closed streams',

@@ -19,7 +19,18 @@ extension QuestionGrading on LlmAnswerEvaluator {
       final result = await switch (question.type) {
         QuestionType.audioRecording => evaluateAudioRecording(answer, key),
         QuestionType.fileUpload => evaluateFileUpload(answer, key),
-        QuestionType.graphDrawing => evaluateGraphDrawing(answer, key),
+        QuestionType.graphDrawing
+            when LlmAnswerEvaluator.imageMimeType(answer) != null =>
+          evaluateGraphDrawing(answer, key),
+        // A typed description (keyboard path) is not an image: grade it as
+        // text instead of handing it to the multimodal client as base64.
+        QuestionType.graphDrawing => evaluateTextAnswer(
+          question: question.text,
+          options: question.options,
+          kind: question.type.name,
+          answer: answer,
+          markscheme: key,
+        ),
         QuestionType.canvas
             when LlmAnswerEvaluator.imageMimeType(answer) != null =>
           evaluateGraphDrawing(answer, key),

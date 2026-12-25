@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 
 void main() {
+  test('the word bearer in prose is left alone (#4042)', () {
+    const prose = 'the bearer of bad news holds bearer certificates';
+    expect(redactKeyShapedText(prose), prose);
+    expect(redactKeyShapedText('Bearer sk-abc123'), isNot(contains('abc123')));
+  });
+
   group('redactApiKeyValues', () {
     test('replaces a double-quoted apiKey value with the redacted marker', () {
       const input = '{"provider":"openAI","apiKey":"sk-live-secret-381"}';
