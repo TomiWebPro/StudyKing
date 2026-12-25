@@ -175,6 +175,11 @@ final bulkIngestionServiceProvider =
   final idleExecutor = ref.watch(idleExecutorProvider);
   final service = BulkIngestionService(
     pipeline: pipeline,
+    // Resolve the live pipeline per queued job (#4066): contentPipelineProvider
+    // rebuilds on locale/model/OCR-mode switches and disposes the previous
+    // extractors (closing their HTTP clients), while this service must stay
+    // stable for the container lifetime (#1983).
+    pipelineResolver: () => ref.read(contentPipelineProvider),
     idleExecutor: idleExecutor,
     boxOpener: ref.read(bulkIngestionBoxOpenerProvider),
   );

@@ -1046,6 +1046,46 @@ void main() {
       });
 
       test(
+          'locale change keeps the service but resolves the live pipeline '
+          'per job (#4066, #1983)', () async {
+        final container = buildContainer();
+        addTearDown(container.dispose);
+
+        final serviceBefore = container.read(bulkIngestionServiceProvider);
+        final pipelineBefore = container.read(contentPipelineProvider);
+        expect(
+          identical(serviceBefore.resolvePipelineForNextJob(), pipelineBefore),
+          isTrue,
+        );
+
+        // A language switch rebuilds contentPipelineProvider (it watches
+        // localeProvider), which disposes the previous document extractor and
+        // closes its OCR/transcription HTTP clients.
+        container.read(localeProvider.notifier).state = const Locale('es');
+
+        final pipelineAfter = container.read(contentPipelineProvider);
+        expect(
+          identical(pipelineBefore, pipelineAfter),
+          isFalse,
+          reason: 'the locale switch must rebuild the pipeline',
+        );
+        expect(
+          identical(serviceBefore.resolvePipelineForNextJob(), pipelineAfter),
+          isTrue,
+          reason: 'queued bulk jobs must run on the live pipeline, never the '
+              'captured one whose extractor clients are closed (#4066)',
+        );
+        expect(
+          identical(
+            container.read(bulkIngestionServiceProvider),
+            serviceBefore,
+          ),
+          isTrue,
+          reason: 'the service itself must stay stable (#1983)',
+        );
+      });
+
+      test(
           'a failed jobs-box open is exposed on the stable service '
           '(#4120, #1983)', () async {
         final container = buildContainer(
