@@ -43,6 +43,10 @@ class _FakeTopicRepository extends TopicRepository {
   // The seed flow writes through the atomic batch; keep it in memory so
   // the widget test exercises the screen flow without a Hive box.
   @override
+  Future<Result<List<Topic>>> getAll() async =>
+      Result.success(storage.values.toList());
+
+  @override
   Future<Result<void>> putAllAtomically(List<Topic> topics) async {
     final failure = _guardWrite();
     if (failure != null) return failure;

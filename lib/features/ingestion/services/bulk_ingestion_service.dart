@@ -1,5 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/enums.dart';
@@ -238,6 +238,32 @@ class BulkIngestionJob {
       orElse: () => BulkJobStatus.pending,
     );
   }
+
+  static final Logger _logger = const Logger('BulkIngestionJob');
+
+  /// Source ids still owned by a non-terminal persisted job entry (#3739).
+  ///
+  /// Startup source reconciliation must not mark these failed: the job is
+  /// restored and keeps working on them. Entries that cannot be decoded are
+  /// skipped (a single malformed record must not hide every other queued
+  /// job), so the returned keep-set errs on the side of keeping sources.
+  static Set<String> queuedSourceIds(Iterable<dynamic> persistedJobs) {
+    final ids = <String>{};
+    for (final entry in persistedJobs) {
+      if (entry is! Map) continue;
+      try {
+        final job = BulkIngestionJob.fromPersistJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (job.isCompleted || job.isFailed || job.isCancelled) continue;
+        final sourceId = job.sourceId;
+        if (sourceId != null && sourceId.isNotEmpty) ids.add(sourceId);
+      } catch (e) {
+        _logger.w('Skipping unreadable persisted bulk ingestion job', e);
+      }
+    }
+    return ids;
+  }
 }
 
 /// Manages bulk ingestion of study materials (PDFs, notes, etc.) through a
@@ -255,7 +281,23 @@ class BulkIngestionJob {
 class BulkIngestionService extends ChangeNotifier {
   static final Logger _logger = const Logger('BulkIngestionService');
 
+  /// Pipeline used when no [pipelineResolver] is attached (tests and callers
+  /// that own a single pipeline).
   final ContentPipeline _pipeline;
+
+  /// Resolves the current pipeline for each queued job (#4066).
+  ///
+  /// The pipeline provider rebuilds when volatile inputs change (locale,
+  /// model router, OCR mode) and Riverpod disposes the previous extractors,
+  /// closing their HTTP clients. A long-lived service must therefore resolve
+  /// the live pipeline per job instead of capturing one for the container
+  /// lifetime - while the service itself stays stable (#1983).
+  final ContentPipeline Function()? _pipelineResolver;
+
+  /// The pipeline each in-flight job runs on, keyed by job id (#4066), so a
+  /// cancel signals the instance that owns the run even after a switch.
+  final Map<String, ContentPipeline> _runningPipelines = {};
+
   final IdleExecutor _idleExecutor;
 
   /// Maximum automatic retries per file before marking as permanently failed.
@@ -273,6 +315,12 @@ class BulkIngestionService extends ChangeNotifier {
   static const int estimatedIngestionOutputTokens = 2000;
 
   final List<BulkIngestionJob> _jobs = [];
+
+  /// Removes this service's [TaskReconstructor] from [_idleExecutor]. Replaced
+  /// on every [init] and released by [dispose] (issue #2214), so repeated
+  /// provider builds cannot grow the executor's registry and a disposed
+  /// service is never consulted again.
+  VoidCallback? _taskReconstructorDisposer;
 
   List<BulkIngestionJob> get jobs => List.unmodifiable(_jobs);
 
@@ -319,11 +367,19 @@ class BulkIngestionService extends ChangeNotifier {
 
   BulkIngestionService({
     required ContentPipeline pipeline,
+    ContentPipeline Function()? pipelineResolver,
     required IdleExecutor idleExecutor,
     Future<Box<dynamic>> Function(String name)? boxOpener,
   })  : _pipeline = pipeline,
+        _pipelineResolver = pipelineResolver,
         _idleExecutor = idleExecutor,
         _boxOpener = boxOpener ?? HiveInitializer.box<dynamic>;
+
+  /// The pipeline the next job will run on (#4066): the live resolved
+  /// instance when a resolver is attached, otherwise the captured one.
+  @visibleForTesting
+  ContentPipeline resolvePipelineForNextJob() =>
+      _pipelineResolver?.call() ?? _pipeline;
 
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
@@ -463,7 +519,12 @@ class BulkIngestionService extends ChangeNotifier {
   /// pending/deferred. This is what lets a deferred bulk upload resume after
   /// the process restarts (Vision Next-Term §4.2).
   void _registerTaskReconstructor() {
-    _idleExecutor.addTaskReconstructor((task) {
+    // init() runs on every provider build: release the previous registration
+    // and tag the new one with `owner: this` so the executor replaces it
+    // instead of accumulating closures for the process lifetime (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer =
+        _idleExecutor.addTaskReconstructor((task) {
       if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return null;
       final jobId = task.jobId;
       if (jobId == null) return null;
@@ -481,7 +542,7 @@ class BulkIngestionService extends ChangeNotifier {
       if (!job.isPending) return null;
       final jobToProcess = job;
       return () => IdleTask.runPrep(() => _processJob(jobToProcess));
-    });
+    }, owner: this);
   }
 
   /// Registers a cancellation handler that mirrors a portal cancel of a
@@ -590,8 +651,12 @@ class BulkIngestionService extends ChangeNotifier {
     // Each execution gets its own token (#484): a cancel aimed at this run
     // can never leak into a retry or into another job's run, and a run that
     // was cancelled stays cancelled.
+    // Resolve the live pipeline per job (#4066): the captured one may hold
+    // extractors whose HTTP clients were closed by a locale/model rebuild.
+    final pipeline = _pipelineResolver?.call() ?? _pipeline;
     final runToken = PipelineCancelToken();
     _runningRunTokens[job.id] = runToken;
+    _runningPipelines[job.id] = pipeline;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -601,7 +666,7 @@ class BulkIngestionService extends ChangeNotifier {
       final Result<Source> result;
 
       if (job.fullPipeline) {
-        result = await _pipeline.processFullPipeline(
+        result = await pipeline.processFullPipeline(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -625,7 +690,7 @@ class BulkIngestionService extends ChangeNotifier {
           cancelToken: runToken,
         );
       } else {
-        result = await _pipeline.processUpload(
+        result = await pipeline.processUpload(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -670,6 +735,7 @@ class BulkIngestionService extends ChangeNotifier {
       return {'success': true};
     } finally {
       _runningRunTokens.remove(job.id);
+      _runningPipelines.remove(job.id);
       notifyListeners();
       _persistJobs();
     }
@@ -793,7 +859,9 @@ class BulkIngestionService extends ChangeNotifier {
     // run at its next cancellation checkpoint (#484).
     final runToken = _runningRunTokens[job.id];
     if (runToken != null) {
-      _pipeline.cancelRun(runToken);
+      // Signal the instance that owns this run (#4066): after a locale/model
+      // switch it is the resolved pipeline, not the captured one.
+      (_runningPipelines[job.id] ?? _pipeline).cancelRun(runToken);
     }
     notifyListeners();
     _persistJobs();
@@ -840,6 +908,10 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
+    // Release the executor registration: a disposed service must never be
+    // consulted to reconstruct idle tasks again (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer = null;
     // NOTE (#840): `_idleExecutor` is the shared executor owned by
     // `idleExecutorProvider`, which creates and disposes it. This service
     // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a

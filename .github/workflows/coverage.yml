@@ -129,3 +129,8 @@ jobs:
       - name: Test convention checks (report-only ratchet, #908)
         continue-on-error: true
         run: bash scripts/check_test_conventions.sh
+
+      # Blocking: every GitHub Action in .github/workflows must be pinned to
+      # a full commit SHA (supply-chain hardening, #3844).
+      - name: Workflow actions pinned to commit SHAs (#3844)
+        run: bash scripts/check_workflow_actions.sh

@@ -2,7 +2,8 @@
 //
 // Renders the frames between two plates. A name that ends in `.jpg` gets a
 // quick look instead: every fourth frame, small, side by side; a sixth
-// argument picks other frames, such as `10,12,14`.
+// argument picks other frames, such as `10,12,14`. With `--gpu` at the end a
+// graphics card follows the light, and the processor does the rest.
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -11,9 +12,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+import 'package:r99_plates/baked.dart';
 import 'package:r99_plates/film.dart';
+import 'package:r99_plates/gpu.dart';
 import 'package:r99_plates/jpeg.dart';
 import 'package:r99_plates/morph.dart';
+import 'package:r99_plates/scenes.dart';
 import 'package:r99_plates/tracer.dart';
 
 const double aspect = 16 / 9;
@@ -25,8 +29,9 @@ const double aspect = 16 / 9;
 const Crop stage = (left: 0.33, top: 0.05, width: 0.33, height: 0.67);
 const int frames = 73;
 
-/// The most a film may weigh.
-const int budget = 880 * 1024;
+/// What a film should weigh, and what it may weigh if it had to be coarser than
+/// [plain] otherwise. By day the plaster is light and full of grain.
+const int budget = 880 * 1024, limit = 950 * 1024, plain = 34;
 
 /// Things that stand are looked at; things on the move are not that sharp. So
 /// frames are finest at both ends, 1 there and 0 on the way, and get there in
@@ -56,6 +61,21 @@ double _shutter(double u) => u < 3 / 14
     ? 0.5 - math.sqrt(0.42 * (1 - u))
     : 0.7 * (u - 0.5);
 
+/// The first frame is the first plate, and the last one the second.
+bool _rests(int f) => f == 0 || f == frames - 1;
+
+/// What the frame [f] sees while the shutter is open.
+List<Scene> _scenes(Morph morph, int f) {
+  final dice = math.Random(f);
+  return [
+    for (var m = 0; m < (_rests(f) ? 1 : moments); m++)
+      morph.at(
+        (f + (_rests(f) ? 0 : _shutter((m + 0.5) / moments))) / (frames - 1),
+        dice: dice.nextDouble(),
+      ),
+  ];
+}
+
 Exposure _trace(
   String from,
   String to,
@@ -63,29 +83,24 @@ Exposure _trace(
   int f,
   (int, int) size,
   int spp,
+  int baked,
 ) {
+  Baked.use(baked);
   final (w, h) = size;
   final out = List.generate(3, (_) => Float32List(w * h));
   final seen = Float32List(w * h * 10);
-  final morph = Morph(from, to, day);
-  // The first frame is the first plate, and the last one the second.
-  final rests = f == 0 || f == frames - 1;
-  final dice = math.Random(f);
   final tracers = [
-    for (var m = 0; m < (rests ? 1 : moments); m++)
-      Tracer(
-        morph.at(
-          (f + (rests ? 0 : _shutter((m + 0.5) / moments))) / (frames - 1),
-          dice: dice.nextDouble(),
-        ),
-        f * 7919 + m * 101 + 13,
-      ),
+    for (final (m, scene) in _scenes(Morph(from, to, day), f).indexed)
+      Tracer(scene, f * 7919 + m * 101 + 13),
   ];
   for (var y = 0; y < h; y++) {
     for (var x = 0; x < w; x++) {
       final i = y * w + x;
       final mine = (x % 2 * 2 + y % 2 + 0.5) / 4;
       var n = spp;
+      for (final tracer in tracers) {
+        tracer.begin(tracer == tracers.first ? null : tracers.first);
+      }
       for (var s = 0; s < n; s++) {
         final u = (s % spp + mine) / spp;
         final tracer = tracers[(u * tracers.length).floor()];
@@ -93,6 +108,8 @@ Exposure _trace(
           stage.left + (x + tracer.rng.next()) / w * stage.width,
           stage.top + (y + tracer.rng.next()) / h * stage.height,
           aspect,
+          // Every moment has a tracer of its own, so none can count for all.
+          s,
         );
         // A glint in glass is rare and bright: it takes more to be smooth.
         if (tracer.glassy) n = spp * 5;
@@ -151,8 +168,9 @@ Exposure Function() _tracing(
   int f,
   (int, int) size,
   int spp,
+  int baked,
 ) =>
-    () => _trace(from, to, day, f, size, spp);
+    () => _trace(from, to, day, f, size, spp, baked);
 
 T Function() _developing<T>(
   Exposure frame,
@@ -167,7 +185,7 @@ T Function() _developing<T>(
 img.Image _asItIs(img.Image picture) => picture;
 
 const List<int> _qualities = [
-  70, 67, 64, 61, 58, 55, 52, 49, 46, 43, 40, 37, 34, //
+  70, 67, 64, 61, 58, 55, 52, 49, 46, 43, 40, 37, 34, 31, 28, 25, //
 ];
 
 /// A frame in all qualities, better at both ends of the film.
@@ -182,12 +200,22 @@ List<Uint8List> Function(img.Image) _written(int f) => (picture) {
 /// How much the frames beside a frame count.
 const Map<int, double> _beside = {-2: 1 / 6, -1: 2 / 3, 1: 2 / 3, 2: 1 / 6};
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> all) async {
+  final args = [
+    for (final a in all)
+      if (a != '--gpu') a,
+  ];
   final from = args[0], to = args[1], day = args[2] == 'day';
   final spp = int.parse(args[3]);
   final look = args[4].endsWith('.jpg');
   final clock = Stopwatch()..start();
+  final card = all.contains('--gpu')
+      ? await CardFilm.open(from, to, day, log: stdout.writeln)
+      : null;
+  final baked = card == null ? await bakeRoom() : 0;
   final pool = _Pool();
+  // The card does one frame after the other.
+  Future<void> busy = Future.value();
 
   final todo = !look
       ? [for (var f = 0; f < frames; f++) f]
@@ -200,7 +228,20 @@ Future<void> main(List<String> args) async {
         final size = look ? small : _sizeOf(f);
         // Where nothing moves, twice the light costs little and shows.
         final light = look ? spp : (spp * (1 + _fineness(f))).round();
-        return pool.run(_tracing(from, to, day, f, size, light));
+        if (card == null) {
+          return pool.run(_tracing(from, to, day, f, size, light, baked));
+        }
+        final done = busy.then(
+          (_) => card.frame(
+            _scenes(card.morph, f),
+            stage,
+            size,
+            light,
+            seed: f * 7919 + 13,
+          ),
+        );
+        busy = done;
+        return done;
       }(),
   };
   final left = {
@@ -256,7 +297,7 @@ Future<void> main(List<String> args) async {
     var film = Uint8List(0);
     for (final (i, q) in _qualities.indexed) {
       film = bindFilm([for (final frame in written) frame[i]]);
-      if (film.length > budget) continue;
+      if (film.length > (q > plain ? budget : limit)) continue;
       stdout.write('quality $q, ');
       break;
     }

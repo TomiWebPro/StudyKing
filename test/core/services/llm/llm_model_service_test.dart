@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -466,6 +467,22 @@ void main() {
 
   group('ModelListingService', () {
     group('fetchAvailableModels', () {
+      test('a stalled catalog request returns a timeout failure (#3425)',
+          () async {
+        final stalled = Completer<http.Response>();
+        final client = _FakeHttpClient()..handler = (_) => stalled.future;
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 50),
+        );
+
+        final result = await service.fetchAvailableModels()
+            .timeout(const Duration(seconds: 2));
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.timeout);
+      });
+
       test('returns list of models on success', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {

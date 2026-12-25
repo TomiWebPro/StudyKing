@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
@@ -816,6 +817,81 @@ void main() {
       expect(filtered.last.id, equals('r1'));
     });
 
+    // #1831: _saveToBox must snapshot _records before its awaited puts, so a
+    // recordUsage landing mid-save cannot throw ConcurrentModificationError
+    // and truncate the box after the clear.
+    test('recording usage while a save is in flight persists every record',
+        () async {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      const baseCount = 50;
+      for (var i = 0; i < baseCount; i++) {
+        meter.recordUsage(
+          id: 'base-$i',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+        );
+      }
+      await meter.persistenceComplete;
+
+      // Trigger one save, capture only its chain link, then mutate while it
+      // is writing. Awaiting the captured link waits for that save alone
+      // (not the chained repair saves the mutations schedule).
+      meter.recordUsage(
+        id: 'trigger',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 1,
+        outputTokens: 1,
+      );
+      final firstSave = meter.persistenceComplete;
+      final midSaveMutation = Future<void>.delayed(Duration.zero, () {
+        meter.recordUsage(
+          id: 'mid-save-1',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+        );
+        meter.recordUsage(
+          id: 'mid-save-2',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+        );
+      });
+
+      await firstSave;
+      await midSaveMutation;
+
+      // No persistence failure (in particular no ConcurrentModificationError
+      // from iterating the live list) may be logged for the interleaving.
+      final failures = lines
+          .whereType<String>()
+          .where((l) => l.contains('Failed to persist usage records'));
+      expect(failures, isEmpty,
+          reason: 'mid-save mutation must not abort the in-flight save');
+
+      // Once every scheduled save drains, every record — including the
+      // mid-save ones — is present after reload.
+      await meter.persistenceComplete;
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      // No exact-length assertion: the box is shared process-wide and the
+      // earlier 1000-record-cap test leaves background saves draining into
+      // it, so foreign records may legitimately be present too.
+      expect(
+        reloaded.getRecords().map((r) => r.id),
+        containsAll(<String>['base-0', 'base-49', 'trigger', 'mid-save-1', 'mid-save-2']),
+      );
+    });
+
     test(
         'reattributeUsageTaskType moves matching entries without duplicating them (#1289)',
         () {
@@ -946,6 +1022,7 @@ void main() {
       expect(matched, equals(0));
       expect(notified, equals(0));
       expect(meter.getTotalTokensPerTaskType()['tutor'], equals(15));
+
     });
 
     group('per-model cost (#393)', () {

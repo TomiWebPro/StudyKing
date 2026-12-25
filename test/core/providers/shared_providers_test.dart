@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -10,14 +13,19 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/main.dart' as app;
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+
+final _logger = Logger('SharedProvidersTest');
 
 class _FakeSettingsRepository extends SettingsRepository {
   SettingsBox _settings = SettingsBox();
@@ -101,6 +109,26 @@ class _ControlledSettingsRepository extends SettingsRepository {
   }
 }
 
+/// Repository whose write succeeds but whose follow-up read fails, so the
+/// controller must keep the saved values in state (#2679).
+class _WriteThenFailReadSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  bool _failNextRead = false;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    if (_failNextRead) return Result.failure('read failed after write');
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _settings = update.applyTo(_settings);
+    _failNextRead = true;
+    return Result.success(null);
+  }
+}
+
 /// Repository whose [getSettings] stays pending until the test completes it,
 /// while every write succeeds immediately: lets a test dispose a controller
 /// mid-operation and then complete the in-flight reload (#624).
@@ -174,6 +202,66 @@ void main() {
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
         expect(container.read(localeProvider), const Locale('es'));
+      });
+
+      group('startup ordering', () {
+        late String hivePath;
+
+        setUpAll(() {
+          try {
+            Hive.registerAdapter(UserProfileAdapter());
+          } catch (e, st) {
+            _logger.w('UserProfileAdapter already registered: $e', e, st);
+          }
+        });
+
+        setUp(() async {
+          hivePath =
+              (await Directory.systemTemp.createTemp('shared_providers_'))
+                  .path;
+          Hive.init(hivePath);
+        });
+
+        tearDown(() async {
+          await Hive.close();
+          if (hivePath.isNotEmpty) {
+            await Directory(hivePath).delete(recursive: true);
+          }
+        });
+
+        test(
+            'first read while the profile box is closed is refreshed from '
+            'the persisted profile without visiting Profile', () async {
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+
+          // First frame: startup has not opened the profile box yet, so the
+          // provider caches the device fallback.
+          expect(Hive.isBoxOpen(HiveBoxNames.profile), isFalse);
+          expect(container.read(localeProvider), const Locale('en'));
+
+          // Startup opens the box and persists the profile language.
+          final box = await Hive.openBox(HiveBoxNames.profile);
+          final repository = SettingsRepository()..attachBoxes(profile: box);
+          final profile =
+              UserProfile(id: 'profile_1', name: 'Student', language: 'es');
+          expect((await repository.saveProfileData(profile)).isSuccess, isTrue);
+
+          // Startup reads it through the repository (the same source
+          // main.dart uses), resolves the initial language, and the app
+          // invalidates localeProvider once startup resolves.
+          final persisted = await repository.getProfileData();
+          expect(persisted.isSuccess, isTrue);
+          setInitialLanguageCode(
+            app.resolveInitialLanguageCode(
+              persisted.data?.language,
+              const Locale('en'),
+            ),
+          );
+          container.invalidate(localeProvider);
+
+          expect(container.read(localeProvider), const Locale('es'));
+        });
       });
     });
 
@@ -381,6 +469,40 @@ void main() {
         expect(result.error, 'settings box not open');
         expect(repo.savedKey, 'apiKeyBannerDismissedTime');
         expect(repo.savedValue, 42);
+      });
+    });
+
+    group('SettingsController update state (#2679)', () {
+      test('a failed reload after a successful write keeps the new value',
+          () async {
+        final repo = _WriteThenFailReadSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result =
+            await controller.updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // The write succeeded; the failed refresh must not snap back.
+        expect(controller.state.fontSize, 22.0);
+      });
+
+      test('a failed write leaves state unchanged', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result = await controller
+            .updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // _FakeSettingsRepository does not persist the update (it returns
+        // the unchanged box), so the refreshed state is the old value.
+        expect(controller.state.fontSize, 16.0);
       });
     });
 
