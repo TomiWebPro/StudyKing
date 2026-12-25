@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/settings/data/adapters/legacy_safe_settings_box_adapter.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -17,6 +18,7 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 
 final _logger = Logger('SettingsRepoHiveTest');
+
 
 /// In-memory fake profile box for #1130/#1131 tests: can fail selected
 /// puts and delay puts to expose interleavings.
@@ -96,15 +98,34 @@ class _FakeProfileBox implements Box<dynamic> {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A settings box whose reads fail like a corrupt persisted record (#651).
+class _ThrowingReadBox implements Box<dynamic> {
+  _ThrowingReadBox(this._inner);
+
+  final Box<dynamic> _inner;
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      throw SettingsBoxDecodeException(
+          'boldText (HiveField 26): expected bool, got String');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
+}
+
 void main() {
   late String hivePath;
   late SettingsRepository repository;
 
   setUpAll(() {
     try {
-      Hive.registerAdapter(SettingsBoxAdapter());
+      Hive.registerAdapter(LegacySafeSettingsBoxAdapter());
     } catch (e, st) {
-      _logger.w('SettingsBoxAdapter already registered: $e', e, st);
+      _logger.w('LegacySafeSettingsBoxAdapter already registered: $e', e, st);
     }
     try {
       Hive.registerAdapter(UserProfileAdapter());
@@ -594,6 +615,41 @@ void main() {
 
         final stored = box.get('settings');
         expect(stored, isA<Map>());
+      });
+
+      test('a legacy object record is self-healed to a JSON map (#651)', () async {
+        final box = Hive.box(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(
+          apiBaseUrl: 'https://legacy.object',
+          studyRemindersEnabled: false,
+          requestTimeoutSeconds: 60,
+        ));
+        // Close so the record is decoded from disk by the registered adapter
+        // on reopen; while the box stays open Hive serves the cached object
+        // and the legacy-safe read() is never exercised.
+        await box.close();
+
+        final initResult = await repository.init();
+        expect(initResult.isSuccess, isTrue);
+        expect(Hive.box(HiveBoxNames.settings).get('settings'), isA<Map>());
+
+        final result = await repository.getSettings();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.apiBaseUrl, equals('https://legacy.object'));
+        expect(result.data!.studyRemindersEnabled, isFalse);
+        expect(result.data!.requestTimeoutSeconds, equals(60));
+      });
+
+      test('a corrupt persisted record stays a Result failure (#651)', () async {
+        await repository.init();
+        repository.attachBoxes(
+          settings: _ThrowingReadBox(Hive.box(HiveBoxNames.settings)),
+        );
+
+        final result = await repository.getSettings();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('boldText'));
       });
 
       test('migrates legacy raw SR/focus keys into the typed record',
