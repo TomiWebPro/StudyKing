@@ -51,6 +51,22 @@ class _DelayedChatLlmService extends FakeLlmService {
 
   final Duration chatDelay;
   int chatCalls = 0;
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    yield 'Reply';
+  }
 
   @override
   Future<Result<String>> chat({
@@ -148,6 +164,24 @@ class _PartialThenErrorLlmService extends FakeLlmService {
 /// end to end (#420).
 class _SummaryCapturingLlmService extends FakeLlmService {
   final List<String> chatModelIds = [];
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    capturedMemory = memory;
+    yield 'Reply';
+  }
 
   @override
   Future<Result<String>> chat({
@@ -798,6 +832,27 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byIcon(Icons.key), findsOneWidget);
+    });
+
+    testWidgets('API key banner Configure Now meets the 48dp tap target',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+          llmService: llm,
+          showModeNavigation: false,
+        ),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final button = find.widgetWithText(TextButton, 'Configure Now');
+      expect(button, findsOneWidget);
+      final size = tester.getSize(button);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
     });
 
     testWidgets('fallback maps general query correctly', (tester) async {
@@ -1836,7 +1891,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm.capturedModelId, equals('gemini-2.0-flash'));
+      expect(llm.capturedModelId, equals('google/gemini-3.5-flash'));
     });
   });
 

@@ -229,5 +229,22 @@ void main() {
 
       expect(restored.topicConfidence, '');
     });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      writer.writeByte(3); // number of fields
+      writer.writeByte(0);
+      writer.write('src1');
+      writer.writeByte(1);
+      writer.write('Title');
+      writer.writeByte(2);
+      writer.write(999); // out-of-range SourceType index
+
+      final restored = SourceAdapter().read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'src1');
+      expect(restored.type, SourceType.pdf);
+    });
   });
 }

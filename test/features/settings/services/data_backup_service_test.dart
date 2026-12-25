@@ -1,9 +1,11 @@
+import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -17,7 +19,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
-import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -616,6 +618,8 @@ void main() {
     });
 
     group('authenticated backup', () {
+      // Five key derivations of 600000 PBKDF2 rounds each can take more than
+      // the default 30 s in a debug VM.
       test('requires a password and rejects modified ciphertext', () async {
         const name = 'encrypted-roundtrip';
         const password = 'correct password';
@@ -655,7 +659,7 @@ void main() {
           encryptionPassword: password,
         );
         expect(corrupt.error, DataBackupService.decryptionFailed);
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
 
       test('does not silently write a plaintext password-protected backup', () async {
         final result = await service.exportAllData(
@@ -1057,6 +1061,87 @@ void main() {
         );
       });
 
+      test(
+        'restores the usage meter aggregates beside its records',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+          final lifetimeCost = meter.getTotalCost();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          expect(
+            data[HiveBoxNames.llmUsageRecords]!.map((r) => r['_backupKey']),
+            containsAll([
+              'usage-1',
+              LlmUsageMeter.lifetimeAggregatesKey,
+              LlmUsageMeter.windowAggregatesKey,
+            ]),
+          );
+
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: false,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+          expect(
+            usageBox.get(LlmUsageMeter.lifetimeAggregatesKey),
+            isA<Map>(),
+          );
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+          expect(reloaded.getTotalCost(), closeTo(lifetimeCost, 1e-12));
+        },
+      );
+
+      test(
+        'merge restore keeps the usage meter aggregates from the backup',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          // New device: the box is empty, so every backup entry is a
+          // candidate write and none may be skipped as invalid.
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: true,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+        },
+      );
+
       test('rejects a multi-byte String key over 255 bytes (#2389)', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put('existing', 'keep-me');
@@ -1351,6 +1436,54 @@ void main() {
         },
       );
 
+      test(
+        'a two-student backup restores both students under distinct keys (#4024)',
+        () async {
+          if (!Hive.isAdapterRegistered(16)) {
+            Hive.registerAdapter(MasteryStateAdapter());
+          }
+          final mastery = await Hive.openBox<MasteryState>(
+            HiveBoxNames.masteryStates,
+          );
+
+          // The screen reconciled only the backup owner's studentId before
+          // restoring; the other student's record kept its own id and key.
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.masteryStates: [
+                {
+                  '_backupKey': 'student-a_topic-1',
+                  'studentId': 'current-student',
+                  'topicId': 'topic-1',
+                },
+                {
+                  '_backupKey': 'student-b_topic-1',
+                  'studentId': 'student-b',
+                  'topicId': 'topic-1',
+                },
+              ],
+            },
+            merge: false,
+            studentIdRemap: (
+              previousId: 'student-a',
+              currentId: 'current-student',
+            ),
+            deserialize: (boxName, record) => MasteryState(
+              studentId: record['studentId'] as String,
+              topicId: record['topicId'] as String,
+              lastAttempt: DateTime.utc(2026),
+              lastUpdated: DateTime.utc(2026),
+            ),
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 2);
+          expect(mastery.get('current-student_topic-1'), isNotNull);
+          expect(mastery.get('student-b_topic-1'), isNotNull);
+          expect(mastery.get('student-a_topic-1'), isNull);
+        },
+      );
+
       test('names the box and key when one record cannot be deserialized (#1845)',
           () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
@@ -1590,21 +1723,21 @@ void main() {
       test('re-derives backup paths inside the documents directory (#1116)', () {
         expect(
           DataBackupService.resolveTrustedBackupPath('/etc/passwd', '/docs'),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '../../etc/passwd',
             '/docs',
           ),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '/docs/../secret/sk.sk...bak',
             '/docs',
           ),
-          '/docs/sk.sk...bak',
+          path.join(path.normalize('/docs'), 'sk.sk...bak'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath('', '/docs'),
@@ -1899,7 +2032,7 @@ void main() {
         expect(DataBackupService.resolveTrustedBackupPath('   ', '/docs'), isNull);
         expect(
           DataBackupService.resolveTrustedBackupPath(r'C:\Users\evil\backup.sk...', '/docs'),
-          '/docs/backup.sk...',
+          path.join(path.normalize('/docs'), 'backup.sk...'),
         );
       });
 
@@ -2135,6 +2268,24 @@ void main() {
           expect(dependencies.get('t-1')?.topicId, 't-1');
         });
 
+        test('old settings records keep distinct keys (#563)', () async {
+          final settings = await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          final budgetKey = PrepCategory.values.first.taskTypeKey;
+
+          final result = await service.applyRestore({
+            HiveBoxNames.settings: [
+              {'themeMode': 1},
+              {budgetKey: 100},
+              {'id': 'profile-1', 'name': 'Ann'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 3);
+          expect(settings.keys,
+              containsAll(['settings', 'prepBudgetCaps', 'profile-1']));
+        });
+
         test('merge restores legacy records once, then skips them', () async {
           HiveInitializer.registerAdapters();
           final evaluations = await Hive.openBox<QuestionEvaluation>(
@@ -2319,6 +2470,72 @@ void main() {
         expect(await storage.read(key: keyName), isNull);
         expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
         expect(await Hive.boxExists(HiveBoxNames.settings), isFalse);
+      });
+    });
+
+    group('collectAllBoxData sensitive-box exclusion', () {
+      test('excluded export omits profile PII and settings credentials but keeps preferences', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('fontSize', 18.0);
+        await settings.put('apiKey', 'sk-secret');
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {
+          'id': 'p1',
+          'name': 'Ada Lovelace',
+          'studentId': 'student-1',
+          'learningGoal': 'Master analysis',
+        });
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put(1, '{"id":"session-1"}');
+
+        final full = service.collectAllBoxData().data!.boxData;
+        expect(full[HiveBoxNames.settings], isNotEmpty);
+        expect(full[HiveBoxNames.profile], isNotEmpty);
+        expect(full[HiveBoxNames.sessions], hasLength(1));
+
+        final redacted = service
+            .collectAllBoxData(excludeSensitive: true)
+            .data!
+            .boxData;
+        expect(redacted.containsKey(HiveBoxNames.profile), isFalse);
+        // The settings box survives with its preferences: dropping it reset
+        // theme, font, accessibility and prep budget on restore (#2077).
+        final settingsRecords = redacted[HiveBoxNames.settings]!;
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'fontSize'),
+          isTrue,
+        );
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'apiKey'),
+          isFalse,
+        );
+        // Non-sensitive study data is still backed up.
+        expect(redacted[HiveBoxNames.sessions], hasLength(1));
+
+        // The exported archive itself contains no profile field values and
+        // no credential material.
+        final exported = await service.exportAllData(
+          boxData: redacted,
+          compress: false,
+        );
+        final payload = File(exported.data!).readAsStringSync();
+        expect(payload.contains('Ada Lovelace'), isFalse);
+        expect(payload.contains('student-1'), isFalse);
+        expect(payload.contains('Master analysis'), isFalse);
+        expect(payload.contains('sk-secret'), isFalse);
+      });
+
+      test('automatic backup leaves the profile PII box out', () async {
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {'id': 'p1', 'name': 'Ada Lovelace'});
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('fontSize', 18.0);
+
+        final automatic = service.collectAutoBackupBoxData().data!;
+        expect(automatic.boxData.containsKey(HiveBoxNames.profile), isFalse);
+        expect(automatic.boxData[HiveBoxNames.settings], isNotEmpty);
       });
     });
 
@@ -3159,6 +3376,40 @@ void main() {
       });
     });
 
+    group('owner reassignment (#4024)', () {
+      test('moves only the owner and unowned records', () {
+        final data = {
+          'mastery_states': <Map<String, dynamic>>[
+            {'studentId': 'a', 'topicId': 't1'},
+            {'studentId': 'a', 'topicId': 't2'},
+            {'studentId': 'b', 'topicId': 't1'},
+            {'studentId': '', 'topicId': 't3'},
+            {'topicId': 't4'},
+          ],
+        };
+
+        final owner = DataBackupService.backupOwnerId(data);
+        DataBackupService.reassignOwner(data, ownerId: owner!, currentId: 'c');
+
+        expect(owner, 'a');
+        expect(
+          data['mastery_states']!.map((r) => r['studentId']),
+          ['c', 'c', 'b', 'c', null],
+        );
+      });
+
+      test('a backup without any student id has no owner', () {
+        expect(
+          DataBackupService.backupOwnerId({
+            'subjects': [
+              {'id': 's1'},
+            ],
+          }),
+          isNull,
+        );
+      });
+    });
+
     group('embedded student id remap (#1600)', () {
       test('restored focus sessions are readable by the current student',
           () async {
@@ -3202,6 +3453,89 @@ void main() {
         final oldLatest = await repository.getLatest('old-student');
         expect(oldLatest.data!.data, isNull);
       });
+    });
+  });
+
+  group('restore error redaction (#4078)', () {
+    late DataBackupService service;
+
+    setUp(() {
+      service = DataBackupService();
+    });
+
+    /// Captures everything [Logger] prints during the test.
+    List<String> captureLogs() {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+      return logs;
+    }
+
+    File writeFile(String name, String contents) {
+      final file = File(path.join(tempDir.path, name));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      return file..writeAsStringSync(contents);
+    }
+
+    const leakyJson =
+        '{"boxes": {"attempts": [{"id": "a1", "apiKey": "sk-live-SENTINEL"';
+
+    test('a truncated .json backup returns the format sentinel and never '
+        'logs the backup line', () async {
+      final logs = captureLogs();
+      final file = writeFile('truncated.json', leakyJson);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a gzip backup whose payload is not JSON never logs the backup line',
+        () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'truncated.skbak'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes(GZipEncoder().encode(utf8.encode(leakyJson))!);
+
+      final result = await service.restoreData(file.path);
+
+      // Not a backup envelope: the legacy password path is taken, as before.
+      expect(result.error, DataBackupService.passwordRequired);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a non-object .json payload returns the format sentinel', () async {
+      final file = writeFile('list.json', '[1, 2, 3]');
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+    });
+
+    test('invalid UTF-8 in a .json backup returns the format sentinel and '
+        'never logs the backup bytes', () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'invalid_utf8.json'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes([
+        ...utf8.encode('{"boxes": {}, "apiKey": "sk-live-SENTINEL"}'),
+        0xFF,
+      ]);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
     });
   });
 }

@@ -25,6 +25,8 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
     show StudentAttempt;
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/core/services/llm/model_pricing_store.dart'
+    show ModelPricingStore;
 import 'package:studyking/core/services/settings_service.dart'
     show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
@@ -77,9 +79,11 @@ import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
-import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
+import '../../../core/services/llm_usage_meter.dart'
+    show LlmUsageMeter, LlmUsageRecord;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
@@ -136,6 +140,7 @@ class DataBackupService {
   static const decryptionFailed = 'Decryption_failed';
   static const newerSchema = 'Backup_from_newer_schema';
   static const backupTooLarge = 'Backup_too_large';
+  static const invalidBackupFormat = 'Invalid_backup_format';
 
   /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
   /// [File.length] before any bytes are read into memory.
@@ -206,18 +211,31 @@ class DataBackupService {
   /// instead of being dropped silently, so callers can warn before sharing an
   /// incomplete backup (#2210).
   ///
+  /// With [excludeSensitive] the archive carries no personal data (#2262):
+  /// the boxes listed in [HiveBoxNames.piiBackupBoxes] (the profile box:
+  /// name, student id, learning goal, ...) are skipped entirely, up front and
+  /// not reported as skipped, and the settings box keeps the user's
+  /// preferences while every credential entry is removed by
+  /// [stripSensitiveSettings] (#2077). Dropping the whole settings box
+  /// instead reset theme, font, accessibility and prep-budget preferences on
+  /// restore.
+  ///
   /// Individual records that cannot be read or converted no longer abort the
   /// whole collection: they are reported per box in
   /// [BackupSnapshot.unreadableRecords] and every readable record is kept
   /// (#3326). A box whose keys cannot be enumerated joins [skippedBoxes], and
   /// a box that cannot be opened at all still fails the collection with a
   /// [Result] failure naming it.
-  Result<BackupSnapshot> collectAllBoxData() {
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
     final unreadable = <String, List<String>>{};
+    final excluded = excludeSensitive
+        ? HiveBoxNames.piiBackupBoxes
+        : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
+      if (excluded.contains(boxName)) continue;
       if (!Hive.isBoxOpen(boxName)) {
         _logger.w('Backup skipped unavailable box $boxName');
         skipped.add(boxName);
@@ -267,6 +285,11 @@ class DataBackupService {
         }
       }
       if (records.isNotEmpty) data[boxName] = records;
+    }
+    if (excludeSensitive) {
+      // Keep the restorable preferences, drop only credential material
+      // (#2077, #2262).
+      stripSensitiveSettings(data);
     }
     return Result.success(
       BackupSnapshot(
@@ -329,13 +352,16 @@ class DataBackupService {
   /// config, prep budget, ...), and excluding it meant a disaster restore
   /// silently reset all of them (#1568). Credential material
   /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
-  /// are stripped.
+  /// are stripped, and the profile box is left out entirely: auto backups are
+  /// plaintext files and the profile box carries the student's name, student
+  /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
     final boxData = snapshot.boxData;
     stripSensitiveSettings(boxData);
+    boxData.remove(HiveBoxNames.profile);
     final settingsRecords = boxData[HiveBoxNames.settings];
     settingsRecords?.removeWhere((record) {
       final key = record['_backupKey'];
@@ -418,7 +444,8 @@ class DataBackupService {
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
-            (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
+            (HiveBoxNames.settings, _, _, _) =>
+              storedKey ?? _legacySettingsKey(record),
             _ =>
               storedKey ??
                   _legacyRestoreKey(entry.key, record) ??
@@ -463,7 +490,26 @@ class DataBackupService {
             continue;
           }
           if (records.containsKey(key)) {
+            // An old backup's second unidentifiable settings record is
+            // counted as skipped rather than failing everything (#563).
+            if (storedKey == null && entry.key == HiveBoxNames.settings) {
+              skippedRecords++;
+              continue;
+            }
             return Result.failure('Duplicate backup key in ${entry.key}');
+          }
+          if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
+            // Bookkeeping aggregates are stored as plain maps beside the
+            // box's records: keep them verbatim so a restore neither aborts
+            // on them (replace) nor loses them (merge).
+            final value = Map<String, dynamic>.from(record);
+            if (!target.accepts(key, value)) {
+              return Result.failure(
+                'Invalid backup record in ${entry.key} ($key)',
+              );
+            }
+            records[key] = value;
+            continue;
           }
           Object? value;
           try {
@@ -554,6 +600,20 @@ class DataBackupService {
     };
   }
 
+  /// Which entry of the settings box a record without a stored key came
+  /// from, judged by its fields (#563).
+  static String _legacySettingsKey(Map<String, dynamic> record) {
+    final budgetKeys = {
+      for (final category in PrepCategory.values) category.taskTypeKey,
+    };
+    if (record.isNotEmpty && record.keys.every(budgetKeys.contains)) {
+      return 'prepBudgetCaps';
+    }
+    final id = record['id'];
+    if (id is String && id.isNotEmpty && record.containsKey('name')) return id;
+    return 'settings';
+  }
+
   /// Deterministic key for a pre-`_backupKey` mastery metric row.
   ///
   /// Metrics are appended with Hive's auto-increment int keys, so the
@@ -569,6 +629,42 @@ class DataBackupService {
     if (date is! String || date.isEmpty) return null;
     return 'metric_${studentId}_${topicId}_${date}_'
         '${record['previousAccuracy']}_${record['currentAccuracy']}';
+  }
+
+  /// The student a backup belongs to: the id most of its records carry, `''`
+  /// when records have only empty ids, null when none has an id at all.
+  static String? backupOwnerId(
+    Map<String, List<Map<String, dynamic>>> data,
+  ) {
+    final counts = <String, int>{};
+    var sawEmpty = false;
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is! String) continue;
+      if (id.isEmpty) {
+        sawEmpty = true;
+      } else {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+    }
+    if (counts.isEmpty) return sawEmpty ? '' : null;
+    return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
+  /// Moves the owner's records, and unowned ones, to [currentId]. Records of
+  /// other students keep their id: rewriting them too collapses two profiles
+  /// onto the same storage keys (#4024).
+  static void reassignOwner(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required String ownerId,
+    required String currentId,
+  }) {
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is String && (id == ownerId || id.isEmpty)) {
+        record['studentId'] = currentId;
+      }
+    }
   }
 
   /// Rewrites a validated restore [storedKey] from the previous student id to
@@ -682,6 +778,7 @@ class DataBackupService {
       'firstFocusVisit',
       'dailyReminderEnabled',
       'weeklyDigestEnabled',
+      'experimentalModeEnabled',
     ])
       key: _isBool,
     for (final key in <String>[
@@ -691,6 +788,7 @@ class DataBackupService {
       'apiBaseUrl',
       'selectedModel',
       'ocrMode',
+      'uiStyle',
       'lastLlmError',
       SettingsService.mentorLastCheckinKey,
       // ISO timestamps persisted by EngagementScheduler.
@@ -700,6 +798,8 @@ class DataBackupService {
       'daily_evening_check_last_run',
       // PrepBudgetWindow.name, parsed back by PrepBudgetWindow.fromName.
       'prepBudgetWindow',
+      // Student the scheduler's cadence markers belong to (#3934).
+      'engagement_marker_student',
     ])
       key: _isString,
     // Remaining PrepBudgetRepository keys.
@@ -714,6 +814,9 @@ class DataBackupService {
     // Written by PrepBudgetRepository.save as List<String> and read back as
     // a List filtered to Strings (prep_budget_repository.dart).
     'prepBudgetDisabledSubjects': _isStringList,
+    // JSON-encoded {modelId: {input, output, cache}} map persisted by
+    // ModelPricingStore (#393) and decoded back into a Map on restore.
+    ModelPricingStore.storageKey: _isString,
   };
 
   static bool _isInt(Object? _, Object? value) => value is int;
@@ -736,6 +839,21 @@ class DataBackupService {
       value is bool ||
       value is DateTime ||
       value is Map;
+
+  /// Fixed storage keys under which a box keeps bookkeeping entries beside
+  /// its records. They are aggregates, not records, so restore writes the
+  /// persisted map back verbatim instead of decoding it as a record.
+  ///
+  /// [LlmUsageMeter] persists lifetime and rolling-window totals under these
+  /// keys so prep-budget caps survive raw-record eviction (#394); decoding
+  /// them as [LlmUsageRecord] would abort a replace restore and silently
+  /// drop them in merge mode.
+  static const Map<String, Set<String>> _opaqueEntryKeys = {
+    HiveBoxNames.llmUsageRecords: {
+      LlmUsageMeter.lifetimeAggregatesKey,
+      LlmUsageMeter.windowAggregatesKey,
+    },
+  };
 
   /// The single source of truth for what a box opened as `Box<dynamic>` may
   /// contain. Hive carries no element type for those boxes, so without this
@@ -823,12 +941,10 @@ class DataBackupService {
   static String? deriveBackupStudentId(
     Map<String, List<Map<String, dynamic>>> data,
   ) {
-    for (final records in data.values) {
-      for (final record in records) {
-        final studentId = record['studentId'];
-        if (studentId is String && studentId.isNotEmpty) return studentId;
-      }
-    }
+    // The id most records carry, so one stray record of another student
+    // does not decide who owns the backup (#4024).
+    final owner = backupOwnerId(data);
+    if (owner != null && owner.isNotEmpty) return owner;
     for (final entry in data.entries) {
       for (final record in entry.value) {
         final storedKey = record['_backupKey'];
@@ -1588,7 +1704,12 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          data = jsonDecode(utf8.decode(decoded)) as Map<String, dynamic>;
+          final decodedJson = _decodeBackupJson(
+            utf8.decode(decoded),
+            'Encrypted backup payload',
+          );
+          if (decodedJson == null) return Result.failure(invalidBackupFormat);
+          data = decodedJson;
         } else {
           // No declared magic: either a plain gzip backup or a legacy CBC
           // ciphertext. The legacy IV is random, so its first bytes can
@@ -1605,10 +1726,15 @@ class DataBackupService {
               );
               return Result.failure(backupTooLarge);
             }
-            final decoded = jsonDecode(utf8.decode(plainBytes));
-            if (decoded is Map<String, dynamic>) plain = decoded;
+            plain = _decodeBackupJson(
+              utf8.decode(plainBytes),
+              'Backup payload',
+            );
           } catch (e) {
-            _logger.w('Backup payload is not gzip-compressed JSON', e);
+            _logger.w(
+              'Backup payload is not gzip-compressed JSON '
+              '(${_safeErrorSummary(e)})',
+            );
           }
           if (plain != null && _isBackupEnvelope(plain)) {
             data = plain;
@@ -1636,10 +1762,15 @@ class DataBackupService {
                 );
                 return Result.failure(backupTooLarge);
               }
-              final json = jsonDecode(utf8.decode(decoded));
-              if (json is Map<String, dynamic>) legacy = json;
+              legacy = _decodeBackupJson(
+                utf8.decode(decoded),
+                'Legacy backup payload',
+              );
             } catch (e) {
-              _logger.w('Failed to decode legacy backup payload', e);
+              _logger.w(
+                'Failed to decode legacy backup payload '
+                '(${_safeErrorSummary(e)})',
+              );
             }
             if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
               return Result.failure(decryptionFailed);
@@ -1648,12 +1779,17 @@ class DataBackupService {
           }
         }
       } else {
-        final json = await file.readAsString();
-        data = jsonDecode(json) as Map<String, dynamic>;
+        // Decode explicitly so an undecodable file surfaces as a
+        // [FormatException] (mapped to the stable sentinel below) instead of
+        // a raw [FileSystemException] carrying decoder text to the UI.
+        final json = utf8.decode(await file.readAsBytes());
+        final decodedJson = _decodeBackupJson(json, 'Backup file');
+        if (decodedJson == null) return Result.failure(invalidBackupFormat);
+        data = decodedJson;
       }
 
       if (!_isBackupEnvelope(data)) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
 
       // Migration state is device-local, so an older backup may still carry
@@ -1662,7 +1798,7 @@ class DataBackupService {
       // understood by this app version and is refused before any write.
       final schemaVersion = data['schemaVersion'];
       if (schemaVersion != null && schemaVersion is! int) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
       if (schemaVersion is int &&
           schemaVersion > DatabaseMigration.currentVersionNum) {
@@ -1686,9 +1822,42 @@ class DataBackupService {
       );
       return Result.success(result);
     } catch (e) {
+      if (e is FormatException) {
+        _logger.w('Failed to restore backup (${_safeErrorSummary(e)})');
+        return Result.failure(invalidBackupFormat);
+      }
       _logger.w('Failed to restore backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes [text] as a backup JSON object without letting the decoder's
+  /// [FormatException] text escape into logs or [Result] errors: its
+  /// `toString()` embeds the offending source line, which can contain API
+  /// keys from the backup (#4078).
+  Map<String, dynamic>? _decodeBackupJson(String text, String what) {
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map<String, dynamic>) return decoded;
+      _logger.w('$what is not a JSON object');
+      return null;
+    } on FormatException catch (e) {
+      _logger.w('$what is not valid JSON (${_safeErrorSummary(e)})');
+      return null;
+    }
+  }
+
+  /// Type-only summary of [error] for logging: the raw exception text can
+  /// embed backup contents, so only the type and a [FormatException] offset
+  /// are kept (#4078).
+  static String _safeErrorSummary(Object error) {
+    if (error is FormatException) {
+      final offset = error.offset;
+      return offset == null
+          ? 'FormatException'
+          : 'FormatException at character $offset';
+    }
+    return error.runtimeType.toString();
   }
 
   /// Gunzips [input] chunk by chunk, aborting as soon as the decompressed

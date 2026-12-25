@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
@@ -163,19 +165,20 @@ void main() {
     test('applies the provider default model when model is omitted',
         () async {
       final tool = buildTool();
+      final openRouterDefault = defaultModelForProvider(LlmProvider.openRouter);
 
       final result = await tool.execute({
         'provider': 'openRouter',
       });
 
       expect(result['success'], isTrue);
-      expect(result['model'], 'gemini-2.0-flash');
+      expect(result['model'], openRouterDefault);
       expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['model'], 'gemini-2.0-flash');
+      expect(receivedCalls.first['model'], openRouterDefault);
       expect(receivedCalls.first['model'], result['model'],
           reason: 'reported model and applied model must agree');
       expect(result['message'],
-          contains('Switched to openRouter with model gemini-2.0-flash'));
+          contains('Switched to openRouter with model $openRouterDefault'));
     });
 
     test('missing provider argument returns failure', () async {
@@ -209,7 +212,7 @@ void main() {
       final result = await tool.execute({
         'provider': 'openRouter',
         'apiKey': rawKey,
-        'model': 'gemini-2.0-flash',
+        'model': defaultModelForProvider(LlmProvider.openRouter),
       });
 
       expect(result['success'], isTrue);
