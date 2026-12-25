@@ -169,6 +169,56 @@ void main() {
       });
     });
 
+    group('countsForAdherenceStats', () {
+      test('counts a record with planned work', () {
+        final model = PlanAdherenceModel(
+          id: 'count-1', studentId: studentId, date: date,
+          plannedQuestions: 10, plannedMinutes: 60, adherenceScore: 0.5,
+        );
+        expect(model.countsForAdherenceStats, isTrue);
+      });
+
+      test('excludes an explicitly off-plan record', () {
+        final model = PlanAdherenceModel(
+          id: 'count-2', studentId: studentId, date: date,
+          plannedQuestions: 10, plannedMinutes: 60, isOffPlan: true,
+        );
+        expect(model.countsForAdherenceStats, isFalse);
+      });
+
+      test('excludes a legacy 0/0 row that predates the off-plan field', () {
+        // Rows written before isOffPlan existed deserialize as false, and
+        // the old scorer rated their 0/0-planned days 1.0 (#2629). They
+        // carry no adherence even though the flag is unset.
+        final model = PlanAdherenceModel(
+          id: 'count-3', studentId: studentId, date: date,
+          actualQuestions: 4, actualMinutes: 30, adherenceScore: 1.0,
+        );
+        expect(model.countsForAdherenceStats, isFalse);
+      });
+
+      test('keeps a 0/0 row that carries a real low score', () {
+        // Day-collapsing and agreement fixtures rely on these being
+        // evaluated days (#1338/#351): only the perfect-day artifact goes.
+        final model = PlanAdherenceModel(
+          id: 'count-4', studentId: studentId, date: date,
+          actualQuestions: 2, actualMinutes: 10, adherenceScore: 0.3,
+        );
+        expect(model.countsForAdherenceStats, isTrue);
+      });
+
+      test('legacy json without isOffPlan stays uncounted for 0/0 rows', () {
+        final model = PlanAdherenceModel.fromJson({
+          'id': 'count-5',
+          'studentId': studentId,
+          'date': date.toIso8601String(),
+          'adherenceScore': 1.0,
+        });
+        expect(model.isOffPlan, isFalse);
+        expect(model.countsForAdherenceStats, isFalse);
+      });
+    });
+
     group('equality', () {
       test('identical instances are equal', () {
         final a = PlanAdherenceModel(

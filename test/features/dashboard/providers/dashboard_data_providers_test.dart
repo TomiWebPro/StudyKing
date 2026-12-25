@@ -47,7 +47,8 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, clockProvider, activePlanIdProvider;
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -264,16 +265,19 @@ class _FakeSessionRepo extends SessionRepository {
   final bool _throwOnWeekly;
   SessionType? lastWeeklyType;
   String? lastWeeklyStudentId;
+  final bool _returnFailureOnGetByDate;
   bool used = false;
 
   _FakeSessionRepo({
     List<Session> sessions = const [],
     bool throwOnGetByDate = false,
+    bool returnFailureOnGetByDate = false,
     int weeklyMs = 0,
     bool failWeekly = false,
     bool throwOnWeekly = false,
   })  : _sessions = sessions,
         _throwOnGetByDate = throwOnGetByDate,
+        _returnFailureOnGetByDate = returnFailureOnGetByDate,
         _weeklyMs = weeklyMs,
         _failWeekly = failWeekly,
         _throwOnWeekly = throwOnWeekly;
@@ -291,11 +295,17 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
+    if (_returnFailureOnGetByDate) {
+      return Result.failure('getByDate failure');
+    }
     final start = DateTime(date.year, date.month, date.day);
-    final end = start.add(const Duration(days: 1));
-    return Result.success(_sessions.where((s) =>
-        s.startTime.isAfter(start.subtract(const Duration(seconds: 1))) &&
-        s.startTime.isBefore(end)).toList());
+    final end = DateTime(start.year, start.month, start.day + 1);
+    return Result.success(_sessions
+        .where((s) =>
+            s.studentId == studentId &&
+            !s.startTime.isBefore(start) &&
+            s.startTime.isBefore(end))
+        .toList());
   }
 
   @override
@@ -303,6 +313,13 @@ class _FakeSessionRepo extends SessionRepository {
     used = true;
     return Result.success(_sessions);
   }
+}
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
 }
 
 ProviderContainer _createContainer({
@@ -319,6 +336,7 @@ ProviderContainer _createContainer({
   SourceRepository? sourceRepo,
   EngagementNudgeRepository? nudgeRepo,
   LearningMethodAnalyticsService? learningAnalytics,
+  Clock? clock,
   AttemptRepository? attemptRepo,
   int? lessonDurationMinutes,
   bool stubDashboardInit = true,
@@ -362,6 +380,7 @@ ProviderContainer _createContainer({
       if (learningAnalytics != null)
         learningMethodAnalyticsServiceProvider
             .overrideWithValue(learningAnalytics),
+      if (clock != null) clockProvider.overrideWithValue(clock),
       if (attemptRepo != null)
         attemptRepositoryProvider.overrideWithValue(attemptRepo),
       if (lessonDurationMinutes != null)
@@ -461,6 +480,7 @@ class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
   final List<Source> _sources;
   bool used = false;
+  int calls = 0;
 
   _FakeSourceRepo({
     bool throwOnGetByStudent = false,
@@ -471,6 +491,7 @@ class _FakeSourceRepo extends SourceRepository {
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
+    calls++;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
     return Result.success([..._sources]);
   }
@@ -693,6 +714,71 @@ void main() {
       addTearDown(container.dispose);
 
       final result = await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isNull);
+    });
+
+    test('returns null when the session read fails', () async {
+      final sessionRepo =
+          _FakeSessionRepo(returnFailureOnGetByDate: true);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      final result = await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isNull);
+    });
+
+    test('only counts sessions of the given studentId', () async {
+      final clock = _FixedClock(DateTime(2026, 1, 15, 12));
+      final sessionRepo = _FakeSessionRepo(sessions: [
+        Session(
+          id: 'mine',
+          studentId: 's1',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 15, 9),
+          actualDurationMs: 600000,
+          completed: true,
+          plannedDurationMinutes: 10,
+        ),
+        Session(
+          id: 'other-student',
+          studentId: 's2',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 15, 10),
+          actualDurationMs: 3600000,
+          completed: true,
+          plannedDurationMinutes: 60,
+        ),
+      ]);
+      final container = _createContainer(sessionRepo: sessionRepo, clock: clock);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isA<FocusTodayStats>());
+      expect(result!.totalSeconds, 600);
+      expect(result.totalSessions, 1);
+      expect(result.completedSessions, 1);
+      expect(result.plannedMinutes, 10);
+    });
+
+    test('reads "today" from the injected clock', () async {
+      final clock = _FixedClock(DateTime(2026, 1, 15, 12));
+      final sessionRepo = _FakeSessionRepo(sessions: [
+        // Yesterday relative to the injected clock: must not count.
+        Session(
+          id: 'yesterday',
+          studentId: 's1',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 14, 23),
+          actualDurationMs: 1800000,
+          completed: true,
+        ),
+      ]);
+      final container = _createContainer(sessionRepo: sessionRepo, clock: clock);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardFocusStatsProvider('s1').future);
       expect(result, isNull);
     });
 
@@ -1657,6 +1743,41 @@ void main() {
         expect(result.hasSources, isTrue);
         expect(result.hasQuestions, questions.isNotEmpty);
       }
+    });
+  });
+
+  group('dashboard refresh cascade', () {
+    test(
+        'source count and checklist recompute when dashboardInitProvider is invalidated',
+        () async {
+      // Pull-to-refresh invalidates dashboardInitProvider; these two providers
+      // must depend on it or the sources card and checklist stay stale for the
+      // life of the kept-alive dashboard tab.
+      final sourceRepo = _FakeSourceRepo();
+      final container = _createContainer(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        sessionRepo: _FakeSessionRepo(),
+        plannerServiceParam: _FakePlannerService(),
+      );
+      addTearDown(container.dispose);
+      final sourceSub =
+          container.listen(dashboardSourceCountProvider('s1'), (_, __) {});
+      final checklistSub = container.listen(
+          dashboardChecklistProgressProvider('s1'), (_, __) {});
+      addTearDown(sourceSub.close);
+      addTearDown(checklistSub.close);
+
+      await container.read(dashboardSourceCountProvider('s1').future);
+      await container.read(dashboardChecklistProgressProvider('s1').future);
+      final callsBeforeRefresh = sourceRepo.calls;
+      expect(callsBeforeRefresh, greaterThanOrEqualTo(2));
+
+      container.invalidate(dashboardInitProvider);
+      await container.read(dashboardSourceCountProvider('s1').future);
+      await container.read(dashboardChecklistProgressProvider('s1').future);
+
+      expect(sourceRepo.calls, callsBeforeRefresh + 2);
     });
   });
 

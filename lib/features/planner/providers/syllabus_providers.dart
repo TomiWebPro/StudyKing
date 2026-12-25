@@ -46,7 +46,8 @@ final syllabusProgressProvider =
         .length;
 
     final adherenceResult = await service.getAdherenceRecords();
-    final adherenceRecords = adherenceResult.data ?? [];
+    final adherenceRecords =
+        (adherenceResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
     // Adherence records are written per finished session, so a day can hold
     // several records: aggregate to one mean score per calendar day (the
     // shared rule PlanAdherenceRepository.meanAdherenceByDay) before deciding

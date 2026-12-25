@@ -1610,4 +1610,5 @@ void main() {
       expect(result.data!['avgScore'], 70.0);
     });
   });
+
 }

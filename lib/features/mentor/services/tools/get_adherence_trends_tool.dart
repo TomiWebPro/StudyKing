@@ -2,6 +2,7 @@ import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -59,12 +60,15 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
+  final Clock _clock;
 
   GetAdherenceTrendsTool({
     required PlanAdherenceOrchestrator orchestrator,
     required StudentIdService studentIdService,
+    Clock? clock,
   })  : _orchestrator = orchestrator,
-        _studentIdService = studentIdService;
+        _studentIdService = studentIdService,
+        _clock = clock ?? SystemClock();
 
   @override
   String get name => 'get_adherence_trends';
@@ -106,7 +110,7 @@ class GetAdherenceTrendsTool extends AgentTool {
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
-    final now = DateTime.now();
+    final now = _clock.now();
     final today = now.dateOnly;
     // The analysed window is the last `days` calendar days including today:
     // start inclusive, end exclusive (tomorrow). A calendar day inside it
@@ -132,7 +136,10 @@ class GetAdherenceTrendsTool extends AgentTool {
             'student they had no activity; retry or report the failure.',
       };
     }
-    final records = recordsResult.data ?? [];
+    // Off-plan records carry no adherence and would otherwise appear as
+    // perfect or missed days the plan never covered.
+    final records =
+        (recordsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
 
     if (records.isEmpty) {
       return {
@@ -159,6 +166,21 @@ class GetAdherenceTrendsTool extends AgentTool {
         ),
       ).toList(),
     );
+
+    // Every record was off-plan (no planned workload): nothing to score.
+    if (studiedDays.isEmpty) {
+      return {
+        'averageAdherence': 0.0,
+        'trend': 'insufficient_data',
+        'lowAdherenceDays': <String>[],
+        'missedDays': 0,
+        'totalDays': 0,
+        'activeDays': 0,
+        'perDayBreakdown': <Map<String, dynamic>>[],
+        'weeklyAdherence': <double>[],
+        'recommendation': 'No adherence data available for the past $days days.',
+      };
+    }
 
     // Expand the studied days to the full window through the canonical
     // aggregator (#521): unstudied calendar days become missed days with a
@@ -239,7 +261,7 @@ class GetAdherenceTrendsTool extends AgentTool {
       byDay.putIfAbsent(day, () => []).add(record);
     }
 
-    final days = byDay.entries.map((entry) {
+    final days = byDay.entries.expand((entry) {
       // The repository returns records newest-first, but the plan target is
       // NOT constant within a day (regeneration or a pace adjustment can
       // change it mid-day). Sort explicitly so the latest record always
@@ -257,19 +279,26 @@ class GetAdherenceTrendsTool extends AgentTool {
         0,
         (sum, m) => sum + m.actualMinutes,
       );
-      return _DayAdherence(
-        date: entry.key,
+      final adherence = calculateAdherenceScore(
         plannedQuestions: plannedQuestions,
         actualQuestions: actualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
-        adherence: calculateAdherenceScore(
+      );
+      // A day with no planned workload has no adherence to report: it is
+      // excluded from the per-day summary and every aggregate derived
+      // from it instead of counting as a perfect day.
+      if (adherence == null) return const <_DayAdherence>[];
+      return [
+        _DayAdherence(
+          date: entry.key,
           plannedQuestions: plannedQuestions,
           actualQuestions: actualQuestions,
           plannedMinutes: plannedMinutes,
           actualMinutes: actualMinutes,
+          adherence: adherence,
         ),
-      );
+      ];
     }).toList();
 
     days.sort((a, b) => a.date.compareTo(b.date));

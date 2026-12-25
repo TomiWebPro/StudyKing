@@ -891,6 +891,11 @@ class PersonalLearningPlanService {
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
       );
+      // Targets above are positive, so the score is never null here: new
+      // rows are never off-plan. Legacy off-plan rows (written before rest
+      // days were skipped) are still excluded by consumers through
+      // countsTowardAdherence.
+      final isOffPlan = adherenceScore == null;
 
       final model = PlanAdherenceModel(
         id: recordId ?? 'adh_${today.millisecondsSinceEpoch}_$studentId',
@@ -900,8 +905,9 @@ class PersonalLearningPlanService {
         actualQuestions: totalActualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
-        adherenceScore: adherenceScore,
+        adherenceScore: adherenceScore ?? 0.0,
         planId: planId ?? plan.planId,
+        isOffPlan: isOffPlan,
       );
 
       // Collapse legacy same-day duplicates BEFORE writing the merged row:
@@ -969,7 +975,8 @@ class PersonalLearningPlanService {
           ? null
           : DateTime.tryParse(lastRedistributionRaw)?.dateOnly;
       final finalizedByDate = <DateTime, List<PlanAdherenceModel>>{};
-      for (final record in existingResult.data ?? const <PlanAdherenceModel>[]) {
+      for (final record in (existingResult.data ?? const <PlanAdherenceModel>[])
+          .where((m) => m.countsTowardAdherence)) {
         final recordDate = record.date.dateOnly;
         if (!recordDate.isBefore(todayStart)) continue;
         if (lastRedistributionDate != null &&
@@ -1004,7 +1011,9 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore < criticalAdherenceThreshold && missed > 0) {
+        if (dayScore != null &&
+            dayScore < criticalAdherenceThreshold &&
+            missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
@@ -1037,7 +1046,10 @@ class PersonalLearningPlanService {
       // belonged to, so a half-done day used to complete every milestone
       // touched by the plan without any of those topics being studied
       // (#518). The mastery state's attempt log is the per-topic evidence.
-      if (adherenceScore >= lowAdherenceThreshold &&
+      // Off-plan days carry no adherence (`calculateAdherenceScore` is
+      // null): there is nothing to link.
+      if (adherenceScore != null &&
+          adherenceScore >= lowAdherenceThreshold &&
           todayPlan != null &&
           !todayPlan.isRestDay &&
           todayPlan.priorityTopics.isNotEmpty) {

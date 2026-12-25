@@ -74,26 +74,9 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<double>> getAverageAdherence(String studentId) async {
-    final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.failure(result.error);
-    final metrics = result.data!;
-    if (metrics.isEmpty) return Result.success(0.0);
-    // Mirror of the real implementation: one mean per calendar day, then
-    // the day-weighted average (#521).
-    final dayTotals = <DateTime, double>{};
-    final dayCounts = <DateTime, int>{};
-    for (final metric in metrics) {
-      final day = DateTime(metric.date.year, metric.date.month, metric.date.day);
-      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-    }
-    final dayScores = [
-      for (final day in dayTotals.keys) dayTotals[day]! / dayCounts[day]!,
-    ];
-    return Result.success(
-        dayScores.fold<double>(0.0, (sum, v) => sum + v) / dayScores.length);
-  }
+  // getAverageAdherence is intentionally NOT overridden: the inherited
+  // production implementation runs against this fake's storage, so the
+  // off-plan exclusion below is the real logic under test.
 
   @override
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
@@ -138,6 +121,7 @@ PlanAdherenceModel createTestAdherence({
   double adherenceScore = 0.8,
   String? planId,
   Map<String, dynamic>? metadata,
+  bool isOffPlan = false,
 }) {
   return PlanAdherenceModel(
     id: id,
@@ -150,6 +134,7 @@ PlanAdherenceModel createTestAdherence({
     adherenceScore: adherenceScore,
     planId: planId,
     metadata: metadata,
+    isOffPlan: isOffPlan,
   );
 }
 
@@ -272,6 +257,42 @@ void main() {
       test('returns 0.0 when no records', () async {
         expect((await repository.getAverageAdherence('none')).data, 0.0);
       });
+
+      test('excludes off-plan records from the average', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', adherenceScore: 0.8));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', adherenceScore: 0.4));
+        await repository.create(createTestAdherence(
+          id: 'off', studentId: 's1', adherenceScore: 0.0, isOffPlan: true));
+        // (0.8 + 0.4) / 2, the off-plan row must not pull the average down
+        // (nor, before the fix, up as a perfect day).
+        expect(
+            (await repository.getAverageAdherence('s1')).data,
+            closeTo(0.6, 0.001));
+      });
+
+      test('returns 0.0 when every record is off-plan', () async {
+        await repository.create(createTestAdherence(
+          id: 'off', studentId: 's1', adherenceScore: 0.0, isOffPlan: true));
+        expect((await repository.getAverageAdherence('s1')).data, 0.0);
+      });
+
+      test('excludes legacy 0/0 rows the old scorer rated 1.0', () async {
+        // Written before isOffPlan existed: the flag reads false, but a day
+        // with no planned work carries no adherence (#2629). Counting it
+        // would average in a perfect day: (1.0 + 0.4) / 2 = 0.7.
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1',
+          plannedQuestions: 0, plannedMinutes: 0,
+          actualQuestions: 3, actualMinutes: 20, adherenceScore: 1.0,
+          date: DateTime(2024, 6, 1)));
+        await repository.create(createTestAdherence(
+          id: 'real', studentId: 's1', adherenceScore: 0.4,
+          date: DateTime(2024, 6, 2)));
+        expect((await repository.getAverageAdherence('s1')).data,
+            closeTo(0.4, 0.001));
+      });
     });
 
     group('plan-scoped queries (#1800)', () {
@@ -312,6 +333,32 @@ void main() {
             closeTo(0.3, 0.001));
       });
 
+      test('getAverageAdherenceForPlan excludes off-plan records', () async {
+        await repository.create(createTestAdherence(
+          id: 'real', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.4));
+        await repository.create(createTestAdherence(
+          id: 'off', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.0, isOffPlan: true));
+        // (0.4 + 0.0) / 2 = 0.2 if the off-plan row leaks into the day mean.
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-a')).data,
+            closeTo(0.4, 0.001));
+      });
+
+      test('getAverageAdherenceForPlan excludes legacy 0/0 rows', () async {
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1',
+          plannedQuestions: 0, plannedMinutes: 0, adherenceScore: 1.0,
+          date: DateTime(2024, 6, 1)));
+        await repository.create(createTestAdherence(
+          id: 'real', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.4));
+        // The legacy row matches every plan scope (no plan id) but must not
+        // average in as a perfect day: (1.0 + 0.4) / 2 = 0.7.
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-a')).data,
+            closeTo(0.4, 0.001));
+      });
+
       test('getConsecutiveLowAdherenceDaysForPlan ignores other plan low days',
           () async {
         // Fake clock is fixed at 2024-06-03.
@@ -339,6 +386,25 @@ void main() {
                   's1', 'plan-b'))
               .data,
           2,
+        );
+      });
+
+      test('getConsecutiveLowAdherenceDaysForPlan ignores off-plan low days',
+          () async {
+        // Fake clock is fixed at 2024-06-03.
+        await repository.create(createTestAdherence(
+          id: 'off-low', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.0, isOffPlan: true));
+        await repository.create(createTestAdherence(
+          id: 'real-low', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.4));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                  's1', 'plan-a'))
+              .data,
+          1,
+          reason: 'the off-plan day is not part of the chain (it would read '
+              'as 2 if it were evaluated)',
         );
       });
 
@@ -398,6 +464,22 @@ void main() {
     });
 
     group('getConsecutiveLowAdherenceDays', () {
+      test('ignores the legacy 0/0-perfect artifact', () async {
+        // Fake clock is fixed at 2024-06-03. The artifact day is scored 1.0
+        // but has no planned work: it is not an evaluated day, so it must
+        // not break the low run ending yesterday.
+        await repository.create(createTestAdherence(
+          id: 'artifact', studentId: 's1',
+          plannedQuestions: 0, plannedMinutes: 0, adherenceScore: 1.0,
+          date: DateTime(2024, 6, 3)));
+        await repository.create(createTestAdherence(
+          id: 'real-low', studentId: 's1', adherenceScore: 0.4,
+          date: DateTime(2024, 6, 2)));
+        expect((await repository.getConsecutiveLowAdherenceDays('s1')).data, 1,
+            reason: 'the artifact is not evaluated (it would read as 0 '
+                'if it broke the run as a high day)');
+      });
+
       test('counts consecutive low adherence days', () async {
         final today = DateTime(2024, 6, 3);
         await repository.create(createTestAdherence(

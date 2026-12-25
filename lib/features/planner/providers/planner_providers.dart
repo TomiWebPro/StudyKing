@@ -305,7 +305,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
-      final records = recordsResult.data ?? [];
+      // Off-plan rows (see PlanAdherenceModel.isOffPlan) carry no adherence:
+      // a day the plan never covered must not look completed or missed.
+      final records = (recordsResult.data ?? [])
+          .where((m) => m.countsTowardAdherence)
+          .toList();
       final annotatedPlans = plan.dailyPlans.map((day) {
         final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
         final isCompleted = record != null && record.adherenceScore >= 0.5;

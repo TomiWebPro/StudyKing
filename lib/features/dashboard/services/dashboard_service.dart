@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/utils/clock.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/utils/logger.dart';
@@ -28,6 +29,7 @@ class DashboardService {
   final SessionRepository _sessionRepo;
   final PlanAdherenceRepository _adherenceRepo;
   final TopicRepository _topicRepo;
+  final Clock _clock;
 
   DashboardService({
     MasteryGraphService? masteryService,
@@ -36,6 +38,7 @@ class DashboardService {
     SessionRepository? sessionRepo,
     PlanAdherenceRepository? adherenceRepo,
     TopicRepository? topicRepo,
+    Clock? clock,
     AppLocalizations? l10n,
   })  : _masteryService = masteryService ?? MasteryGraphService(),
         _progressTracker = progressTracker ??
@@ -50,7 +53,8 @@ class DashboardService {
             PlanAdherenceOrchestrator(l10n: l10n ?? _dashboardServiceDefaultL10n()),
         _sessionRepo = sessionRepo ?? SessionRepository(),
         _adherenceRepo = adherenceRepo ?? PlanAdherenceRepository(),
-        _topicRepo = topicRepo ?? TopicRepository();
+        _topicRepo = topicRepo ?? TopicRepository(),
+        _clock = clock ?? SystemClock();
 
   Future<Result<void>> init() async {
     try {
@@ -103,7 +107,11 @@ class DashboardService {
 
   Future<Result<FocusTodayStats?>> getFocusStats(String studentId) async {
     try {
-      final todayResult = await _sessionRepo.getByDate(studentId, DateTime.now());
+      // Scoped to the student: a day query alone folds every student's
+      // sessions into this student's focus card. "Today" comes from the
+      // injected clock, never the ambient wall clock.
+      final todayResult =
+          await _sessionRepo.getByDate(studentId, _clock.now());
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);
@@ -125,7 +133,7 @@ class DashboardService {
       final avgResult = await _adherenceRepo.getAverageAdherence(studentId);
       final averageAdherence = avgResult.data ?? 0.0;
       final weeklyResult = await _adherenceRepo.getWeekly(studentId);
-      final weeklyRecords = weeklyResult.data ?? [];
+      final weeklyRecords = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       final weeklyAdherence = weeklyRecords.isEmpty
           ? 0.0
           : weeklyRecords.fold<double>(0.0, (sum, r) => sum + r.adherenceScore) /

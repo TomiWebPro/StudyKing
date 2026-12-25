@@ -1343,7 +1343,9 @@ void main() {
       // recordDailyAdherence excludes rest days: the plan schedules no work
       // on them, so a session there must not create an adherence record at
       // all. Scoring the 0/0 day as 1.0 would inflate the average and the
-      // streaks just for resting (#520).
+      // streaks just for resting (#520); the off-plan exclusion (#2629) also
+      // covers rows persisted before #520, so a rest day can never inflate
+      // or penalize averages.
       topicRepo.addTopic(Topic(
         id: 'topic-physics',
         subjectId: 'sub_physics',

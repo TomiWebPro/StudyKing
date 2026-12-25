@@ -165,9 +165,9 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   // hold several records: aggregate to one mean score per calendar day
   // (the shared rule PlanAdherenceRepository.meanAdherenceByDay) before
   // deciding completion, so a single good record cannot mask several bad
-  // ones on the same day.
-  final scoresByDay =
-      PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
+  // ones on the same day; off-plan rows carry no adherence.
+  final scoresByDay = PlanAdherenceRepository.meanAdherenceByDay(
+      adherenceRecords.where((m) => m.countsTowardAdherence));
   final completedDays = plan.dailyPlans.where((d) {
     if (d.isRestDay) return true;
     return PlanAdherenceRepository.isDayCompleted(scoresByDay[d.date.dateOnly]);
