@@ -2629,6 +2629,12 @@ abstract class AppLocalizations {
   /// **'Got it'**
   String get gotIt;
 
+  /// Error message when answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Add an answer before submitting.'**
+  String get addAnswerBeforeSubmitting;
+
   /// Label for type field
   ///
   /// In en, this message translates to:
