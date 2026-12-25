@@ -467,6 +467,12 @@ class FakeSourceRepository extends SourceRepository {
   Future<Result<Source?>> get(String key) async =>
       Result.success(_store[key]);
 
+  @override
+  Future<Result<void>> delete(String key) async {
+    _store.remove(key);
+    return Result.success(null);
+  }
+
   Source? getStored(String id) => _store[id];
 }
 
@@ -6132,6 +6138,198 @@ void main() {
       expect(deletedResult.error, cancelledMessage);
       expect(unrelatedResult.isSuccess, isTrue,
           reason: 'the unrelated run for another source must complete');
+    });
+
+    test(
+        'a queued reprocess of a deleted source is cancelled and stays deleted '
+        '(#3371)', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      final doomed = Source(
+        id: 'src-doomed',
+        title: 'Doomed',
+        type: SourceType.document,
+        content: 'doomed content',
+        studentId: 'stu',
+        contentHash: 'hash-doomed',
+      );
+      await sourceRepo.create(doomed);
+
+      // A blocking run keeps the queue busy so the reprocess stays queued.
+      final blocking = pipeline.processFullPipeline(
+        title: 'Blocker',
+        content: 'blocker',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      final queued = pipeline.reprocessSource(
+        doomed,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      // The student deletes the source while its reprocess waits in the queue.
+      await sourceRepo.delete(doomed.id);
+      pipeline.cancelForSource(doomed.id);
+
+      gate.complete();
+      await blocking;
+      final queuedResult = await queued;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(queuedResult.isFailure, isTrue);
+      expect(queuedResult.error, cancelledMessage);
+      expect(sourceRepo.getStored(doomed.id), isNull,
+          reason: 'the deleted source must not be re-created by the queued run');
+      expect(extractor.calls, 1,
+          reason: 'the cancelled queued run never reached extraction');
+    });
+
+    test('deleting one source does not cancel a queued run for another '
+        '(#3371)', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      final deleted = Source(
+        id: 'src-deleted',
+        title: 'Deleted',
+        type: SourceType.document,
+        content: 'deleted content',
+        studentId: 'stu',
+        contentHash: 'hash-deleted',
+      );
+      final survivor = Source(
+        id: 'src-survivor',
+        title: 'Survivor',
+        type: SourceType.document,
+        content: 'survivor content',
+        studentId: 'stu',
+        contentHash: 'hash-survivor',
+      );
+      await sourceRepo.create(deleted);
+      await sourceRepo.create(survivor);
+
+      final blocking = pipeline.processFullPipeline(
+        title: 'Blocker',
+        content: 'blocker',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      final queuedForSurvivor = pipeline.reprocessSource(
+        survivor,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      await sourceRepo.delete(deleted.id);
+      pipeline.cancelForSource(deleted.id);
+
+      gate.complete();
+      await blocking;
+      final survivorResult = await queuedForSurvivor;
+
+      expect(survivorResult.isSuccess, isTrue,
+          reason: 'cancelling one source must never abort another run');
+      expect(sourceRepo.getStored(survivor.id), isNotNull);
+    });
+
+    test('a cancelled in-flight run does not re-save its deleted source '
+        '(#3371)', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      final inFlight = Source(
+        id: 'src-in-flight',
+        title: 'In flight',
+        type: SourceType.document,
+        content: 'in-flight content',
+        studentId: 'stu',
+        contentHash: 'hash-in-flight',
+      );
+      await sourceRepo.create(inFlight);
+
+      final run = pipeline.reprocessSource(
+        inFlight,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      // The source is deleted while extraction is awaited; the cancel
+      // checkpoint then persists a terminal state for a row that is gone.
+      await sourceRepo.delete(inFlight.id);
+      pipeline.cancelForSource(inFlight.id);
+
+      gate.complete();
+      final result = await run;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(result.isFailure, isTrue);
+      expect(result.error, cancelledMessage);
+      expect(sourceRepo.getStored(inFlight.id), isNull,
+          reason: 'the terminal cancel save must not re-create the deleted row');
     });
   });
 
