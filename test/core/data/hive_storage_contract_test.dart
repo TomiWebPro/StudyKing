@@ -46,6 +46,7 @@ void _storageContractTests() {
   });
 
   tearDown(() async {
+    HiveInitializer.migrationPhaseTwoFlushForTest = null;
     await HiveInitializer.closeAll();
     await Hive.close();
     FlutterSecureStorage.setMockInitialValues({});
@@ -80,7 +81,7 @@ void _storageContractTests() {
   );
 
   test(
-    'phase-1 recovery restores every record and retains staging during target writes',
+    'phase-1 recovery retains staging through the durable phase-2 flush',
     () async {
       final key = Hive.generateSecureKey();
       FlutterSecureStorage.setMockInitialValues({keyName: base64Encode(key)});
@@ -122,6 +123,26 @@ void _storageContractTests() {
       // exist while they are flushed (deleting it early loses data if phase 2
       // is interrupted).
       _observedStagingDir = dir.path;
+      var observedPhaseTwoFlush = false;
+      HiveInitializer.migrationPhaseTwoFlushForTest = (manifest) async {
+        expect(manifest.get('badges'), 2);
+        expect(await Hive.boxExists('badges_sk_staging'), isTrue,
+            reason: 'staging must exist before phase 2 is flushed');
+        await manifest.flush();
+        expect(await Hive.boxExists('badges_sk_staging'), isTrue,
+            reason: 'staging must survive the phase-2 flush');
+        observedPhaseTwoFlush = true;
+        // Simulate process interruption after the durable phase marker, before
+        // the initializer has an opportunity to remove staging.
+        throw StateError('interrupted after phase-2 flush');
+      };
+      await expectLater(
+        HiveInitializer.box<BadgeModel>('badges'),
+        throwsA(isA<StateError>()),
+      );
+      expect(observedPhaseTwoFlush, isTrue);
+      expect(await Hive.boxExists('badges_sk_staging'), isTrue);
+      HiveInitializer.migrationPhaseTwoFlushForTest = null;
       final box = await HiveInitializer.box<BadgeModel>('badges');
       _observedStagingDir = null;
 
