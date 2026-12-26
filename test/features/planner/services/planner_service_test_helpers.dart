@@ -197,6 +197,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
 class FakeSessionRepository extends SessionRepository {
   final Map<String, Session> _sessions = {};
+  bool failOnInit = false;
   bool throwOnGet = false;
   bool returnFailureOnGet = false;
   bool throwOnSave = false;
@@ -207,7 +208,9 @@ class FakeSessionRepository extends SessionRepository {
   int _saveCallCount = 0;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async => failOnInit
+      ? Result.failure('session init failure')
+      : Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Session session) async {

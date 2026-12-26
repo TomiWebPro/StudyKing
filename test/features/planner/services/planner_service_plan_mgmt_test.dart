@@ -2062,6 +2062,13 @@ void main() {
     DailyPlan dayOn(DateTime date, PersonalLearningPlan plan) =>
         plan.dailyPlans.firstWhere((d) => d.date.dateOnly == date.dateOnly);
 
+    test('booked lesson lookup propagates session initialization failure', () async {
+      sessionRepo.failOnInit = true;
+      final result = await service.bookedLessonsOn(DateTime(2026, 1, 12));
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('session init failure'));
+    });
+
     test('a booked lesson blocks the rest day and is named', () async {
       await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
       await sessionRepo.save('lesson-1', bookedLesson());
