@@ -19,6 +19,7 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/result_extensions.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
@@ -320,7 +321,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       // The fallback text and the interruption note are interface text,
       // not tutor turns (#614).
       final answer = interruptedAnswer ?? buffer.toString();
-      if (answer.isNotEmpty) await _getMemory().addAssistantMessage(answer);
+      if (answer.isNotEmpty) {
+        await _getMemory()
+            .addAssistantMessage(answer)
+            .logFailure(_logger, 'Failed to persist quick guide reply');
+      }
     }
 
     _scrollToBottom();
