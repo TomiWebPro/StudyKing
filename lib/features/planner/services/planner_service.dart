@@ -27,6 +27,7 @@ import '../../../core/services/plan_adherence_orchestrator.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/time_utils.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -286,15 +287,38 @@ class PlannerService {
     try {
       await planRepo.init();
       await planContextRepo.init();
+      // A failed read is a failure, never "no active plan" or "no plan":
+      // masking it as success(null) hides a broken storage layer behind the
+      // ordinary first-run empty state (#526).
       final activeIdResult = await planContextRepo.getActivePlanId(studentId);
-      final activeId = activeIdResult.isSuccess ? activeIdResult.data : null;
+      if (activeIdResult.isFailure) {
+        _logger.w(
+            'loadExistingPlanFor(${redactIdentifier(studentId)}) '
+            'failed to read the active plan id',
+            activeIdResult.error);
+        return Result.failure(activeIdResult.error);
+      }
+      final activeId = activeIdResult.data;
       if (activeId != null && activeId.isNotEmpty) {
         final byIdResult = await planRepo.loadPlanById(activeId);
-        if (byIdResult.isSuccess && byIdResult.data != null) {
+        if (byIdResult.isFailure) {
+          _logger.w(
+              'loadExistingPlanFor(${redactIdentifier(studentId)}) failed to load active plan '
+              '$activeId',
+              byIdResult.error);
+          return Result.failure(byIdResult.error);
+        }
+        if (byIdResult.data != null) {
           return Result.success(byIdResult.data);
         }
       }
       final result = await planRepo.loadPlan(studentId);
+      if (result.isFailure) {
+        _logger.w(
+            'loadExistingPlanFor(${redactIdentifier(studentId)}) failed to load plan',
+            result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data);
     } catch (e) {
       _logger.w('loadExistingPlanFor($studentId) failed', e);
@@ -306,6 +330,10 @@ class PlannerService {
     try {
       await planRepo.init();
       final result = await planRepo.loadPlanById(planId);
+      if (result.isFailure) {
+        _logger.w('loadPlanById($planId) failed', result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data);
     } catch (e) {
       _logger.w('loadPlanById failed', e);
@@ -317,6 +345,13 @@ class PlannerService {
     try {
       await planRepo.init();
       final result = await planRepo.getAllPlansForStudent(studentId);
+      if (result.isFailure) {
+        _logger.w(
+            'getPlans failed to load plans for '
+            '${redactIdentifier(studentId)}',
+            result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data ?? []);
     } catch (e) {
       _logger.w('getPlans failed', e);
@@ -328,7 +363,12 @@ class PlannerService {
     try {
       await planContextRepo.init();
       final result = await planContextRepo.getActivePlanId(studentId);
-      if (result.isFailure) return Result.failure(result.error);
+      if (result.isFailure) {
+        _logger.w(
+            'getActivePlanId failed for ${redactIdentifier(studentId)}',
+            result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data);
     } catch (e) {
       _logger.w('getActivePlanId failed', e);
@@ -341,6 +381,12 @@ class PlannerService {
       await planRepo.init();
       await planContextRepo.init();
       final plansResult = await planRepo.getAllPlansForStudent(studentId);
+      if (plansResult.isFailure) {
+        _logger.w(
+            'setActivePlanId failed to load plans for ${redactIdentifier(studentId)}',
+            plansResult.error);
+        return Result.failure(plansResult.error);
+      }
       final plans = plansResult.data ?? [];
       if (!plans.any((p) => p.planId == planId)) {
         return Result.failure('Plan $planId does not belong to student');
