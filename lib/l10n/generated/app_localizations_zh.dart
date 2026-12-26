@@ -6844,6 +6844,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get profileDeleted => '个人资料已删除';
 
   @override
+  String get restartRequiredTitle => '需要重新启动';
+
+  @override
+  String get restartRequiredBody => '您的账户数据已删除。请关闭并重新打开 StudyKing 以继续。';
+
+  @override
+  String get closeApp => '关闭应用';
+
+  @override
   String get restoreBackupPassword => '备份密码';
 
   @override
@@ -7270,6 +7279,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    return '$count 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。';
+  }
 
   @override
   String get cancelling => '正在取消…';

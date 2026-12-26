@@ -7187,6 +7187,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get profileDeleted => 'Profil gelöscht';
 
   @override
+  String get restartRequiredTitle => 'Neustart erforderlich';
+
+  @override
+  String get restartRequiredBody =>
+      'Ihre Kontodaten wurden gelöscht. Schließen und öffnen Sie StudyKing erneut, um fortzufahren.';
+
+  @override
+  String get closeApp => 'App schließen';
+
+  @override
   String get restoreBackupPassword => 'Passwort der Sicherung';
 
   @override
@@ -7646,6 +7656,17 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'Für dieses Fach gibt es keine Themen, und aus dem Inhalt ließen sich keine vorschlagen; Fragen haben vielleicht kein Thema.';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generierte Fragen wurden ohne Thema gespeichert',
+      one: '1 generierte Frage wurde ohne Thema gespeichert',
+    );
+    return '$_temp0; sie aktualisieren den Themenfortschritt nicht.';
+  }
 
   @override
   String get cancelling => 'Wird abgebrochen …';

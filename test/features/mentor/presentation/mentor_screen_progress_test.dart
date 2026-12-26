@@ -46,7 +46,7 @@ class BlockingProgressTracker extends FakeProgressTracker {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     overallStatsCalls++;
     await _statsGate.future;
     return super.getOverallStats(studentId);
