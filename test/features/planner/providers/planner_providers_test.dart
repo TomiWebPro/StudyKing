@@ -23,6 +23,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/providers/plan_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -38,10 +39,12 @@ import 'package:studyking/core/utils/study_utils.dart';
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool _throwOnLoadPlan = false;
+  bool _returnFailureOnLoadPlan = false;
   final bool _throwOnSavePlan = false;
   final Map<String, PersonalLearningPlan> _plansById = {};
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
+  void setReturnFailureOnLoadPlan() => _returnFailureOnLoadPlan = true;
   void setPlan(PersonalLearningPlan? p) => _plan = p;
   void addPlan(PersonalLearningPlan p) => _plansById[p.planId] = p;
 
@@ -53,6 +56,9 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (_throwOnLoadPlan) throw Exception('load plan error');
+    if (_returnFailureOnLoadPlan) {
+      return Result.failure('plan storage unavailable');
+    }
     return Result.success(_plan);
   }
 
@@ -78,7 +84,7 @@ class _FakePlanRepository extends PlanRepository {
 }
 
 class _FakePlanContextRepository extends PlanContextRepository {
-  String? _activePlanId;
+  final Map<String, String> _active = {};
   bool _throwOnInit = false;
 
   void setThrowOnInit() => _throwOnInit = true;
@@ -90,19 +96,18 @@ class _FakePlanContextRepository extends PlanContextRepository {
   }
 
   @override
-  Future<Result<String?>> getActivePlanId(String studentId) async {
-    return Result.success(_activePlanId);
-  }
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success(_active[studentId]);
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
-    _activePlanId = planId;
+    _active[studentId] = planId;
     return Result.success(null);
   }
 
   @override
   Future<Result<void>> clearActivePlanId(String studentId) async {
-    _activePlanId = null;
+    _active.remove(studentId);
     return Result.success(null);
   }
 }
@@ -584,6 +589,7 @@ class _FakeErrorPlannerService extends PlannerService {
     super.planService,
     super.fixedStudentId,
     super.repository,
+    super.planContextRepo,
     this.throwOnScheduleLesson = false,
     this.returnFalseOnScheduleLesson = false,
     this.throwOnAcceptPendingAction = false,
@@ -774,6 +780,7 @@ _FakeErrorPlannerService _createErrorService({
 }) {
   return _FakeErrorPlannerService(
     planRepo: planRepo ?? _FakePlanRepository(),
+    planContextRepo: _FakePlanContextRepository(),
     masteryService: _FakeMasteryGraphService(),
     repository: masteryRepo ?? _FakeMasteryRepository(),
     topicRepository: topicRepo ?? _FakeTopicRepository(),
@@ -2203,6 +2210,26 @@ void main() {
         await notifier.loadExistingPlan();
 
         expect(notifier.currentState.plan, isNull);
+      });
+
+      test('surfaces a failed read as an error, not the no-plan state',
+          () async {
+        planRepo.setReturnFailureOnLoadPlan();
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.plan, isNull);
+        expect(notifier.currentState.error, 'failedToLoadPlan');
+      });
+
+      test('plan progress throws on a failed plan read', () async {
+        planRepo.setReturnFailureOnLoadPlan();
+        final container = _createContainer(service: service);
+
+        await expectLater(
+          container.read(planProgressProvider.future),
+          throwsA(isA<PlanProgressException>()),
+        );
       });
     });
 

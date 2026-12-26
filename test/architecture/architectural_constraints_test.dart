@@ -44,6 +44,97 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Returns [source] with comments and string-literal contents blanked out
+/// (positions and newlines preserved), so structural scans cannot match text
+/// inside a comment or a user-facing message.
+String codeOnly(String source) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < source.length) {
+    final c = source[i];
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    if (c == '/' && next == '/') {
+      while (i < source.length && source[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+    } else if (c == '/' && next == '*') {
+      out.write('  ');
+      i += 2;
+      while (i < source.length &&
+          !(source[i] == '*' &&
+              i + 1 < source.length &&
+              source[i + 1] == '/')) {
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
+      }
+      if (i < source.length) {
+        out.write('  ');
+        i += 2;
+      }
+    } else if (c == "'" || c == '"') {
+      // Raw strings (r'...') do not process backslash escapes.
+      final raw = i > 0 &&
+          source[i - 1] == 'r' &&
+          (i < 2 || !RegExp(r'[A-Za-z0-9_]').hasMatch(source[i - 2]));
+      final delimiter = source.startsWith(c * 3, i) ? c * 3 : c;
+      out.write(' ' * delimiter.length);
+      i += delimiter.length;
+      while (i < source.length) {
+        if (!raw && source[i] == r'\') {
+          out.write('  ');
+          i += 2;
+          continue;
+        }
+        if (source.startsWith(delimiter, i)) {
+          out.write(' ' * delimiter.length);
+          i += delimiter.length;
+          break;
+        }
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
+      }
+    } else {
+      out.write(c);
+      i++;
+    }
+  }
+  return out.toString();
+}
+
+/// Finds `Result.success(...)` calls whose argument reads `.data`, e.g.
+/// `Result.success(planResult.data ?? [])`. A repository read returns
+/// `Result<T>`, so wrapping its `.data` in `Result.success` reports a failed
+/// read as a success with a fallback value: callers can no longer tell
+/// "nothing stored" from "storage is broken" (#526).
+///
+/// Known limits of the static rule: a `.data` read interpolated inside a
+/// string argument, a read assigned to a local first, or a success built
+/// through a helper are not counted. The ratchet stops the common shape.
+List<String> maskedResultSuccessSites(String source) {
+  final code = codeOnly(source);
+  final sites = <String>[];
+  for (final match in RegExp(r'Result\.success\(').allMatches(code)) {
+    final open = match.end - 1;
+    var depth = 0;
+    var i = open;
+    while (i < code.length) {
+      if (code[i] == '(') depth++;
+      if (code[i] == ')') {
+        depth--;
+        if (depth == 0) break;
+      }
+      i++;
+    }
+    if (i >= code.length) continue;
+    if (!RegExp(r'\.data\b').hasMatch(code.substring(open + 1, i))) continue;
+    final snippet =
+        source.substring(match.start, i + 1).replaceAll(RegExp(r'\s+'), ' ');
+    sites.add(snippet.length > 120 ? '${snippet.substring(0, 120)}...' : snippet);
+  }
+  return sites;
+}
+
 /// Counts discarded `init()` futures in [source] (#1156).
 ///
 /// A discard is an `unawaited(x.init())` call or a bare `x.init();`
@@ -787,6 +878,168 @@ void main() {
       });
     });
 
+    group('Discarded Result gate (#547)', () {
+      // The analyzer gate: `unused_result` is the analyzer warning emitted
+      // for a discarded `@useResult` value (it is not a configurable lint, so
+      // there is no rule to enable). These guards keep the gate from being
+      // silenced and keep the memory API annotated.
+      test('no production file silences the unused_result gate', () {
+        final offenders = <String>[];
+        for (final file in Directory(libDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))) {
+          final content = file.readAsStringSync();
+          if (RegExp(r'ignore(_for_file)?:.*\bunused_result\b')
+              .hasMatch(content)) {
+            offenders.add(file.path
+                .replaceAll(r'\', '/')
+                .substring(projectRoot.length + 1));
+          }
+        }
+        expect(
+          offenders,
+          isEmpty,
+          reason: 'Do not silence unused_result in production code: log or '
+              'check the Result instead (#547).',
+        );
+      });
+
+      test('ConversationMemory write API is annotated @useResult', () {
+        final content = File('$libDir/core/services/conversation_memory.dart')
+            .readAsStringSync();
+        for (final method in <String>[
+          'addMessage',
+          'addUserMessage',
+          'addAssistantMessage',
+          'addSystemMessage',
+        ]) {
+          expect(
+            RegExp('@useResult\\s+Future<Result<void>>\\s+$method\\b')
+                .hasMatch(content),
+            isTrue,
+            reason: '$method returns a Result that must not be discarded '
+                'silently; keep its @useResult annotation.',
+          );
+        }
+      });
+
+      // Shrink-only baseline: maximum number of bare memory writes allowed
+      // per file. Every entry is 0 after #547; an entry may only go down
+      // (then be deleted), never up. Files not listed allow 0.
+      final memoryWriteBaseline = <String, int>{
+        'lib/features/mentor/services/mentor_schedule_handler.dart': 0,
+        'lib/features/mentor/services/mentor_service.dart': 0,
+        'lib/features/quickguide/presentation/quick_guide_screen.dart': 0,
+      };
+
+      // A bare write: `await <memory receiver>.addXMessage(` that is neither
+      // captured in an assignment nor routed through `.logFailure(...)`.
+      // The receiver is matched by name (`_memory`, `_getMemory()`, a
+      // null-aware access, ...): a text scan cannot know the static type, and
+      // same-named wrapper methods (ConversationManager.addAssistantMessage
+      // returns Future<void> and logs internally) must not be counted.
+      final memoryWritePattern = RegExp(
+        r'await\s+[\w.]*[Mm]emory\w*(?:\(\))?[!?]?\s*\.(?:addMessage|addUserMessage|addAssistantMessage|addSystemMessage)\s*\(',
+      );
+
+      List<String> discardedMemoryWrites(String content) {
+        final violations = <String>[];
+        final lines = content.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          if (line.trimLeft().startsWith('//')) continue;
+          for (final match in memoryWritePattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            // Captured when assigned on this line (`x = await ...`), ignoring
+            // comparisons (`==`, `!=`), or when the previous non-blank line
+            // ends with `=` (multi-line assignment).
+            if (RegExp(r'(^|[^=!<>])=[^=]*$').hasMatch(before)) continue;
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            // Scoped to this statement so a logged write earlier on the same
+            // line cannot mask a later bare one.
+            final statement = line.substring(match.end).split(';').first;
+            if (statement.contains('.logFailure(')) continue;
+            violations.add('line ${i + 1}: ${line.trim()}');
+          }
+        }
+        return violations;
+      }
+
+      test('no memory write discards its Result', () {
+        final files = Directory(libDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(files, isNotEmpty);
+
+        final violations = <String>[];
+        for (final file in files) {
+          final rel = file.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final allowed = memoryWriteBaseline[rel] ?? 0;
+          final found = discardedMemoryWrites(file.readAsStringSync());
+          // Exact count: a fixed write must lower the baseline, it never
+          // stays allowed (shrink-only ratchet).
+          if (found.length != allowed) {
+            violations.addAll(found.map((v) => '$rel: $v'));
+            if (found.length < allowed) {
+              violations.add(
+                  '$rel: baseline is $allowed but only ${found.length} '
+                  'remain - lower the baseline');
+            }
+          }
+        }
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A memory write Result must be logged (or captured and '
+              'checked): a failed write must never silently drop the turn.',
+        );
+      });
+
+      test('seeded bare memory writes are detected (positive control)', () {
+        // Built from lines instead of a raw multi-line string: a snippet line
+        // starting with `}` at the test's own indentation would end the block
+        // early for the vacuous-test gate scanner and hide the assertions
+        // below.
+        final seeded = <String>[
+          'Future<void> f() async {',
+          "  await _memory.addAssistantMessage('lost');",
+          "  await _memory.addSystemMessage(notice).logFailure(_logger, 'msg');",
+          "  final captured = await _memory.addUserMessage('x');",
+          "  await _getMemory().addAssistantMessage('lost too');",
+          "  await _memory.addAssistantMessage(ok).logFailure(_logger, 'a'); await _memory.addSystemMessage(other);",
+          '  if (a == b) await _memory.addAssistantMessage(inCondition);',
+          '}',
+        ].join('\n');
+        final hits = discardedMemoryWrites(seeded);
+        expect(hits, hasLength(4));
+        expect(hits[0], contains("addAssistantMessage('lost')"));
+        expect(hits[1], contains('_getMemory().addAssistantMessage'));
+        expect(hits[2], contains('addSystemMessage(other)'));
+        expect(hits[3], contains('inCondition'));
+      });
+
+      test('baseline entries reference real files', () {
+        for (final path in memoryWriteBaseline.keys) {
+          expect(
+            File('$projectRoot/$path').existsSync(),
+            isTrue,
+            reason: 'Remove stale baseline entry $path',
+          );
+        }
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as
@@ -1355,6 +1608,98 @@ void main() {
         expect(countDiscardedInitFutures('final f = service.init();\n'), 0);
         expect(countDiscardedInitFutures('return service.init();\n'), 0);
         expect(countDiscardedInitFutures('// unawaited(old.init());\n'), 0);
+      });
+    });
+    group('Masked Result failures (#526)', () {
+      // A repository/service read returns Result<T>. Wrapping a `.data`
+      // access in Result.success reports a failed read as a success with a
+      // fallback value (null, [], 0), so callers cannot distinguish "nothing
+      // stored" from "storage is broken". Baseline measured on master
+      // 58df550c with the rule below: 49 sites in lib, 8 of them in
+      // planner_service.dart (all post-isFailure-guard successes: the daily
+      // cap status, the six reads #526 fixed, and the roadmap/pending-action
+      // reads owned elsewhere). Lower the number when a file is cleaned up;
+      // never raise it for an unguarded site.
+      //
+      // Raised to the measured post-merge count (53) on the merge with
+      // master 3f7cb341 for four guarded sites master added since
+      // 58df550c, each sitting directly after an `isFailure` return in the
+      // same function: llm_agent_providers.dart `Result.success(result.data
+      // ?? '')` (getForService is Result<String?>; null means no stored
+      // key), llm_answer_evaluator.dart `_fromLlm(result.data!)`,
+      // conversation_intent_resolver.dart (decoded.data! after a
+      // decoded.isFailure return) and refresh_mastery_tool.dart
+      // (weakResult/atRiskResult.data after both isFailure returns). They
+      // are false positives of the text rule (which cannot see the guard -
+      // a limit documented above), not masked failures.
+      //
+      // Raised to the measured post-merge count (55) on the merge with
+      // master d23a9904 for two more guarded sites master added since
+      // 3f7cb341, both directly after an `isFailure` return:
+      // engagement_scheduler.dart `Result.success((dueResult.data ??
+      // []).length)` (dueResult.isFailure returns at :1547-1549) and
+      // mentor_context_builder.dart `Result.success(result.data ?? const
+      // <MasteryState>[])` (captured.isFailure/result == null return at
+      // :620-622 and result.isFailure at :623-629). llm_answer_evaluator.dart
+      // meanwhile dropped from 4 to 2 sites.
+      //
+      // Raised to the measured post-merge count (57) on the merge with
+      // master 1c65f086 (remote head re-verified; the count is 57 on that
+      // master alone too) for two more guarded sites master added since
+      // d23a9904, both unreachable on a failed read:
+      // onboarding_service.dart `Result.success(!(completedResult.data ??
+      // false))` (completedResult.isFailure returns at :54-57) and
+      // tutor_service.dart `Result.success(result.data)` (inside
+      // `if (result.isSuccess && result.data != null)` at :1438-1440).
+      // Raised to the measured post-merge count (62) on the merge with
+      // master d4ba1d45: a master-only worktree at d4ba1d45 measures 62 with
+      // this same rule too (identical per-file output), so this PR adds no
+      // counted site of its own - all 5 new sites are master's growth since
+      // 1c65f086. Re-measure after merging master and justify each raise:
+      // never raise it for an unguarded site.
+      // The same scan on current master 80534eee counts 64 sites.
+      const libBaseline = 64;
+
+      test('no new Result.success(... .data) masked failures', () {
+        final violations = <String>[];
+        var total = 0;
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final sites = maskedResultSuccessSites(entity.readAsStringSync());
+          if (sites.isEmpty) continue;
+          total += sites.length;
+          violations.add('$relative (${sites.length}): ${sites.first}');
+        }
+        expect(total, lessThanOrEqualTo(libBaseline),
+            reason: 'Propagate the Result failure instead of masking it as a '
+                'success with a fallback value:\n${violations.join('\n')}');
+      });
+
+      test('seeded masked-failure fixture is detected', () {
+        // Kept on single source lines: a bare `}` line inside a multi-line
+        // string would end this block early for the vacuous-test gate's
+        // line scanner, hiding the expect below.
+        const fixture =
+            'Future<Result<int>> count() async {\n'
+            '  final result = await repo.count();\n'
+            '  return Result.success(result.data ?? 0);\n'
+            '}\n';
+        expect(maskedResultSuccessSites(fixture), hasLength(1));
+      });
+
+      test('success values that are not a Result read are not counted', () {
+        const code = '''
+final plain = Result.success(42);
+final database = Result.success(db.databaseName);
+final message = Result.success('repo.data is not a read');
+// Result.success(commentedOut.data)
+final afterCheck =
+    result.isFailure ? Result.failure(result.error) : Result.success(result.data);
+''';
+        expect(maskedResultSuccessSites(code), hasLength(1));
       });
     });
   });

@@ -92,6 +92,15 @@ class WidgetGoldenEntry {
 /// Every isolated golden fixture in the shared-widget suite.
 final List<WidgetGoldenEntry> widgetGoldenEntries = [
   WidgetGoldenEntry(
+    name: 'mermaid_pie',
+    files: ['mermaid_diagram.dart'],
+    height: 430,
+    build: (context, l10n) => const MermaidDiagram(
+      spec: 'pie title Study time\n"Math" : 40\n"Science" : 30\n'
+          '"Languages" : 20\n"History" : 10',
+    ),
+  ),
+  WidgetGoldenEntry(
     name: 'section_header',
     files: ['section_header.dart'],
     // Tall enough for the wrapped heading + trailing action at 2.0x in both
