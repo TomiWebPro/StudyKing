@@ -1436,7 +1436,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // last point where the write can actually be kicked off while the box
       // is still open. `exists` avoids instantiating the queue just to flush.
       if (ref.exists(idleExecutorProvider)) {
-        ref.read(idleExecutorProvider).flush();
+        unawaited(ref.read(idleExecutorProvider).flush());
       }
       return;
     }
