@@ -262,8 +262,8 @@ class FakeInstrumentationService extends InstrumentationService {
   }
 
   @override
-  Future<Result<void>> exportInstrumentationData(String studentId) async {
-    return Result.success(null);
+  Future<Result<Map<String, dynamic>>> exportInstrumentationData(String studentId) async {
+    return Result.success(<String, dynamic>{});
   }
 }
 

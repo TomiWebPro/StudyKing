@@ -69,13 +69,16 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
   if (planResult.isFailure) {
-    // A failed plan read must surface as AsyncError (the section's
-    // retry branch) instead of masquerading as "no plan".
+    // Same rule as the metrics read below (#1342): a failed plan read must
+    // not render as the healthy "no plan" zero ring (#526). Master's #3925
+    // surfaces the same failure as StateError; this branch keeps the more
+    // specific PlanProgressException while preserving that AsyncError
+    // behavior (the section's retry branch).
     _PlanProviders._logger.w(
-      'Failed to load plan for progress: '
-      '${planResult.error ?? 'unknown error'}',
+      'Failed to load existing plan for plan progress',
+      planResult.error,
     );
-    throw StateError(planResult.error ?? 'Failed to load plan');
+    throw PlanProgressException(planResult.error ?? 'Unknown error');
   }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
