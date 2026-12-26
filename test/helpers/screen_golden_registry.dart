@@ -24,7 +24,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-import 'visual_goldens.dart' show desktop, expectVisualGolden, phone;
+import 'visual_goldens.dart'
+    show desktop, expectVisualGolden, narrow, phone;
 
 /// Builds the complete screen tree (including any `ProviderScope` or
 /// `Scaffold` ancestors) for one matrix cell.
@@ -67,6 +68,12 @@ const screenGoldenLocales = [Locale('en'), Locale('es')];
 /// Widths covered by every registry entry.
 const screenGoldenSizes = [phone, desktop];
 
+/// Narrowest supported phone width (xs is < 600dp), rendered at 1.0x only:
+/// the text-scale sweep stays at [phone]/[desktop] because 320dp at
+/// 1.5x/2.0x overflows broadly and would only grow the tolerance list.
+/// See docs/development/visual-testing.md.
+const screenGoldenNarrowSize = narrow;
+
 /// Themes covered by every registry entry.
 const screenGoldenThemes = [ThemeMode.light, ThemeMode.dark];
 
@@ -89,6 +96,8 @@ void runScreenGoldenRegistry(List<ScreenGoldenEntry> entries) {
       (tester) => runScreenGoldenEntry(tester, entry),
     );
   }
+
+
 }
 
 /// Runs the full matrix for one [entry].
@@ -146,6 +155,30 @@ Future<void> runScreenGoldenEntry(
     }
   }
 
+  // Narrow 320dp cells must never use the large-text overflow exemption.
+  final narrowOverflowed = <String>[];
+  for (final locale in screenGoldenLocales) {
+    for (final theme in screenGoldenThemes) {
+      final png = await _renderCatchingOverflow(
+        entry,
+        locale: locale,
+        size: screenGoldenNarrowSize,
+        theme: theme,
+        textScale: 1.0,
+        overflowed: narrowOverflowed,
+      );
+      final image = await _decodeRgba(png);
+      expect(image.width, screenGoldenNarrowSize.width.toInt() * 2,
+          reason: '${entry.name}: the 320dp viewport must reach the renderer');
+      expect(image.height, screenGoldenNarrowSize.height.toInt() * 2);
+      await expectVisualGolden(
+        png,
+        buildGoldenPath(entry.name, locale, screenGoldenNarrowSize, theme),
+      );
+    }
+  }
+  expect(narrowOverflowed, isEmpty,
+      reason: '${entry.name} overflows at 320dp: $narrowOverflowed');
   _reportOverflow(entry, overflowed);
 
   // Cross-dimension assertions on the 1.0x base cells.
