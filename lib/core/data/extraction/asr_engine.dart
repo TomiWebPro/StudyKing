@@ -1,9 +1,11 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
@@ -18,12 +20,20 @@ abstract class AsrEngine {
 }
 
 class WhisperApiAsrEngine implements AsrEngine {
+  /// Model name sent to OpenAI-compatible transcription servers by default.
+  static const String defaultModel = 'whisper-1';
+
   final String? _apiKey;
   final Uri _apiUrl;
 
   /// Whether a plaintext endpoint on the local network may be used.
   final bool _allowLocalHttp;
+  final String _model;
   final http.Client _httpClient;
+
+  /// Bound on each HTTP phase (send + response stream) of a transcription
+  /// request, so a stalled Whisper endpoint fails instead of hanging (#1851).
+  final Duration _requestTimeout;
 
   /// Whether [_httpClient] was created internally (and must be closed by
   /// [dispose]) rather than injected by the caller.
@@ -37,12 +47,18 @@ class WhisperApiAsrEngine implements AsrEngine {
   WhisperApiAsrEngine({
     String? apiKey,
     String? baseUrl,
+    String? model,
     http.Client? httpClient,
+    Duration? requestTimeout,
     bool allowLocalHttp = true,
   })  : _apiKey = apiKey,
         _allowLocalHttp = allowLocalHttp,
         _apiUrl = _resolveApiUrl(baseUrl),
+        _model = (model == null || model.trim().isEmpty)
+            ? defaultModel
+            : model.trim(),
         _httpClient = httpClient ?? http.Client(),
+        _requestTimeout = requestTimeout ?? Timeouts.asrRequest,
         _ownsClient = httpClient == null;
 
   /// Resolves the transcription endpoint. An explicit [baseUrl] (or the
@@ -96,7 +112,7 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
       final request = http.MultipartRequest('POST', _apiUrl)
         ..headers['Authorization'] = 'Bearer $_apiKey'
-        ..fields['model'] = 'whisper-1'
+        ..fields['model'] = _model
         ..fields['response_format'] = 'verbose_json'
         ..files.add(http.MultipartFile.fromBytes(
           'file',
@@ -109,15 +125,21 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
 
       final streamedResponse =
-          await _httpClient.send(request).timeout(_sendTimeout);
+          await _httpClient.send(request).timeout(_requestTimeout);
       // Bound the body (#3764): a self-hosted Whisper server must not be
-      // able to buffer an unbounded response.
+      // able to buffer an unbounded response. A stalled body is the #1851
+      // hang, so its timeout is surfaced as a whisper_timeout below.
       final bodyResult = await readBoundedBody(
         streamedResponse,
         chunkTimeout: Timeouts.apiCall,
         deadline: _sendTimeout,
       );
       if (bodyResult.isFailure) {
+        if (bodyResult.errorKind == ResultErrorKind.timeout) {
+          return _timeoutResult(
+            'Whisper response body timed out: ${bodyResult.error}',
+          );
+        }
         _logger.w('Whisper API response rejected: ${bodyResult.error}');
         return TranscriptionResult(
           text: '',
@@ -144,6 +166,15 @@ class WhisperApiAsrEngine implements AsrEngine {
       }
 
       return _parseWhisperResponse(responseBody);
+    } on TimeoutException catch (e) {
+      _logger.w(
+        'Whisper API request timed out after ${_requestTimeout.inSeconds}s',
+        e,
+      );
+      return _timeoutResult(
+        'Whisper transcription timed out after '
+        '${_requestTimeout.inSeconds}s without a response',
+      );
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(
@@ -155,6 +186,19 @@ class WhisperApiAsrEngine implements AsrEngine {
         ),
       );
     }
+  }
+
+  /// The #1851 failure shape: a bounded HTTP phase that ran out of time is
+  /// reported as an explicit timeout instead of a generic error or a hang.
+  TranscriptionResult _timeoutResult(String detail) {
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'whisper_timeout',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.asrException,
+        technicalDetail: detail,
+      ),
+    );
   }
 
   TranscriptionResult _parseWhisperResponse(String body) {

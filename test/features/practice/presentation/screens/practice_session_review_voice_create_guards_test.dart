@@ -9,12 +9,15 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import '../shared_test_helpers.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -41,6 +44,33 @@ class _MistakeReviewServiceWithMistakes extends FakeMistakeReviewService {
     required String subjectId,
     DateTime? after,
   }) async => Result.success([_mistake]);
+}
+
+class _NoopLlmService implements LlmService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Hand-written fake whose variant lookup only completes when the test
+/// resolves it, so a lookup can be left pending across a mistake redo.
+class _ControllableQuestionVariantService extends QuestionVariantService {
+  final Completer<Result<Question>> _completer = Completer<Result<Question>>();
+
+  _ControllableQuestionVariantService()
+      : super(
+          questionRepo: FakeQuestionRepository(Result.success([])),
+          llmService: _NoopLlmService(),
+          modelId: 'test',
+        );
+
+  void completeWith(Result<Question> result) => _completer.complete(result);
+
+  @override
+  Future<Result<Question>> selectVariantForRetry(
+    Question question, {
+    String? excludeVariantId,
+  }) =>
+      _completer.future;
 }
 
 class _MutableClock implements Clock {
@@ -125,7 +155,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordCalls++;
     return Result.success(null);
   }
@@ -235,6 +267,94 @@ void main() {
       expect(find.text('Open Session'), findsNothing);
       expect(sessionRepo.sessions, hasLength(1));
     });
+
+    // #1729: a retry-variant lookup started for the finished session
+    // must not insert its variant into the mistake-redo list, even
+    // though the redo list contains the same answered question.
+    testWidgets(
+      'variant lookup resolving after mistake redo does not modify the redo list',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final variantService = _ControllableQuestionVariantService();
+        final q1 = question(
+          id: 'q1',
+          text: 'Only question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ).copyWith(variantIds: ['v1']);
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+        final mistakeService = _MistakeReviewServiceWithMistakes(
+          MistakeEntry(question: q1, correctAnswer: 'a'),
+        );
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success([q1]),
+            orderedQuestionIds: const ['q1'],
+            variantService: variantService,
+            mistakeReviewService: mistakeService,
+            planOrchestrator: _FakePlanOrchestrator(),
+          ),
+        );
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        // Answer wrong: the retry-variant lookup starts and stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+
+        // Finish the session and start the mistake redo from the sheet.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        expect(find.byType(MistakeReviewWidget), findsOneWidget);
+
+        await tester.ensureVisible(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+        expect(find.text('Only question'), findsOneWidget);
+
+        // The stale lookup resolves now: it must be dropped, not inserted
+        // into the redo list after q1.
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('Only question'), findsOneWidget);
+
+        // Answering the redo question correctly and tapping Next must
+        // complete (results), proving no variant was queued after it —
+        // a stale insert would have navigated to 'Retry variant' instead.
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+      },
+    );
   });
 
   group('create question answer key (#746)', () {
@@ -426,6 +546,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -495,6 +617,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -549,6 +673,8 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.byIcon(Icons.mic_none));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pump();
       expect(voiceService.isListening, isTrue);
@@ -671,11 +797,9 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'wrong');
       await tester.pump();
       clock.advance(const Duration(seconds: 5));
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      // Confidence 5 on the wrong answer must not leak into the redo.
+      // Confidence is picked BEFORE submitting since it feeds the
+      // recorded attempt (#635); 5 on the wrong answer must not leak
+      // into the redo.
       await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -685,6 +809,10 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
       // Time spent reading the mistake review sheet.
       clock.advance(const Duration(seconds: 60));
       await tester.ensureVisible(find.text(_l10n.next));
@@ -738,6 +866,9 @@ void main() {
         recorder.attempts.single.timeSpentMs,
         5000,
       );
+      // The student's non-default rating reaches the recorded attempt
+      // instead of always recording the default 3 (#635).
+      expect(recorder.attempts.single.confidence, 5);
 
       await tester.ensureVisible(find.text(_l10n.redoIncorrectQuestions));
       await tester.pumpAndSettle();

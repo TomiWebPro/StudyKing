@@ -40,4 +40,21 @@ class NotificationIds {
   /// Mask applied to the badge-id hash, bounding badge ids to
   /// `[badgeBase, badgeBase + badgeHashMask]` (22 bits of hash space).
   static const int badgeHashMask = 0x3FFFFF;
+
+  /// Base id for the recurring wellbeing reminder alarms
+  /// (bedtime/break/pacing). Each reminder type owns a stable id in
+  /// [wellbeingReminderTypeIds] so a later sync can cancel exactly the
+  /// alarm it armed. The band starts above the badge band
+  /// ([badgeBase] + [badgeHashMask]) and stays far below the plugin's
+  /// int32 limit.
+  static const int wellbeingReminderBase = 8000000;
+
+  /// Stable per-type ids for the wellbeing reminder alarms. Explicit
+  /// constants (not list indices) so reordering or removing a type can
+  /// never re-target an already armed alarm.
+  static const Map<String, int> wellbeingReminderTypeIds = {
+    'bedtime': wellbeingReminderBase + 1,
+    'break': wellbeingReminderBase + 2,
+    'pacing': wellbeingReminderBase + 3,
+  };
 }

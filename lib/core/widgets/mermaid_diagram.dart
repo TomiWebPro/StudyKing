@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/study_chart.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/mermaid_parser.dart';
@@ -90,11 +91,15 @@ class _DiagramCard extends StatelessWidget {
               children: [
                 Icon(icon, size: 18, color: theme.colorScheme.tertiary),
                 const SizedBox(width: 6),
-                Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurfaceVariant,
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],
@@ -130,7 +135,7 @@ class _FlowchartRenderer extends StatelessWidget {
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest,
             border: Border.all(color: theme.colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppRadius.circularSm,
           ),
           child: Text(
             node.label,
@@ -189,7 +194,7 @@ class LabelCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
       ),
       child: Text(text, style: theme.textTheme.bodySmall),
     );
@@ -480,7 +485,14 @@ class _LegendDot extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        Text('$label ($pct)', style: theme.textTheme.bodySmall),
+        Flexible(
+          child: Text(
+            '$label ($pct)',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
       ],
     );
   }
@@ -544,8 +556,9 @@ class _BarRenderer extends StatelessWidget {
                   height: d.value * heightScale,
                   decoration: BoxDecoration(
                     color: accent,
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(4)),
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.resolve(AppRadius.xs)),
+                    ),
                   ),
                 ),
               const SizedBox(height: 4),
@@ -569,8 +582,8 @@ class _BarRenderer extends StatelessWidget {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 120,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 120),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,

@@ -11,10 +11,22 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../helpers/fakes.dart' show FakeSessionRepository;
 
 class _FakeAttemptRepo extends AttemptRepository {
   final List<StudentAttempt> _attempts;
@@ -89,6 +101,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -107,6 +120,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(emptyRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -210,6 +224,30 @@ void main() {
       expect(repo, same(fakeRepo));
     });
 
+    test('mentorConversationRepositoryProvider uses the database conversation repository (#665)',
+        () {
+      final conversationRepo = ConversationRepository();
+      final db = DatabaseService(
+        topicRepository: TopicRepository(),
+        questionRepository: QuestionRepository(),
+        attemptRepository: AttemptRepository(),
+        lessonRepository: LessonRepository(),
+        sessionRepository: SessionRepository(),
+        subjectRepository: SubjectRepository(),
+        conversationRepository: conversationRepo,
+        tutorSessionRepository: TutorSessionRepository(),
+      );
+      final container = ProviderContainer(
+        overrides: [databaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container.dispose);
+
+      expect(
+        container.read(mentorConversationRepositoryProvider),
+        same(conversationRepo),
+      );
+    });
+
     test('mentorModelIdProvider uses saved model when selectedModel is non-empty', () async {
       final container = ProviderContainer(
         overrides: [
@@ -248,6 +286,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -272,6 +311,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -316,5 +356,52 @@ void main() {
       final tracker = container.read(mentorProgressTrackerProvider);
       expect(tracker, isA<StudyProgressTracker>());
     });
+
+    // #4054: the focus a student sets "for the next 2 weeks" must survive an
+    // app restart - a fresh ProviderContainer over the same persisted store.
+    test('syllabus focus survives a ProviderContainer restart (#4054)',
+        () async {
+      final store = _FakeSyllabusFocusStore();
+      final first = ProviderContainer(overrides: [
+        syllabusFocusStoreProvider.overrideWithValue(store),
+      ]);
+      first
+          .read(syllabusFocusServiceProvider)
+          .setFocus('math-hl', subjectTitle: 'Math AA HL', days: 14);
+      await Future<void>.delayed(Duration.zero);
+      final expiresAt = first.read(syllabusFocusServiceProvider).expiresAt;
+      first.dispose();
+
+      final second = ProviderContainer(overrides: [
+        syllabusFocusStoreProvider.overrideWithValue(store),
+      ]);
+      addTearDown(second.dispose);
+      final service = second.read(syllabusFocusServiceProvider);
+      expect(service.subjectId, 'math-hl');
+      expect(service.subjectTitle, 'Math AA HL');
+      expect(service.days, 14);
+      expect(service.expiresAt, expiresAt);
+      expect(service.hasFocus, isTrue);
+    });
   });
+}
+
+/// Hand-written in-memory focus store (no mockito/mocktail) - AGENTS.md.
+class _FakeSyllabusFocusStore implements SyllabusFocusStore {
+  Map<String, dynamic>? saved;
+
+  @override
+  Map<String, dynamic>? read() => saved;
+
+  @override
+  Future<bool> write(Map<String, dynamic> value) async {
+    saved = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear() async {
+    saved = null;
+    return true;
+  }
 }

@@ -1,9 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/services.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -76,6 +81,8 @@ class _ConversationInputState extends State<ConversationInput> {
         : widget.isLoading
         ? l10n?.sending ?? 'Sending'
         : widget.sendTooltip;
+    final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     final button = IconButton.filled(
       icon: canStop
@@ -86,7 +93,7 @@ class _ConversationInputState extends State<ConversationInput> {
               height: 20,
               child: LoadingIndicator(
                 strokeWidth: 2,
-                color: colorScheme.onPrimary,
+                color: city?.onAct ?? colorScheme.onPrimary,
               ),
             )
           : const Icon(Icons.send_rounded),
@@ -99,13 +106,14 @@ class _ConversationInputState extends State<ConversationInput> {
           ? _debouncedSend
           : null,
       tooltip: label,
-      style: IconButton.styleFrom(
+      style: R99Press.on(context, IconButton.styleFrom(
         disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
-        backgroundColor: colorScheme.primary,
-        foregroundColor: colorScheme.onPrimary,
+        backgroundColor: archive?.accent ?? city?.act ?? colorScheme.primary,
+        foregroundColor:
+            archive?.onAccent ?? city?.onAct ?? colorScheme.onPrimary,
         minimumSize: const Size(48, 48),
-      ),
+      )),
     );
     return widget.isLoading && !canStop
         ? Semantics(
@@ -121,6 +129,8 @@ class _ConversationInputState extends State<ConversationInput> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     return CallbackShortcuts(
       bindings: {
@@ -148,13 +158,26 @@ class _ConversationInputState extends State<ConversationInput> {
                 vertical: 6,
               ),
               padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: colorScheme.brightness == Brightness.light
-                    ? colorScheme.surfaceContainerLowest
-                    : colorScheme.surfaceContainerLow,
-                borderRadius: AppRadius.circularLg,
-                border: Border.all(color: colorScheme.outline),
-              ),
+              // A line to write on instead of a box.
+              decoration: archive != null
+                  ? ShapeDecoration(
+                      shape: R99RuleBorder(color: archive.lineStrong),
+                    )
+                  : city != null
+                  ? ShapeDecoration(
+                      color: city.well,
+                      shape: N77CutBorder(
+                        side: BorderSide(color: city.lineStrong),
+                        cuts: const N77Cuts.across(12),
+                      ),
+                    )
+                  : BoxDecoration(
+                      color: colorScheme.brightness == Brightness.light
+                          ? colorScheme.surfaceContainerLowest
+                          : colorScheme.surfaceContainerLow,
+                      borderRadius: AppRadius.circularLg,
+                      border: Border.all(color: colorScheme.outline),
+                    ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final stack =
@@ -191,13 +214,28 @@ class _ConversationInputState extends State<ConversationInput> {
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           disabledBorder: InputBorder.none,
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: AppRadius.circularSm,
-                            borderSide: BorderSide(
-                              color: colorScheme.primary,
-                              width: 2,
-                            ),
-                          ),
+                          focusedBorder: archive != null
+                              ? UnderlineInputBorder(
+                                  borderRadius: BorderRadius.zero,
+                                  borderSide: BorderSide(
+                                    color: archive.accentText,
+                                    width: 2,
+                                  ),
+                                )
+                              : city != null
+                              ? N77InputBorder(
+                                  borderSide: BorderSide(
+                                    color: city.focus,
+                                    width: 2,
+                                  ),
+                                )
+                              : OutlineInputBorder(
+                                  borderRadius: AppRadius.circularSm,
+                                  borderSide: BorderSide(
+                                    color: colorScheme.primary,
+                                    width: 2,
+                                  ),
+                                ),
                         ),
                         onSubmitted: (_) => _debouncedSend(),
                       ),
@@ -243,7 +281,9 @@ class _ConversationInputState extends State<ConversationInput> {
                 padding: EdgeInsetsDirectional.only(
                   start: ResponsiveUtils.screenPadding(context).left,
                   end: ResponsiveUtils.screenPadding(context).right,
-                  bottom: MediaQuery.paddingOf(context).bottom + 4,
+                  bottom:
+                      MediaQuery.paddingOf(context).bottom +
+                      (archive == null && city == null ? 4 : 14),
                 ),
                 child: Row(
                   children: [

@@ -78,6 +78,7 @@ void main() {
           ),
         ],
       );
+      addTearDown(container.dispose);
       final repo = container.read(flashcardRepoProvider);
       expect(repo, isA<FlashcardRepository>());
     });
@@ -101,6 +102,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
       );
+      addTearDown(container.dispose);
       final service = container.read(flashcardReviewServiceProvider);
 
       expect(fakeRepo.getAllCalls, 0);
@@ -134,6 +136,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
       );
+      addTearDown(container.dispose);
       final service = container.read(flashcardReviewServiceProvider);
 
       expect(fakeRepo.saveCalls, 0);
@@ -148,6 +151,7 @@ void main() {
     test('flashcardRepoProvider returns the same instance across reads '
         '(singleton identity)', () {
       final container = ProviderContainer();
+      addTearDown(container.dispose);
       final first = container.read(flashcardRepoProvider);
       final second = container.read(flashcardRepoProvider);
       expect(
@@ -159,12 +163,14 @@ void main() {
 
     test('studyGuideRepoProvider returns StudyGuideRepository', () {
       final container = ProviderContainer();
+      addTearDown(container.dispose);
       final repo = container.read(studyGuideRepoProvider);
       expect(repo, isA<StudyGuideRepository>());
     });
 
     test('conceptMapRepoProvider returns ConceptMapRepository', () {
       final container = ProviderContainer();
+      addTearDown(container.dispose);
       final repo = container.read(conceptMapRepoProvider);
       expect(repo, isA<ConceptMapRepository>());
     });

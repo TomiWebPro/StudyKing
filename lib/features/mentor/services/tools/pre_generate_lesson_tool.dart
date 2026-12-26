@@ -124,8 +124,10 @@ class PreGenerateLessonTool extends PrepTool {
     // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
     final estimate = estimateTokens(args);
+    // #3442: reuse the enclosing idle-executor lease when this tool runs as an
+    // executor task - only a direct (chat) invocation reserves here.
     final budgetReservation =
-        budget?.tryReserve(prepCategory, estimate.total);
+        reservePrepBudget(budget, prepCategory, estimate.total);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'Lesson pre-generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',

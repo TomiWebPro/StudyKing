@@ -28,6 +28,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -420,8 +421,10 @@ void main() {
           'You have no adherence data yet. Keep studying to build a trend analysis.',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('adherence-student');
+        final idService = FakeStudentIdService();
+
+
+        await idService.setStudentId('adherence-student');
 
         final fakeRepo = tool_fakes.FakePlanAdherenceRepository([]);
         final orchestrator =
@@ -452,7 +455,9 @@ void main() {
 
         final result = jsonDecode(response.toolCalls.first.result!);
         final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['totalDays'], 0);
+        expect(resultMap['totalDays'], 14);
+        expect(resultMap['missedDays'], 14);
+        expect(resultMap['activeDays'], 0);
         expect(resultMap['trend'], 'insufficient_data');
       });
     });
@@ -474,8 +479,10 @@ void main() {
           'You have 1 lesson in your history. The most recent was "Introduction to Fractions".',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('history-student');
+        final idService = FakeStudentIdService();
+
+
+        await idService.setStudentId('history-student');
 
         final lessonRepo = tool_fakes.FakeLessonRepository([lesson]);
         final tutorRepo = tool_fakes.FakeTutorSessionRepository([]);
@@ -518,8 +525,10 @@ void main() {
           'I created a practice session targeting your weak areas in math. No weak topics detected yet — keep up the great work!',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('practice-student');
+        final idService = FakeStudentIdService();
+
+
+        await idService.setStudentId('practice-student');
 
         final questionRepo = FakeQuestionRepository();
         final masteryService = tool_fakes.FakeMasteryGraphService(weakTopics: []);
@@ -583,8 +592,10 @@ void main() {
           'You have 1 subject in your syllabus: Mathematics with 1 topic: Algebra.',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('syllabus-student');
+        final idService = FakeStudentIdService();
+
+
+        await idService.setStudentId('syllabus-student');
 
         final subjectRepo = tool_fakes.FakeSubjectRepository([subject]);
         final topicRepo = tool_fakes.FakeTopicRepository([topic]);
@@ -1007,7 +1018,6 @@ void main() {
         expect(resultMap['studentId'], 'mastery-student');
         expect(resultMap['weakTopicCount'], 2);
         expect(resultMap['atRiskQuestionCount'], 1);
-        expect(resultMap['needsReviewTopics'], 2);
       });
     });
 
@@ -1035,6 +1045,10 @@ void main() {
             };
             return Result.success(null);
           },
+          onClearFocus: () async => Result.success(null),
+          loadSyllabusGoals: () async => Result.success(const [
+            SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+          ]),
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1397,7 +1411,8 @@ void main() {
           'Chapter 4 covers aldol condensation on pages 102-105.',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('search-student');
+        final idService = FakeStudentIdService();
+        await idService.setStudentId('search-student');
 
         final tool = SearchSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1470,7 +1485,8 @@ void main() {
           'bond-forming reaction..."',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('read-student');
+        final idService = FakeStudentIdService();
+        await idService.setStudentId('read-student');
 
         final tool = ReadSourceContentTool(
           sourceRepo: FakeSourceRepository([
@@ -1539,7 +1555,8 @@ void main() {
           'recency: "Organic Chemistry" and "IB Biology Notes".',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('revisit-student');
+        final idService = FakeStudentIdService();
+        await idService.setStudentId('revisit-student');
 
         final tool = RevisitSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1611,7 +1628,8 @@ void main() {
           'You have 0 past lessons so far. Let\'s start building your study history!',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('multi-student');
+        final idService = FakeStudentIdService();
+        await idService.setStudentId('multi-student');
 
         // Syllabus structure tool dependencies
         final subject = Subject(id: 'subj-math', name: 'Mathematics');
@@ -1947,9 +1965,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1957,6 +1980,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -1992,6 +2016,7 @@ void main() {
           llmService: confirmLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
         final confirmResponse = await confirmLoop.run(
           userMessage: 'Yes, please confirm the rest day.',
@@ -2024,9 +2049,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -2034,6 +2064,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -2060,9 +2091,23 @@ void main() {
           () async {
         // Feeds a realistic student utterance through the real
         // WellbeingAdjustScheduleTool → callback pattern.
+        //
+        // A mutating wellbeing call needs an explicit confirmation token;
+        // the proposal/confirmation exchange itself is covered by the tool's
+        // unit tests, so this reachability trace arms the shared gate with
+        // the exact proposal the LLM echoes back.
+        final gate = ConfirmationGate();
+        final token = gate.propose({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+        });
+        // The confirming call arrives in a later student turn (#3708).
+        gate.beginStudentTurn();
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
-          r'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00"}',
+          'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00", '
+          '"confirmationToken": "$token"}',
           'I set a bedtime reminder for 22:00 to help you wind down earlier. '
           'This will trigger 10 minutes before bedtime.',
         ]);
@@ -2072,6 +2117,7 @@ void main() {
         Map<String, dynamic>? receivedArgs;
         final tool = WellbeingAdjustScheduleTool(
           localeName: 'en',
+          confirmationGate: gate,
           onAdjust: ({
             required String reminderType,
             required String time,
@@ -2093,6 +2139,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(

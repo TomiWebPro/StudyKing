@@ -40,4 +40,29 @@ void main() {
       expect(result, isNotEmpty);
     });
   });
+
+  group('newestBy', () {
+    test('returns null for an empty list', () {
+      expect(newestBy(<DateTime>[], at: (d) => d), isNull);
+    });
+
+    test('picks the greatest timestamp regardless of input order', () {
+      final rows = [
+        DateTime(2026, 1, 1, 9),
+        DateTime(2026, 1, 1, 17),
+        DateTime(2026, 1, 1, 12),
+      ];
+      expect(newestBy(rows, at: (d) => d), DateTime(2026, 1, 1, 17));
+    });
+
+    test('keeps the later item on equal timestamps', () {
+      final tie = DateTime(2026, 1, 1, 9);
+      expect(newestBy(['first', 'second'], at: (_) => tie), 'second');
+    });
+
+    test('single item is returned', () {
+      final only = DateTime(2026, 1, 1);
+      expect(newestBy([only], at: (d) => d), only);
+    });
+  });
 }

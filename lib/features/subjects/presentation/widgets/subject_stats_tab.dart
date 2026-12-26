@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -170,6 +172,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
                     const SizedBox(height: 12),
                     FilledButton.tonalIcon(
+                      style: AppTheme.tonalButtonStyle(context),
                       onPressed: _retry,
                       icon: const Icon(Icons.refresh),
                       label: Text(l10n.retry),
@@ -306,11 +309,13 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
   Widget _buildSectionHeader(BuildContext context, String title) {
     return Row(
       children: [
-        Text(
-          title,
-          style: Theme.of(
-            context,
-          ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+          ),
         ),
       ],
     );
@@ -337,6 +342,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
                     const SizedBox(height: 8),
                     FilledButton.tonalIcon(
+                      style: AppTheme.tonalButtonStyle(context),
                       onPressed: _retry,
                       icon: const Icon(Icons.refresh),
                       label: Text(l10n.retry),
@@ -401,7 +407,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     ),
                     const SizedBox(height: 8),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: AppRadius.circularXs,
                       child: LinearProgressIndicator(
                         value: progress,
                         minHeight: 6,
