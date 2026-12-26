@@ -7,8 +7,8 @@ import 'package:studyking/core/utils/logger.dart';
 ///
 /// Heavy off-period preparation (embeddings, question-variant generation,
 /// lesson pre-generation) must defer when the device is stressed — e.g.
-/// CPU > 80%, battery < 20%, or battery-saver active — so preparation never
-/// janks the student's screen or drains their battery.
+/// CPU > 80%, battery < 20%, memory pressure, or battery-saver active — so
+/// preparation never janks the student's screen or drains their battery.
 ///
 /// All reads are **best-effort**: when a sensor is unavailable on a given
 /// platform the service reports a *healthy* state, because we must never
@@ -33,6 +33,13 @@ abstract class SystemMonitorService {
 
   /// Current CPU load as a fraction 0..1, or -1 when unknown/unavailable.
   double get cpuLoad;
+
+  /// Memory load as a fraction 0..1 (roughly `1 - MemAvailable / MemTotal`),
+  /// or -1 when unknown/unavailable.
+  ///
+  /// Concrete default so existing fakes keep compiling; the platform
+  /// implementation overrides it. Unknown never triggers a deferral.
+  double get memoryLoad => -1;
 
   /// True when a system battery-saver / low-power mode is engaged.
   bool get isBatterySaver;
@@ -62,9 +69,22 @@ abstract class SystemMonitorService {
 
   /// Defer heavy work while the CPU is saturated above [highThreshold].
   /// Unknown load (-1) never triggers this deferral.
-  static bool shouldDeferDueToCpu(double cpuLoad, {double highThreshold = 0.8}) {
+  static bool shouldDeferDueToCpu(
+    double cpuLoad, {
+    double highThreshold = 0.8,
+  }) {
     if (cpuLoad < 0) return false;
     return cpuLoad > highThreshold;
+  }
+
+  /// Defer heavy work while memory pressure is above [highThreshold].
+  /// Unknown load (-1) never triggers this deferral.
+  static bool shouldDeferDueToMemory(
+    double memoryLoad, {
+    double highThreshold = 0.9,
+  }) {
+    if (memoryLoad < 0) return false;
+    return memoryLoad > highThreshold;
   }
 }
 
@@ -89,96 +109,79 @@ class NoopSystemMonitorService extends SystemMonitorService {
   double get cpuLoad => -1;
 
   @override
+  double get memoryLoad => -1;
+
+  @override
   bool get isBatterySaver => false;
 
   @override
   String? get networkType => null;
 }
 
-/// A best-effort, cross-platform implementation that reads battery and load
-/// averages directly from the OS where available. Any read failure degrades to
-/// a healthy signal (never blocks prep) and is logged at [w]; decisions are
-/// logged at [d].
+/// One best-effort snapshot of the platform sensors consumed by the
+/// [PlatformSystemMonitorService].
 ///
-/// On Linux this reads `/proc/loadavg` (1-minute load average ÷ processor
-/// count) and `/sys/class/power_supply/*/capacity` + `status`. On other
-/// desktop/mobile platforms, or when a read is unavailable, it reports the
-/// healthy default so prep proceeds.
-class PlatformSystemMonitorService extends SystemMonitorService {
-  static final Logger _logger = const Logger('PlatformSystemMonitorService');
+/// Every field defaults to its *unknown / healthy* value, so a partially
+/// readable device never blocks prep on a signal we cannot measure.
+class PlatformReadings {
+  /// Battery level 0..100, or -1 when unknown.
+  final int batteryLevel;
 
-  static const Duration _cacheTtl = Duration(seconds: 2);
+  /// Whether the device is plugged in / charging.
+  final bool isCharging;
 
-  _Sample? _cached;
-  DateTime? _cachedAt;
+  /// CPU load 0..1, or -1 when unknown.
+  final double cpuLoad;
 
-  @override
-  bool get canRunHeavyPrepNow {
-    final sample = _sample();
-    if (SystemMonitorService.shouldDeferDueToBattery(
-      sample.batteryLevel,
-      sample.isCharging,
-    )) {
-      _logger.d(
-        'Deferring heavy prep: battery low (${sample.batteryLevel}%) on battery',
-      );
-      return false;
-    }
-    if (sample.batterySaver) {
-      _logger.d('Deferring heavy prep: battery-saver active');
-      return false;
-    }
-    if (SystemMonitorService.shouldDeferDueToCpu(sample.cpuLoad)) {
-      _logger.d(
-        'Deferring heavy prep: CPU load high (${(sample.cpuLoad * 100).toStringAsFixed(0)}%)',
-      );
-      return false;
-    }
-    return true;
-  }
+  /// Memory load 0..1, or -1 when unknown.
+  final double memoryLoad;
 
-  @override
-  int get batteryLevel => _sample().batteryLevel;
+  /// Whether battery-saver / low-power mode is engaged.
+  final bool batterySaver;
 
-  @override
-  bool get isCharging => _sample().isCharging;
+  /// `'wifi'`, `'cellular'`, or null when undeterminable.
+  final String? networkType;
 
-  @override
-  double get cpuLoad => _sample().cpuLoad;
+  const PlatformReadings({
+    this.batteryLevel = -1,
+    this.isCharging = false,
+    this.cpuLoad = -1,
+    this.memoryLoad = -1,
+    this.batterySaver = false,
+    this.networkType,
+  });
 
-  @override
-  bool get isBatterySaver => _sample().batterySaver;
+  /// All sensors unknown; the healthy fallback.
+  static const PlatformReadings unknown = PlatformReadings();
+}
 
-  @override
-  String? get networkType => _sample().networkType;
+/// Owns every OS read behind [PlatformSystemMonitorService]: one place to
+/// inject a deterministic sampler in tests instead of hitting real sensors
+/// (CI load must never flake the deferral policy).
+///
+/// Reads are best-effort and individually guarded: a failing sensor degrades
+/// to its unknown value (never blocks prep) and is logged at [w].
+class PlatformSensorSampler {
+  static final Logger _logger = const Logger('PlatformSensorSampler');
 
-  _Sample _sample() {
-    if (kIsWeb || (!Platform.isLinux && !Platform.isAndroid)) {
-      return _Sample.healthy;
-    }
-    final now = DateTime.now();
-    if (_cached != null && _cachedAt != null && now.difference(_cachedAt!) < _cacheTtl) {
-      return _cached!;
-    }
-    _cached = _readPlatform();
-    _cachedAt = now;
-    return _cached!;
-  }
+  const PlatformSensorSampler();
 
-  _Sample _readPlatform() {
+  /// Reads all sensors once. Never throws: an unexpected failure yields
+  /// [PlatformReadings.unknown].
+  PlatformReadings read() {
     try {
-      final cpu = _readCpuLoad();
       final battery = _readBattery();
-      return _Sample(
+      return PlatformReadings(
         batteryLevel: battery.level,
         isCharging: battery.charging,
-        cpuLoad: cpu,
-        batterySaver: false,
-        networkType: null,
+        cpuLoad: _readCpuLoad(),
+        memoryLoad: _readMemoryLoad(),
+        batterySaver: _readBatterySaver(),
+        networkType: _readNetworkType(),
       );
     } catch (e) {
       _logger.w('Failed to sample system state; reporting healthy', e);
-      return _Sample.healthy;
+      return PlatformReadings.unknown;
     }
   }
 
@@ -197,6 +200,87 @@ class PlatformSystemMonitorService extends SystemMonitorService {
     } catch (e) {
       _logger.w('Could not read CPU load average', e);
       return -1;
+    }
+  }
+
+  /// Memory load as `1 - MemAvailable / MemTotal` from `/proc/meminfo`
+  /// (0..1), or -1 when the file or a field is unavailable.
+  double _readMemoryLoad() {
+    try {
+      final meminfo = File('/proc/meminfo').readAsStringSync();
+      var totalKb = -1.0;
+      var availableKb = -1.0;
+      for (final line in meminfo.split('\n')) {
+        if (line.startsWith('MemTotal:')) {
+          totalKb = _kbValue(line);
+        } else if (line.startsWith('MemAvailable:')) {
+          availableKb = _kbValue(line);
+        }
+      }
+      if (totalKb <= 0 || availableKb < 0) return -1;
+      final load = 1 - (availableKb / totalKb);
+      return load < 0 ? 0.0 : (load > 1 ? 1.0 : load);
+    } catch (e) {
+      _logger.w('Could not read memory info', e);
+      return -1;
+    }
+  }
+
+  double _kbValue(String meminfoLine) {
+    final parts = meminfoLine.split(RegExp(r'\s+'));
+    if (parts.length < 2) return -1;
+    return double.tryParse(parts[1]) ?? -1;
+  }
+
+  /// True when the OS reports a low-power platform profile.
+  ///
+  /// Linux exposes this through the ACPI `platform_profile` (`low-power`);
+  /// Android's battery-saver flag has no pure-Dart source, so it needs a
+  /// plugin/channel and stays unknown (false = healthy) for now.
+  bool _readBatterySaver() {
+    if (kIsWeb || !Platform.isLinux) return false;
+    try {
+      final profile = File('/sys/firmware/acpi/platform_profile');
+      if (!profile.existsSync()) return false;
+      return profile.readAsStringSync().trim() == 'low-power';
+    } catch (e) {
+      _logger.w('Could not read ACPI platform profile', e);
+      return false;
+    }
+  }
+
+  /// `'wifi'` when a wireless interface is up, else `'cellular'` when a
+  /// mobile data interface is up, else null (e.g. ethernet or unreadable).
+  String? _readNetworkType() {
+    try {
+      final dir = Directory('/sys/class/net');
+      if (!dir.existsSync()) return null;
+      var wifi = false;
+      var cellular = false;
+      for (final entry in dir.listSync()) {
+        final segments = entry.uri.pathSegments.where((s) => s.isNotEmpty);
+        if (segments.isEmpty) continue;
+        final name = segments.last.toLowerCase();
+        final operstate = File('${entry.path}/operstate');
+        final state = operstate.existsSync()
+            ? operstate.readAsStringSync().trim()
+            : 'up';
+        final up = state == 'up' || state == 'unknown';
+        if (!up) continue;
+        if (name.startsWith('wl')) {
+          wifi = true;
+        } else if (name.startsWith('rmnet') ||
+            name.startsWith('ccmni') ||
+            name.startsWith('pdp')) {
+          cellular = true;
+        }
+      }
+      if (wifi) return 'wifi';
+      if (cellular) return 'cellular';
+      return null;
+    } catch (e) {
+      _logger.w('Could not read network interfaces', e);
+      return null;
     }
   }
 
@@ -227,28 +311,97 @@ class PlatformSystemMonitorService extends SystemMonitorService {
   }
 }
 
-class _Sample {
-  final int batteryLevel;
-  final bool isCharging;
-  final double cpuLoad;
-  final bool batterySaver;
-  final String? networkType;
+/// A best-effort, cross-platform implementation that samples battery, CPU,
+/// memory, battery-saver and network state through [PlatformSensorSampler].
+///
+/// Any read failure degrades to a healthy signal (never blocks prep) and is
+/// logged at [w]; decisions are logged at [d]. On web, or on platforms other
+/// than Linux/Android, it reports the healthy default so prep proceeds.
+///
+/// Tests inject a [sampler] (e.g. a fixed [PlatformReadings]) so the deferral
+/// policy runs deterministically without touching real sensors; an injected
+/// sampler is read on every access (no caching).
+class PlatformSystemMonitorService extends SystemMonitorService {
+  static final Logger _logger = const Logger('PlatformSystemMonitorService');
 
-  const _Sample({
-    required this.batteryLevel,
-    required this.isCharging,
-    required this.cpuLoad,
-    required this.batterySaver,
-    required this.networkType,
-  });
+  static const Duration _cacheTtl = Duration(seconds: 2);
 
-  static const _Sample healthy = _Sample(
-    batteryLevel: -1,
-    isCharging: false,
-    cpuLoad: -1,
-    batterySaver: false,
-    networkType: null,
-  );
+  static const PlatformSensorSampler _platformSampler = PlatformSensorSampler();
+
+  final PlatformSensorSampler? _injectedSampler;
+
+  PlatformReadings? _cached;
+  DateTime? _cachedAt;
+
+  PlatformSystemMonitorService({PlatformSensorSampler? sampler})
+    : _injectedSampler = sampler;
+
+  @override
+  bool get canRunHeavyPrepNow {
+    final sample = _readings();
+    if (SystemMonitorService.shouldDeferDueToBattery(
+      sample.batteryLevel,
+      sample.isCharging,
+    )) {
+      _logger.d(
+        'Deferring heavy prep: battery low (${sample.batteryLevel}%) on battery',
+      );
+      return false;
+    }
+    if (sample.batterySaver) {
+      _logger.d('Deferring heavy prep: battery-saver active');
+      return false;
+    }
+    if (SystemMonitorService.shouldDeferDueToMemory(sample.memoryLoad)) {
+      _logger.d(
+        'Deferring heavy prep: memory pressure (${(sample.memoryLoad * 100).toStringAsFixed(0)}%)',
+      );
+      return false;
+    }
+    if (SystemMonitorService.shouldDeferDueToCpu(sample.cpuLoad)) {
+      _logger.d(
+        'Deferring heavy prep: CPU load high (${(sample.cpuLoad * 100).toStringAsFixed(0)}%)',
+      );
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  int get batteryLevel => _readings().batteryLevel;
+
+  @override
+  bool get isCharging => _readings().isCharging;
+
+  @override
+  double get cpuLoad => _readings().cpuLoad;
+
+  @override
+  double get memoryLoad => _readings().memoryLoad;
+
+  @override
+  bool get isBatterySaver => _readings().batterySaver;
+
+  @override
+  String? get networkType => _readings().networkType;
+
+  PlatformReadings _readings() {
+    final injected = _injectedSampler;
+    if (injected != null) return injected.read();
+    if (kIsWeb || (!Platform.isLinux && !Platform.isAndroid)) {
+      return PlatformReadings.unknown;
+    }
+    final now = DateTime.now();
+    if (_cached != null &&
+        _cachedAt != null &&
+        now.difference(_cachedAt!) < _cacheTtl) {
+      return _cached!;
+    }
+    final fresh = _platformSampler.read();
+    _cached = fresh;
+    _cachedAt = now;
+    return fresh;
+  }
 }
 
 class _BatterySample {

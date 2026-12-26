@@ -27,11 +27,21 @@ const int lateNightHour = 22;
 const int msPerSecond = 1000;
 const int msPerMinute = 60000;
 
+/// A dimension of daily plan adherence a record may or may not observe.
+///
+/// Focus mode observes minutes only, a quiz observes questions only, and
+/// most activities observe both. Whether a dimension was observed is a
+/// property of the record, never something to infer from a zero actual
+/// (#1938).
+enum AdherenceDimension { questions, minutes }
+
 double calculateAdherenceScore({
   required int plannedQuestions,
   required int actualQuestions,
   required int plannedMinutes,
   required int actualMinutes,
+  bool questionsReported = true,
+  bool minutesReported = true,
 }) {
   // Nothing planned means nothing to adhere to. A rest day (or a day
   // outside the plan) must never score as perfect adherence, or it
@@ -45,5 +55,21 @@ double calculateAdherenceScore({
       ? (actualMinutes / plannedMinutes).clamp(0.0, adherenceMaxTimeScore)
       : adherenceDefaultScore;
 
-  return (questionScore * adherenceQuestionWeight + timeScore * adherenceTimeWeight).clamp(0.0, 1.0);
+  // Only weigh dimensions the record explicitly reports (#1938): a
+  // dimension nobody observed is unknown, not zero, so it must not be
+  // scored as if the student had done nothing. A reported zero stays a
+  // real zero (a practice session with no answered question scores 0),
+  // and a dimension with no plan target does not exist. Renormalize over
+  // the weights that remain instead of guessing from the actual values.
+  final questionWeight =
+      questionsReported && plannedQuestions > 0 ? adherenceQuestionWeight : 0.0;
+  final timeWeight =
+      minutesReported && plannedMinutes > 0 ? adherenceTimeWeight : 0.0;
+
+  final totalWeight = questionWeight + timeWeight;
+  if (totalWeight == 0) return 0.0;
+
+  return ((questionScore * questionWeight + timeScore * timeWeight) /
+          totalWeight)
+      .clamp(0.0, 1.0);
 }

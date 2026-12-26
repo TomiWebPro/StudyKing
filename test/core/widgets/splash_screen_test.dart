@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
+import 'package:studyking/core/widgets/n77/n77_nav.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:studyking/core/widgets/splash_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildApp({String? message, TextScaler? textScaler}) {
+Widget _buildApp({
+  String? message,
+  TextScaler? textScaler,
+  AppUiStyle interface = AppUiStyle.standard,
+}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -12,13 +19,35 @@ Widget _buildApp({String? message, TextScaler? textScaler}) {
         data: textScaler == null
             ? MediaQuery.of(context)
             : MediaQuery.of(context).copyWith(textScaler: textScaler),
-        child: SplashScreen(message: message),
+        child: SplashScreen(message: message, interface: interface),
       ),
     ),
   );
 }
 
 void main() {
+  testWidgets('SplashScreen opens on the 1999 wordmark', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(_buildApp(interface: AppUiStyle.archive1999));
+    await tester.pump();
+
+    expect(find.byType(R99Wordmark), findsOneWidget);
+    expect(find.byIcon(Icons.school), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('StudyKing')), findsOneWidget);
+    handle.dispose();
+  });
+
+  testWidgets('SplashScreen opens on the 2077 wordmark', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(_buildApp(interface: AppUiStyle.city2077));
+    await tester.pump();
+
+    expect(find.byType(N77Wordmark), findsOneWidget);
+    expect(find.byIcon(Icons.school), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('StudyKing')), findsOneWidget);
+    handle.dispose();
+  });
+
   testWidgets('SplashScreen renders app name and icon', (tester) async {
     await tester.pumpWidget(_buildApp());
     await tester.pump();

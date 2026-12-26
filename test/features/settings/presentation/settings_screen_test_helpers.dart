@@ -1,5 +1,4 @@
 // ignore_for_file: discarded_futures, unawaited_futures
-// ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
 import 'dart:convert';
@@ -19,6 +18,9 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -30,6 +32,9 @@ import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -45,6 +50,13 @@ class FakeSettingsRepository implements SettingsRepository {
   /// Counts [getSettings] calls so tests can observe a provider invalidation
   /// (a new controller instance loads the settings again).
   int getSettingsCalls = 0;
+
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
 
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
@@ -84,37 +96,7 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
-    settings = SettingsBox(
-      apiKey: update.apiKey ?? settings.apiKey,
-      apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
-      selectedModel: update.selectedModel ?? settings.selectedModel,
-      themeMode: update.themeMode?.index ?? settings.themeMode,
-      fontSize: update.fontSize ?? settings.fontSize,
-      totalSessionCount: settings.totalSessionCount,
-      totalStudyTimeMs: settings.totalStudyTimeMs,
-      totalQuestions: settings.totalQuestions,
-      studyRemindersEnabled: update.studyRemindersEnabled ?? settings.studyRemindersEnabled,
-      requestTimeoutSeconds: update.requestTimeoutSeconds ?? settings.requestTimeoutSeconds,
-      sessionDurationMinutes: update.sessionDurationMinutes ?? settings.sessionDurationMinutes,
-      highContrastEnabled: update.highContrastEnabled ?? settings.highContrastEnabled,
-      largeTouchTargets: update.largeTouchTargets ?? settings.largeTouchTargets,
-      reduceMotion: update.reduceMotion ?? settings.reduceMotion,
-      boldText: update.boldText ?? settings.boldText,
-      revisionRemindersEnabled: update.revisionRemindersEnabled ?? settings.revisionRemindersEnabled,
-      lessonNotificationsEnabled: update.lessonNotificationsEnabled ?? settings.lessonNotificationsEnabled,
-      overworkAlertsEnabled: update.overworkAlertsEnabled ?? settings.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled ?? settings.planAdjustmentNotificationsEnabled,
-      weeklyDigestEnabled: update.weeklyDigestEnabled ?? settings.weeklyDigestEnabled,
-      breakDurationSeconds: update.breakDurationSeconds ?? settings.breakDurationSeconds,
-      dailyReminderHour: update.dailyReminderHour ?? settings.dailyReminderHour,
-      dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
-      firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
-      dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
-      llmProviderName: update.llmProviderName ?? settings.llmProviderName,
-      lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
-      lastLlmError: update.lastLlmError ?? settings.lastLlmError,
-      ocrMode: update.ocrMode ?? settings.ocrMode,
-    );
+    settings = update.applyTo(settings);
     return Result.success(null);
   }
 
@@ -131,9 +113,13 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
   @override
+  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) async =>
+      Result.success((fallback ?? UserProfile(id: 'default_profile', name: '')).copyWith(language: language));
+  @override
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
+
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
     if (failAuxiliaryRead) {
@@ -149,6 +135,20 @@ class FakeSettingsRepository implements SettingsRepository {
     auxiliaryValues[key] = value;
     return Result.success(null);
   }
+}
+
+/// Ready, Hive-free identity for import/restore tests that read the current
+/// student id before applying a backup (#588).
+class ReadyStudentIdService extends StudentIdService {
+  ReadyStudentIdService([this.id = 'current-student']);
+
+  final String id;
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+  @override
+  Result<String> getStudentId() => Result.success(id);
+  @override
+  Future<Result<void>> setStudentId(String value) async => Result.success(null);
 }
 
 final fakeRepo = FakeSettingsRepository();
@@ -248,6 +248,26 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
       _perTaskTypeCost;
 }
 
+class FakeSourceRepository extends SourceRepository {
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  /// Sources the next [getFailed] call reports as failed.
+  List<Source> failed = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Source>>> getFailed() async =>
+      Result.success(List<Source>.of(failed));
+
+  @override
+  Stream<void> watchChanges() => _changes.stream;
+
+  /// Simulates a source box mutation (an upload failing, a retry, a delete).
+  void emitChange() => _changes.add(null);
+}
+
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
   String? savedApiKey;
@@ -287,7 +307,8 @@ class FakeDataBackupService extends DataBackupService {
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
       );
 
@@ -384,6 +405,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -392,6 +414,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
@@ -430,8 +453,12 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (studentIdService != null)
+        studentIdServiceProvider.overrideWithValue(studentIdService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (sourceRepository != null)
+        sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -458,6 +485,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -466,6 +494,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
@@ -480,6 +509,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    studentIdService: studentIdService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,
@@ -488,6 +518,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    sourceRepository: sourceRepository,
     onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();
@@ -532,8 +563,6 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   DateTime? ifModifiedSince;
   @override
-  DateTime? lastModified;
-  @override
   ContentType? contentType;
   @override
   int contentLength = -1;
@@ -544,17 +573,9 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   bool chunkedTransferEncoding = false;
   @override
-  String? connection;
-  @override
-  String? proxyAuthenticate;
-  @override
-  String? wwwAuthenticate;
-  @override
   String? host;
   @override
   int? port;
-  @override
-  String? pragma;
 }
 
 class _FakeHttpClientRequest implements HttpClientRequest {
@@ -665,18 +686,32 @@ class _FakeHttpClientResponse extends Stream<List<int>>
 }
 
 class _FakeHttpClient implements HttpClient {
-  _FakeHttpClient(this.statusCode, this.body, {this.hang = false, this.throwsError = false});
+  _FakeHttpClient(
+    this.statusCode,
+    this.body, {
+    this.hang = false,
+    this.throwsError = false,
+    this.responseProvider,
+  });
   final int statusCode;
   final String body;
   final bool hang;
   final bool throwsError;
 
+  /// Optional per-request response override. Used by sequence fakes so a
+  /// client created before the request (e.g. a lazily-watched service) does
+  /// not consume an entry before any HTTP call is actually made.
+  final MapEntry<int, String> Function()? responseProvider;
+
   Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
     if (hang) return Completer<HttpClientResponse>().future;
+    final provided = responseProvider?.call();
+    final status = provided?.key ?? statusCode;
+    final responseBody = provided?.value ?? body;
     return Future.value(
       _FakeHttpClientResponse(
-        statusCode,
-        utf8.encode(body),
+        status,
+        utf8.encode(responseBody),
         _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
       ),
     );
@@ -738,8 +773,6 @@ class _FakeHttpClient implements HttpClient {
   @override
   int? maxConnectionsPerHost;
   @override
-  bool? persistentConnection;
-  @override
   String Function(Uri url)? findProxy = (Uri url) => 'DIRECT';
   @override
   void Function(String line)? keyLog;
@@ -772,11 +805,19 @@ class _FakeHttpClient implements HttpClient {
   )? connectionFactory;
   @override
   Duration? connectionTimeout;
-  @override
-  SecurityContext? context;
-  @override
-  void Function(String host, int port, String path, String method)?
-      onBadCertificate;
+}
+
+/// Installs [overrides] as the global HTTP override for the current test and
+/// restores the previous one on teardown.
+///
+/// Restoring (instead of setting `HttpOverrides.global = null`) keeps
+/// flutter_test's mock HTTP client active for later tests in the same file:
+/// clearing it lets a following test reach the real network, and a hanging
+/// request now leaves the model-catalog timeout timer pending at teardown.
+void useHttpOverrides(HttpOverrides overrides) {
+  final previous = HttpOverrides.current;
+  HttpOverrides.global = overrides;
+  addTearDown(() => HttpOverrides.global = previous);
 }
 
 class FakeSettingsHttpOverride extends HttpOverrides {
@@ -812,9 +853,11 @@ class SequenceSettingsHttpOverride extends HttpOverrides {
 
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    final index = _next < responses.length ? _next : responses.length - 1;
-    final response = responses[index];
-    _next++;
-    return _FakeHttpClient(response.key, response.value);
+    return _FakeHttpClient(0, '', responseProvider: () {
+      final index = _next < responses.length ? _next : responses.length - 1;
+      final response = responses[index];
+      _next++;
+      return response;
+    });
   }
 }

@@ -18,13 +18,15 @@ class OnboardingService {
     if (completedResult.isFailure) {
       _logger.w(
           'Failed to check onboarding needed', completedResult.error);
-      return Result.success(true);
+      return Result.failure(completedResult.error,
+          errorKind: completedResult.errorKind);
     }
     final dontShowResult = await _storage.getBool(dontShowAgainKey);
     if (dontShowResult.isFailure) {
       _logger.w(
           'Failed to check onboarding dont-show flag', dontShowResult.error);
-      return Result.success(true);
+      return Result.failure(dontShowResult.error,
+          errorKind: dontShowResult.errorKind);
     }
     final completed = completedResult.data ?? false;
     final dontShow = dontShowResult.data ?? false;
@@ -53,7 +55,8 @@ class OnboardingService {
     final completedResult = await _storage.getBool(onboardingKey);
     if (completedResult.isFailure) {
       _logger.w('Failed to check first launch', completedResult.error);
-      return Result.success(true);
+      return Result.failure(completedResult.error,
+          errorKind: completedResult.errorKind);
     }
     return Result.success(!(completedResult.data ?? false));
   }

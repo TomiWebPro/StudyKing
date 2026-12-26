@@ -1,6 +1,12 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
@@ -10,6 +16,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsReposi
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'llm_config_reset.dart';
@@ -22,6 +29,8 @@ extension _AppLocaleLabel on AppLocale {
   String localizedLabel(AppLocalizations l10n) => switch (this) {
     AppLocale.en => l10n.localeEn,
     AppLocale.es => l10n.localeEs,
+    AppLocale.zh => l10n.localeZh,
+    AppLocale.de => l10n.localeDe,
   };
 }
 
@@ -67,10 +76,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // so fields the form does not edit round-trip instead of being dropped.
   UserProfile? _loadedProfile;
   String _language = 'en';
-  // Language last known to be persisted in the profile, so backing out
-  // without Save can restore the app locale instead of keeping the preview
-  // (#2076).
+  // Language last known to be persisted in the profile. The dropdown
+  // persists on change, so this is only needed to revert the preview when
+  // that write fails (#418).
   String _persistedLanguage = 'en';
+  bool _isSavingLanguage = false;
 
   @override
   void initState() {
@@ -173,20 +183,70 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (result.isFailure) {
       _logger.w('Error updating notifications setting: ${result.error}');
       setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.somethingWentWrong,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
     _persistedNotificationsEnabled = value;
   }
 
+  /// Persists the language as soon as it is picked, so the previewed app
+  /// locale and the stored profile never disagree (single source of truth,
+  /// architect CONVERGE `locale-source-of-truth`, #418). On failure the
+  /// preview is reverted and the error is surfaced.
+  Future<void> _setLanguage(String value) async {
+    final previousLanguage = _persistedLanguage;
+    // Captured before the await: once this State is disposed `ref` is no
+    // longer usable, but the locale preview is app-wide and must still be
+    // reverted on failure (the notifier outlives the screen).
+    final localeNotifier = ref.read(localeProvider.notifier);
+    setState(() {
+      _language = value;
+      _isSavingLanguage = true;
+    });
+    localeNotifier.state = Locale(value);
+    try {
+      final repository = ref.read(settingsRepositoryProvider);
+      final fallback = _loadedProfile ?? UserProfile(id: _profileId, name: _nameController.text.trim());
+      // Merges onto the profile as stored when the write runs, so a full
+      // save that is queued earlier is not overwritten by this snapshot.
+      final result = await repository.updateProfileLanguage(value, fallback: fallback);
+      if (result.isFailure) {
+        _logger.w('Error persisting language: ${result.error}');
+        localeNotifier.state = Locale(previousLanguage);
+        if (!mounted) return;
+        setState(() => _language = previousLanguage);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        return;
+      }
+      _persistedLanguage = value;
+      _loadedProfile = result.data;
+    } catch (e) {
+      _logger.w('Error persisting language', e);
+      localeNotifier.state = Locale(previousLanguage);
+      if (!mounted) return;
+      setState(() => _language = previousLanguage);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+    } finally {
+      if (mounted) setState(() => _isSavingLanguage = false);
+    }
+  }
+
   Future<void> _saveProfile() async {
     final l10n = AppLocalizations.of(context)!;
     final trimmedName = _nameController.text.trim();
     if (trimmedName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.nameIsRequired)),
+      showAppSnackBar(
+        context,
+        l10n.nameIsRequired,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
@@ -205,8 +265,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         if (updateResult.isFailure) {
           _logger.w('Error saving notifications setting: ${updateResult.error}');
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+            showAppSnackBar(
+              context,
+              l10n.errorSavingProfile(updateResult.error!),
+              kind: AppSnackBarKind.error,
             );
           }
           return;
@@ -237,8 +299,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       final saveResult = await repository.saveProfileData(profile);
       if (saveResult.isFailure) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorSavingProfile(saveResult.error!))),
+          showAppSnackBar(
+            context,
+            l10n.errorSavingProfile(saveResult.error!),
+            kind: AppSnackBarKind.error,
           );
         }
         return;
@@ -247,22 +311,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _loadedProfile = profile;
       _persistedLanguage = _language;
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.profileSavedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-          ),
-        );
-        Navigator.pop(context);
-      }
+      // A save that outlives its route must not pop the screen below
+      // (#1880): `mounted` stays true during the pop animation, so also
+      // require this route to still be the current one.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      showAppSnackBar(
+        context,
+        l10n.profileSavedSuccessfully,
+        kind: AppSnackBarKind.success,
+      );
+      Navigator.pop(context);
     } catch (e) {
-      if (mounted) {
-        _logger.w('Error saving profile', e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
-        );
-      }
+      _logger.w('Error saving profile', e);
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      showAppSnackBar(
+        context,
+        l10n.somethingWentWrong,
+        kind: AppSnackBarKind.error,
+      );
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -349,14 +415,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           setState(() => _avatarIconKey = iconKey);
           Navigator.pop(context);
         },
-        borderRadius: BorderRadius.circular(_avatarOptionSize / 2),
+        customBorder: _avatarShape(16),
         child: Container(
           width: _avatarOptionSize,
           height: _avatarOptionSize,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isSelected ? primary : colorScheme.surfaceContainerHighest,
-            border: Border.all(
+          decoration: _avatarPlate(
+            16,
+            isSelected ? primary : colorScheme.surfaceContainerHighest,
+            BorderSide(
               color: isSelected ? primary : colorScheme.outlineVariant,
               width: isSelected ? 3 : 1.5,
             ),
@@ -393,6 +459,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  Decoration _avatarPlate(
+    double cut,
+    Color color, [
+    BorderSide edge = BorderSide.none,
+  ]) => N77Style.maybeOf(context) == null
+      ? BoxDecoration(
+          shape: BoxShape.circle,
+          color: color,
+          border: edge == BorderSide.none ? null : Border.fromBorderSide(edge),
+        )
+      : ShapeDecoration(
+          shape: _avatarShape(cut).copyWith(side: edge),
+          color: color,
+        );
+
+  /// Round, or without its corners where nothing is round.
+  OutlinedBorder _avatarShape(double cut) => N77Style.maybeOf(context) == null
+      ? const CircleBorder()
+      : N77CutBorder(
+          cuts: N77Cuts(
+            topLeft: cut,
+            topRight: cut,
+            bottomRight: cut,
+            bottomLeft: cut,
+          ),
+        );
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -423,7 +516,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     if (_error != null || _errorIsLocalized) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.profile)),
+        appBar: AppBar(title: N77Head(l10n.profile)),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -455,17 +548,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return PopScope(
-      // The language dropdown previews instantly; without Save the persisted
-      // locale must win again when the screen is left (#2076).
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop && _language != _persistedLanguage) {
-          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
-        }
-      },
-      child: Scaffold(
+    return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.profile),
+        title: N77Head(l10n.profile),
         actions: [
           if (_isSaving)
             ResponsiveUtils.loaderInTouchTarget()
@@ -491,13 +576,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: InkWell(
                   key: const Key('avatarPickerTrigger'),
                   onTap: _pickAvatar,
-                  borderRadius: BorderRadius.circular(50),
+                  customBorder: _avatarShape(24),
                   child: Container(
                     width: 100,
                     height: 100,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                    decoration: _avatarPlate(
+                      24,
+                      Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
                     ),
                     child: _avatarIconKey != null
                         ? Icon(
@@ -574,14 +659,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
+                          // Keep master's #209 sanitized value/items; keep the
+                          // PR's #418 persist-immediately handler (the locale
+                          // preview is updated inside _setLanguage only after
+                          // the persisted value is accepted).
                           value: languageDropdown.value,
                           items: languageDropdown.items,
-                          onChanged: (value) {
-                            if (value != null) {
-                              setState(() => _language = value);
-                              ref.read(localeProvider.notifier).state = Locale(value);
-                            }
-                          },
+                          onChanged: _isSavingLanguage
+                              ? null
+                              : (value) {
+                                  if (value != null && value != _language) {
+                                    unawaited(_setLanguage(value));
+                                  }
+                                },
                         ),
                       ),
                     ),
@@ -630,7 +720,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
-      ),
     );
   }
 
@@ -654,9 +743,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               final settingsRepository = ref.read(settingsRepositoryProvider);
               final purgeSteps = <String, Future<Result<void>> Function()>{
                 'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                // The auto-backup generations are a readable copy of the study
+                // data, so they are deleted with it (#3715).
+                'backup files': () =>
+                    ref.read(dataBackupServiceProvider).purgeBackupFiles(),
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // The student id must not survive deletion (#1481): keeping it
+                // makes a restored pre-deletion backup look like the current
+                // account and get silently merged.
+                'student identity': () => ref.read(studentIdServiceProvider).reset(),
                 // Last: this closes Hive and deletes its key, so every
                 // box-backed step above must finish first (#1184).
                 'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
@@ -667,17 +764,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
                   if (!context.mounted) return;
                   // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  showAppSnackBar(
+                    context,
+                    l10n.somethingWentWrong,
+                    kind: AppSnackBarKind.error,
                   );
                   return;
                 }
               }
+              // Drop the cached id so every reader sees the freshly minted one.
+              ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
-              // Drop the in-memory LLM configuration too: the purge above
-              // deleted the keys from storage, and llmServiceProvider would
-              // otherwise keep serving them until restart (#1375).
-              resetLlmConfig(ref);
+              // Clear cached credentials and account-scoped providers after the purge.
+              resetAccountScopedState(
+                ref,
+                currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+              );
               // The purge just closed Hive and deleted its data key, so no
               // box-backed screen can work anymore. Replace the whole stack
               // (dialog included) with the restart-required surface instead
@@ -686,10 +788,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 MaterialPageRoute<void>(
                   builder: (_) => const RestartRequiredScreen(),
                 ),
+
                 (route) => false,
               );
             },
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+            style: AppTheme.destructiveButtonStyle(context),
             child: Text(l10n.delete),
           ),
         ],

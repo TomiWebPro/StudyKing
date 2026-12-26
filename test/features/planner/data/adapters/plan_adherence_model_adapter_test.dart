@@ -3,6 +3,7 @@ import 'package:hive/src/adapters/date_time_adapter.dart';
 import 'package:hive/src/binary/binary_reader_impl.dart';
 import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -12,7 +13,7 @@ void main() {
       expect(PlanAdherenceModelAdapter().typeId, 33);
     });
 
-    test('write/read round-trips all 10 fields', () {
+    test('write/read round-trips all 11 fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
         ..registerAdapter(PlanAdherenceModelAdapter());
@@ -32,6 +33,7 @@ void main() {
           'source': 'manual',
           'tags': ['exam-prep'],
         },
+        reportedDimensions: {AdherenceDimension.questions},
       );
 
       final writer = BinaryWriterImpl(registry);
@@ -50,6 +52,8 @@ void main() {
       expect(restored.planId, 'plan-abc');
       expect(restored.metadata?['source'], 'manual');
       expect((restored.metadata?['tags'] as List).first, 'exam-prep');
+      expect(restored.reportedDimensions, {AdherenceDimension.questions});
+      expect(restored.reportsMinutes, isFalse);
     });
 
     test('write/read round-trips with null planId and metadata', () {
@@ -141,7 +145,8 @@ void main() {
       expect(restored.toJson(), source.toJson());
     });
 
-    /// Writes a full 10-field frame with an arbitrary [metadata] payload,
+    /// Writes a legacy 10-field frame (no reported-dimensions field) with an
+    /// arbitrary [metadata] payload,
     /// bypassing the model's typed field so corrupt frames can be simulated.
     PlanAdherenceModel readFrameWithMetadata(dynamic metadata) {
       final registry = TypeRegistryImpl()

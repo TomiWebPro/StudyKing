@@ -44,6 +44,10 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   bool _showThumbnailGrid = false;
   bool _showControls = true;
 
+  /// Answer state per block id, owned here so submitted answers survive
+  /// leaving and returning to a slide in the PageView (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
+
   /// Serializes system UI/orientation updates: each platform-channel call is
   /// awaited in order, and a dispose-time restore always runs after any
   /// in-flight full-screen toggle instead of racing it.
@@ -203,9 +207,14 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(12),
                     child: LessonBlockCard(
+                      key: ValueKey(widget.blocks[index].id),
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      answerState: _answerStates.putIfAbsent(
+                        widget.blocks[index].id,
+                        LessonBlockAnswerState.new,
+                      ),
                       onAnswered: widget.onAnswered,
                     ),
                   ),
@@ -363,7 +372,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 : Theme.of(context).dividerColor,
             width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           color: Theme.of(context).colorScheme.surfaceContainerLow,
         ),
         child: Column(
@@ -381,8 +390,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.sm),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                   ),
                 ),
                 child: Column(
@@ -413,8 +422,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 color: isSelected
                     ? Theme.of(context).colorScheme.primaryContainer
                     : null,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(AppRadius.sm),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                 ),
               ),
               child: Text(

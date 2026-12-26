@@ -8,7 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
-import 'package:studyking/core/utils/http_body_decoding.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -47,6 +47,7 @@ enum TranscriptionErrorCode {
   llmNotConfigured,
   modelNotConfigured,
   llmFailed,
+  llmMediaFormatUnsupported,
   emptyResult,
   extractorException,
 
@@ -149,6 +150,11 @@ class TranscriptionExtractor {
   final Duration httpTimeout;
   static final Logger _logger = const Logger('TranscriptionExtractor');
 
+  /// Formats the chat-completions media API can consume: mp3/wav as
+  /// `input_audio`, mp4/webm as `video_url`. Everything else must stay on
+  /// the ASR path.
+  static const _llmMediaFormats = {'mp3', 'wav', 'mp4', 'webm'};
+
   TranscriptionExtractor({
     LlmService? llmService,
     required String modelId,
@@ -233,7 +239,10 @@ class TranscriptionExtractor {
     }
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        final asrResult = await _asrEngine.transcribeFile(
+          filePath: filePath,
+          language: _localeName,
+        );
         // Preserve provider errors (#1634). Only empty successful
         // transcripts fall back to a native media model.
         if (asrResult.isError) {
@@ -301,6 +310,23 @@ class TranscriptionExtractor {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'file_not_found',
+        );
+      }
+
+      // Only mp3/wav (audio) and mp4/webm (video) can reach the
+      // chat-completions media API: other containers (m4a/ogg/aac/flac/
+      // opus) are valid for the ASR path, but the LLM fallback would only
+      // fail after an expensive provider round-trip. Fail typed and
+      // localized first, without reading the bytes.
+      final format = filePath.split('.').last.toLowerCase();
+      if (!_llmMediaFormats.contains(format)) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_unsupported_format',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmMediaFormatUnsupported,
+            params: {'format': format},
+          ),
         );
       }
 
@@ -400,9 +426,6 @@ class TranscriptionExtractor {
         );
       }
 
-      // No transcript found or fetch failed; try getting page content as fallback context
-      await _fetchYoutubePageContent(videoId);
-
       _logger.w('Pipeline: YouTube video has no captions/transcript available');
       return const TranscriptionResult(
         text: '',
@@ -429,48 +452,56 @@ class TranscriptionExtractor {
 
     for (final url in urls) {
       try {
-        final response = await _httpClient
-            .get(
-              Uri.parse(url),
-              headers: {
-                'User-Agent': ApiConfig.userAgent,
-              },
-            )
-            .timeout(httpTimeout);
+        final request = http.Request('GET', Uri.parse(url))
+          ..headers['User-Agent'] = ApiConfig.userAgent;
+        final response = await _httpClient.send(request).timeout(httpTimeout);
+        // Bound the body (#3764): a third-party transcript host must not be
+        // able to buffer an unbounded response.
+        final bodyResult = await readBoundedBody(
+          response,
+          chunkTimeout: httpTimeout,
+          deadline: httpTimeout * 2,
+        );
+        if (bodyResult.isFailure) {
+          _logger.w(
+            'YouTube transcript response rejected: ${bodyResult.error}',
+          );
+          continue;
+        }
 
         if (response.statusCode == 200) {
-          final body = decodeHttpResponseBody(response);
+          final body = bodyResult.data!;
           final trimmed = body.trim();
-          if (body.isEmpty) continue;
+          if (trimmed.isEmpty) continue;
 
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            // The body is JSON: either a transcript payload or an error
-            // object/segment list without text. Never fall through to the
-            // plain-text path below for it - a JSON error body must not be
-            // ingested as lecture material.
-            try {
-              final decoded = jsonDecode(body);
-              if (decoded is List && decoded.isNotEmpty) {
-                final textParts = decoded
-                    .map((segment) =>
-                        (segment is Map ? segment['text'] : null) as String?)
-                    .where((t) => t != null && t.isNotEmpty)
-                    .join(' ');
-                if (textParts.isNotEmpty) return textParts;
-              }
-            } catch (e) {
-              _logger.w('Failed to parse YouTube transcript JSON', e);
-            }
+          // Long error pages and plain HTTP 200 responses are not captions
+          // (#378). Only accept the transcript service's structured segment
+          // list.
+          if (!trimmed.startsWith('[')) {
             _logger.w(
-              'YouTube transcript API returned JSON without transcript text; '
+              'YouTube transcript API returned a non-JSON body; '
               'ignoring it as a transcript',
             );
             continue;
           }
-
-          if (!trimmed.startsWith('<') && body.length > 50) {
-            return body;
+          try {
+            final decoded = jsonDecode(body);
+            if (decoded is List && decoded.isNotEmpty) {
+              final textParts = decoded
+                  .map((segment) =>
+                      (segment is Map ? segment['text'] : null) as String?)
+                  .where((t) => t != null && t.isNotEmpty)
+                  .join(' ');
+              if (textParts.isNotEmpty) return textParts;
+            }
+          } catch (e) {
+            _logger.w('Failed to parse YouTube transcript JSON', e);
           }
+          _logger.w(
+            'YouTube transcript API returned JSON without transcript text; '
+            'ignoring it as a transcript',
+          );
+          continue;
         }
       } catch (e) {
         // Network error: keep trying other URLs
@@ -481,44 +512,6 @@ class TranscriptionExtractor {
     // All URL attempts exhausted (either network errors or no content returned)
     // We can't distinguish here, so we return a special value to signal caller
     return '';
-  }
-
-  Future<String?> _fetchYoutubePageContent(String videoId) async {
-    try {
-      final response = await _httpClient
-          .get(
-            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-            headers: {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept-Language': 'en-US,en;q=0.9',
-            },
-          )
-          .timeout(httpTimeout);
-
-      if (response.statusCode == 200) {
-        final body = decodeHttpResponseBody(response);
-        final titleMatch =
-            RegExp(r'<title>(.+?)</title>').firstMatch(body);
-        final descMatch = RegExp(
-          r'<meta\s+name="description"\s+content="([^"]+)"',
-        ).firstMatch(body);
-
-        final buffer = StringBuffer();
-        if (titleMatch != null) {
-          buffer.writeln('Title: ${titleMatch.group(1)}');
-        }
-        if (descMatch != null) {
-          buffer.writeln('Description: ${descMatch.group(1)}');
-        }
-
-        if (buffer.isNotEmpty) return buffer.toString().trim();
-      }
-      return null;
-    } catch (e) {
-      _logger.w('Failed to fetch YouTube page', e);
-      return '__URL_FETCH_FAILED__';
-    }
   }
 
   Future<TranscriptionResult> _transcribeWithLlm(String content) async {

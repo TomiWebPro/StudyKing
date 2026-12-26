@@ -10,14 +10,16 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
-import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -358,6 +360,59 @@ class _FailSubsequentStreamLlmService extends LlmService {
   }
 }
 
+/// LLM whose initial greeting stream succeeds and whose next stream fails
+/// with a typed setup error (#1824), so the screen must show the setup prompt
+/// without persisting or speaking anything for the turn.
+class _SetupFailureLlmService extends LlmService {
+  _SetupFailureLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      yield 'Welcome to the lesson!';
+      return;
+    }
+    throw const LlmSetupException(LlmSetupReason.apiKeyMissing);
+  }
+}
+
 class _FakeExerciseEvaluator extends ExerciseEvaluator {
   _FakeExerciseEvaluator()
       : super(
@@ -489,7 +544,44 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student-id');
 }
 
+/// Records submitted feedback in memory and answers [getByLesson] from it,
+/// so a test can prove the summary dialog links feedback to the ended lesson.
+class _RecordingLessonFeedbackRepo extends LessonFeedbackRepository {
+  final List<LessonFeedbackModel> stored = [];
+
+  @override
+  Future<Result<String>> submitFeedback({
+    required String studentId,
+    required String targetType,
+    String? lessonId,
+    String? messageId,
+    String sentiment = 'none',
+    int starRating = 0,
+    String? comment,
+    bool reportedIncorrect = false,
+  }) async {
+    final model = LessonFeedbackModel(
+      id: 'fb-${stored.length}',
+      studentId: studentId,
+      targetType: targetType,
+      lessonId: lessonId,
+      messageId: messageId,
+      sentiment: sentiment,
+      starRating: starRating,
+      comment: comment,
+      reportedIncorrect: reportedIncorrect,
+    );
+    stored.add(model);
+    return Result.success(model.id);
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async =>
+      Result.success(stored.where((f) => f.lessonId == lessonId).toList());
+}
+
 class _FakeVoiceService extends VoiceService {
+  final List<String> spoken = [];
   @override
   bool get isAvailable => true;
   @override
@@ -502,12 +594,17 @@ class _FakeVoiceService extends VoiceService {
   Future<void> stopListening() async {}
   @override
   Future<bool> requestPermission() async => true;
+  @override
+  Future<void> speak(String text, {String? localeName}) async {
+    spoken.add(text);
+  }
 }
 
 class _FakeTutorService extends TutorService {
   final bool shouldFail;
   final Duration? startDelay;
   final LlmService llm;
+  final VoiceService? voiceService;
   final List<LessonBlock>? lessonBlocks;
   final ConversationRepository? persistenceRepo;
   ConversationManager? lastManager;
@@ -517,10 +614,17 @@ class _FakeTutorService extends TutorService {
   final List<String?> cancelledSessionIds = [];
   int endLessonCalls = 0;
 
+  /// When set, `endLesson` waits for it, so tests can observe the screen while
+  /// an end-of-lesson save is still in flight (#643).
+  Completer<void>? endLessonGate;
+
+  /// Active lesson id exposed through [currentLessonId]; cleared by
+  /// [endLesson] like the real service's end-of-lesson reset (#2446).
+  String? activeLessonId;
+
   /// Number of initial `cancelActiveSession` calls that return a failure,
   /// so the discard-retry path can be exercised (#1583, #2398).
   int cancelFailures;
-
   /// Number of initial `endLesson` calls that return a failure (#1008).
   final int endLessonFailures;
 
@@ -528,6 +632,7 @@ class _FakeTutorService extends TutorService {
     this.shouldFail = false,
     this.startDelay,
     LlmService? llmService,
+    this.voiceService,
     this.lessonBlocks,
     this.endLessonFailures = 0,
     this.cancelFailures = 0,
@@ -545,6 +650,9 @@ class _FakeTutorService extends TutorService {
 
   @override
   List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
+
+  @override
+  String? get currentLessonId => activeLessonId;
 
   @override
   Future<Result<ConversationManager>> startLesson({
@@ -571,6 +679,7 @@ class _FakeTutorService extends TutorService {
       exerciseEvaluator: _FakeExerciseEvaluator(),
       persistenceRepo: persistenceRepo,
       localeName: localeName,
+      voiceService: voiceService,
       intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
@@ -594,9 +703,12 @@ class _FakeTutorService extends TutorService {
   @override
   Future<Result<void>> endLesson() async {
     endLessonCalls++;
+    final gate = endLessonGate;
+    if (gate != null) await gate.future;
     if (endLessonCalls <= endLessonFailures) {
       return Result.failure('Simulated persistence failure');
     }
+    activeLessonId = null;
     return Result.success(null);
   }
 }
@@ -684,6 +796,36 @@ class _FailOnceTutorService extends _FakeTutorService {
       openedLessonId: openedLessonId,
       localeName: localeName,
     );
+  }
+}
+
+Topic _prerequisiteTopic() => Topic(
+      id: 'prereq-1',
+      subjectId: 'math',
+      title: 'Fractions',
+      description: '',
+      syllabusText: '',
+    );
+
+/// Prerequisite checker that always reports one unmet prerequisite, so the
+/// tutor's prerequisite dialog is shown without real Hive-backed repos.
+class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
+  _FakePrerequisiteCheckService({required this.unmetTopics});
+
+  final List<Topic> unmetTopics;
+  int checkCalls = 0;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkCalls++;
+    return Result.success(PrerequisiteCheckResult(
+      isReady: false,
+      unmetPrerequisiteTopics: unmetTopics,
+    ));
   }
 }
 
@@ -856,18 +998,20 @@ Widget _wrapApp(
   Locale? locale,
   double textScale = 1,
   List<Override> extraOverrides = const [],
+  VoiceService? voiceService,
   StudyCapGuard? capGuard,
-}) {
+  LessonFeedbackRepository? feedbackRepo,}) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
-      voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+      voiceServiceProvider.overrideWithValue(voiceService ?? _FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      if (feedbackRepo != null)
+        lessonFeedbackRepositoryProvider.overrideWithValue(feedbackRepo),
       studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
-      ...extraOverrides,
-    ],
+      ...extraOverrides,    ],
     child: MaterialApp(
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1513,6 +1657,61 @@ void main() {
       expect(find.text('Lesson Complete'), findsOneWidget);
     });
 
+    testWidgets('lesson summary feedback stores the ended lesson id (#2446)',
+        (tester) async {
+      final feedbackRepo = _RecordingLessonFeedbackRepo();
+      final tutorService = _FakeTutorService()
+        ..activeLessonId = 'lesson-42';
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        feedbackRepo: feedbackRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // The ended lesson's id was captured before endLesson cleared it.
+      expect(tutorService.activeLessonId, isNull);
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      // A valueless feedback row is never stored (#2468), so give the widget
+      // some input before submitting - the lesson id is what this test pins.
+      final star = find.byIcon(Icons.star_outline_rounded).first;
+      await tester.ensureVisible(star);
+      await tester.pumpAndSettle();
+      await tester.tap(star);
+      await tester.pumpAndSettle();
+      final submit = find.text(l10n.feedbackSubmit);
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      expect(feedbackRepo.stored, hasLength(1));
+      expect(feedbackRepo.stored.single.lessonId, 'lesson-42');
+      final rows = await feedbackRepo.getByLesson('lesson-42');
+      expect(rows.data, hasLength(1));
+    });
+
     testWidgets('end lesson does not generate a discarded summary', (tester) async {
       final llm = _FakeLlmService();
       await tester.pumpWidget(_wrapApp(
@@ -1741,7 +1940,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(seconds: 2));
 
-        // The failed turn offers a retry.
+        // Announce the failure without merging the Retry and Cancel actions.
+        final l10n = AppLocalizations.of(tester.element(find.byType(TutorScreen)))!;
+        final failure = tester.getSemantics(find.text(l10n.messageFailedRetry));
+        expect(failure.flagsCollection.isLiveRegion, isTrue);
+        expect(failure.label, l10n.messageFailedRetry);
         expect(find.text('Retry'), findsOneWidget);
 
         await tester.tap(find.text('Retry'));
@@ -1757,6 +1960,55 @@ void main() {
         // Rendered once, not twice: the retry reused the persisted message.
         expect(find.text('Hello tutor'), findsOneWidget);
         expect(find.text('Retry'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'an in-flight end disables End Lesson and runs once (#643)',
+      (tester) async {
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Start the end from the AppBar dialog and hold the save open.
+        tutorService.endLessonGate = Completer<void>();
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        expect(tutorService.endLessonCalls, 1);
+
+        // While it is in flight the action is disabled: no second
+        // confirmation dialog and no second service call.
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.widgetWithText(FilledButton, 'End Lesson'), findsNothing);
+        expect(tutorService.endLessonCalls, 1);
+        // Dismiss the still-open overflow menu.
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pump(const Duration(seconds: 2));
+
+        tutorService.endLessonGate!.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('Lesson Complete'), findsOneWidget);
+        expect(tutorService.endLessonCalls, 1);
         expect(tester.takeException(), isNull);
       },
     );
@@ -2113,6 +2365,56 @@ void main() {
         // thumb-down after thumb-up) cannot store another row.
         expect(find.byIcon(Icons.thumb_up_outlined), findsNothing);
         expect(find.byIcon(Icons.thumb_down_outlined), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'setup failure shows the setup prompt and persists or speaks nothing '
+      '(#1824)',
+      (tester) async {
+        final voice = _FakeVoiceService();
+        final tutorService = _FakeTutorService(
+          llmService: _SetupFailureLlmService(),
+          voiceService: voice,
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+          voiceService: voice,
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Enable voice output so a spoken setup prompt would be recorded.
+        await tester.tap(find.byIcon(Icons.volume_off));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        // The setup prompt is shown as UI feedback...
+        expect(find.text(l10n.errorApiKeyMissing), findsOneWidget);
+        // ...never persisted as an assistant answer...
+        final manager = tutorService.lastManager!;
+        expect(
+          manager.messages.where(
+            (m) => m.content.toLowerCase().contains('api key'),
+          ),
+          isEmpty,
+        );
+        // ...and never spoken.
+        expect(voice.spoken, isEmpty);
         expect(tester.takeException(), isNull);
       },
     );
@@ -2542,5 +2844,151 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    // #2513: the prerequisite dialog outcome was inverted.
+    group('prerequisite dialog', () {
+      Future<void> pumpTutor(
+        WidgetTester tester, {
+        required TutorService tutorService,
+        required PrerequisiteCheckService prerequisiteService,
+        TestNavigatorObserver? navigatorObserver,
+      }) async {
+        await tester.pumpWidget(_wrapApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TutorScreen(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra',
+                        subjectId: 'math',
+                        tutorService: tutorService,
+                        prerequisiteCheckService: prerequisiteService,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open tutor'),
+                ),
+              ),
+            ),
+          ),
+          navigatorObserver: navigatorObserver,
+        ));
+        await tester.tap(find.text('Open tutor'));
+        await tester.pump();
+        // The loading spinner animates forever, so pump fixed durations
+        // instead of pumpAndSettle while the tutor is initializing.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      testWidgets('Continue Anyway keeps the tutor and starts the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        expect(prereq.checkCalls, 1);
+        expect(find.text('Continue Anyway'), findsOneWidget);
+
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.managers, hasLength(1));
+        expect(find.byType(TutorScreen), findsOneWidget);
+        // Only the dialog route closed; the tutor route stayed.
+        expect(observer.poppedRoutes.whereType<MaterialPageRoute>(), isEmpty);
+      });
+
+      testWidgets('Practice Prerequisites leaves the tutor without starting the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        await tester.tap(find.text('Practice Prerequisites'));
+        await tester.pumpAndSettle();
+
+        expect(tutorService.managers, isEmpty);
+        expect(find.byType(TutorScreen), findsNothing);
+        // The dialog route and then the tutor page route were popped.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute>(),
+          hasLength(1),
+        );
+      });
+    });
+  });
+
+  // #3342: the lesson summary's stat chips were a plain Row, so at the
+  // supported 2.0x text scale (and in es) their intrinsic widths painted a
+  // RenderFlex overflow. They are a Wrap now.
+  group('text scale (#3342)', () {
+    testWidgets('lesson summary dialog fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Confirmation dialog: its only FilledButton ends the lesson.
+      final confirmation = find.byType(AlertDialog);
+      expect(confirmation, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: confirmation, matching: find.byType(FilledButton)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // The summary dialog rendered (its title is localised)...
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(l10n.lessonComplete), findsOneWidget);
+      // ...without any RenderFlex overflow at 2.0x in es.
+      expect(tester.takeException(), isNull);
+    });
   });
 }

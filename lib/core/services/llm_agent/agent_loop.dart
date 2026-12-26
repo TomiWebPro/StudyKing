@@ -3,14 +3,23 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+
+/// A resolved LLM endpoint: the [service] and the [modelId] that belong
+/// together.
+///
+/// Both are resolved in one step so a request can never carry a model id
+/// from a different provider than the service that sends it (#3762).
+typedef LlmRuntime = ({LlmService service, String modelId});
 
 class AgentLoop {
   static final Logger _logger = const Logger('AgentLoop');
@@ -23,22 +32,29 @@ class AgentLoop {
 
   final LlmService _llmService;
 
-  /// Optional live resolver for the [LlmService] to use on the next LLM call.
+  /// Optional live resolver for the [LlmService] and model id to use on the
+  /// next LLM call.
   ///
   /// A `switch_provider` tool call rebuilds the provider that owns the
   /// service and disposes the previous instance (closing its HTTP client), so
   /// the loop must not keep calling the instance it was constructed with
   /// (#2168). When wired, this is re-read before every chat/chatStream call;
   /// the in-flight call always completes on the service it started with.
-  final LlmService Function()? _llmServiceResolver;
+  ///
+  /// The resolver returns the service AND the model id together: resolving
+  /// them separately could pair the rebuilt service with the previous
+  /// provider's model id, sending an incompatible model to the new provider
+  /// (#3762).
+  final LlmRuntime Function()? _llmRuntimeResolver;
 
   final String _modelId;
   final ToolRegistry _toolRegistry;
   final LlmTaskManager? _taskManager;
 
-  /// The service to use for the next LLM call: the live one when a resolver
-  /// is wired, otherwise the instance this loop was built with.
-  LlmService get _liveLlmService => _llmServiceResolver?.call() ?? _llmService;
+  /// The endpoint to use for the next LLM call: the live one when a resolver
+  /// is wired, otherwise the service and model this loop was built with.
+  LlmRuntime get _liveRuntime =>
+      _llmRuntimeResolver?.call() ?? (service: _llmService, modelId: _modelId);
 
   /// Optional [IdleExecutor] used to defer [PrepTool] invocations to off-period
   /// execution (Vision Next-Term §4.1–§4.2). When non-null, any tool resolved
@@ -48,19 +64,26 @@ class AgentLoop {
   /// synchronous execution for backward compatibility.
   final IdleExecutor? _idleExecutor;
 
+  /// Optional [ConfirmationGate] shared with the agent tools. Every run marks
+  /// a new student turn, so a confirmation token can never be consumed in the
+  /// turn that minted it (#3708).
+  final ConfirmationGate? _confirmationGate;
+
   AgentLoop({
     required LlmService llmService,
-    LlmService Function()? llmServiceResolver,
+    LlmRuntime Function()? llmRuntimeResolver,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
+    ConfirmationGate? confirmationGate,
   })  : _llmService = llmService,
-        _llmServiceResolver = llmServiceResolver,
+        _llmRuntimeResolver = llmRuntimeResolver,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
-        _idleExecutor = idleExecutor;
+        _idleExecutor = idleExecutor,
+        _confirmationGate = confirmationGate;
 
   /// Read-only access to the tool registry, exposed for tests that need
   /// to assert on the set of registered tools (e.g. dry-run scenario audits).
@@ -74,10 +97,14 @@ class AgentLoop {
     List<Map<String, String>>? history,
     String? sessionId,
   }) async {
+    // A run is one student turn: any confirmation token minted from here on
+    // is only usable after the student's next message (#3708).
+    _confirmationGate?.beginStudentTurn();
     final taskType = LlmTaskType.fromFeature(feature)?.name;
+    final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(
       feature: feature,
-      modelId: _modelId,
+      modelId: initialRuntime.modelId,
       taskType: taskType,
       sessionId: sessionId,
     ) ?? '';
@@ -107,9 +134,12 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _liveLlmService.chat(
+        // Resolve the service and its model together: a switch_provider tool
+        // call in the previous iteration rebuilt both (#2168, #3762).
+        final runtime = _liveRuntime;
+        final result = await runtime.service.chat(
           message: messages.last['content']!,
-          modelId: _modelId,
+          modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
           // The last message is passed as `message` above; chat appends it
           // after the history entries, so it must NOT also appear in history
@@ -276,14 +306,18 @@ class AgentLoop {
       // run, so the agent-turn task carries real token usage instead of 0
       // (vision next-term §4.2 token transparency). The parent is flagged
       // as aggregated (#889) so portal totals count the children once
-      // instead of parent + children.
+      // instead of parent + children; the child ids are recorded as explicit
+      // lineage (#2003/#2004) so totals never have to guess parenthood from
+      // overlapping windows or identical sums.
       var totalTokens = 0;
       var totalCost = 0.0;
+      final childTaskIds = <String>[];
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
           if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
+          childTaskIds.add(t.id);
         }
       }
 
@@ -291,6 +325,7 @@ class AgentLoop {
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
+        childTaskIds: childTaskIds,
       );
       return AgentResponse(content: finalContent, toolCalls: toolCalls);
     } catch (e) {
@@ -329,10 +364,14 @@ class AgentLoop {
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
   }) async* {
+    // A streamed run is one student turn: any confirmation token minted from
+    // here on is only usable after the student's next message (#3708).
+    _confirmationGate?.beginStudentTurn();
     final taskType = LlmTaskType.fromFeature(feature)?.name;
+    final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(
           feature: feature,
-          modelId: _modelId,
+          modelId: initialRuntime.modelId,
           taskType: taskType,
           sessionId: sessionId,
         ) ??
@@ -395,9 +434,12 @@ class AgentLoop {
         // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
         final parser = ToolCallStreamParser(collectAllCalls: true);
 
-        await for (final chunk in _liveLlmService.chatStream(
+        // Same pairing rule as [run]: the streamed turn uses the service and
+        // the model id resolved together (#2168, #3762).
+        final runtime = _liveRuntime;
+        await for (final chunk in runtime.service.chatStream(
           message: messages.last['content']!,
-          modelId: _modelId,
+          modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
           history: messages.sublist(1, messages.length - 1),
           feature: feature,
@@ -617,6 +659,10 @@ class AgentLoop {
           _taskManager.failTask(taskId, _emptyReplyError);
         }
         yield _emptyReplyFallback;
+        // The turn is finalized as failed with the real cause. Set after the
+        // yield: a consumer that cancels while suspended here never resumes,
+        // so the finally block below still records the genuine cancel (#3823).
+        taskFinalized = true;
         return;
       }
 
@@ -628,14 +674,17 @@ class AgentLoop {
       // Aggregate tokens from LLM-service per-call tasks created during this
       // run, so the agent-turn task carries real token usage instead of 0
       // (vision next-term §4.2 token transparency). Flagged as aggregated
-      // (#889) so portal totals count the children once.
+      // (#889) so portal totals count the children once; child ids are
+      // recorded as explicit lineage (#2003/#2004).
       var totalTokens = 0;
       var totalCost = 0.0;
+      final childTaskIds = <String>[];
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
           if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
+          childTaskIds.add(t.id);
         }
       }
 
@@ -643,6 +692,7 @@ class AgentLoop {
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
+        childTaskIds: childTaskIds,
       );
       taskFinalized = true;
     } catch (e) {
@@ -784,7 +834,7 @@ class AgentLoop {
     // Price the exact invocation being deferred through the tool's single
     // estimator (shared TokenEstimator), never a default-count baseline.
     final estimate = tool.estimateTokens(args);
-    await _idleExecutor!.enqueuePrepTool(
+    final enqueued = await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
         final result = await tool.execute(args);
@@ -798,8 +848,49 @@ class AgentLoop {
       subjectId: subjectId,
       estimatedInputTokens: estimate.input,
       estimatedOutputTokens: estimate.output,
+      // Closures cannot be persisted. Record what the tool call was so a
+      // restarted process can rebuild it from the tool registry (issue
+      // #1827) instead of stranding the task at the head of the queue.
+      payload: AgentPrepToolPayload(toolName: toolName, args: args).encode(),
     );
-    _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Deferred prep tool "$toolName" could not be persisted; '
+        'it will run in this process but is lost on restart: ${enqueued.error}',
+      );
+    } else {
+      _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    }
+  }
+
+  /// Reconstructor for deferred prep-tool tasks restored from persistence
+  /// (issue #1827). The owning agent registers this on its [IdleExecutor]
+  /// (see `AgentFactory`/`llmAgentProvider`); the executor consults it for any
+  /// restored task without a closure.
+  ///
+  /// Returns null for payloads owned by another reconstructor. When the
+  /// payload is ours but the tool is no longer registered (renamed, feature
+  /// removed), returns a closure that fails terminally with a logged reason so
+  /// the shared queue is not blocked forever.
+  IdleTaskAction? prepToolReconstructor(IdleTask task) {
+    final payload = AgentPrepToolPayload.tryParse(task.payload);
+    if (payload == null) return null;
+    final tool = _toolRegistry.get(payload.toolName);
+    if (tool is! PrepTool) {
+      _logger.w(
+        'Deferred prep tool "${payload.toolName}" is no longer registered; '
+        'failing restored task "${task.description}"',
+      );
+      return () async => Result.failure(
+            'Deferred prep tool "${payload.toolName}" is no longer registered',
+          );
+    }
+    return () => IdleTask.runPrep(() async {
+          final result = await tool.execute(payload.args);
+          return result is Map<String, dynamic>
+              ? result
+              : {'result': result.toString()};
+        });
   }
 
   String _buildAgentSystemPrompt(String basePrompt) {

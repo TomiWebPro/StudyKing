@@ -166,6 +166,7 @@ void main() {
 
     testWidgets('selection persists across rebuilds', (tester) async {
       final container = ProviderContainer();
+      addTearDown(container.dispose);
       const breakdowns = [
         SyllabusBreakdown(subjectId: 's1', subjectTitle: 'Mathematics'),
         SyllabusBreakdown(subjectId: 's2', subjectTitle: 'Physics'),
