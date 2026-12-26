@@ -2489,6 +2489,64 @@ void main() {
       await restored.persistenceComplete;
     });
 
+    test(
+        'dispose with queued tasks completes only after they are in the box '
+        '(#2172)', () async {
+      final executor = IdleExecutor(
+        // Always defer so the task stays queued instead of executing.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      await executor.enqueuePrepTool(
+        'pending at dispose',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Awaiting dispose must guarantee the final save has landed: owners
+      // that can await get a real flush instead of a fire-and-forget write.
+      executor.dispose();
+      await executor.flush();
+
+      final persisted = Hive.box(HiveBoxNames.idleTasks)
+          .values
+          .whereType<Map>()
+          .map((entry) => entry['description'])
+          .toList();
+      expect(persisted, contains('pending at dispose'));
+    });
+
+    test('flush persists the queue without disposing (#2172)', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+
+      await executor.enqueuePrepTool(
+        'pending at pause',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Lifecycle-pause checkpoint: the write has landed when this completes,
+      // while the executor stays usable (not disposed).
+      await executor.flush();
+
+      final persisted = Hive.box(HiveBoxNames.idleTasks)
+          .values
+          .whereType<Map>()
+          .map((entry) => entry['description'])
+          .toList();
+      expect(persisted, contains('pending at pause'));
+      expect(executor.hasPendingTasks, isTrue);
+
+      executor.dispose();
+      await executor.flush();
+    });
+
     test('removeTasksWhere persists removal to disk', () async {
       final executor = IdleExecutor(
         shouldDeferForQuietHours: (_) => true,
@@ -2919,6 +2977,8 @@ void main() {
       expect(result.isFailure, isTrue,
           reason: 'the caller must learn that the task was not persisted');
       expect(result.error, contains('Failed to persist'));
+      expect((await executor.flush()).isFailure, isTrue,
+          reason: 'a failed checkpoint must be reported to its caller');
       expect(box.putAttempts, greaterThanOrEqualTo(1),
           reason: 'the save must actually have attempted the write');
       expect(executor.queue, hasLength(1),
