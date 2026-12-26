@@ -25,14 +25,19 @@ class FocusSessionRepositoryInitException implements Exception {
       'FocusSessionRepositoryInitException: ${error ?? 'unknown error'}';
 }
 
-final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
+/// Factory override permits lifecycle verification with a test service.
+final studyTimerServiceFactoryProvider = Provider<StudyTimerService Function()>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  final service = StudyTimerService(
+  return () => StudyTimerService(
     repository: repository,
     notificationService: notificationService,
     dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
   );
+});
+
+final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
+  final service = ref.watch(studyTimerServiceFactoryProvider)();
   ref.onDispose(service.dispose);
   return service;
 });
