@@ -1,6 +1,14 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
@@ -16,6 +24,12 @@ import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        ShellTab,
+        ShellTabRequest,
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -32,12 +46,15 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/practice/services/practice_data_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_sheet.dart';
@@ -97,6 +114,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   static final Logger _logger = const Logger('PracticeScreen');
   late final PracticeDataService _dataService;
   late final SpacedRepetitionService _srService;
+  late final MistakeReviewService _mistakeReviewService;
   late final QuestionRepository _questionRepo;
   late final StudentIdService _studentIdService;
   late final SessionRepository _sessionRepo;
@@ -132,6 +150,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   void initState() {
     super.initState();
     _srService = ref.read(spacedRepetitionServiceProvider);
+    _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _sessionRepo = ref.read(sessionRepositoryProvider);
@@ -386,9 +405,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -398,9 +415,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (subjectQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -409,9 +424,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score subject questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -433,9 +446,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start subject practice', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
     } finally {
       _isStarting = false;
     }
@@ -543,9 +554,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         allQuestionsResult.error,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       return;
     }
     final prerequisiteQuestions =
@@ -554,10 +563,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             .toList();
     if (prerequisiteQuestions.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.noQuestionsAvailable),
-        ),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.noQuestionsAvailable,
+        kind: AppSnackBarKind.info,
       );
       return;
     }
@@ -566,9 +575,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (scoredResult.isFailure) {
       _logger.w('Failed to score prerequisite questions', scoredResult.error);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       return;
     }
     final scored = scoredResult.data!;
@@ -600,9 +607,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -612,9 +617,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
@@ -622,9 +625,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score topic questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -646,10 +647,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Error starting practice session', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.failedToStartPractice),
-        ),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.failedToStartPractice,
+        kind: AppSnackBarKind.error,
       );
     } finally {
       _isStarting = false;
@@ -672,9 +673,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorOccurred)),
-          );
+          showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         }
         return;
       }
@@ -692,9 +691,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           attemptResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allAttempts = attemptResult.data ?? [];
@@ -703,12 +700,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (subjectAttempts.length < minAttempts) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts),
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts),
+          kind: AppSnackBarKind.info,
         );
         return;
       }
@@ -721,34 +716,26 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           weakTopicsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                l10n.insufficientAttemptsForWeakAreas('', minAttempts),
-              ),
-            ),
+          showAppSnackBar(
+            context,
+            l10n.insufficientAttemptsForWeakAreas('', minAttempts),
+            kind: AppSnackBarKind.info,
           );
         } else {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+          showAppSnackBar(context, l10n.noWeakAreasFound, kind: AppSnackBarKind.info);
         }
         return;
       }
       final weakTopicIds = weakTopicsResult.data!.map((s) => s.topicId).toSet();
       if (allQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final weakQuestions = allQuestions
@@ -759,9 +746,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (weakQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        showAppSnackBar(context, l10n.noWeakAreasQuestions, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -770,9 +755,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score weak-area questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -795,9 +778,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start weak-areas practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -812,6 +793,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       _questionsToday += result.questionsAnswered;
     }
     _loadDueCounts();
+    // This screen is kept alive, so accuracy / weekly activity / streak /
+    // mastery chips / recent sessions (loaded by _loadActivity) would
+    // otherwise stay stale until pull-to-refresh.
+    unawaited(_loadActivity());
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
@@ -862,17 +847,42 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start spaced repetition session', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
     }
   }
 
+  /// Says so before a page opens that has nothing to show.
+  bool _isMissingQuestions() {
+    if (_subjects.isEmpty ||
+        _totalQuestionCount != 0 ||
+        _questionCountLoadFailed) {
+      return false;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        // With a room behind it the page says the rest already.
+        content: Text(
+          hasRoomBehind(context)
+              ? l10n.noQuestionsAvailable
+              : l10n.noQuestionsPracticeHint,
+        ),
+        action: SnackBarAction(
+          label: l10n.uploadMaterials,
+          onPressed: () {
+            if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+          },
+        ),
+      ),
+    );
+    return true;
+  }
+
   void _startExamMode() {
-    if (_subjects.isEmpty) return;
+    if (_subjects.isEmpty || _isMissingQuestions()) return;
     if (_subjects.length == 1) {
       _navigateToExam(_subjects.first);
     } else {
@@ -885,7 +895,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startAtRiskPractice() async {
-    if (_isStarting) return;
+    if (_isStarting || _isMissingQuestions()) return;
     _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -905,16 +915,19 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           atRiskResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
+        // Praise needs a reason: without an answer nothing is known yet.
+        final states = await masteryService.getAllTopicMastery(studentId);
+        final unknown = states.data?.isEmpty ?? false;
         if (!mounted) return;
-        ScaffoldMessenger.of(
+        showAppSnackBar(
           context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+          unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+          kind: AppSnackBarKind.info,
+        );
         return;
       }
       final atRiskQuestionIds = atRiskResult.data!
@@ -930,9 +943,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? [];
@@ -941,9 +952,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (atRiskQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        showAppSnackBar(context, l10n.noWeakAreasQuestions, kind: AppSnackBarKind.info);
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
@@ -951,9 +960,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score at-risk questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -974,9 +981,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start at-risk questions practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -1011,18 +1016,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (historyResult.isFailure) {
         _logger.w('Failed to load exam history', historyResult.error);
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
+          showAppSnackBar(context, l10n.noExamHistory, kind: AppSnackBarKind.info);
         }
         return;
       }
       final allResults = historyResult.data ?? [];
       if (!mounted || allResults.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
+          showAppSnackBar(context, l10n.noExamHistory, kind: AppSnackBarKind.info);
         }
         return;
       }
@@ -1094,9 +1095,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.errorOccurred)),
-        );
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -1122,9 +1121,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       if (sourceItems.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noSourcesAvailable)));
+        showAppSnackBar(context, l10n.noSourcesAvailable, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -1177,9 +1174,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to load practice sources', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     }
   }
@@ -1218,6 +1213,69 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
+  /// Opens the review of uncorrected mistakes from earlier sessions
+  /// (#2898): with one subject go straight in, otherwise ask which subject.
+  void _openPendingMistakeReview() {
+    if (_subjects.isEmpty) return;
+    if (_subjects.length == 1) {
+      unawaited(_reviewPendingMistakes(_subjects.first));
+      return;
+    }
+    unawaited(SubjectSelectionSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: _reviewPendingMistakes,
+    ));
+  }
+
+  Future<void> _reviewPendingMistakes(Subject subject) async {
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    final result = await _mistakeReviewService.getPendingMistakes(
+      studentId: studentId,
+      subjectId: subject.id,
+    );
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Failed to load pending mistakes', result.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    final mistakes = result.data ?? [];
+    if (mistakes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.noMistakesToReview)),
+      );
+      return;
+    }
+    unawaited(MistakeReviewWidget.show(
+      context,
+      mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        _startPendingMistakeRedo(subject, mistakes);
+      },
+      onDismiss: () => Navigator.pop(context),
+    ));
+  }
+
+  /// Launches a focused redo session with the questions behind [mistakes],
+  /// so mistakes from earlier sessions become practice instead of dead ends.
+  void _startPendingMistakeRedo(Subject subject, List<MistakeEntry> mistakes) {
+    final redoQuestions = _mistakeReviewService.extractRedoQuestions(mistakes);
+    if (redoQuestions.isEmpty) return;
+    unawaited(Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subject.id,
+        orderedQuestionIds: redoQuestions.map((q) => q.id).toList(),
+        questionCount: redoQuestions.length,
+      ),
+    ).then((result) => _onSessionResult(result as PracticeSessionResult?)));
+  }
+
   Future<void> _showTopicSelector() async {
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -1226,13 +1284,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicsResult.isFailure) {
         _logger.w('Failed to load practice topics', topicsResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.practiceLoadFailed),
-            action: SnackBarAction(
-              label: l10n.retry,
-              onPressed: _showTopicSelector,
-            ),
+        showAppSnackBar(
+          context,
+          l10n.practiceLoadFailed,
+          kind: AppSnackBarKind.error,
+          action: SnackBarAction(
+            label: l10n.retry,
+            onPressed: _showTopicSelector,
           ),
         );
         return;
@@ -1271,9 +1329,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to load practice topics', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     }
   }
@@ -1306,9 +1362,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (customQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final subjectId = customQuestions.first.subjectId;
@@ -1330,9 +1384,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start custom practice session', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -1364,10 +1416,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to show weak-areas selector', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
+    }
+  }
+
+  /// "Start practice" means the start of the page, and so does its own tab.
+  void _showTop(ShellTabRequest? previous, ShellTabRequest? request) {
+    final page = PrimaryScrollController.maybeOf(context);
+    if (request?.tab == ShellTab.practice && (page?.hasClients ?? false)) {
+      page!.jumpTo(0);
     }
   }
 
@@ -1379,15 +1437,28 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
+    ref.listen(subjectsRevisionProvider, (_, _) => _loadSubjects());
+    ref.listen<ShellTabRequest?>(shellTabRequestProvider, _showTop);
+    ref.listen<ShellTabRequest?>(shellTabReselectedProvider, _showTop);
+    final button = _buildFloatingActionButton();
     return Scaffold(
-      appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
+      appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: N77Head(l10n.practice, fact: _subjects.isEmpty ? null : l10n.subjectsCount(_subjects.length)), actions: const []),
       // Keep every card inside a viewport that ends above the floating action.
-      body: _subjects.isEmpty
+      body: button == null
           ? _buildBody()
-          : Padding(
-              padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
-              child: _buildBody(),
-            ),
+          : switch (R99Style.maybeOf(context)?.background ??
+                N77Style.maybeOf(context)?.ground) {
+              // Here the list goes on below the button, and its end can still
+              // be scrolled clear of it.
+              final ground? => R99FootFade(
+                ground: ground,
+                child: _buildBody(foot: 96),
+              ),
+              null => Padding(
+                padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
+                child: _buildBody(),
+              ),
+            },
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
           end: ResponsiveUtils.columnInset(
@@ -1395,7 +1466,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             ResponsiveUtils.flowMaxWidth,
           ),
         ),
-        child: _buildFloatingActionButton(),
+        child: button,
       ),
     );
   }
@@ -1411,8 +1482,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
     // No subjects — hide FAB entirely. The PracticeEmptyState handles CTA.
     if (_subjects.isEmpty) return null;
+    // The first of the modes is the button of the page there.
+    if (N77Style.maybeOf(context) != null) return null;
 
     final needsMaterials = _totalQuestionCount == 0;
+    // The empty page has the same button in its middle, and one is enough.
+    if (needsMaterials && hasRoomBehind(context)) return null;
     final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
     final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
     void activate() {
@@ -1426,12 +1501,25 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final colors = Theme.of(context).colorScheme;
+        final archive = R99Style.maybeOf(context);
+        final city = N77Style.maybeOf(context);
+        final background = city?.act ?? colors.primary;
+        final foreground = city?.onAct ?? colors.onPrimary;
+        if (archive != null) {
+          final narrow = constraints.maxWidth < 360;
+          return R99Floating(
+            onPressed: activate,
+            tooltip: narrow ? label : null,
+            icon: icon,
+            label: narrow ? null : Text(label, overflow: TextOverflow.ellipsis),
+          );
+        }
         if (constraints.maxWidth < 360) {
           return FloatingActionButton(
             onPressed: activate,
             tooltip: label,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             child: icon,
           );
         }
@@ -1439,8 +1527,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           constraints: const BoxConstraints(maxWidth: 360),
           child: FloatingActionButton.extended(
             onPressed: activate,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             icon: icon,
             label: Flexible(
               child: Text(label, overflow: TextOverflow.ellipsis),
@@ -1468,6 +1556,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           MetricCard(accent: Theme.of(context).colorScheme.tertiary,
             icon: Icons.schedule,
             label: l10n.dueForReview,
+            tag: 'due',
             value: formatCompactNumber(totalDue, l10n.localeName),
             startAligned: startAligned,
           ),
@@ -1480,14 +1569,65 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     ]);
   }
 
+  /// Two figures that say what to do next, and the others in a line.
+  Widget _buildFigures(N77Style city) {
+    final l10n = AppLocalizations.of(context)!, locale = l10n.localeName;
+    final due = _dueCounts.values.fold(0, (a, b) => a + b);
+    final known = !_isLoadingActivity && !_activityLoadFailed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        _metrics([
+          MetricCard(
+            accent: city.signalText,
+            icon: Icons.schedule,
+            label: l10n.dueForReview,
+            tag: 'due',
+            value: formatCompactNumber(due, locale),
+          ),
+          MetricCard(
+            accent: city.signalText,
+            icon: Icons.trending_up,
+            label: l10n.accuracy,
+            tag: 'accuracy',
+            value: known
+                ? formatPercentWhole(_weeklyAccuracy.toDouble(), locale)
+                : '–',
+          ),
+        ]),
+        N77Strip(
+          style: city,
+          items: [
+            (l10n.questionsToday, formatCompactNumber(_questionsToday, locale)),
+            if (known) ...[
+              (l10n.thisWeek, formatCompactNumber(_weeklyActivity, locale)),
+              (l10n.currentStreak, l10n.daysCount(_practiceStreak)),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
   /// Lays the KPI cards out in rows and gives every value in the section one
   /// shared scale, so a long value no longer shrinks alone while its siblings
   /// keep the full size (#229).
   Widget _metrics(List<MetricCard> tiles) {
     if (tiles.isEmpty) return const SizedBox.shrink();
-    final columns = ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2;
+    final archive = R99Style.maybeOf(context);
+    // Figures without a frame, or beside each other in frames with nothing but
+    // a figure in them, need less room than cards.
+    final columns = hasRoomBehind(context)
+        ? (ResponsiveUtils.breakpointOf(context).isLg ||
+                  MediaQuery.textScalerOf(context).scale(16) < 21
+              ? 3
+              : 2)
+        : (ResponsiveUtils.breakpointOf(context).isXs ? 2 : 3);
     final gap = ResponsiveUtils.verticalSpacing(context);
-    final valueStyle = AppTheme.kpiStyle(context);
+    final valueStyle = archive == null
+        ? AppTheme.kpiStyle(context)
+        : R99Figure.valueStyle(context, archive);
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
     return LayoutBuilder(
@@ -1535,6 +1675,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     padding: tile.padding,
     valueScale: scale,
     startAligned: tile.startAligned,
+    tag: tile.tag,
   );
 
   Widget _buildActivitySection() {
@@ -1574,7 +1715,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: const LinearProgressIndicator(
+          child: LinearProgressIndicator(
             minHeight: AppTheme.regularProgressHeight,
             borderRadius: AppTheme.progressRadius,
           ),
@@ -1585,10 +1726,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _metrics([
+            // In 2077 they stand at the head of the page.
+            if (N77Style.maybeOf(context) == null) _metrics([
               MetricCard(accent: Theme.of(context).colorScheme.primary,
                 icon: Icons.trending_up,
                 label: l10n.accuracy,
+                tag: 'accuracy',
                 value: formatPercentWhole(
                   _weeklyAccuracy.toDouble(),
                   l10n.localeName,
@@ -1598,7 +1741,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.calendar_today,
                 label: l10n.thisWeek,
-                value: l10n.questionsCountLabel(_weeklyActivity),
+                // Without a frame three figures share a line of a phone.
+                value: hasRoomBehind(context)
+                    ? formatCompactNumber(_weeklyActivity, l10n.localeName)
+                    : l10n.questionsCountLabel(_weeklyActivity),
                 startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
@@ -1613,7 +1759,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 _strongTopicCount > 0)
               Padding(
                 padding: EdgeInsets.only(
-                  top: ResponsiveUtils.verticalSpacing(context) / 2,
+                  top: N77Style.maybeOf(context) != null
+                      ? 0
+                      : ResponsiveUtils.verticalSpacing(context) / 2,
                 ),
                 child: Wrap(
                   spacing: 6,
@@ -1626,7 +1774,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                           _weakTopicCount,
                           l10n.masteryLevelDeveloping,
                         ),
-                        theme.colorScheme.error,
+                        N77Style.lowOf(context),
                       ),
                     if (_mediumTopicCount > 0)
                       _buildMasteryChip(
@@ -1652,7 +1800,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             if (_recentSessions.isNotEmpty)
               Padding(
                 padding: EdgeInsets.only(
-                  top: ResponsiveUtils.verticalSpacing(context) / 2,
+                  top: N77Style.maybeOf(context) != null
+                      ? 28
+                      : ResponsiveUtils.verticalSpacing(context) / 2,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1780,8 +1930,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
-  Widget _buildBody() {
-    final sectionGap = SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2);
+  Widget _buildBody({double foot = 0}) {
+    final city = N77Style.maybeOf(context) != null;
+    final sectionGap = SizedBox(
+      height: city ? 32 : ResponsiveUtils.verticalSpacing(context) * 2,
+    );
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return const LoadingScreen();
     if (_loadError != null) {
@@ -1800,9 +1953,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
+        primary: true,
         padding: ResponsiveUtils.centeredPadding(
           context,
-          ResponsiveUtils.listPadding(context),
+          ResponsiveUtils.listPadding(context) +
+              EdgeInsets.only(bottom: city ? 40 : foot),
           ResponsiveUtils.flowMaxWidth,
         ),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1825,10 +1980,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                   },
                 ),
               ),
-            _buildSummaryRow(),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-            _buildActivitySection(),
-            sectionGap,
+            if (N77Style.maybeOf(context) case final city?) ...[
+              _buildFigures(city),
+              const SizedBox(height: 28),
+            ] else ...[
+              _buildSummaryRow(),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+              _buildActivitySection(),
+              sectionGap,
+            ],
             if (_totalQuestionCount == 0)
               _buildNoQuestionsBanner()
             else
@@ -1846,6 +2006,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 onMyQuestions: _startMyQuestionsPractice,
               ),
             sectionGap,
+            if (city) ...[_buildActivitySection(), sectionGap],
             _buildExtraModes(),
             sectionGap,
             _buildSubjectSection(context),
@@ -1873,17 +2034,26 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       ),
       _ExtraModeCard(
         icon: Icons.source,
-        iconColor: Theme.of(context).colorScheme.secondary,
+        iconColor:
+            N77Style.maybeOf(context)?.signalText ??
+            Theme.of(context).colorScheme.secondary,
         title: l10n.sourcePractice,
         description: l10n.sourcePracticeDescription,
         onTap: _showSourcePracticeSheet,
       ),
       _ExtraModeCard(
         icon: Icons.warning,
-        iconColor: Theme.of(context).colorScheme.error,
+        iconColor: N77Style.lowOf(context),
         title: l10n.atRiskQuestions,
         description: l10n.atRiskQuestionsDescription,
         onTap: _startAtRiskPractice,
+      ),
+      _ExtraModeCard(
+        icon: Icons.refresh,
+        iconColor: N77Style.lowOf(context),
+        title: l10n.reviewPendingMistakes,
+        description: l10n.reviewPendingMistakesDescription,
+        onTap: _openPendingMistakeReview,
       ),
       _ExtraModeCard(
         icon: Icons.quiz_outlined,
@@ -1919,6 +2089,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           (subject) => SubjectPracticeCard(
             subject: subject,
             dueCount: _dueCounts[subject.id] ?? 0,
+            hasQuestions: _totalQuestionCount > 0,
             onTap: () => _startPractice(subject),
           ),
         ),
@@ -1951,7 +2122,7 @@ class _ExtraModeCard extends StatelessWidget {
           button: true,
           label: '$title, $description',
           child: InkWell(
-            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderRadius: AppRadius.circularMd,
             onTap: onTap,
             child: Padding(
               padding: ResponsiveUtils.cardPadding(context),

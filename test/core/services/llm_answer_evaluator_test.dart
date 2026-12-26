@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
@@ -353,6 +355,65 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
       // No markscheme means guaranteed manual review: the paid ASR call must
       // never run (#1946).
+      expect(transcription.callCount, 0);
+    });
+
+    test('matches an acceptable answer when correctAnswer is empty (#1939)',
+        () async {
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateTextAnswer(
+        question: 'q',
+        answer: 'hello',
+        markscheme: _markscheme('', acceptable: ['hello']),
+      );
+
+      // The acceptable answer is part of the rubric, so the answer must be
+      // graded instead of short-circuited by the empty correctAnswer.
+      expect(textLlm.callCount, 1);
+      expect(textLlm.lastPrompt, contains('hello'));
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+    });
+
+    test('empty answer never matches an empty answer key (#1939)', () async {
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateTextAnswer(
+        question: 'q',
+        answer: '',
+        markscheme: _markscheme('', acceptable: ['']),
+      );
+
+      expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(textLlm.callCount, 0);
+    });
+
+    test('flags manual review when the markscheme has no answer key (#1939)',
+        () async {
+      final transcription = _StubTranscription(nextResult: Result.success('hello'));
+      final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme(''),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      // A keyless markscheme guarantees manual review: the paid ASR call must
+      // never run.
       expect(transcription.callCount, 0);
     });
   });
@@ -731,6 +792,39 @@ void main() {
       expect(evaluation!.isCorrect, isFalse);
       expect(evaluation.score, closeTo(0.25, 0.0001));
     });
+
+    test('rejects numeric isCorrect=2 instead of coercing to false (#1941)', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": 2, "score": 0.9, "feedback": "x", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects probability-shaped isCorrect=0.85 with score 0.85 (#1941)',
+        () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": 0.85, "score": 0.85, "feedback": "mostly right", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('parses numeric 0 as false and 1 as true (#1941)', () {
+      final zero = parseGradingResponse(
+        '{"isCorrect": 0, "score": 0.0, "feedback": "x", "confidence": 0.9}',
+      );
+      expect(zero, isNotNull);
+      expect(zero!.isCorrect, isFalse);
+
+      final one = parseGradingResponse(
+        '{"isCorrect": 1, "score": 1.0, "feedback": "x", "confidence": 0.9}',
+      );
+      expect(one, isNotNull);
+      expect(one!.isCorrect, isTrue);
+    });
   });
 
   group('WhisperTranscriptionService', () {
@@ -800,6 +894,51 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(engine.callCount, 0);
+    });
+  });
+
+  group('ValidationMessagesForEvaluator.fromLocalizations (#3573)', () {
+    test('English localizations map every field to its English ARB value', () {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final messages = ValidationMessagesForEvaluator.fromLocalizations(en);
+
+      expect(messages.noDrawingDetected, en.noDrawingDetected);
+      expect(messages.pleaseProvideAnswer, en.addAnswerBeforeSubmitting);
+      expect(messages.specialHandlingRequired, en.specialHandlingRequired);
+      expect(messages.markschemeUnavailable, en.markschemeUnavailable);
+      expect(messages.correct, en.correctFeedback);
+      expect(messages.incorrect, en.incorrectFeedback);
+    });
+
+    test('Spanish localizations map every field to its Spanish ARB value', () {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final messages = ValidationMessagesForEvaluator.fromLocalizations(es);
+
+      expect(messages.noDrawingDetected, es.noDrawingDetected);
+      expect(messages.pleaseProvideAnswer, es.addAnswerBeforeSubmitting);
+      expect(messages.specialHandlingRequired, es.specialHandlingRequired);
+      expect(messages.markschemeUnavailable, es.markschemeUnavailable);
+      expect(messages.correct, es.correctFeedback);
+      expect(messages.incorrect, es.incorrectFeedback);
+    });
+
+    test('the no-drawing verdict is Spanish end to end', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final evaluator = LlmAnswerEvaluator(
+        llmClient: _StubLlmClient(),
+        transcriptionService: _StubTranscription(),
+        messages: ValidationMessagesForEvaluator.fromLocalizations(es),
+      );
+
+      final result = await evaluator.evaluateGraphDrawing('', _markscheme('y=2x'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.feedback, es.noDrawingDetected);
+      expect(
+        result.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+        reason: 'the Spanish no-drawing hint differs from the English default',
+      );
     });
   });
 }

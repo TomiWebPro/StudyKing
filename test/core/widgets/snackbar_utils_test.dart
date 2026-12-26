@@ -1,33 +1,106 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildApp(Widget widget) {
+Widget _host({
+  required void Function(BuildContext) onPressed,
+  Brightness brightness = Brightness.light,
+  Size size = const Size(375, 800),
+  TextScaler textScaler = TextScaler.noScaling,
+  Locale locale = const Locale('en'),
+}) {
   return MaterialApp(
-    home: Scaffold(
-      body: Builder(builder: (context) => Center(child: widget)),
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: ThemeData(brightness: brightness),
+    home: MediaQuery(
+      data: MediaQueryData(size: size, textScaler: textScaler),
+      child: Scaffold(
+        body: Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () => onPressed(context),
+              child: const Text('Show'),
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }
 
+double _contrast(Color a, Color b) {
+  final lightness = [a.computeLuminance(), b.computeLuminance()]..sort();
+  return (lightness.last + .05) / (lightness.first + .05);
+}
+
+Color _messageColor(WidgetTester tester) =>
+    tester.widget<Text>(find.text('Message')).style!.color!;
+
 void main() {
-  for (final brightness in Brightness.values) {
-    testWidgets('all messages have readable contrast in $brightness', (
-      tester,
-    ) async {
-      for (final show in [
-        showSuccessSnackBar,
-        showErrorSnackBar,
-        showInfoSnackBar,
-      ]) {
+  group('semantic variants', () {
+    for (final brightness in Brightness.values) {
+      for (final kind in AppSnackBarKind.values) {
+        testWidgets(
+          '$kind renders its container pair and icon in $brightness',
+          (tester) async {
+            await tester.pumpWidget(
+              _host(
+                brightness: brightness,
+                onPressed: (context) =>
+                    showAppSnackBar(context, 'Message', kind: kind),
+              ),
+            );
+            await tester.tap(find.text('Show'));
+            await tester.pump();
+
+            final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+            final scheme = Theme.of(
+              tester.element(find.byType(SnackBar)),
+            ).colorScheme;
+            final (background, foreground, icon) = switch (kind) {
+              AppSnackBarKind.success => (
+                scheme.primaryContainer,
+                scheme.onPrimaryContainer,
+                Icons.check_circle_outline,
+              ),
+              AppSnackBarKind.error => (
+                scheme.errorContainer,
+                scheme.onErrorContainer,
+                Icons.error_outline,
+              ),
+              AppSnackBarKind.info => (
+                scheme.tertiaryContainer,
+                scheme.onTertiaryContainer,
+                Icons.info_outline,
+              ),
+            };
+            expect(snackBar.backgroundColor, background);
+            expect(_messageColor(tester), foreground);
+            expect(find.byIcon(icon), findsOneWidget);
+            expect(
+              _contrast(background, foreground),
+              greaterThanOrEqualTo(4.5),
+            );
+          },
+        );
+      }
+    }
+
+    testWidgets('success, error and info never look identical', (tester) async {
+      final seen = <Color>{};
+      final seenIcons = <IconData>{};
+      for (final kind in AppSnackBarKind.values) {
         await tester.pumpWidget(
           MaterialApp(
             key: UniqueKey(),
-            theme: ThemeData(brightness: brightness),
             home: Scaffold(
               body: Builder(
                 builder: (context) => TextButton(
-                  onPressed: () => show(context, 'Message'),
+                  onPressed: () =>
+                      showAppSnackBar(context, 'Message', kind: kind),
                   child: const Text('Show'),
                 ),
               ),
@@ -35,108 +108,125 @@ void main() {
           ),
         );
         await tester.tap(find.text('Show'));
-        await tester.pumpAndSettle();
-        final snack = tester.widget<SnackBar>(find.byType(SnackBar));
-        final lightness = [
-          snack.backgroundColor!.computeLuminance(),
-          (snack.content as Text).style!.color!.computeLuminance(),
-        ]..sort();
-        expect(
-          (lightness.last + .05) / (lightness.first + .05),
-          greaterThanOrEqualTo(4.5),
+        await tester.pump();
+        seen.add(
+          tester.widget<SnackBar>(find.byType(SnackBar)).backgroundColor!,
         );
+        seenIcons.add(tester.widget<Icon>(find.byType(Icon)).icon!);
       }
+      expect(seen, hasLength(AppSnackBarKind.values.length));
+      expect(seenIcons, hasLength(AppSnackBarKind.values.length));
     });
-  }
 
-  group('SnackBar utilities', () {
-    testWidgets('showSuccessSnackBar uses primaryContainer background', (
+    testWidgets('legacy helpers delegate to the semantic kinds', (
       tester,
     ) async {
       await tester.pumpWidget(
-        _buildApp(
-          Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showSuccessSnackBar(context, 'Success!'),
-              child: const Text('Go'),
-            ),
-          ),
+        _host(onPressed: (context) => showErrorSnackBar(context, 'Message')),
+      );
+      await tester.tap(find.text('Show'));
+      await tester.pump();
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    });
+  });
+
+  group('layout', () {
+    testWidgets('phone width leaves the snackbar full width', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          size: const Size(375, 800),
+          onPressed: (context) => showAppSnackBar(context, 'Message'),
         ),
       );
-
-      await tester.tap(find.text('Go'));
+      await tester.tap(find.text('Show'));
       await tester.pump();
 
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      final theme = Theme.of(tester.element(find.byType(SnackBar)));
-
-      expect(snackBar.backgroundColor, theme.colorScheme.primaryContainer);
+      expect(snackBar.width, isNull);
       expect(snackBar.behavior, SnackBarBehavior.floating);
     });
 
-    testWidgets('showErrorSnackBar uses errorContainer background', (
+    testWidgets('desktop width centers and caps the snackbar at 420', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(
+          size: const Size(1200, 800),
+          onPressed: (context) => showAppSnackBar(context, 'Message'),
+        ),
+      );
+      await tester.tap(find.text('Show'));
+      await tester.pumpAndSettle();
+
+      final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(snackBar.width, 420);
+      expect(snackBar.behavior, SnackBarBehavior.floating);
+      final material = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(SnackBar),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(material.width, lessThanOrEqualTo(420));
+      expect(material.center.dx, closeTo(1200 / 2, 1));
+    });
+
+    testWidgets('message wraps instead of clipping at 2x text scale', (
       tester,
     ) async {
       await tester.pumpWidget(
-        _buildApp(
-          Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showErrorSnackBar(context, 'Error!'),
-              child: const Text('Go'),
-            ),
+        _host(
+          textScaler: const TextScaler.linear(2),
+          onPressed: (context) => showAppSnackBar(
+            context,
+            'A fairly long informational message that must wrap at 2x',
           ),
         ),
       );
-
-      await tester.tap(find.text('Go'));
+      await tester.tap(find.text('Show'));
       await tester.pump();
-
-      final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      final theme = Theme.of(tester.element(find.byType(SnackBar)));
-
-      expect(snackBar.backgroundColor, theme.colorScheme.errorContainer);
-      expect(snackBar.behavior, SnackBarBehavior.floating);
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('fairly long'), findsOneWidget);
     });
+  });
 
-    testWidgets('showInfoSnackBar uses tertiaryContainer background', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _buildApp(
-          Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showInfoSnackBar(context, 'Info!'),
-              child: const Text('Go'),
+  group('action', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets(
+        'action stays visible and tappable at 2x in ${locale.languageCode}',
+        (tester) async {
+          var tapped = false;
+          final l10n = lookupAppLocalizations(locale);
+          await tester.pumpWidget(
+            _host(
+              locale: locale,
+              textScaler: const TextScaler.linear(2),
+              onPressed: (context) => showAppSnackBar(
+                context,
+                'Message',
+                kind: AppSnackBarKind.error,
+                action: SnackBarAction(
+                  label: l10n.retry,
+                  onPressed: () => tapped = true,
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+          await tester.tap(find.text('Show'));
+          await tester.pumpAndSettle();
+
+          final action = find.widgetWithText(TextButton, l10n.retry);
+          expect(action, findsOneWidget);
+          expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+          await tester.tap(action);
+          expect(tapped, isTrue);
+        },
       );
-
-      await tester.tap(find.text('Go'));
-      await tester.pump();
-
-      final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      final theme = Theme.of(tester.element(find.byType(SnackBar)));
-
-      expect(snackBar.backgroundColor, theme.colorScheme.tertiaryContainer);
-      expect(snackBar.behavior, SnackBarBehavior.floating);
-    });
-
-    testWidgets('each variant displays the correct message', (tester) async {
-      await tester.pumpWidget(
-        _buildApp(
-          Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showSuccessSnackBar(context, 'Success msg'),
-              child: const Text('S'),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('S'));
-      await tester.pump();
-      expect(find.text('Success msg'), findsOneWidget);
-    });
+    }
   });
 }

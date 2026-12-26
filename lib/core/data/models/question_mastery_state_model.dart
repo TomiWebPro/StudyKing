@@ -82,6 +82,32 @@ class QuestionMasteryState extends HiveObject {
 
   double get accuracy => totalAttempts == 0 ? 0.0 : correctCount / totalAttempts;
 
+  /// Mastery implied by this question's own attempt history alone.
+  ///
+  /// [masteryLevel] can be overwritten by cross-question aggregation (variant
+  /// families write a concept verdict onto their base question), so it is not
+  /// always the value this question's own answers justify. This recomputes the
+  /// level from the stored counters, streak and recency, letting a consumer
+  /// separate direct history from family evidence without erasing it (#3315).
+  double directMasteryLevel({required DateTime now}) => _updateMasteryLevel(
+        accuracy: accuracy,
+        currentStreak: currentStreak,
+        lastAttempt: lastAttempt,
+        now: now,
+      );
+
+  /// Review urgency implied by this question's own attempt history alone.
+  ///
+  /// Counterpart of [directMasteryLevel]: an aggregation that cleared
+  /// [reviewUrgency] can be undone by recomputing it from the question's own
+  /// counts instead of trusting the aggregated value (#3315).
+  double directReviewUrgency({required DateTime now}) => _updateReviewUrgency(
+        masteryLevel: directMasteryLevel(now: now),
+        currentStreak: currentStreak,
+        incorrectCount: incorrectCount,
+        correctCount: correctCount,
+      );
+
   double get averageConfidence => confidenceHistory.isEmpty
       ? 3.0
       : confidenceHistory.reduce((a, b) => a + b) / confidenceHistory.length;
@@ -120,8 +146,15 @@ class QuestionMasteryState extends HiveObject {
       newLastIncorrect = now;
     }
 
-    final newConfidenceHistory = [...confidenceHistory, confidence];
-    if (newConfidenceHistory.length > 20) newConfidenceHistory.removeAt(0);
+    // Confidence is a self-reported observation on a 1-5 scale; 0 means it
+    // was not observed (e.g. an in-class answer nobody rated). Missing
+    // observations stay out of the history so they cannot drag the average
+    // down as if the student had reported zero confidence (#3312).
+    var newConfidenceHistory = confidenceHistory;
+    if (confidence > 0) {
+      newConfidenceHistory = [...confidenceHistory, confidence];
+      if (newConfidenceHistory.length > 20) newConfidenceHistory.removeAt(0);
+    }
 
     final newMasteryLevel = _updateMasteryLevel(
       accuracy: newCorrectCount / newTotalAttempts,

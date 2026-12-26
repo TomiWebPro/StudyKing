@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -35,6 +35,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart' show FakeStudentIdService;
 import '../../../helpers/navigator_observer_helper.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, studentIdValueProvider;
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _today = DateTime.now();
 
@@ -55,9 +56,13 @@ void _uninstallLogCapture() {
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> subjects;
   _FakeSubjectRepo({this.subjects = const []});
+  int loads = 0;
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
+  Future<Result<List<Subject>>> getAll() async {
+    loads++;
+    return Result.success(subjects);
+  }
 }
 
 class _TestSubjectsNotifier extends SubjectsRepositoryNotifier {
@@ -301,7 +306,7 @@ class _FakeCapReachedService extends FakeStudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(30);
 
   @override
-  Future<Result<int>> getRemainingDailyCapMinutes() async => Result.success(10);
+  Future<Result<int?>> getRemainingDailyCapMinutes() async => Result.success(10);
 
   @override
   Future<Result<bool>> isDailyCapReached(int additionalMinutes) async => Result.success(true);
@@ -487,7 +492,7 @@ class _FakeRemainingCapFailureService extends FakeStudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(60);
 
   @override
-  Future<Result<int>> getRemainingDailyCapMinutes() async =>
+  Future<Result<int?>> getRemainingDailyCapMinutes() async =>
       Result.failure('remaining read failed');
 
   @override
@@ -624,13 +629,21 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box;
+  int reads = 0;
+  int visits = 0;
   _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox(sessionDurationMinutes: 25);
 
   @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
+  Future<Result<SettingsBox>> getSettings() async {
+    reads++;
+    return Result.success(_box);
+  }
 
   @override
-  Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
+  }
 }
 
 /// Settings repository whose writes always fail, either as a failed
@@ -660,11 +673,18 @@ class _FailingSettingsRepository extends SettingsRepository {
 class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async => Result.success(<MasteryState>[]);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async => Result.success(<MasteryState>[]);
 }
 
 class _ThrowingMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
+      throw Exception('Mastery service unavailable');
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
       throw Exception('Mastery service unavailable');
 }
 
@@ -691,7 +711,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async =>
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async =>
       Result.success(null);
 }
 
@@ -712,7 +734,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, String studentIdValue = 'test-student'}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, Future<FocusSessionRepository>? focusSessionRepoFuture, String studentIdValue = 'test-student'}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -721,7 +743,10 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       else
         studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(_FakeSubjectRepo())),
-      focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
+      if (focusSessionRepoFuture != null)
+        focusSessionRepositoryProvider.overrideWith((ref) => focusSessionRepoFuture)
+      else
+        focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
@@ -742,6 +767,26 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       ),
     ),
   );
+}
+
+/// Host route that pushes [FocusTimerScreen] so a test can dispose its route
+/// while initialization is still awaiting dependencies (#2652).
+class _PushFocusHost extends StatelessWidget {
+  const _PushFocusHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const FocusTimerScreen()),
+          ),
+          child: const Text('open-focus'),
+        ),
+      ),
+    );
+  }
 }
 
 /// Like [_wrapApp], but hosts the screen inside a per-tab nested
@@ -1001,6 +1046,68 @@ void main() {
       }
     });
 
+    testWidgets('start button grows with its 2x label instead of clipping it (#3459)',
+        (tester) async {
+      const expectations = {
+        'en': 'Focus for 25 minutes',
+        'es': 'Enfóquese por 25 minutos',
+      };
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      for (final entry in expectations.entries) {
+        // Reset the tree so the next locale starts from the study hub.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          _buildTestApp(
+            // The text scaler sits below MaterialApp: an outer
+            // MediaQuery override is shadowed by the app's own
+            // view-based one.
+            const MediaQuery(
+              data: MediaQueryData(
+                size: Size(360, 800),
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: FocusTimerScreen(),
+            ),
+            locale: Locale(entry.key),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final label = find.text(entry.value);
+        expect(label, findsOneWidget, reason: 'locale ${entry.key}');
+        await tester.ensureVisible(label);
+        await tester.pump();
+        expect(tester.takeException(), isNull,
+            reason: 'start button overflowed for ${entry.key}');
+
+        // The Text's own render box is clamped to the available height,
+        // so containment of that rect cannot see the clipped lines. The
+        // paragraph's line boxes carry the real painted extent.
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        final plain = (paragraph.text as TextSpan).toPlainText();
+        final lineBoxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: plain.length),
+        );
+        expect(lineBoxes, isNotEmpty);
+        final labelTop = tester.getTopLeft(label).dy;
+        final paintedBottom = lineBoxes
+                .map((box) => box.bottom)
+                .reduce((a, b) => a > b ? a : b) +
+            labelTop;
+        final buttonRect = tester.getRect(
+          find.ancestor(of: label, matching: find.byType(FilledButton)),
+        );
+        expect(paintedBottom, lessThanOrEqualTo(buttonRect.bottom + 0.01),
+            reason: 'label paints below the button for ${entry.key}');
+      }
+    });
+
     testWidgets('changes selected duration when chip is tapped', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
@@ -1134,7 +1241,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('25 00'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
       expect(find.text('End'), findsOneWidget);
     });
@@ -1248,7 +1355,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
       expect(after.label, isNot(before), reason: 'the readable countdown still updates');
-      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.label, contains('04:58'), reason: 'two fake ticks decrement the readable value');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
           reason: 'the live label stays constant while the countdown ticks');
@@ -1514,6 +1621,42 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('double tap on End cancels exactly once while in flight (#1151)',
+        (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service =
+          _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      expect(endButton, findsOneWidget);
+      await tester.ensureVisible(endButton);
+      await tester.pump();
+
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      // Second tap while the cancel is in flight must not re-enter.
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
     });
 
     // #1548: per-student stats and exports key off Session.studentId; a
@@ -2260,14 +2403,57 @@ void main() {
       final observer = TestNavigatorObserver();
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(), navigatorObserver: observer);
 
+      // The FocusTimerScreen itself is the root route and can never pop, so
+      // a bare handlePopRoute() proves nothing. Push a real route on top and
+      // assert the system back gesture actually pops it.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('pushed route')),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('pushed route'), findsOneWidget);
+
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      expect(observer.poppedRoutes, isEmpty);
+      expect(observer.poppedRoutes, hasLength(1));
+      expect(find.text('pushed route'), findsNothing);
     });
   });
 
   group('FocusTimerScreen - first focus visit flag (#1571, #2020)', () {
+    testWidgets('hidden Focus tab waits for first activation (#3516)',
+        (tester) async {
+      final settings = _FakeSettingsRepository();
+      final subjects = _FakeSubjectRepo();
+      final visible = ValueNotifier(false);
+      addTearDown(visible.dispose);
+      await tester.pumpWidget(_buildTestApp(
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, enabled, child) => TickerMode(enabled: enabled, child: child!),
+          child: const FocusTimerScreen(),
+        ),
+        settingsRepo: settings,
+        subjectRepo: subjects,
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(settings.reads, 0);
+      expect(settings.visits, 0);
+      expect(subjects.loads, 0);
+
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.reads, greaterThan(0));
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
+      visible.value = false;
+      await tester.pump();
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.visits, 1);
+    });
+
     testWidgets('failed flag write is logged and the onboarding card stays',
         (tester) async {
       _installLogCapture();
@@ -2395,6 +2581,55 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'popping the route while init awaits the focus repository does not use ref after dispose (#2652)',
+      (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final repoCompleter = Completer<FocusSessionRepository>();
+          await tester.pumpWidget(_wrapApp(
+            const _PushFocusHost(),
+            focusSessionRepoFuture: repoCompleter.future,
+          ));
+          await tester.pump();
+          await tester.tap(find.text('open-focus'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.byType(FocusTimerScreen), findsOneWidget);
+
+          // Remove the route while _initService is still awaiting the
+          // repository future, disposing the State mid-load (the same
+          // disposal a pop causes, without waiting for the pop animation).
+          final screenContext =
+              tester.element(find.byType(FocusTimerScreen));
+          Navigator.of(screenContext)
+              .removeRoute(ModalRoute.of(screenContext)!);
+          await tester.pump();
+          expect(find.byType(FocusTimerScreen), findsNothing);
+
+          // The awaited dependency resolves after disposal. Without the
+          // mounted guard the continuation reads ref and Riverpod throws
+          // "Cannot use ref after the widget was disposed".
+          repoCompleter.complete(_FakeFocusSessionRepo());
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(tester.takeException(), isNull);
+          expect(
+            logs.where((l) =>
+                l.contains('Cannot use "ref" after the widget was disposed')),
+            isEmpty,
+          );
+        } finally {
+          debugPrint = original;
+        }
       },
     );
   });

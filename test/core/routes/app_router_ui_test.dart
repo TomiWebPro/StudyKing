@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
+import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -222,6 +226,75 @@ void main() {
     });
   });
 
+  group('student id resolution (#1626)', () {
+    testWidgets('upload route shows the error page when the id read fails',
+        (tester) async {
+      final route = onGenerateRoute(
+        const RouteSettings(name: AppRoutes.upload),
+        _ResultStudentIdService(Result<String>.failure('box unavailable')),
+      ) as PageRouteBuilder;
+
+      final page = await _buildRoutePage(tester, route);
+
+      expect(page, isA<NotFoundScreen>());
+    });
+
+    testWidgets('dashboard route shows the error page when the id read fails',
+        (tester) async {
+      final route = onGenerateRoute(
+        const RouteSettings(name: AppRoutes.dashboard),
+        _ResultStudentIdService(Result<String>.failure('box unavailable')),
+      ) as PageRouteBuilder;
+
+      final page = await _buildRoutePage(tester, route);
+
+      expect(page, isA<NotFoundScreen>());
+    });
+
+    testWidgets('upload route forwards the resolved student id',
+        (tester) async {
+      final route = onGenerateRoute(
+        const RouteSettings(name: AppRoutes.upload),
+        _ResultStudentIdService(Result<String>.success('student-1')),
+      ) as PageRouteBuilder;
+
+      final page = await _buildRoutePage(tester, route) as UploadScreen;
+
+      expect(page.fixedStudentId, 'student-1');
+      expect(page.fixedStudentId, isNotEmpty);
+    });
+
+    testWidgets('dashboard route forwards the resolved student id',
+        (tester) async {
+      final route = onGenerateRoute(
+        const RouteSettings(name: AppRoutes.dashboard),
+        _ResultStudentIdService(Result<String>.success('student-1')),
+      ) as PageRouteBuilder;
+
+      final page = await _buildRoutePage(tester, route) as DashboardScreen;
+
+      expect(page.studentId, 'student-1');
+    });
+  });
+
+  group('route argument handling', () {
+    testWidgets('upload forwards a trimmed subject id (#2162)',
+        (tester) async {
+      final route = onGenerateRoute(
+        const RouteSettings(
+          name: AppRoutes.upload,
+          arguments: '  subject-1  ',
+        ),
+        _ResultStudentIdService(Result<String>.success('student-1')),
+      ) as PageRouteBuilder;
+
+      final page = await _buildRoutePage(tester, route) as UploadScreen;
+
+      expect(page.preselectedSubjectId, 'subject-1');
+    });
+
+  });
+
   group('malformed string arguments fall back to NotFoundScreen (#1552)', () {
     final routes = <String>[
       AppRoutes.contentLibrary,
@@ -231,7 +304,9 @@ void main() {
     ];
     final malformed = <Object>[
       42,
+      true,
       <String, dynamic>{'id': 'x'},
+      Object(),
     ];
 
     for (final routeName in routes) {
@@ -261,6 +336,40 @@ void main() {
       }
     }
   });
+}
+
+/// Evaluates a route's [PageRouteBuilder.pageBuilder] inside a minimal app and
+/// returns the widget it produces without mounting it.
+Future<Widget> _buildRoutePage(
+  WidgetTester tester,
+  PageRouteBuilder<dynamic> route,
+) async {
+  Widget? page;
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Builder(
+        builder: (context) {
+          final animation = AnimationController(vsync: tester);
+          addTearDown(animation.dispose);
+          page = route.pageBuilder(context, animation, animation);
+          return const SizedBox();
+        },
+      ),
+    ),
+  );
+  expect(page, isNotNull);
+  return page!;
+}
+
+/// Student-id service with a scripted [Result], so router tests can exercise
+/// both the success and the failure path of `getStudentId` (#1626).
+class _ResultStudentIdService extends StudentIdService {
+  _ResultStudentIdService(this._result);
+
+  final Result<String> _result;
+
+  @override
+  Result<String> getStudentId() => _result;
 }
 
 Widget _appWithDisabledAnimations() {

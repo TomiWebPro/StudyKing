@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/status_icon.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -174,13 +176,13 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
                         minWidth: 48,
                         minHeight: 48,
                       ),
-                      icon: Icon(
+                      icon: StatusIcon(
                         starValue <= _starRating
                             ? Icons.star_rounded
                             : Icons.star_outline_rounded,
-                        color: starValue <= _starRating
-                            ? Colors.amber
-                            : theme.colorScheme.onSurfaceVariant,
+                        tone: starValue <= _starRating
+                            ? StatusTone.warning
+                            : StatusTone.neutral,
                       ),
                       onPressed: () => setState(() =>
                           _starRating = _starRating == starValue ? 0 : starValue),
@@ -256,7 +258,7 @@ class _ThumbButton extends StatelessWidget {
             onPressed: onTap,
             icon: Icon(icon, color: color),
             label: Text(label, style: TextStyle(color: color)),
-            style: OutlinedButton.styleFrom(
+            style: R99Press.on(context, outlined: true, OutlinedButton.styleFrom(
               backgroundColor: selected
                   ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
                   : null,
@@ -265,7 +267,7 @@ class _ThumbButton extends StatelessWidget {
                     ? theme.colorScheme.primary
                     : theme.colorScheme.outline,
               ),
-            ),
+            )),
           ),
         ),
       ),
@@ -292,7 +294,7 @@ class _SubmittedView extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.check_circle, color: Colors.green),
+            const StatusIcon(Icons.check_circle, tone: StatusTone.positive),
             const SizedBox(width: 12),
             Expanded(
               child: Text(

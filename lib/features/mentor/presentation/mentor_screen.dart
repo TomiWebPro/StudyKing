@@ -8,6 +8,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -36,6 +37,9 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/features/mentor/presentation/widgets/reported_feedback_panel.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart'
     show reportedLessonFeedbackProvider;
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_extent.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -85,6 +89,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
+  /// The progress-report dialog route while it is on the navigator, so the
+  /// error handler can close exactly that route instead of blindly popping
+  /// the mentor screen itself (#2507).
+  Route<dynamic>? _progressReportDialogRoute;
+
   @override
   void initState() {
     super.initState();
@@ -114,50 +123,60 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       // Cap what one entry shows; the rest stay unacted for the next entry.
       final nudges = (unactedResult.data ?? []).take(5).toList();
       if (nudges.isEmpty || !mounted) return;
-      final l10n = _localizations(context);
-      setState(() {
-        final nudgeMessages = nudges
-            .map(
-              (n) => ChatMessageData(
-                message: ConversationMessage(
-                  id: 'nudge_${n.id}',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: n.message,
-                  timestamp: DateTime.now(),
+      // Exactly one copy (#2801): nudges persisted into conversation
+      // memory by older builds are already in [_messages] as history;
+      // skip nudge-box records whose text is already loaded so the
+      // same message never renders twice (history + while-away block).
+      final existingContents = _messages.map((m) => m.message.content).toSet();
+      final newNudges =
+          nudges.where((n) => !existingContents.contains(n.message)).toList();
+      if (newNudges.isNotEmpty) {
+        final l10n = _localizations(context);
+        setState(() {
+          final nudgeMessages = newNudges
+              .map(
+                (n) => ChatMessageData(
+                  message: ConversationMessage(
+                    id: 'nudge_${n.id}',
+                    sessionId: 'mentor',
+                    role: MessageRole.system,
+                    type: MessageType.text,
+                    content: n.message,
+                    timestamp: DateTime.now(),
+                  ),
+                  isComplete: true,
                 ),
-                isComplete: true,
+              )
+              .toList();
+          _messages.addAll([
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.whileYouWereAway,
+                timestamp: DateTime.now(),
               ),
-            )
-            .toList();
-        _messages.addAll([
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.whileYouWereAway,
-              timestamp: DateTime.now(),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-          ...nudgeMessages,
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away_end',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.endOfPendingMessages,
-              timestamp: DateTime.now(),
+            ...nudgeMessages,
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away_end',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.endOfPendingMessages,
+                timestamp: DateTime.now(),
+              ),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-        ]);
-      });
-      // Mark each shown nudge acted upon so it appears exactly once.
+          ]);
+        });
+      }
+      // Mark each fetched nudge acted upon so it appears exactly once: the
+      // ones already in history were delivered there, the rest just now.
       for (final nudge in nudges) {
         final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
         if (markResult.isFailure) {
@@ -394,6 +413,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     final replyIndex = _messages.length + 1;
     setState(() {
+      // A new send supersedes any earlier failure: clear the stale retry
+      // banner so it cannot resend the old failed text over this message.
+      // If this send fails, the catch below re-arms _pendingRetryText with
+      // the new text.
+      _pendingRetryText = null;
       _messages.add(ChatMessageData(message: userMsg, isComplete: true));
       _messages.add(ChatMessageData(message: mentorMsg, isComplete: false));
       _isSending = true;
@@ -405,7 +429,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
-            content: '${l10n.mentorApiKeyMissing} ${l10n.goToSettings}',
+            content: l10n.mentorApiKeyMissing,
             isStreaming: false,
           ),
           isComplete: true,
@@ -584,8 +608,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         _scrollToBottom();
       }
 
-      final nudgeResult = await _mentorService
-          .checkWellbeingAndGenerateNudges();
+      // The same SettingsBox gate as the scheduler path (#2800): pass the
+      // whole record so the gate can decide by cause, not just type.
+      final settings = ref.read(settingsProvider);
+      final nudgeResult = await _mentorService.checkWellbeingAndGenerateNudges(
+        isNudgeEnabled: (nudge) =>
+            settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
+      );
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {
@@ -612,13 +641,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to handle post-chat intents', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)?.errorOccurred ??
-                  'An error occurred. Please try again.',
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          AppLocalizations.of(context)?.errorOccurred ??
+              'An error occurred. Please try again.',
+          kind: AppSnackBarKind.error,
         );
       }
     }
@@ -922,10 +949,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           // State and write to the disposed text controller (#2371).
           if (!mounted) return;
           if (voiceResult.isFailure) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-              SnackBar(
-                content: Text(voiceResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed),
-              ),
+            showAppSnackBar(
+              context,
+              voiceResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed,
+              kind: AppSnackBarKind.error,
             );
             return;
           }
@@ -972,7 +999,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         toolbarHeight: ScreenAppBar.heightFor(context, titleLines: 1),
         titleLines: 1,
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.mentorGreeting),
+        title: N77Head(l10n.mentorGreeting),
         commands: [
           AppBarAction(
             Icons.analytics_outlined,
@@ -1065,8 +1092,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   if (!_isLoadingUpcoming && _upcomingLessons.isNotEmpty)
                     _buildRescheduleSection(l10n),
                   _buildReportedFeedbackSection(),
-                  Expanded(
-                    child: _messages.isEmpty
+                  _talk(
+                    _messages.isEmpty
                         ? MentorWelcome(
                             onSchedule: () {
                               _textController.text = l10n.mentorHelpScheduleHint;
@@ -1440,13 +1467,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to suggest reschedule', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)?.errorOccurred ??
-                  'An error occurred. Please try again.',
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          AppLocalizations.of(context)?.errorOccurred ??
+              'An error occurred. Please try again.',
+          kind: AppSnackBarKind.error,
         );
       }
     } finally {
@@ -1551,16 +1576,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     });
   }
 
+  /// Writes what the mentor offered into the field. The student sends it, as it
+  /// is or with more to it.
+  void _suggest(String words) {
+    _textController.value = TextEditingValue(
+      text: words,
+      selection: TextSelection.collapsed(offset: words.length),
+    );
+    _inputFocusNode.requestFocus();
+  }
+
+  /// Whether nothing has been said but the first words.
+  bool get _isFresh =>
+      _messages.length == 1 && _messages.single.message.id == 'welcome';
+
+  /// The room for what is said. Beside the room of 2077 the words of a new talk
+  /// take what they need, and the field to answer in stands right below them; it
+  /// goes down to the foot of the page when the talk begins.
+  Widget _talk(Widget said) {
+    if (!N77Extent.of(context)) return Expanded(child: said);
+    final still =
+        ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
+    return Flexible(
+      // It cannot take no time at all: it would be laid out while it is.
+      child: still
+          ? said
+          : AnimatedSize(
+              duration: N77Motion.panel,
+              curve: N77Motion.curve,
+              alignment: Alignment.topCenter,
+              child: said,
+            ),
+    );
+  }
+
   Widget _buildMessageList(bool reduceMotion) {
     final l10n = _localizations(context);
     final errorText = l10n.errorWithResponse;
     return Align(
       alignment: Alignment.topCenter,
+      heightFactor: _isFresh && N77Extent.of(context) ? 1 : null,
       child: ListView.builder(
         controller: _scrollController,
         reverse: true,
         shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        // There is room enough below a large title.
+        padding: EdgeInsets.only(
+          top: N77Head.of(context) == null ? 8 : 0,
+          bottom: 8,
+        ),
         itemCount: _messages.length,
         itemBuilder: (context, offset) {
           final index = _messages.length - offset - 1;
@@ -1574,22 +1639,42 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               _AnimatedMessageItem(
                 key: ValueKey(chatMsg.message.id),
                 reduceMotion: reduceMotion,
-                child: ChatBubble(
-                  message: chatMsg.message,
-                  bubble: true,
-                  reduceMotion: reduceMotion,
-                  onSpeak:
-                      chatMsg.message.role == MessageRole.mentor &&
-                          _voiceOutputEnabled &&
-                          !chatMsg.message.isStreaming &&
-                          chatMsg.message.content.isNotEmpty
-                      ? () => ref
-                            .read(voiceServiceProvider)
-                            .speak(
-                              chatMsg.message.content,
-                              localeName: l10n.localeName,
-                            )
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ChatBubble(
+                      message: chatMsg.message,
+                      bubble: true,
+                      reduceMotion: reduceMotion,
+                      onAsk: _isInitialized ? _suggest : null,
+                      onSpeak:
+                          chatMsg.message.role == MessageRole.mentor &&
+                              _voiceOutputEnabled &&
+                              !chatMsg.message.isStreaming &&
+                              chatMsg.message.content.isNotEmpty
+                          ? () => ref
+                                .read(voiceServiceProvider)
+                                .speak(
+                                  chatMsg.message.content,
+                                  localeName: l10n.localeName,
+                                )
+                          : null,
+                    ),
+                    if (chatMsg.isComplete &&
+                        chatMsg.message.role == MessageRole.mentor &&
+                        chatMsg.message.content == l10n.mentorApiKeyMissing)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.pushNamed(
+                            context,
+                            AppRoutes.apiConfig,
+                          ),
+                          icon: const Icon(Icons.settings),
+                          label: Text(l10n.goToSettings),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (isFailed)
@@ -1632,9 +1717,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       final reportResult = await _mentorService.getProgressReport();
       if (reportResult.isFailure || reportResult.data == null) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
+        showAppSnackBar(
           context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+          l10n.errorOccurred,
+          kind: AppSnackBarKind.error,
+        );
         return;
       }
       final report = reportResult.data!;
@@ -1651,6 +1738,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         await showDialog<void>(
           context: context,
           builder: (ctx) {
+            _progressReportDialogRoute = ModalRoute.of(ctx);
             final theme = Theme.of(ctx);
             final l10n = _localizations(ctx);
             return AlertDialog(
@@ -1697,7 +1785,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       )
                     else ...[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        borderRadius: AppRadius.circularXs,
                         child: LinearProgressIndicator(
                           value: (report.accuracy / 100).clamp(0.0, 1.0),
                           minHeight: AppTheme.regularProgressHeight,
@@ -1798,7 +1886,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                                 background: theme.colorScheme.errorContainer,
                               ),
                               onTap: () async {
-                                final messenger = ScaffoldMessenger.of(context);
                                 final navigator = Navigator.of(context);
                                 Navigator.of(ctx).pop();
                                 try {
@@ -1817,13 +1904,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                                       ),
                                     );
                                   } else {
-                                    if (!context.mounted) return;
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          l10n.unableToResolveSubject,
-                                        ),
-                                      ),
+                                    if (!mounted) return;
+                                    showAppSnackBar(
+                                      context,
+                                      l10n.unableToResolveSubject,
+                                      kind: AppSnackBarKind.error,
                                     );
                                   }
                                 } catch (e) {
@@ -1831,13 +1916,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                                     'Failed to resolve subject for practice launch',
                                     e,
                                   );
-                                  if (!context.mounted) return;
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        l10n.unableToResolveSubject,
-                                      ),
-                                    ),
+                                  if (!mounted) return;
+                                  showAppSnackBar(
+                                    context,
+                                    l10n.unableToResolveSubject,
+                                    kind: AppSnackBarKind.error,
                                   );
                                 }
                               },
@@ -1919,26 +2002,30 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } catch (e) {
         _logger.w('Failed to show mentor progress report dialog', e);
         if (!mounted) return;
-        ScaffoldMessenger.of(
+        showAppSnackBar(
           context,
-        ).showSnackBar(SnackBar(content: Text(l10n.mentorProgressReportError)));
+          l10n.mentorProgressReportError,
+          kind: AppSnackBarKind.error,
+        );
       }
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
-      try {
-        Navigator.of(context).pop();
-      } catch (e) {
-        _logger.w('Failed to pop navigator in error handler', e);
+      // Never pop blindly: when the failure happens before the dialog is
+      // pushed (or after it was already closed) a bare pop closed the mentor
+      // screen itself. Remove exactly the progress-report dialog route, and
+      // only while it is still active (#2507).
+      final dialogRoute = _progressReportDialogRoute;
+      _progressReportDialogRoute = null;
+      if (dialogRoute != null && dialogRoute.isActive) {
+        Navigator.of(context, rootNavigator: true).removeRoute(dialogRoute);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)?.mentorProgressReportError ??
-                  'Unable to generate progress report. Please try again later.',
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          AppLocalizations.of(context)?.mentorProgressReportError ??
+              'Unable to generate progress report. Please try again later.',
+          kind: AppSnackBarKind.error,
         );
       }
     } finally {

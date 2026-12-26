@@ -33,6 +33,7 @@ import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -344,7 +345,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 
@@ -625,9 +626,14 @@ class FakeStudentIdService extends StudentIdService {
   @override
   Result<String> getStudentId() => Result.success(_studentId);
 
+  /// Synchronous test seed for the fake identity; production callers must
+  /// await the async [setStudentId] persistence path (#588).
+  void seedStudentId(String id) => _studentId = id;
+
   @override
-  void setStudentId(String id) {
+  Future<Result<void>> setStudentId(String id) async {
     _studentId = id;
+    return Result.success(null);
   }
 }
 
@@ -776,10 +782,17 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   /// Every tutor reply classified, in call order.
   final List<String> tutorReplies = [];
 
+  /// Every `previousTutorReply` passed to [classifyStudentMessage], in call
+  /// order (null entries included), so tests can prove the folded reply was
+  /// sent to the model (#3471).
+  final List<String?> previousTutorReplies = [];
+
   int studentCallCount = 0;
   int tutorReplyCallCount = 0;
   ConversationPhase? lastPhase;
   String? lastPendingExerciseQuestion;
+  String? lastCurrentSyllabusTitle;
+  String lastLocaleName = 'en';
 
   /// When true, [classifyStudentMessage] throws instead of returning a
   /// decision, exercising the manager's defensive catch (#2792).
@@ -805,12 +818,17 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
     studentCallCount++;
     studentMessages.add(message);
+    previousTutorReplies.add(previousTutorReply);
     lastPhase = phase;
     lastPendingExerciseQuestion = pendingExerciseQuestion;
+    lastCurrentSyllabusTitle = currentSyllabusTitle;
+    lastLocaleName = localeName;
     if (throwOnStudentMessage) {
       throw StateError('student intent classification failed');
     }

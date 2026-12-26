@@ -116,6 +116,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get positiveDays => 'Ingrese al menos un día';
 
   @override
+  String maxDays(int max) {
+    return 'Ingrese como máximo $max días';
+  }
+
+  @override
   String get hoursHelper => 'Horas por día (1‑24)';
 
   @override
@@ -395,9 +400,6 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get comingSoon => 'Próximamente';
-
-  @override
   String get spacedRepetition => 'Repetición espaciada';
 
   @override
@@ -466,6 +468,17 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get topicSelectionComingSoon => '¡Selección de temas próximamente!';
+
+  @override
+  String get createQuestionsFirst =>
+      'Aún no hay preguntas. Crea algunas primero.';
+
+  @override
+  String get topicsStudied => 'Temas estudiados';
+
+  @override
+  String get noAnswersForWeakAreas =>
+      'Responde primero algunas preguntas para poder encontrar tus puntos débiles.';
 
   @override
   String get noWeakAreasFound =>
@@ -690,6 +703,30 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get colorBlueGrey => 'Gris azulado';
+
+  @override
+  String get colorBlack => 'Negro';
+
+  @override
+  String get colorRed => 'Rojo';
+
+  @override
+  String get colorBrown => 'Marrón';
+
+  @override
+  String get colorGrey => 'Gris';
+
+  @override
+  String get colorDefaultInk => 'Tinta predeterminada';
+
+  @override
+  String get strokeWidthThin => 'Trazo fino';
+
+  @override
+  String get strokeWidthMedium => 'Trazo medio';
+
+  @override
+  String get strokeWidthThick => 'Trazo grueso';
 
   @override
   String get profile => 'Perfil';
@@ -965,6 +1002,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get retry => 'Reintentar';
 
   @override
+  String get retryNotAllowed =>
+      'No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas';
+
+  @override
   String get signOutConfirmation => '¿Está seguro de que desea cerrar sesión?';
 
   @override
@@ -1005,6 +1046,40 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupAndRestore => 'Copia de seguridad';
+
+  @override
+  String get storageRecoveryNeeded =>
+      'Algunos registros de estudio no se pudieron leer durante la actualización del almacenamiento';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count registros se conservaron de forma segura en cuarentena cifrada.',
+      one: '1 registro se conservó de forma segura en cuarentena cifrada.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete =>
+      'Se recuperaron todos los registros conservados.';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Se recuperaron $count registros; el resto permanece en cuarentena.',
+      one: 'Se recuperó 1 registro; el resto permanece en cuarentena.',
+      zero:
+          'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get backupAndRestoreTooltip => 'Copia de seguridad y restaurar';
@@ -1075,6 +1150,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Sin tocar porque se omitieron registros: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -1501,6 +1581,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get quickGuideIsThinking => 'Guía Rápida está pensando...';
 
   @override
+  String get assistantResponding => 'El asistente está respondiendo';
+
+  @override
+  String get assistantResponseComplete => 'Respuesta completa';
+
+  @override
   String get suggestedPrompts => 'Sugerencias';
 
   @override
@@ -1523,9 +1609,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Agregue una respuesta antes de enviar.';
 
   @override
-  String get nextQuestion => 'Siguiente pregunta';
-
-  @override
   String get type => 'Tipo';
 
   @override
@@ -1533,6 +1616,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get syllabusLabel => 'Plan de estudios';
+
+  @override
+  String subjectSyllabus(String subject) {
+    return 'Plan de estudios de $subject';
+  }
 
   @override
   String get textbookLabel => 'Libro de texto';
@@ -1562,9 +1650,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get typeYourAnswerHere => 'Escriba su respuesta aquí...';
 
   @override
-  String get writeYourEssayAnswer => 'Escriba su respuesta de ensayo...';
-
-  @override
   String get questionTypeNotSupported =>
       'Este tipo de pregunta aún no es compatible en esta vista.';
 
@@ -1585,9 +1670,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get diagram => 'Diagrama';
-
-  @override
-  String get graphQuestion => 'Gráfico';
 
   @override
   String get stepByStep => 'Paso a paso';
@@ -1696,6 +1778,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get apiKeyHint => 'sk-or-v1-...';
+
+  @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
 
   @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
@@ -1944,7 +2032,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 60 %)';
+  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 70 %)';
 
   @override
   String get uploadContent => 'Subir contenido';
@@ -1997,6 +2085,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String uploadFailed(String error) {
     return 'Error al cargar: $error';
   }
+
+  @override
+  String get studentIdUnavailable =>
+      'No se pudo cargar su perfil de estudiante. Intente de nuevo.';
 
   @override
   String selectedFilesCount(int count) {
@@ -2155,6 +2247,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String failedToSaveSession(String error) {
     return 'Error al guardar la sesión: $error';
   }
+
+  @override
+  String get masteryChangesUnavailable =>
+      'Cambios de dominio no disponibles para esta sesión';
 
   @override
   String get avgSession => 'Sesión Prom.';
@@ -2344,6 +2440,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reviewMistakes => 'Revisar errores';
 
   @override
+  String get reviewPendingMistakes => 'Revisar errores pendientes';
+
+  @override
+  String get reviewPendingMistakesDescription =>
+      'Repractica errores de sesiones anteriores';
+
+  @override
   String reviewMistakesDescription(int count) {
     return 'Revisar $count errores de esta sesión';
   }
@@ -2489,7 +2592,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Versión no disponible';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -2524,13 +2627,75 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get questionTypeDefault => 'Pregunta';
-
-  @override
   String get durationSeparator => ' ';
 
   @override
   String get accessibility => 'Accesibilidad';
+
+  @override
+  String get experimentalMode => 'Modo experimental';
+
+  @override
+  String get experimentalModeDescription =>
+      'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.';
+
+  @override
+  String get interfaceStyle => 'Estilo de interfaz';
+
+  @override
+  String get interfaceStyleStandard => 'Estándar';
+
+  @override
+  String get interfaceStyleStandardDescription =>
+      'El aspecto habitual de StudyKing';
+
+  @override
+  String get interfaceStyle1999 => '1999';
+
+  @override
+  String get interfaceStyle1999Description =>
+      'Lluvia, grano de película y una torre del reloj';
+
+  @override
+  String get interfaceStyle2077 => '2077';
+
+  @override
+  String get interfaceStyle2077Description =>
+      'Una ciudad en la ventana, luz sobre la mesa';
+
+  @override
+  String get cityArrivalCaption => 'El tiempo corre hacia adelante';
+
+  @override
+  String cityCoverDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'repasos pendientes',
+      one: 'repaso pendiente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cityCoverClear => 'Nada pendiente';
+
+  @override
+  String get cityCoverClearNote =>
+      'Practique algo nuevo o vuelva a un tema que le guste.';
+
+  @override
+  String get interfaceStyleHighContrastNote =>
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver los demás estilos.';
+
+  @override
+  String get interfaceStyleReplay => 'Repetir la apertura';
+
+  @override
+  String get archiveRewindCaption => 'La lluvia vuelve a subir';
+
+  @override
+  String get archiveCoverTitle => 'Antes de que cese la lluvia';
 
   @override
   String get highContrastMode => 'Modo de alto contraste';
@@ -2675,6 +2840,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get accuracyTrend => 'Tendencia de precisión';
 
   @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Tendencia de precisión en los últimos $count intentos: $correct correctos ($percent de precisión), último $last.';
+  }
+
+  @override
   String get loadingSyllabusProgress =>
       'Cargando progreso del plan de estudios...';
 
@@ -2783,6 +2958,30 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get subjectDue => 'Pendientes';
+
+  @override
+  String get subjectLastStudied => 'Último estudio';
+
+  @override
+  String get mentorAskNext => '¿Qué debo estudiar ahora?';
+
+  @override
+  String get mentorAskWeek => 'Planifica mi semana';
+
+  @override
+  String get mentorAskProgress => '¿Cómo voy?';
+
+  @override
+  String get mentorAskMove => 'Cambia una de mis lecciones';
+
+  @override
+  String get mentorAskGoal => 'Fija una meta para este trimestre';
+
+  @override
+  String get mentorAskMotivation => 'Dame ánimo';
 
   @override
   String get mentorWelcomeBody =>
@@ -3220,6 +3419,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Pasos de calificación';
+
+  @override
   String allStepsFormat(int count) {
     return '¡Los $count pasos se han identificado correctamente!';
   }
@@ -3245,6 +3447,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get refreshStats => 'Actualizar estadísticas';
+
+  @override
+  String get focusStorageUnavailable =>
+      'El almacenamiento de las sesiones de enfoque no está disponible';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.';
 
   @override
   String errorStartingSession(String error) {
@@ -3574,6 +3784,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get planChangedSinceProposal =>
       'El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.';
+
+  @override
+  String get rescheduleChangedSinceProposal =>
+      'La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.';
 
   @override
   String get actionNeeded => 'Acción necesaria';
@@ -4089,6 +4303,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al redistribuir el trabajo pendiente';
 
   @override
+  String get nothingToRedistribute => 'Nada que redistribuir';
+
+  @override
   String get studyPace => 'Ritmo de estudio';
 
   @override
@@ -4121,6 +4338,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get calendar => 'Calendario';
+
+  @override
+  String get calendarRestDay => 'Día de descanso';
+
+  @override
+  String get calendarMilestoneDeadline => 'Fecha límite de hito';
 
   @override
   String get redistribute => 'Redistribuir';
@@ -4262,6 +4485,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get localeEs => 'Español';
+
+  @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
 
   @override
   String get welcomeToStudyKing => 'Bienvenido a StudyKing';
@@ -4456,7 +4685,18 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String welcomeBackDays(int days) {
-    return '¡Bienvenido de nuevo! Ha estado ausente durante $days días.';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return '¡Bienvenido de nuevo! Ha estado ausente durante $_temp0.';
+  }
+
+  @override
+  String welcomeBackExtendedDays(int days) {
+    return '¡Bienvenido de nuevo! Han pasado $days días. Empecemos con una sesión corta y enfocada.';
   }
 
   @override
@@ -4464,12 +4704,24 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String absenceDetectedBody(int days) {
-    return 'No ha usado StudyKing en $days días. ¿Cómo le gustaría proceder?';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'No ha usado StudyKing en $_temp0. ¿Cómo le gustaría proceder?';
   }
 
   @override
   String extendPlan(int days) {
-    return 'Extender plan de estudio por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Extender plan de estudio por $_temp0';
   }
 
   @override
@@ -4486,7 +4738,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String catchUpDescription(int days) {
-    return 'Estuvo ausente durante $days días. Elija una estrategia:';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Estuvo ausente durante $_temp0. Elija una estrategia:';
   }
 
   @override
@@ -4494,12 +4752,24 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String catchUpExtend(int days) {
-    return 'Extender plan por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Extender plan por $_temp0';
   }
 
   @override
   String planExtended(int days) {
-    return 'Plan de estudio extendido por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Plan de estudio extendido por $_temp0';
   }
 
   @override
@@ -4517,6 +4787,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get dismissAllMissed => 'Descartar todas las perdidas';
+
+  @override
+  String get dismissAllMissedConfirm =>
+      '¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.';
 
   @override
   String get dismissSession => 'Descartar sesión';
@@ -4614,9 +4888,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolWellbeingReminderFail =>
       'No se pudo establecer el recordatorio de bienestar. Por favor, inténtalo de nuevo.';
-
-  @override
-  String get toolGenerateBlocksFail => 'Error al generar bloques de lección';
 
   @override
   String toolCreatePlanResult(String course, int days) {
@@ -4764,6 +5035,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get recapNotAvailable =>
       'Aún no hay un resumen disponible para esta lección.';
+
+  @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
 
   @override
   String languageInstruction(String localeName) {
@@ -4914,6 +5188,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get defaultLessonGoal => 'Comprender el tema';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.';
+
+  @override
   String get sectionIntroduction => 'Introducción';
 
   @override
@@ -4995,6 +5273,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Copia de seguridad guardada, pero no se pudo compartir. Archivo: $path';
   }
 
   @override
@@ -5112,6 +5395,40 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupBoxDbVersion => 'Versión de la BD';
+
+  @override
+  String get backupBoxBulkIngestionJobs => 'Ingesta masiva';
+
+  @override
+  String get backupBoxConceptMaps => 'Mapas conceptuales';
+
+  @override
+  String get backupBoxFlashcards => 'Tarjetas de repaso';
+
+  @override
+  String get backupBoxIdleTasks => 'Tareas en segundo plano';
+
+  @override
+  String get backupBoxLearningPreferences => 'Preferencias de aprendizaje';
+
+  @override
+  String get backupBoxLessonFeedback => 'Comentarios de lecciones';
+
+  @override
+  String get backupBoxLessonRecaps => 'Resúmenes de clases';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions =>
+      'Sugerencias del asesor de planes';
+
+  @override
+  String get backupBoxPlanContext => 'Contexto del plan';
+
+  @override
+  String get backupBoxChunkEmbeddings => 'Embeddings de fragmentos';
+
+  @override
+  String get backupBoxStudyGuides => 'Guías de estudio';
 
   @override
   String get apiKeyPlaintextWarning =>
@@ -5253,6 +5570,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'El Modo de Enfoque tiene dos modos: Práctica (centro de estudio con sesiones de práctica integradas y completas) y Temporizador (temporizador de enfoque silencioso). Los tipos de sesión (Práctica Rápida, Repetición Espaciada, Áreas Débiles, Enfoque Libre) afectan qué preguntas aparecen en la práctica integrada. El modo Temporizador es para enfoque sin distracciones sin preguntas. Las estadísticas de sesión aparecen abajo.';
 
   @override
+  String get focusFirstVisitShort =>
+      'Estudio mide el tiempo, Práctica pregunta';
+
+  @override
   String get contentManagement => 'Gestión de contenido';
 
   @override
@@ -5325,8 +5646,23 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Hora de estudiar! Tiene tareas de estudio planificadas para hoy.';
 
   @override
+  String get wellbeingReminderNotificationTitle => 'Recordatorio de bienestar';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Es hora de bajar el ritmo y descansar. El estudio de mañana será más fácil así.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Tome una pausa breve: estírese, hidrátese y respire.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Revise su ritmo. La constancia rinde más que el agotamiento.';
+
+  @override
   String get addSubjectsForFocusHint =>
-      'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.';
+      'Agregue una materia para realizar un seguimiento del enfoque por materia.';
 
   @override
   String get retrying => 'Reintentando...';
@@ -5413,6 +5749,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get allSessions => 'Todas las sesiones';
+
+  @override
+  String get sessionUsageTitle => 'Uso de la sesión';
+
+  @override
+  String get sessionUsageEmpty =>
+      'Todavía no hay uso medido registrado para esta sesión.';
 
   @override
   String get allSources => 'Todas las fuentes';
@@ -5547,6 +5890,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reprocess => 'Reprocesar';
 
   @override
+  String get sourceProcessingInterrupted =>
+      'El procesamiento se interrumpió por un reinicio de la aplicación. Reprocesa esta fuente para continuar.';
+
+  @override
   String sourcesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -5655,9 +6002,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noExtractedText => 'No hay texto extraído disponible';
-
-  @override
-  String get sourceContentSection => 'Contenido de la fuente';
 
   @override
   String sourceContentCount(int count) {
@@ -5993,6 +6337,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get answerOptions => 'Opciones de respuesta';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Marcar la opción $number como correcta';
+  }
+
+  @override
   String get addOption => 'Agregar opción';
 
   @override
@@ -6015,6 +6364,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get excludeSensitiveData => 'Excluir datos sensibles';
 
   @override
+  String get includeSensitiveData => 'Incluir datos sensibles';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.';
 
@@ -6030,6 +6382,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get selectedBoxesWillBeOverwritten =>
       'Las secciones seleccionadas serán completamente sobrescritas.';
+
+  @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Se mantendrá su proveedor y endpoint de IA actuales: una copia de seguridad no puede reemplazar el proveedor vinculado a su clave API almacenada.';
 
   @override
   String get autoBackup => 'Copia de seguridad automática';
@@ -6104,6 +6460,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Importación fallida: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
   }
 
   @override
@@ -6274,7 +6635,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String topicCountTemplate(int count) {
-    return '$count temas';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count temas',
+      one: '1 tema',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -6333,10 +6700,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get inlinePracticeSubtitle =>
       'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
-
-  @override
-  String get fullPracticeSubtitle =>
-      'Navegar a la pantalla de práctica completa';
 
   @override
   String get timerOnlyDescription =>
@@ -6409,9 +6772,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get fileAttached => 'Archivo adjunto';
-
-  @override
-  String get recordAudio => 'Grabar audio';
 
   @override
   String get recordingComplete => 'Grabación completa';
@@ -6788,17 +7148,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'Clave API requerida';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?';
-
-  @override
   String get configureApiKey => 'Configurar clave API';
-
-  @override
-  String get maybeLater => 'Quizás después';
 
   @override
   String get recommended => 'Recomendado';
@@ -6814,6 +7164,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get openAiSetupGuide =>
       'Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí';
+
+  @override
+  String get openCodeGoSetupGuide =>
+      'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console';
 
   @override
   String get firstPracticeBanner =>
@@ -7108,6 +7466,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get uploadPhotoOfWork => 'Sube una foto de tu trabajo';
 
   @override
+  String get describeYourGraphAnswer => 'Describe tu gráfico con texto...';
+
+  @override
   String get interpretingImage => 'Interpretando imagen…';
 
   @override
@@ -7313,6 +7674,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorUnexpected =>
+      'Algo salió mal al procesar esta carga. Intente de nuevo.';
+
+  @override
   String get pipelineErrorCancelled => 'El procesamiento fue cancelado.';
 
   @override
@@ -7414,6 +7779,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
 
   @override
+  String prepBudgetBarDetail(String cost, String remaining) {
+    return '$cost · quedan $remaining tokens';
+  }
+
+  @override
+  String get prepBudgetOverBudget => 'Presupuesto excedido';
+
+  @override
   String prepBudgetTotalShare(int percent) {
     return 'Total asignado: $percent% del presupuesto de preparación';
   }
@@ -7499,12 +7872,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.';
 
   @override
-  String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
-
-  @override
-  String get noFilesSelected => 'No se han seleccionado archivos';
-
-  @override
   String get removeFile => 'Eliminar';
 
   @override
@@ -7529,10 +7896,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get flashcardShowAnswer => 'Mostrar respuesta';
 
   @override
-  String get flashcardTapToReveal =>
-      'Toque la tarjeta para revelar la respuesta';
-
-  @override
   String get flashcardAgain => 'Otra vez';
 
   @override
@@ -7543,6 +7906,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get flashcardEasy => 'Fácil';
+
+  @override
+  String studyTimeSaved(String time) {
+    return 'Se guardaron $time';
+  }
+
+  @override
+  String get checkAgain => 'Buscar de nuevo';
 
   @override
   String get flashcardNoDue =>
@@ -7633,18 +8004,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get secureEndpointRequired =>
       'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
-
-  @override
-  String get confirmEndpoint =>
-      '¿Enviar una solicitud de prueba a este destino?';
-
-  @override
-  String get localHttpWarning =>
-      'HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.';
-
-  @override
-  String get webSessionKeys =>
-      'En el navegador, las claves de API se guardan solo durante esta sesión.';
 
   @override
   String get acceptableAnswersLabel =>
@@ -7821,4 +8180,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
+
+  @override
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+
+  @override
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
 }

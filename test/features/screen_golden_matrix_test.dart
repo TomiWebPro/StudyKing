@@ -21,6 +21,7 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
@@ -61,7 +62,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -69,6 +69,7 @@ import 'package:studyking/features/dashboard/presentation/screens/topic_detail_s
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart'
     show focusSessionRepositoryProvider, studyTimerServiceProvider;
@@ -132,16 +133,20 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/presentation/subject_detail_screen.dart';
+import 'package:studyking/features/subjects/presentation/widgets/subject_stats_tab.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
+    show subjectDigestProvider;
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
+import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
+import 'package:studyking/core/utils/study_utils.dart';
 
 // ---------------------------------------------------------------------------
 // Shared plumbing
@@ -150,8 +155,9 @@ import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_h
 /// Wraps a screen in the app theme for the current matrix cell. Locale,
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
-  data: theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
-  child: screen,
+  data: goldenTheme(theme),
+  // As on every page of the app, which has no theme of its own.
+  child: N77Margin(child: screen),
 );
 
 /// Fixed timestamp so every fixture is independent of the wall clock.
@@ -179,6 +185,22 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<Topic?>> get(String id) async =>
       Result.success(_topics.where((t) => t.id == id).firstOrNull);
+}
+
+class _FakeMasteryStateRepository extends MasteryStateRepository {
+  _FakeMasteryStateRepository(this._states);
+
+  final List<MasteryState> _states;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+    String studentId,
+  ) async => Result.success(
+    _states.where((s) => s.studentId == studentId).toList(),
+  );
 }
 
 class _FakeSubjectRepository extends SubjectRepository {
@@ -315,13 +337,6 @@ class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
 
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async =>
-      Result.success(null);
-
-  @override
-  Future<Result<LlmProvider>> getProvider() async =>
-      Result.success(LlmProvider.openRouter);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -529,7 +544,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async => Result.success(null);
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async => Result.success(null);
 }
 
 class _FakeFlashcardRepository extends FlashcardRepository {
@@ -567,8 +584,12 @@ Topic _topic(String id, String title, {String description = ''}) => Topic(
   syllabusText: '',
 );
 
-Subject _subject(String id, String name) =>
-    Subject(id: id, name: name, color: '#2196F3');
+Subject _subject(String id, String name, {int topics = 0}) => Subject(
+  id: id,
+  name: name,
+  color: '#2196F3',
+  topicIds: [for (var i = 0; i < topics; i++) '$id-$i'],
+);
 
 Flashcard _flashcard(String id, String front, String back) => Flashcard(
   id: id,
@@ -642,9 +663,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
     name: 'subject_list_screen',
     directionSensitive: true,
-    // Pre-existing layout limit: the subject card's title Row
-    // (subject_list_screen.dart:218) overflows by ~1.3px at 2.0x text scale.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -652,13 +670,19 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           subjectsRepositoryProvider.overrideWith(
             () => _TestSubjectsNotifier(
               _FakeSubjectRepository([
-                _subject('s1', 'Mathematics'),
-                _subject('s2', 'Biology'),
+                _subject('s1', 'Mathematics', topics: 14),
+                _subject('s2', 'Biology', topics: 9),
               ]),
             ),
           ),
           sessionRepositoryProvider.overrideWithValue(
             _FakeSessionRepository(),
+          ),
+          subjectDigestProvider.overrideWith(
+            (ref) => {
+              's1': (due: 12, last: null),
+              's2': (due: 0, last: null),
+            },
           ),
         ],
         child: const SubjectListScreen(),
@@ -714,10 +738,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_tracker_screen',
-    // Pre-existing layout limit: the tracker's header rows overflow at
-    // 1.5x/2.0x text scale on a 375px surface. The golden captures the
-    // overflow stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -742,10 +762,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_history_screen',
-    // Pre-existing layout limit: the history card rows overflow at 375px
-    // even at 1.0x, and more at 1.5x. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -808,6 +824,51 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           subject: _subject('s1', 'Mathematics'),
           sessionRepository: _FakeSessionRepository(),
           sourceRepository: _FakeSourceRepository(),
+        ),
+      ),
+    ),
+  ),
+  // #3931: the Stats tab is only reachable by tapping a tab, so the
+  // subject_detail_screen entry above never renders it. Stats-tab rows are
+  // spaceBetween Text pairs that overflowed at 2.0x text scale.
+  ScreenGoldenEntry(
+    name: 'subject_stats_tab',
+    build: (locale, theme, scale) => _themed(
+      theme,
+      ProviderScope(
+        child: Scaffold(
+          body: SubjectStatsTab(
+            subjectId: 'subject-1',
+            fixedStudentId: 'test-student',
+            sessionRepository: _FakeSessionRepository(
+              sessions: [
+                Session(
+                  id: 'sess-1',
+                  studentId: 'test-student',
+                  subjectId: 'subject-1',
+                  type: SessionType.practice,
+                  startTime: _fixedDate,
+                  actualDurationMs: 3600000,
+                  questionsAnswered: 10,
+                  correctAnswers: 8,
+                ),
+              ],
+            ),
+            topicRepository: _FakeTopicRepository([
+              _topic('t1', 'Algebra'),
+              _topic('t2', 'Geometry'),
+              _topic('t3', 'Calculus'),
+            ]),
+            masteryStateRepository: _FakeMasteryStateRepository([
+              MasteryState(
+                studentId: 'test-student',
+                topicId: 't1',
+                masteryLevel: MasteryLevel.proficient,
+                lastAttempt: _fixedDate,
+                lastUpdated: _fixedDate,
+              ),
+            ]),
+          ),
         ),
       ),
     ),

@@ -102,7 +102,11 @@ void main() {
       'a restore whose session migration fails still invalidates the '
       'settings providers and reports partial success', (tester) async {
     final backup = _MigrationFailingBackupService();
-    await pumpWithSettings(tester, backupService: backup);
+    await pumpWithSettings(
+      tester,
+      backupService: backup,
+      studentIdService: ReadyStudentIdService(),
+    );
     final callsBefore = fakeRepo.getSettingsCalls;
 
     await startImport(tester);
