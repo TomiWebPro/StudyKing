@@ -394,7 +394,6 @@ class IdleExecutor with InitGate {
 
   IdleExecutor({
     LlmTaskManager? llmTaskManager,
-    String studentId = 'default',
     SystemMonitorService? systemMonitor,
     bool Function(DateTime now)? shouldDeferForQuietHours,
     bool Function(String subjectId)? isPrepEnabledForSubject,
@@ -1605,16 +1604,35 @@ class IdleExecutor with InitGate {
     }
   }
 
+  /// Persists the current queue and reports the outcome of the checkpoint.
+  ///
+  /// Call this from an app-lifecycle observer on
+  /// [AppLifecycleState.paused]/detached before the process may be killed:
+  /// [dispose] alone can only *schedule* its final save, and an owner that
+  /// cannot await (Riverpod `ref.onDispose`, service teardown) has no way to
+  /// observe it (issue #2172). When no box is open (e.g. unit tests without
+  /// Hive) this completes immediately.
+  Future<Result<void>> flush() => _persist();
+
+  /// Stops background work and schedules the final queue save.
+  ///
+  /// Call [flush] after disposal when an async owner or
+  /// a lifecycle-pause handler needs to know when the queue has actually reached
+  /// disk. Awaiting is required for the strongest guarantee: the returned
+  /// flush covers the saves scheduled up to this call, but a still-running
+  /// task's own post-await save is scheduled later and is not covered (its
+  /// continuation keeps writing as long as the process lives, and the box is
+  /// owned by the app, not closed here). Callers that cannot await (Riverpod
+  /// `ref.onDispose`) still get the ordered final save on the chain, but it is
+  /// best-effort: use [flush] on lifecycle pause for a durable checkpoint
+  /// (Vision Next-Term §4.2, issue #2172).
+  ///
+  /// Also guards issue #574: a disposed executor never picks up work again.
+  /// The in-flight task's post-await continuation still finishes on THIS
+  /// instance; combined with the provider keeping one executor per container
+  /// lifetime, no second instance restores the same persisted task as
+  /// re-runnable mid-flight.
   void dispose() {
-    // Guard (issue #574): a disposed executor never picks up work again. The
-    // in-flight task's post-await continuation still finishes on THIS
-    // instance; combined with the provider keeping one executor per container
-    // lifetime, no second instance restores the same persisted task as
-    // re-runnable mid-flight. Flush the in-memory queue to disk so
-    // queued/pending tasks survive the process termination (Vision Next-Term
-    // §4.2). Best-effort: when no box is open (e.g. tests) this is a no-op.
-    // Schedules on the ordered save chain mirroring LlmTaskManager (which
-    // persists on each mutation).
     _disposed = true;
     unawaited(_persist());
     stopIdleMonitoring();

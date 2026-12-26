@@ -35,6 +35,7 @@ import 'core/widgets/r99/r99_room.dart';
 import 'core/widgets/r99/r99_stage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
+import 'core/providers/idle_executor_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
 import 'core/services/llm/model_pricing_store.dart';
@@ -1428,6 +1429,17 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      // Checkpoint the off-period prep queue before the OS may kill the
+      // process (issue #2172). IdleExecutor.dispose only *schedules* its final
+      // save and Riverpod's onDispose cannot await it, so the pause is the
+      // last point where the write can actually be kicked off while the box
+      // is still open. `exists` avoids instantiating the queue just to flush.
+      if (ref.exists(idleExecutorProvider)) {
+        ref.read(idleExecutorProvider).flush();
+      }
+      return;
+    }
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
       // Resuming the app is real activity: refresh lastActivityAt

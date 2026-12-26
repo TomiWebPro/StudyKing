@@ -184,7 +184,9 @@ class LlmAgent {
     // A shared queue belongs to whoever provided it (the app-wide provider);
     // disposing it here would kill prep for every other owner.
     if (_ownsIdleExecutor) {
+      // Await the final checkpoint before the owner goes away (#2172).
       _idleExecutor.dispose();
+      await _idleExecutor.flush();
     }
   }
 }
@@ -222,7 +224,6 @@ class AgentFactory {
     final executor = idleExecutor ??
         IdleExecutor(
           llmTaskManager: taskManager,
-          studentId: studentId,
           systemMonitor: systemMonitor,
           shouldDeferForQuietHours: shouldDeferForQuietHours,
           isPrepEnabledForSubject: isPrepEnabledForSubject,
