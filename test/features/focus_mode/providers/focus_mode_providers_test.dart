@@ -82,6 +82,17 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+class _DisposableTimer extends StudyTimerService {
+  _DisposableTimer() : super(repository: FakeSessionRepository());
+  bool disposed = false;
+
+  @override
+  Future<Result<void>> dispose() {
+    disposed = true;
+    return super.dispose();
+  }
+}
+
 class _FakeFocusSessionRepository extends FocusSessionRepository {
   final bool failInit;
   bool initCalled = false;
@@ -532,6 +543,33 @@ void main() {
           await container.read(focusSessionRepositoryProvider.future);
       expect(repo, same(fakeRepo));
       expect(fakeRepo.initCalled, isTrue);
+    });
+
+    test('disposing container calls the timer service dispose', () {
+      final service = _DisposableTimer();
+      final container = ProviderContainer(overrides: [
+        studyTimerServiceFactoryProvider.overrideWithValue(() => service),
+      ]);
+      expect(container.read(studyTimerServiceProvider), same(service));
+      container.dispose();
+      expect(service.disposed, isTrue);
+    });
+
+    test('disposing the provider container cancels an active session timer', () {
+      fakeAsync((async) {
+        final container = ProviderContainer(overrides: [
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+          notificationServiceProvider.overrideWithValue(NotificationService()),
+        ]);
+        final service = container.read(studyTimerServiceProvider);
+        unawaited(service.startSession(plannedDurationMinutes: 25));
+        async.flushMicrotasks();
+        expect(service.hasActiveSession, isTrue);
+        expect(async.pendingTimers, isNotEmpty);
+        container.dispose();
+        async.flushMicrotasks();
+        expect(async.pendingTimers, isEmpty);
+      });
     });
 
     test('provider container can be disposed safely after reading all providers', () {
