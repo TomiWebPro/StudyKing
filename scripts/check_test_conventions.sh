@@ -133,6 +133,10 @@ _check_file() {
 }
 
 while IFS= read -r src; do
+  # Dart library parts are covered by their owning library's tests.
+  if grep -qE '^[[:space:]]*part[[:space:]]+of[[:space:]]' "$src"; then
+    continue
+  fi
   if _is_marker_only "$src"; then
     echo "  EXCLUDED (marker-only interface, reviewed): $src"
     continue
@@ -198,7 +202,7 @@ while IFS= read -r src; do
       _check_file "$src" "$expected"
       ;;
   esac
-done < <(find lib -name '*.dart' -type f | grep -vE '\.(g|freezed|grpc)\.dart$' | sort)
+done < <(find lib -name '*.dart' -type f | grep -vE '\.(g|freezed|grpc|mocks)\.dart$' | sort)
 
 if [ "$MISSING" -eq 0 ]; then
   echo "  PASS: All source files have corresponding test files."
