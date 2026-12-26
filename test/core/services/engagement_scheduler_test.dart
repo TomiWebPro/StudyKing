@@ -894,6 +894,7 @@ class _RecordingNotificationService extends NotificationService {
   })> dailyReminders = [];
   final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       wellbeingReminders = [];
+
   final List<int> cancelledIds = [];
   int initCount = 0;
 
@@ -4350,6 +4351,35 @@ void main() {
         expect(notif.dailyReminders, hasLength(2));
       });
 
+      test('a language change re-arms the daily reminder in the new language (#318)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        ));
+        expect(notif.dailyReminders, hasLength(1));
+
+        final es = lookupAppLocalizations(const Locale('es'));
+        await scheduler.updateLocalization(es);
+
+        // The title/body are baked into the OS alarm, so the locale is part
+        // of the applied spec and the alarm is armed again.
+        expect(notif.dailyReminders, hasLength(2));
+        expect(notif.dailyReminders.last.hour, 9);
+        expect(notif.dailyReminders.last.minute, 0);
+        expect(notif.dailyReminders.last.title,
+            es.dailyReminderNotificationTitle);
+        expect(notif.dailyReminders.last.body,
+            es.dailyReminderNotificationBody);
+
+        // The same locale twice does not re-arm again.
+        await scheduler.updateLocalization(es);
+        expect(notif.dailyReminders, hasLength(2));
+      });
+
       test('a failed zone lookup leaves the armed alarm untouched (#1576)',
           () async {
         final notif = _RecordingNotificationService();
@@ -5073,6 +5103,41 @@ void main() {
             lookupAppLocalizations(const Locale('en')).mentorCheckIn);
         expect(notif.mentorMessages.first.body,
             contains('Wellbeing check'));
+      });
+
+      test('long mentor nudges are truncated on grapheme boundaries (#318)',
+          () async {
+        final notif = _FakeNotificationService();
+        // 119 ASCII chars then an emoji (surrogate pair) then more text:
+        // a naive substring(0, 120) would cut the emoji in half.
+        final longNudge = '${'a'.padRight(119, 'a')}😀bbbbbbbbbb';
+        final scheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: _FakeMentorService(nudges: [longNudge]),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.mentorMessages, hasLength(1));
+        expect(
+          notif.mentorMessages.first.body,
+          '${'a'.padRight(119, 'a')}😀...',
+        );
       });
 
       test('mentor check-in respects the overwork sub-toggle (#2800)',

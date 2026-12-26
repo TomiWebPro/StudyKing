@@ -10,6 +10,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
 import '../utils/prelesson_nudge_id.dart';
+import '../utils/string_extensions.dart';
 import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -20,7 +21,6 @@ import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
 import '../services/settings_service.dart';
 import '../utils/number_format_utils.dart';
-import '../utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -1176,9 +1176,7 @@ class EngagementScheduler {
         final notifResult = await _notificationService.showMentorMessage(
           id: _notificationIdCounter++,
           title: _l10n.mentorCheckIn,
-          body: nudges.first.length > 120
-              ? '${nudges.first.substring(0, 120)}...'
-              : nudges.first,
+          body: nudges.first.truncateGraphemes(120),
         );
         if (notifResult.isFailure) {
           _logger.w('Failed to show mentor nudge notification: ${notifResult.error}');
@@ -2403,9 +2401,7 @@ class EngagementScheduler {
       return await _notificationService.showMentorMessage(
         id: _notificationIdCounter++,
         title: _l10n.mentorCheckIn,
-        body: nudge.message.length > 120
-            ? '${nudge.message.substring(0, 120)}...'
-            : nudge.message,
+        body: nudge.message.truncateGraphemes(120),
       );
     } catch (e) {
       _logger.w('Proactive nudge notify failed', e);

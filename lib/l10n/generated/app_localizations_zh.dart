@@ -7711,6 +7711,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mathSymbolNotEqual => '不等于';
 
   @override
+  String get notificationActionOpen => '打开';
+
+  @override
   String get failedToLoadQuestions => '无法加载题目。';
 
   @override
