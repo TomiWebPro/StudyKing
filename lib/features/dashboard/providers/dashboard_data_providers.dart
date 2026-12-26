@@ -54,7 +54,15 @@ final dashboardInitProvider = FutureProvider<void>((ref) async {
       'engagementAdherenceRepo',
       () => ref.watch(engagementAdherenceRepoProvider).init(),
     );
-    await ref.watch(engagementNudgeRepoProvider).init();
+    // The nudge box is optional for the dashboard: log and continue instead
+    // of taking the whole init down (regression-covered).
+    final nudgeResult = await ref.watch(engagementNudgeRepoProvider).init();
+    if (nudgeResult.isFailure) {
+      _dashboardLogger.w(
+        'Dashboard init step failed; continuing',
+        nudgeResult.error,
+      );
+    }
   } catch (e, st) {
     _dashboardLogger.w('Dashboard init failed; surfacing error state', e, st);
     rethrow;
@@ -440,12 +448,15 @@ final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgre
     final sessionRepo = ref.watch(sessionRepositoryProvider);
     final allSessionsResult = await sessionRepo.getAll();
     final sessions = allSessionsResult.data ?? [];
-    final hasPracticeSessions = sessions.any((s) => s.type == SessionType.practice);
+    // Both repositories can contain several students after a restore (#535).
+    final hasPracticeSessions = sessions.any(
+      (s) => s.studentId == studentId && s.type == SessionType.practice,
+    );
 
     final plannerService = ref.watch(plannerServiceProvider);
     final lessonsResult = await plannerService.getScheduledLessons();
     final lessons = lessonsResult.data ?? [];
-    final hasScheduledLessons = lessons.isNotEmpty;
+    final hasScheduledLessons = lessons.any((s) => s.studentId == studentId);
 
     return ChecklistProgress(
       hasSubjects: hasSubjects,
@@ -615,7 +626,7 @@ final dashboardSyllabusBreakdownProvider =
           : 0.0;
       final completionPercent = totalTopics > 0 ? masteredTopics / totalTopics : 0.0;
       final studyMs = allSessions
-          .where((s) => s.subjectId == goal.subjectId)
+          .where((s) => s.studentId == studentId && s.subjectId == goal.subjectId)
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
 
       breakdowns.add(SyllabusBreakdown(

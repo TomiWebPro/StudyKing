@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -10,9 +11,13 @@ import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmSetupException;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -44,8 +49,7 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/teaching/presentation/widgets/lesson_feedback_widget.dart';
-import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
-import 'package:studyking/features/questions/data/models/drawing_models.dart';
+import 'package:studyking/features/teaching/presentation/widgets/drawing_canvas_dialog.dart';
 
 class TutorScreen extends ConsumerStatefulWidget {
   final String topicId;
@@ -98,7 +102,7 @@ class TutorScreen extends ConsumerStatefulWidget {
 }
 
 class _TutorScreenState extends ConsumerState<TutorScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -108,6 +112,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   late final ScrollController _scrollController;
   late final FocusNode _inputFocusNode;
   ConversationManager? _manager;
+
+  /// Lesson id captured before [TutorService.endLesson] runs: the service
+  /// clears its active lesson in the end-of-lesson reset, but the summary
+  /// dialog's feedback widget still needs to link its row to the lesson
+  /// (#2446).
+  String? _endedLessonId;
   bool _isInitialized = false;
   bool _showSlides = false;
 
@@ -126,6 +136,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// (no further turns, voice, image or drawing) so nothing after the save
   /// is silently dropped (#1455).
   bool _lessonEnded = false;
+
+  /// True while an end-of-lesson save is in flight, so the End-Lesson action
+  /// is disabled and overlapping end requests (dialog, grace timer, back
+  /// navigation) do not run the completion UI twice (#643).
+  bool _isEnding = false;
+
+  /// The running end-of-lesson run, shared by overlapping callers (#643).
+  Future<Result<void>>? _endLessonInFlight;
   String? _retryMessage;
 
   /// Message ids already rated via thumbs feedback in this lesson; repeat
@@ -167,6 +185,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController = TextEditingController();
     _scrollController = ScrollController();
     _inputFocusNode = FocusNode();
@@ -175,12 +194,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     });
   }
 
-  Future<void> _initializeTutor() async {
-    if (widget.tutorService != null) {
-      _tutorService = widget.tutorService!;
-    } else {
-      _tutorService = ref.read(tutorServiceProvider);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One semantics for study time (canonical-suspended-study-time): the
+    // lesson clock pauses while the app is not in the foreground, exactly
+    // like focus and practice (#2451).
+    if (!_isInitialized) return;
+    if (state == AppLifecycleState.resumed) {
+      _tutorService.resumeLessonTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _tutorService.pauseLessonTimer();
     }
+  }
+
+  Future<void> _initializeTutor() async {
+    _tutorService = widget.tutorService ?? ref.read(tutorServiceProvider);
 
     // Resolve the identity once before building the agent or checking
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
@@ -324,6 +354,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         return;
       }
       _lessonPlan = manager.lessonPlan;
+      final fallbackReason = manager.lessonPlanFallbackReason;
+      if (fallbackReason != null && mounted) {
+        _logger.w('Lesson plan fell back to default: $fallbackReason');
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.lessonPlanDefaultNotice)),
+        );
+      }
       _timer?.cancel();
 
       _deadline = ref
@@ -332,9 +369,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
+        // The lesson clock is paused while the app is backgrounded: a tick
+        // that still fires (desktop) must not advance the lesson pacing or
+        // arm the closing transition (#2451).
+        if (_tutorService.isLessonTimerPaused) return;
         setState(() => _elapsedMinutes++);
-        if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
-          _manager!.transitionToClosing();
+        final manager = _manager;
+        if (_elapsedMinutes >= _plannedDurationMinutes && manager != null) {
+          manager.transitionToClosing();
           _startClosingGraceTimer();
         }
       });
@@ -343,13 +385,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         final settings = ref.read(settingsProvider);
         setState(() {
           _manager = manager;
-          _manager!.enableVoiceOutput = _voiceOutputEnabled;
-          _manager!.reduceMotion =
+          manager.enableVoiceOutput = _voiceOutputEnabled;
+          manager.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
           // Failover arrives out of band from the LLM service (#1140):
           // show the localized banner instead of any notice text in the
           // tutor's reply bubble.
-          _manager!.onProviderFailover = () {
+          manager.onProviderFailover = () {
             if (mounted) setState(() => _providerFailoverOccurred = true);
           };
           _displayMessages = List.of(manager.messages);
@@ -416,7 +458,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _sendInitialGreeting() async {
-    if (_manager == null) return;
+    final manager = _manager;
+    if (manager == null) return;
 
     setState(() => _isSending = true);
     final buffer = StringBuffer();
@@ -432,7 +475,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     setState(() {});
 
     try {
-      await for (final chunk in _manager!.sendMessage(greeting)) {
+      await for (final chunk in manager.sendMessage(greeting)) {
         if (!mounted) return;
         buffer.write(chunk);
         _updateStreamingMessage(buffer);
@@ -478,8 +521,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// (agent_must_read.md §25-30). The manager cancels the in-flight stream,
   /// keeps the partial reply, and the composer re-enables once the turn closes.
   void _stopStreaming() {
-    if (!_isSending || _manager == null) return;
-    _manager!.requestStop();
+    final manager = _manager;
+    if (!_isSending || manager == null) return;
+    manager.requestStop();
     ref.read(voiceServiceProvider).stopSpeaking();
   }
 
@@ -512,13 +556,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// history, so it must not be rendered twice. The manager keys the retry
   /// idempotence to the unfinished turn itself (#2251).
   Future<void> _sendText(String text, {bool isRetry = false}) async {
+    final manager = _manager;
+    if (manager == null) return;
     setState(() => _isSending = true);
     final buffer = StringBuffer();
     _beginStreamingExchange(studentContent: isRetry ? null : text);
     setState(() {});
     _scrollToBottom();
     try {
-      await for (final chunk in _manager!.sendMessage(text)) {
+      await for (final chunk in manager.sendMessage(text)) {
         if (!mounted) return;
         buffer.write(chunk);
         _updateStreamingMessage(buffer);
@@ -534,23 +580,35 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (!mounted) return;
       // ignore: use_build_context_synchronously
       final l10n = AppLocalizations.of(context)!;
-      final errorStr = e.toString();
-      final providerName = _manager!.providerName;
-      String userMessage;
-      if (errorStr.contains('timed out')) {
-        userMessage = l10n.providerTimedOut(providerName);
-      } else if (errorStr.contains('Connection refused') ||
-          errorStr.contains('SocketException')) {
-        userMessage = l10n.providerConnectionFailed(providerName);
+      if (e is LlmSetupException) {
+        // Setup failures are not answers (#1824): show the localized setup
+        // prompt as transient UI feedback, never persist it into
+        // conversation memory and never speak it. The manager persisted the
+        // student message; the empty streaming placeholder is dropped by
+        // rebuilding from its history.
+        _finishStreamingExchange();
+        setState(() {});
+        AppErrorHandler.showError(context, e.localizedMessage(l10n));
+        _scrollToBottom();
       } else {
-        userMessage = l10n.responseInterrupted;
+        final errorStr = e.toString();
+        final providerName = manager.providerName;
+        String userMessage;
+        if (errorStr.contains('timed out')) {
+          userMessage = l10n.providerTimedOut(providerName);
+        } else if (errorStr.contains('Connection refused') ||
+            errorStr.contains('SocketException')) {
+          userMessage = l10n.providerConnectionFailed(providerName);
+        } else {
+          userMessage = l10n.responseInterrupted;
+        }
+        await manager.addAssistantMessage(userMessage);
+        if (!mounted) return;
+        _finishStreamingExchange();
+        _retryMessage = text;
+        setState(() {});
+        _scrollToBottom();
       }
-      await _manager!.addAssistantMessage(userMessage);
-      if (!mounted) return;
-      _finishStreamingExchange();
-      _retryMessage = text;
-      setState(() {});
-      _scrollToBottom();
     }
 
     if (mounted) {
@@ -575,32 +633,38 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     });
   }
 
-  ConversationMessage _studentMessage(String content) => ConversationMessage(
+  ConversationMessage _studentMessage(
+    ConversationManager manager,
+    String content,
+  ) => ConversationMessage(
     id: 'student_${DateTime.now().microsecondsSinceEpoch}',
-    sessionId: _manager!.sessionId,
+    sessionId: manager.sessionId,
     role: MessageRole.student,
     type: MessageType.text,
     content: content,
     timestamp: DateTime.now(),
   );
 
-  ConversationMessage _streamingPlaceholder() => ConversationMessage(
-    id: 'tutor_${DateTime.now().microsecondsSinceEpoch}',
-    sessionId: _manager!.sessionId,
-    role: MessageRole.tutor,
-    type: MessageType.text,
-    content: '',
-    timestamp: DateTime.now(),
-    isStreaming: true,
-  );
+  ConversationMessage _streamingPlaceholder(ConversationManager manager) =>
+      ConversationMessage(
+        id: 'tutor_${DateTime.now().microsecondsSinceEpoch}',
+        sessionId: manager.sessionId,
+        role: MessageRole.tutor,
+        type: MessageType.text,
+        content: '',
+        timestamp: DateTime.now(),
+        isStreaming: true,
+      );
 
   /// Mirrors the manager history and appends a streaming tutor placeholder so
   /// a typing indicator is visible before the first chunk arrives.
   void _beginStreamingExchange({String? studentContent}) {
+    final manager = _manager;
+    if (manager == null) return;
     _displayMessages = [
-      ..._manager!.messages,
-      if (studentContent != null) _studentMessage(studentContent),
-      _streamingPlaceholder(),
+      ...manager.messages,
+      if (studentContent != null) _studentMessage(manager, studentContent),
+      _streamingPlaceholder(manager),
     ];
   }
 
@@ -608,8 +672,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// any evaluation system message before the first chunk) and updates the
   /// placeholder with the accumulated stream content.
   void _updateStreamingMessage(StringBuffer buffer) {
+    final manager = _manager;
+    if (manager == null) return;
     _displayMessages = [
-      ..._manager!.messages,
+      ...manager.messages,
       _displayMessages.last.copyWith(
         content: buffer.toString(),
         isStreaming: true,
@@ -620,7 +686,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// The manager persisted the assistant message; replace the placeholder
   /// with the real history.
   void _finishStreamingExchange() {
-    _displayMessages = List.of(_manager!.messages);
+    final manager = _manager;
+    if (manager == null) return;
+    _displayMessages = List.of(manager.messages);
   }
 
   /// Stream failed without an assistant message being added: stop the typing
@@ -634,7 +702,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _pickImage() async {
-    if (_manager == null || _isSending || _lessonEnded) return;
+    final manager = _manager;
+    if (manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final source = await showDialog<ImageSource>(
@@ -692,7 +761,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
     final buffer = StringBuffer();
     try {
-      await for (final chunk in _manager!.processImage(base64Image)) {
+      await for (final chunk in manager.processImage(base64Image)) {
         if (!mounted) return;
         buffer.write(chunk);
         _updateStreamingMessage(buffer);
@@ -704,7 +773,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _logger.w('Image processing failed', e);
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
-        await _manager!.addAssistantMessage(l10n.errorWithResponse);
+        await manager.addAssistantMessage(l10n.errorWithResponse);
         // The persist above can outlive the route (back → confirm
         // exit); do not touch the UI once the State is disposed.
         if (!mounted) return;
@@ -718,13 +787,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _openDrawingCanvas() async {
-    if (_manager == null || _isSending || _lessonEnded) return;
+    final manager = _manager;
+    if (manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<CanvasSubmitResult>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => _DrawingCanvasDialog(
+      builder: (ctx) => DrawingCanvasDialog(
         l10n: l10n,
         largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
       ),
@@ -744,7 +814,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final buffer = StringBuffer();
     try {
       if (isTextSubmission) {
-        await for (final chunk in _manager!.sendMessage(result.text!)) {
+        await for (final chunk in manager.sendMessage(result.text!)) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
@@ -753,8 +823,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
       } else if (result.imageData != null) {
         final base64Drawing = base64Encode(result.imageData!);
-        await for (final chunk in _manager!
-            .processImage(base64Drawing, mediaType: 'image/png')) {
+        await for (final chunk in manager.processImage(
+          base64Drawing,
+          mediaType: 'image/png',
+        )) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
@@ -767,7 +839,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _logger.w('Drawing processing failed', e);
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
-        await _manager!.addAssistantMessage(l10n.errorWithResponse);
+        await manager.addAssistantMessage(l10n.errorWithResponse);
         // The persist above can outlive the route (back → confirm
         // exit); do not touch the UI once the State is disposed.
         if (!mounted) return;
@@ -786,7 +858,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _clearConversation() {
-    if (_manager == null) return;
+    final manager = _manager;
+    if (manager == null) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -803,23 +876,21 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               Navigator.pop(ctx);
               // Clear the persisted transcript too, not just memory: a
               // "cleared" conversation must not come back from Hive (#2190).
-              final clearResult = await _manager!.clearMessages();
+              final clearResult = await manager.clearMessages();
               if (!mounted) return;
               if (clearResult.isFailure) {
                 _logger.w(
                   'Failed to clear the conversation: ${clearResult.error}',
                 );
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l10n.failedToDeleteSession(clearResult.error ?? ''),
-                    ),
-                  ),
+                showAppSnackBar(
+                  context,
+                  l10n.failedToDeleteSession(clearResult.error ?? ''),
+                  kind: AppSnackBarKind.error,
                 );
                 return;
               }
               setState(() {
-                _displayMessages = List.of(_manager!.messages);
+                _displayMessages = List.of(manager.messages);
               });
             },
             child: Text(l10n.clearConversation),
@@ -830,7 +901,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _showEndLessonConfirmation() {
-    if (_manager == null || _lessonEnded) return;
+    if (_manager == null || _lessonEnded || _isEnding) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -858,6 +929,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (_lessonEnded) {
       // The lesson is already saved; back just leaves the ended screen.
       Navigator.of(context).pop();
+      return;
+    }
+    if (_isEnding) {
+      // An end-of-lesson save is in flight and owns the outcome UI; starting
+      // a competing save/discard here would double-write or drop it (#643).
       return;
     }
     if (_manager == null) {
@@ -951,13 +1027,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
     _logger.w('Failed to cancel the active tutor session: ${result.error}');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n.failedToSaveSession(result.error ?? '')),
-        action: SnackBarAction(
-          label: l10n.retry,
-          onPressed: () => unawaited(onRetry()),
-        ),
+    showAppSnackBar(
+      context,
+      l10n.failedToSaveSession(result.error ?? ''),
+      kind: AppSnackBarKind.error,
+      action: SnackBarAction(
+        label: l10n.retry,
+        onPressed: () => unawaited(onRetry()),
       ),
     );
   }
@@ -971,20 +1047,32 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// Ends the lesson and runs [onEnded] only when the final save succeeded.
   /// A failed save is surfaced with a retry action and the "saved" summary
   /// (or the exit pop) is withheld (#1008).
+  ///
+  /// While an end is in flight a second request is ignored: the in-flight
+  /// caller owns the outcome UI, so the summary dialog (or exit pop) cannot be
+  /// shown twice (#643).
   Future<void> _tryEndLesson(FutureOr<void> Function() onEnded) async {
-    final result = await _endLessonInternal();
-    if (!mounted) return;
-    if (result.isFailure) {
-      _showEndLessonSaveFailure(
-        result,
-        onRetry: () => _tryEndLesson(onEnded),
-      );
-      return;
+    if (_isEnding) return;
+    _isEnding = true;
+    if (mounted) setState(() {});
+    try {
+      final result = await _endLessonInternal();
+      if (!mounted) return;
+      if (result.isFailure) {
+        _showEndLessonSaveFailure(
+          result,
+          onRetry: () => _tryEndLesson(onEnded),
+        );
+        return;
+      }
+      // The lesson is saved: from here on nothing may start another turn, so
+      // the ended screen cannot talk to a completed manager (#1455).
+      setState(() => _lessonEnded = true);
+      await onEnded();
+    } finally {
+      _isEnding = false;
+      if (mounted) setState(() {});
     }
-    // The lesson is saved: from here on nothing may start another turn, so
-    // the ended screen cannot talk to a completed manager (#1455).
-    setState(() => _lessonEnded = true);
-    await onEnded();
   }
 
   void _showEndLessonSaveFailure(
@@ -1005,11 +1093,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
   }
 
-  Future<Result<void>> _endLessonInternal() async {
-    if (_manager == null) return Result.success(null);
+  Future<Result<void>> _endLessonInternal() {
+    final inFlight = _endLessonInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _endLessonOnce().whenComplete(() {
+      _endLessonInFlight = null;
+    });
+    _endLessonInFlight = future;
+    return future;
+  }
+
+  Future<Result<void>> _endLessonOnce() async {
+    final manager = _manager;
+    if (manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
     // A reply still streaming must not grade or speak after the save (#3474).
-    if (_isSending) _manager!.requestStop();
+    if (_isSending) manager.requestStop();
+    // Capture the lesson id before ending: endLesson resets the service's
+    // active lesson, and the summary dialog's feedback must still be linked
+    // to the lesson that just ended (#2446).
+    _endedLessonId = _tutorService.currentLessonId;
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
@@ -1095,7 +1198,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             children: [
               Text(l10n.lessonSavedMessage),
               const SizedBox(height: 16),
-              _buildSummaryStats(ctx),
+              _buildSummaryStats(ctx, manager),
               const SizedBox(height: 16),
               const Divider(),
               Text(
@@ -1134,6 +1237,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               LessonFeedbackWidget(
                 studentId: manager.studentId,
                 targetType: 'lesson',
+                lessonId: _endedLessonId,
               ),
             ],
           ),
@@ -1152,9 +1256,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
   }
 
-  Widget _buildSummaryStats(BuildContext context) {
+  Widget _buildSummaryStats(BuildContext context, ConversationManager manager) {
     final l10n = AppLocalizations.of(context)!;
-    final manager = _manager!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1230,6 +1333,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -1259,7 +1363,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
           maxWidth: ResponsiveUtils.formMaxWidth,
-          title: Text(widget.topicTitle),
+          title: N77Head(widget.topicTitle),
           commands: [
             if (_isInitialized && _manager != null) ...[
               if (_lessonBlocks.isNotEmpty)
@@ -1288,14 +1392,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 _voiceOutputEnabled ? l10n.speakerDisable : l10n.speakerEnable,
                 () => setState(() {
                   _voiceOutputEnabled = !_voiceOutputEnabled;
-                  _manager!.enableVoiceOutput = _voiceOutputEnabled;
+                  _manager?.enableVoiceOutput = _voiceOutputEnabled;
                 }),
                 primary: true,
               ),
               AppBarAction(
                 Icons.stop_circle_outlined,
                 l10n.endLesson,
-                _lessonEnded ? null : _showEndLessonConfirmation,
+                _lessonEnded || _isEnding ? null : _showEndLessonConfirmation,
               ),
               AppBarAction(
                 Icons.refresh,
@@ -1318,8 +1422,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                       LessonProgressBar(
                         elapsedMinutes: _elapsedMinutes,
                         plannedDurationMinutes: _plannedDurationMinutes,
-                        exerciseCount: _manager!.exerciseCount,
-                        correctCount: _manager!.correctCount,
+                        exerciseCount: _manager?.exerciseCount ?? 0,
+                        correctCount: _manager?.correctCount ?? 0,
                         topicTitle: widget.topicTitle,
                         showTopic: false,
                         lessonPlan: _lessonPlan,
@@ -1436,8 +1540,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Widget _buildPhaseIndicator() {
-    if (_manager == null) return const SizedBox.shrink();
-    final phase = _manager!.phase;
+    final manager = _manager;
+    if (manager == null) return const SizedBox.shrink();
+    final phase = manager.phase;
     final theme = Theme.of(context);
     IconData icon;
     Color color;
@@ -1560,11 +1665,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              l10n.messageFailedRetry,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              child: Text(
+                l10n.messageFailedRetry,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+              ),
             ),
           ),
           TextButton.icon(
@@ -1655,11 +1764,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         // Rebuild so the thumbs callbacks for this message null out.
         setState(() {});
         if (l10n != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.feedbackThanks),
-              duration: const Duration(seconds: 2),
-            ),
+          showAppSnackBar(
+            context,
+            l10n.feedbackThanks,
+            kind: AppSnackBarKind.success,
+            duration: const Duration(seconds: 2),
           );
         }
       }
@@ -1755,88 +1864,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
       onAnswered: _onSlideAnswered,
-    );
-  }
-}
-
-class CanvasSubmitResult {
-  final Uint8List? imageData;
-  final String? text;
-  final bool isText;
-
-  const CanvasSubmitResult({this.imageData, this.text, this.isText = false});
-}
-
-class _DrawingCanvasDialog extends StatefulWidget {
-  final AppLocalizations l10n;
-  final bool largeTouchTargets;
-
-  const _DrawingCanvasDialog({
-    required this.l10n,
-    required this.largeTouchTargets,
-  });
-
-  @override
-  State<_DrawingCanvasDialog> createState() => _DrawingCanvasDialogState();
-}
-
-class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
-  CanvasInputMode _inputMode = CanvasInputMode.draw;
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  widget.l10n.drawingCanvas,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: MaterialLocalizations.of(context).closeButtonLabel,
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: SingleChildScrollView(
-                child: CanvasDrawingWidget(
-                  onDrawingComplete: (data) {
-                    Navigator.pop(context, CanvasSubmitResult(imageData: data));
-                  },
-                  onTextRecognized: (text) {
-                    Navigator.pop(
-                      context,
-                      CanvasSubmitResult(text: text, isText: true),
-                    );
-                  },
-                  inputMode: _inputMode,
-                  onInputModeChanged: (mode) {
-                    setState(() {
-                      _inputMode = mode;
-                    });
-                  },
-                  largeTouchTargets: widget.largeTouchTargets,
-                  showTools: true,
-                  showColorPicker: true,
-                  showStrokeWidth: true,
-                  showInputModeSelector: true,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

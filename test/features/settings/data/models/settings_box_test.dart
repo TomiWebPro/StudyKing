@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -78,6 +80,34 @@ void main() {
       expect(restored.planAdjustmentNotificationsEnabled, isFalse);
     });
 
+    test('serializes and deserializes SR/focus configuration fields', () {
+      final settings = SettingsBox(
+        srMinIntervalDays: 3,
+        srMaxIntervalDays: 90,
+        srDailyReviewLimit: 10,
+        dailyCapMinutes: 60,
+        autoBackupIntervalDays: 7,
+      );
+
+      final restored = SettingsBox.fromJson(settings.toJson());
+
+      expect(restored.srMinIntervalDays, 3);
+      expect(restored.srMaxIntervalDays, 90);
+      expect(restored.srDailyReviewLimit, 10);
+      expect(restored.dailyCapMinutes, 60);
+      expect(restored.autoBackupIntervalDays, 7);
+    });
+
+    test('SR/focus configuration defaults when absent from stored json', () {
+      final restored = SettingsBox.fromJson({});
+
+      expect(restored.srMinIntervalDays, 1);
+      expect(restored.srMaxIntervalDays, 365);
+      expect(restored.srDailyReviewLimit, 0);
+      expect(restored.dailyCapMinutes, 0);
+      expect(restored.autoBackupIntervalDays, 0);
+    });
+
     test('fromJson applies defaults for missing/null values', () {
       final restored = SettingsBox.fromJson({
         'apiKey': null,
@@ -132,6 +162,47 @@ void main() {
     });
   });
 
+  group('SettingsBox json field classification', () {
+    test('classifies only fields toJson emits, without duplicates', () {
+      final emitted = SettingsBox().toJson().keys.toSet();
+      final classified = SettingsBox.jsonFields.map((f) => f.key).toList();
+
+      // Additive-robust: a new SettingsBox field may stay unclassified (it
+      // then carries the default non-credential, non-identity role), but a
+      // classification must never name a field that is not emitted, and no
+      // field may be classified twice. This keeps a concurrent PR that adds
+      // fields from breaking this test while still catching stale entries.
+      expect(emitted.containsAll(classified), isTrue,
+          reason: 'classified fields not emitted: '
+              '${classified.toSet().difference(emitted)}');
+      expect(classified.length, classified.toSet().length);
+    });
+
+    test('credential-bound fields are the ones paired with stored keys', () {
+      expect(
+        SettingsBox.credentialBoundJsonFields,
+        {
+          'apiBaseUrl',
+          'selectedModel',
+          'llmProviderName',
+          'backupLlmProviderName',
+          'backupBaseUrl',
+          'backupModel',
+        },
+      );
+      // Every credential-bound field is a real JSON field.
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.credentialBoundJsonFields), isTrue);
+    });
+
+    test('identity fields are always emitted and identify a settings payload',
+        () {
+      expect(SettingsBox.identityJsonFields, isNotEmpty);
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.identityJsonFields), isTrue);
+    });
+  });
+
   group('SettingsBox constructor fields', () {
     test('sets studyRemindersEnabled from constructor', () {
       final settings = SettingsBox(studyRemindersEnabled: false);
@@ -167,6 +238,208 @@ void main() {
       final settings = SettingsBox(planAdjustmentNotificationsEnabled: false);
       expect(settings.planAdjustmentNotificationsEnabled, isFalse);
     });
+
+    group('allowsNudge (single per-category gate, #2800)', () {
+      test('the master study-reminders switch vetoes every nudge', () {
+        final settings = SettingsBox(studyRemindersEnabled: false);
+        expect(settings.allowsNudge('overwork'), isFalse);
+        expect(settings.allowsNudge('revision'), isFalse);
+        expect(settings.allowsNudge('planAdjustment'), isFalse);
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'overwork_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'streak_1_s1'),
+          isFalse,
+        );
+      });
+
+      test('each switch gates its own type when no cause is given', () {
+        expect(SettingsBox(overworkAlertsEnabled: false).allowsNudge('overwork'),
+            isFalse);
+        expect(
+            SettingsBox(revisionRemindersEnabled: false).allowsNudge('revision'),
+            isFalse);
+        expect(
+            SettingsBox(planAdjustmentNotificationsEnabled: false)
+                .allowsNudge('planAdjustment'),
+            isFalse);
+        expect(
+            SettingsBox(lessonNotificationsEnabled: false)
+                .allowsNudge('lessonReminder'),
+            isFalse);
+        expect(
+            SettingsBox(weeklyDigestEnabled: false)
+                .allowsNudge('weeklyDigest'),
+            isFalse);
+        // Defaults allow everything.
+        expect(SettingsBox().allowsNudge('overwork'), isTrue);
+        expect(SettingsBox().allowsNudge('revision'), isTrue);
+      });
+
+      test('the cause decides, not the shared type', () {
+        final settings = SettingsBox(
+          overworkAlertsEnabled: false,
+          planAdjustmentNotificationsEnabled: false,
+        );
+        // Real overwork warning is gated…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'overwork_1_s1'),
+          isFalse,
+        );
+        // …but late-night wellbeing shares the overwork type and stays on…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'wellbeing_1_s1'),
+          isTrue,
+        );
+        // …inactivity too…
+        expect(
+          settings.allowsNudge('overwork', nudgeId: 'inactive_1_s1'),
+          isTrue,
+        );
+        // …and streak celebrations share the plan-adjustment type.
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'streak_1_s1'),
+          isTrue,
+        );
+        // Actual plan adjustments are gated.
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'plan_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('planAdjustment', nudgeId: 'adp_reg_1_s1'),
+          isFalse,
+        );
+      });
+
+      test('revision and lesson switches follow their causes', () {
+        final settings = SettingsBox(
+          revisionRemindersEnabled: false,
+          lessonNotificationsEnabled: false,
+        );
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'revision_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'proactive_revision_1_s1'),
+          isFalse,
+        );
+        expect(
+          settings.allowsNudge('lessonReminder', nudgeId: 'lesson_1_s1'),
+          isFalse,
+        );
+        // A nudge cause without a dedicated switch is not suppressed by
+        // an unrelated switch.
+        expect(
+          settings.allowsNudge('revision', nudgeId: 'weak_1_s1'),
+          isTrue,
+        );
+      });
+    });
   });
 
+  group('SettingsBox.fromLegacyFields (#651)', () {
+    test('absent fields keep the constructor defaults', () {
+      final result = SettingsBox.fromLegacyFields({
+        1: 'https://legacy.url',
+        3: 1,
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiBaseUrl, 'https://legacy.url');
+      expect(settings.themeMode, 1);
+      expect(settings.studyRemindersEnabled, isTrue);
+      expect(settings.requestTimeoutSeconds,
+          SettingsBox.defaultRequestTimeoutSeconds);
+      expect(settings.sessionDurationMinutes,
+          SettingsBox.defaultSessionDurationMinutes);
+      expect(settings.llmProviderName, 'openRouter');
+      expect(settings.firstFocusVisit, isTrue);
+    });
+
+    test('present fields are decoded, including the secret fields', () {
+      final result = SettingsBox.fromLegacyFields({
+        0: 'sk-legacy',
+        8: false,
+        26: true,
+        28: 'sk-backup',
+        31: false,
+        32: 'vision',
+        33: false,
+        34: true,
+        35: '1999',
+        36: 3,
+        37: 90,
+        38: 10,
+        39: 60,
+        40: 7,
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiKey, 'sk-legacy');
+      expect(settings.studyRemindersEnabled, isFalse);
+      expect(settings.boldText, isTrue);
+      expect(settings.backupApiKey, 'sk-backup');
+      expect(settings.weeklyDigestEnabled, isFalse);
+      expect(settings.ocrMode, 'vision');
+      expect(settings.weakTopicsEnabled, isFalse);
+      expect(settings.experimentalModeEnabled, isTrue);
+      expect(settings.uiStyle, '1999');
+      expect(settings.srMinIntervalDays, 3);
+      expect(settings.srMaxIntervalDays, 90);
+      expect(settings.srDailyReviewLimit, 10);
+      expect(settings.dailyCapMinutes, 60);
+      expect(settings.autoBackupIntervalDays, 7);
+    });
+
+    test('every generated adapter field id is handled', () {
+      final generated = File(
+        'lib/features/settings/data/models/settings_box.g.dart',
+      ).readAsStringSync();
+      final ids = RegExp(r'fields\[(\d+)\]')
+          .allMatches(generated)
+          .map((match) => int.parse(match.group(1)!))
+          .toSet();
+
+      expect(ids, isNotEmpty);
+      for (final id in ids) {
+        final result = SettingsBox.fromLegacyFields({id: #unsupported});
+        expect(
+          result.isFailure,
+          isTrue,
+          reason: 'HiveField $id is not handled by fromLegacyFields',
+        );
+      }
+    });
+
+    test('null values are treated as absent', () {
+      final result = SettingsBox.fromLegacyFields({8: null, 26: null});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studyRemindersEnabled, isTrue);
+      expect(result.data!.boldText, isFalse);
+    });
+
+    test('unknown field ids are ignored', () {
+      final result = SettingsBox.fromLegacyFields({1: 'https://x', 99: 'future'});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.apiBaseUrl, 'https://x');
+    });
+
+    test('wrong-typed fields fail with field name and both types', () {
+      final result = SettingsBox.fromLegacyFields({9: 'x', 26: 'yes'});
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('requestTimeoutSeconds'));
+      expect(result.error, contains('expected int, got String'));
+      expect(result.error, contains('boldText'));
+      expect(result.error, contains('expected bool, got String'));
+    });
+  });
 }

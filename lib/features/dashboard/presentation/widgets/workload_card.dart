@@ -48,9 +48,12 @@ class WorkloadCard extends StatelessWidget {
     final totalLessons = workload!.estimatedLessonsRemaining;
     final hasRange =
         workload!.estimatedLessonsMax > workload!.estimatedLessonsMin;
+    // Round up (#2056): the estimator returns fractional lessons (e.g.
+    // 0.625) and truncating showed "0 lessons" while topics still needed
+    // attention. A non-zero estimate must never display as zero.
     final singleLessons = workload!.estimatedLessonsMax > 0
         ? workload!.estimatedLessonsMax
-        : totalLessons.toInt();
+        : totalLessons.ceil();
     final topicsNeedingAttention = workload!.topicWorkloads
         .where((t) => t.estimatedLessonsRemaining > 0)
         .toList();

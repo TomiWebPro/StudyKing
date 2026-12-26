@@ -44,12 +44,14 @@ void main() {
         expect(AppLocalizations.localizationsDelegates.contains(GlobalWidgetsLocalizations.delegate), isTrue);
       });
 
-      test('supportedLocales contains en and es', () {
+      test('supportedLocales contains en, es, zh and de', () {
         expect(AppLocalizations.supportedLocales, isA<List<Locale>>());
-        expect(AppLocalizations.supportedLocales.length, 2);
+        expect(AppLocalizations.supportedLocales.length, 4);
         final locales = AppLocalizations.supportedLocales;
         expect(locales.any((l) => l.languageCode == 'en'), isTrue);
         expect(locales.any((l) => l.languageCode == 'es'), isTrue);
+        expect(locales.any((l) => l.languageCode == 'zh'), isTrue);
+        expect(locales.any((l) => l.languageCode == 'de'), isTrue);
       });
 
       test('supportedLocales locales are properly formed', () {
@@ -114,7 +116,6 @@ void main() {
         expect(l10n.addSubject, 'Add Subject');
         expect(l10n.practiceModes, 'Practice Modes');
         expect(l10n.quickPractice, 'Quick Practice');
-        expect(l10n.comingSoon, 'Coming soon');
         expect(l10n.spacedRepetition, 'Spaced Repetition');
         expect(l10n.topicFocus, 'Topic Focus');
         expect(l10n.practiceSpecificTopics, 'Practice specific topics');
@@ -381,10 +382,7 @@ void main() {
       });
 
       test('answer section', () {
-        expect(l10n.addAnswerBeforeSubmitting, 'Add an answer before submitting.');
-        expect(l10n.nextQuestion, 'Next Question');
         expect(l10n.typeYourAnswerHere, 'Type your answer here...');
-        expect(l10n.writeYourEssayAnswer, 'Write your essay answer...');
         expect(l10n.questionTypeNotSupported, 'This question type is not yet supported in this view.');
         expect(l10n.multipleChoice, 'Multiple Choice');
         expect(l10n.multipleSelect, 'Multiple Select');
@@ -392,7 +390,6 @@ void main() {
         expect(l10n.math, 'Math');
         expect(l10n.essay, 'Essay');
         expect(l10n.diagram, 'Diagram');
-        expect(l10n.graphQuestion, 'Graph');
         expect(l10n.stepByStep, 'Step-by-Step');
         expect(l10n.easy, 'Easy');
         expect(l10n.hard, 'Hard');
@@ -725,7 +722,6 @@ void main() {
         expect(l10n.addSubject, 'Agregar materia');
         expect(l10n.practiceModes, 'Modos de práctica');
         expect(l10n.quickPractice, 'Práctica rápida');
-        expect(l10n.comingSoon, 'Próximamente');
         expect(l10n.spacedRepetition, 'Repetición espaciada');
         expect(l10n.topicFocus, 'Enfoque por tema');
         expect(l10n.practiceSpecificTopics, 'Practique temas específicos');
@@ -992,10 +988,7 @@ void main() {
       });
 
       test('answer section', () {
-        expect(l10n.addAnswerBeforeSubmitting, 'Agregue una respuesta antes de enviar.');
-        expect(l10n.nextQuestion, 'Siguiente pregunta');
         expect(l10n.typeYourAnswerHere, 'Escriba su respuesta aquí...');
-        expect(l10n.writeYourEssayAnswer, 'Escriba su respuesta de ensayo...');
         expect(l10n.questionTypeNotSupported, 'Este tipo de pregunta aún no es compatible en esta vista.');
         expect(l10n.multipleChoice, 'Opción múltiple');
         expect(l10n.multipleSelect, 'Selección múltiple');
@@ -1003,7 +996,6 @@ void main() {
         expect(l10n.math, 'Matemáticas');
         expect(l10n.essay, 'Ensayo');
         expect(l10n.diagram, 'Diagrama');
-        expect(l10n.graphQuestion, 'Gráfico');
         expect(l10n.stepByStep, 'Paso a paso');
         expect(l10n.easy, 'Fácil');
         expect(l10n.hard, 'Difícil');
@@ -1280,8 +1272,8 @@ void main() {
 
     test('delegate isSupported returns false for unsupported locale', () {
       expect(AppLocalizations.delegate.isSupported(const Locale('fr')), isFalse);
-      expect(AppLocalizations.delegate.isSupported(const Locale('de')), isFalse);
-      expect(AppLocalizations.delegate.isSupported(const Locale('zh')), isFalse);
+      expect(AppLocalizations.delegate.isSupported(const Locale('it')), isFalse);
+      expect(AppLocalizations.delegate.isSupported(const Locale('ja')), isFalse);
     });
 
     test('delegate shouldReload returns false', () {

@@ -49,8 +49,6 @@ void main() {
       expect(l10n.apiKeyNeeded, 'StudyKing needs an API key to use AI features. Configure one now.');
       expect(l10n.apiKeyPlaintextWarning, 'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.');
       expect(l10n.apiKeyRequired, 'API Key Required');
-      expect(l10n.apiKeyRequiredForUpload, 'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?');
-      expect(l10n.apiKeyRequiredForUploadTitle, 'API Key Required');
       expect(l10n.apiKeys, 'API Keys');
       expect(l10n.apiKeysSavedSuccessfully, 'API keys saved successfully');
       expect(l10n.modelRequestTimedOut, 'Model request timed out. Please try again.');
@@ -62,7 +60,6 @@ void main() {
       expect(l10n.audioRecording, 'Audio Recording');
       expect(l10n.micPermissionDenied, 'Microphone access denied. Please enable it in Settings to use voice input.');
       expect(l10n.microphonePermissionRequired, 'Microphone Permission Required');
-      expect(l10n.recordAudio, 'Record audio');
       expect(l10n.recordingComplete, 'Recording complete');
       expect(l10n.recordingInProgress, 'Recording in progress');
       expect(l10n.voiceInput, 'Voice Input');
@@ -195,7 +192,6 @@ void main() {
       expect(l10n.iUnderstand, 'I Understand');
       expect(l10n.moreOptions, 'More options');
       expect(l10n.next, 'Next');
-      expect(l10n.nextQuestion, 'Next Question');
       expect(l10n.nextStep, 'Next Step');
       expect(l10n.nextUp, 'Next Up');
       expect(l10n.previous, 'Previous');
@@ -664,7 +660,6 @@ void main() {
       expect(l10n.questionDeleted, 'Question deleted');
       expect(l10n.questionText, 'Question text');
       expect(l10n.questionTextHint, 'Enter the question text');
-      expect(l10n.questionTypeDefault, 'Question');
       expect(l10n.questionTypeNotSupported, 'This question type is not yet supported in this view.');
       expect(l10n.questions, 'Questions');
       expect(l10n.questionsAnswered, 'Questions Answered');
@@ -757,7 +752,6 @@ void main() {
       expect(l10n.essay, 'Essay');
       expect(l10n.externalResourceLabel, 'External Resource');
       expect(l10n.graphLabel, 'Graph');
-      expect(l10n.graphQuestion, 'Graph');
       expect(l10n.imageCaptured, 'Image captured. You can add notes in the content field above.');
       expect(l10n.imageLabel, 'Image');
       expect(l10n.inputLabel, 'Input');
@@ -928,7 +922,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Version unavailable'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'The student is doing well. Accelerate pace.'));
     test('accuracy', () => expect(l10n.accuracy, 'Accuracy'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Accuracy Trend'));
@@ -939,7 +933,6 @@ void main() {
     test('activeRoadmaps', () => expect(l10n.activeRoadmaps, 'Active Roadmaps'));
     test('activeStudyPlan', () => expect(l10n.activeStudyPlan, 'Active study plan'));
     test('actual', () => expect(l10n.actual, 'Actual'));
-    test('addAnswerBeforeSubmitting', () => expect(l10n.addAnswerBeforeSubmitting, 'Add an answer before submitting.'));
     test('addCourseSubject', () => expect(l10n.addCourseSubject, 'Add Course/Subject'));
     test('addFirstSubject', () => expect(l10n.addFirstSubject, 'Add your first subject to begin studying'));
     test('addStudyMaterials', () => expect(l10n.addStudyMaterials, 'Add study materials to your library'));
@@ -1018,7 +1011,6 @@ void main() {
     test('colorOrange', () => expect(l10n.colorOrange, 'Orange'));
     test('colorPink', () => expect(l10n.colorPink, 'Pink'));
     test('colorPurple', () => expect(l10n.colorPurple, 'Purple'));
-    test('comingSoon', () => expect(l10n.comingSoon, 'Coming soon'));
     test('completed', () => expect(l10n.completed, 'Completed'));
     test('completedRoadmaps', () => expect(l10n.completedRoadmaps, 'Completed Roadmaps'));
     test('comprehensiveCsv', () => expect(l10n.comprehensiveCsv, 'Full Progress CSV'));
@@ -1144,7 +1136,6 @@ void main() {
     test('firstPracticeBanner', () => expect(l10n.firstPracticeBanner, 'First time practicing? Quick Practice is a great place to start!'));
     test('forgettingRisk', () => expect(l10n.forgettingRisk, 'Forgetting Risk'));
     test('fullName', () => expect(l10n.fullName, 'Full Name'));
-    test('fullPracticeSubtitle', () => expect(l10n.fullPracticeSubtitle, 'Navigate to full practice session screen'));
     test('generatePlan', () => expect(l10n.generatePlan, 'Generate Plan'));
     test('generateQuestionSystemPrompt', () => expect(l10n.generateQuestionSystemPrompt, 'You are a question generator. Return only valid JSON array.'));
     test('generateQuestionTypes', () => expect(l10n.generateQuestionTypes, 'Generate Question Types'));
@@ -1209,7 +1200,6 @@ void main() {
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Track your study sessions manually'));
     test('markComplete', () => expect(l10n.markComplete, 'Mark Complete'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No markscheme available'));
-    test('maybeLater', () => expect(l10n.maybeLater, 'Maybe Later'));
     test('mediumQuestions', () => expect(l10n.mediumQuestions, 'Medium'));
     test('messageFailedRetry', () => expect(l10n.messageFailedRetry, 'Message failed. Tap to retry.'));
     test('messageInputHint', () => expect(l10n.messageInputHint, 'Type your question here'));
@@ -1242,6 +1232,11 @@ void main() {
     test('openPlanner', () => expect(l10n.openPlanner, 'Open Planner'));
     test('openRouterApiKey', () => expect(l10n.openRouterApiKey, 'OpenRouter API Key'));
     test('openRouterSetupGuide', () => expect(l10n.openRouterSetupGuide, 'Visit openrouter.ai/keys → Create account → Copy API key → Paste here'));
+    test('openAiApiKeyHint', () => expect(l10n.openAiApiKeyHint, 'sk-...'));
+    test('openAiKeyDescription', () => expect(l10n.openAiKeyDescription, 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'));
+    test('openCodeGoApiKeyHint', () => expect(l10n.openCodeGoApiKeyHint, 'oc_sk_...'));
+    test('openCodeGoApiKeyDescription', () => expect(l10n.openCodeGoApiKeyDescription, 'Sent to OpenCode Go. Get your key from https://opencode.ai/console'));
+    test('openCodeGoSetupGuide', () => expect(l10n.openCodeGoSetupGuide, 'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'));
     test('orPasteDataDirectly', () => expect(l10n.orPasteDataDirectly, 'Or paste data directly:'));
     test('overworkAlerts', () => expect(l10n.overworkAlerts, 'Overwork Alerts'));
     test('partialLabel', () => expect(l10n.partialLabel, 'Partial'));
@@ -1417,7 +1412,6 @@ void main() {
     test('toolCreatePlanFail', () => expect(l10n.toolCreatePlanFail, 'Failed to create plan'));
     test('toolEraser', () => expect(l10n.toolEraser, 'Eraser'));
     test('toolFreehand', () => expect(l10n.toolFreehand, 'Freehand'));
-    test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Failed to generate lesson blocks'));
     test('toolLine', () => expect(l10n.toolLine, 'Line'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Failed to modify the plan. Please try again.'));
     test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.'));
@@ -1459,11 +1453,10 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'Could not read the image. Please try again or type your answer.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'Image interpretation is unavailable. Configure an AI model to enable it.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Weak Areas'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Weak'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, 'What is an API key?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'An API key lets StudyKing use AI services like generating questions and tutoring. You can get one for free from providers like OpenRouter or OpenAI, or run a local model with Ollama.'));
-    test('writeYourEssayAnswer', () => expect(l10n.writeYourEssayAnswer, 'Write your essay answer...'));
     test('yesterday', () => expect(l10n.yesterday, 'Yesterday'));
     test('yourAnswer', () => expect(l10n.yourAnswer, 'Your Answer'));
     test('yourStudySchedule', () => expect(l10n.yourStudySchedule, 'Your Study Schedule'));
@@ -1813,8 +1806,6 @@ void main() {
       expect(l10n.apiKeyNeeded, 'StudyKing necesita una clave API para usar funciones de IA. Configúrala ahora.');
       expect(l10n.apiKeyPlaintextWarning, 'Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.');
       expect(l10n.apiKeyRequired, 'Clave API requerida');
-      expect(l10n.apiKeyRequiredForUpload, 'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?');
-      expect(l10n.apiKeyRequiredForUploadTitle, 'Clave API requerida');
       expect(l10n.apiKeys, 'Claves API');
       expect(l10n.apiKeysSavedSuccessfully, 'Claves API guardadas exitosamente');
       expect(l10n.modelRequestTimedOut, 'La solicitud del modelo superó el tiempo de espera. Intente de nuevo.');
@@ -1826,7 +1817,6 @@ void main() {
       expect(l10n.audioRecording, 'Grabación de audio');
       expect(l10n.micPermissionDenied, 'Acceso al micrófono denegado. Actívalo en Ajustes para usar la entrada de voz.');
       expect(l10n.microphonePermissionRequired, 'Permiso de micrófono requerido');
-      expect(l10n.recordAudio, 'Grabar audio');
       expect(l10n.recordingComplete, 'Grabación completa');
       expect(l10n.recordingInProgress, 'Grabación en curso');
       expect(l10n.voiceInput, 'Entrada de voz');
@@ -1959,7 +1949,6 @@ void main() {
       expect(l10n.iUnderstand, 'Entiendo');
       expect(l10n.moreOptions, 'Más opciones');
       expect(l10n.next, 'Siguiente');
-      expect(l10n.nextQuestion, 'Siguiente pregunta');
       expect(l10n.nextStep, 'Siguiente paso');
       expect(l10n.nextUp, 'Próximo');
       expect(l10n.previous, 'Anterior');
@@ -2428,7 +2417,6 @@ void main() {
       expect(l10n.questionDeleted, 'Pregunta eliminada');
       expect(l10n.questionText, 'Texto de la pregunta');
       expect(l10n.questionTextHint, 'Ingrese el texto de la pregunta');
-      expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.questionTypeNotSupported, 'Este tipo de pregunta aún no es compatible en esta vista.');
       expect(l10n.questions, 'Preguntas');
       expect(l10n.questionsAnswered, 'Preguntas respondidas');
@@ -2521,7 +2509,6 @@ void main() {
       expect(l10n.essay, 'Ensayo');
       expect(l10n.externalResourceLabel, 'Recurso externo');
       expect(l10n.graphLabel, 'Gráfico');
-      expect(l10n.graphQuestion, 'Gráfico');
       expect(l10n.imageCaptured, 'Imagen capturada. Puede agregar notas en el campo de contenido arriba.');
       expect(l10n.imageLabel, 'Imagen');
       expect(l10n.inputLabel, 'Entrada');
@@ -2692,7 +2679,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Versión no disponible'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
     test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
@@ -2703,7 +2690,6 @@ void main() {
     test('activeRoadmaps', () => expect(l10n.activeRoadmaps, 'Rutas de aprendizaje activas'));
     test('activeStudyPlan', () => expect(l10n.activeStudyPlan, 'Plan de estudio activo'));
     test('actual', () => expect(l10n.actual, 'Real'));
-    test('addAnswerBeforeSubmitting', () => expect(l10n.addAnswerBeforeSubmitting, 'Agregue una respuesta antes de enviar.'));
     test('addCourseSubject', () => expect(l10n.addCourseSubject, 'Agregar curso/materia'));
     test('addFirstSubject', () => expect(l10n.addFirstSubject, 'Agregue su primera materia para comenzar a estudiar'));
     test('addStudyMaterials', () => expect(l10n.addStudyMaterials, 'Agregue materiales de estudio a su biblioteca'));
@@ -2782,7 +2768,6 @@ void main() {
     test('colorOrange', () => expect(l10n.colorOrange, 'Naranja'));
     test('colorPink', () => expect(l10n.colorPink, 'Rosa'));
     test('colorPurple', () => expect(l10n.colorPurple, 'Morado'));
-    test('comingSoon', () => expect(l10n.comingSoon, 'Próximamente'));
     test('completed', () => expect(l10n.completed, 'Completado'));
     test('completedRoadmaps', () => expect(l10n.completedRoadmaps, 'Rutas de aprendizaje completadas'));
     test('comprehensiveCsv', () => expect(l10n.comprehensiveCsv, 'CSV completo'));
@@ -2908,7 +2893,6 @@ void main() {
     test('firstPracticeBanner', () => expect(l10n.firstPracticeBanner, '¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!'));
     test('forgettingRisk', () => expect(l10n.forgettingRisk, 'Riesgo de olvido'));
     test('fullName', () => expect(l10n.fullName, 'Nombre completo'));
-    test('fullPracticeSubtitle', () => expect(l10n.fullPracticeSubtitle, 'Navegar a la pantalla de práctica completa'));
     test('generatePlan', () => expect(l10n.generatePlan, 'Generar plan'));
     test('generateQuestionSystemPrompt', () => expect(l10n.generateQuestionSystemPrompt, 'Usted es un generador de preguntas. Devuelva solo un array JSON válido.'));
     test('generateQuestionTypes', () => expect(l10n.generateQuestionTypes, 'Generar tipos de preguntas'));
@@ -2973,7 +2957,6 @@ void main() {
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Seguimiento manual del tiempo de estudio'));
     test('markComplete', () => expect(l10n.markComplete, 'Marcar como completado'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No hay esquema de calificación disponible'));
-    test('maybeLater', () => expect(l10n.maybeLater, 'Quizás después'));
     test('mediumQuestions', () => expect(l10n.mediumQuestions, 'Media'));
     test('messageFailedRetry', () => expect(l10n.messageFailedRetry, 'Mensaje fallido. Toque para reintentar.'));
     test('messageInputHint', () => expect(l10n.messageInputHint, 'Escriba su pregunta aquí'));
@@ -3006,6 +2989,11 @@ void main() {
     test('openPlanner', () => expect(l10n.openPlanner, 'Abrir planificador'));
     test('openRouterApiKey', () => expect(l10n.openRouterApiKey, 'Clave API de OpenRouter'));
     test('openRouterSetupGuide', () => expect(l10n.openRouterSetupGuide, 'Visite openrouter.ai/keys → Cree una cuenta → Copie la clave API → Péguela aquí'));
+    test('openAiApiKeyHint', () => expect(l10n.openAiApiKeyHint, 'sk-...'));
+    test('openAiKeyDescription', () => expect(l10n.openAiKeyDescription, 'Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys'));
+    test('openCodeGoApiKeyHint', () => expect(l10n.openCodeGoApiKeyHint, 'oc_sk_...'));
+    test('openCodeGoApiKeyDescription', () => expect(l10n.openCodeGoApiKeyDescription, 'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console'));
+    test('openCodeGoSetupGuide', () => expect(l10n.openCodeGoSetupGuide, 'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí'));
     test('orPasteDataDirectly', () => expect(l10n.orPasteDataDirectly, 'O pegue los datos directamente:'));
     test('overworkAlerts', () => expect(l10n.overworkAlerts, 'Alertas de sobrecarga'));
     test('partialLabel', () => expect(l10n.partialLabel, 'Parcial'));
@@ -3181,7 +3169,6 @@ void main() {
     test('toolCreatePlanFail', () => expect(l10n.toolCreatePlanFail, 'Error al crear el plan'));
     test('toolEraser', () => expect(l10n.toolEraser, 'Borrador'));
     test('toolFreehand', () => expect(l10n.toolFreehand, 'Mano alzada'));
-    test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Error al generar bloques de lección'));
     test('toolLine', () => expect(l10n.toolLine, 'Línea'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Error al modificar el plan. Por favor, intente de nuevo.'));
     test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets.'));
@@ -3223,11 +3210,10 @@ void main() {
     test('visionInterpretationFailed', () => expect(l10n.visionInterpretationFailed, 'No se pudo leer la imagen. Inténtalo de nuevo o escribe tu respuesta.'));
     test('visionUnavailable', () => expect(l10n.visionUnavailable, 'La interpretación de imágenes no está disponible. Configura un modelo de IA para activarla.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Áreas por mejorar'));
-    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)'));
+    test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Por mejorar'));
     test('whatIsApiKey', () => expect(l10n.whatIsApiKey, '¿Qué es una clave API?'));
     test('whatIsApiKeyDescription', () => expect(l10n.whatIsApiKeyDescription, 'Una clave API permite a StudyKing usar servicios de IA como generar preguntas y tutoría. Puede obtener una gratis de proveedores como OpenRouter u OpenAI, o ejecutar un modelo local con Ollama.'));
-    test('writeYourEssayAnswer', () => expect(l10n.writeYourEssayAnswer, 'Escriba su respuesta de ensayo...'));
     test('yesterday', () => expect(l10n.yesterday, 'Ayer'));
     test('yourAnswer', () => expect(l10n.yourAnswer, 'Su respuesta'));
     test('yourStudySchedule', () => expect(l10n.yourStudySchedule, 'Su horario de estudio'));

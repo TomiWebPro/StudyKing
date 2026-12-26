@@ -103,11 +103,11 @@ void sharedSettingsRepositoryTests({
       expect(retrieved.data, equals('sk-second'));
     });
 
-    test('service key overwrites default key when both exist', () async {
+    test('per-service key never overwrites the default key', () async {
       final repo = createInitialized();
       await repo.saveApiKey(service: 'default', key: 'sk-default');
       await repo.saveApiKey(service: 'ollama', key: 'sk-ollama');
-      expect((await repo.getApiKey(service: 'default')).data, equals('sk-ollama'));
+      expect((await repo.getApiKey(service: 'default')).data, equals('sk-default'));
       expect((await repo.getApiKey(service: 'ollama')).data, equals('sk-ollama'));
     });
   });
@@ -151,7 +151,9 @@ void sharedSettingsRepositoryTests({
       final result = await repo.getSettings();
       expect(result.isSuccess, isTrue);
       final settings = result.data!;
-      expect(settings.apiKey, equals('sk-persisted-key'));
+      expect(settings.apiKey, equals(''),
+          reason: 'secrets live in secure storage, never in the settings box');
+      expect((await repo.getApiKey(service: 'default')).data, equals('sk-persisted-key'));
       expect(settings.apiBaseUrl, equals('https://custom.api.com'));
       expect(settings.themeMode, equals(ThemeMode.dark.index));
       expect(settings.fontSize, equals(20.0));
@@ -274,7 +276,9 @@ void sharedSettingsRepositoryTests({
       final result = await repo.getSettings();
       expect(result.isSuccess, isTrue);
       final settings = result.data!;
-      expect(settings.apiKey, equals('sk-all-at-once'));
+      expect(settings.apiKey, equals(''),
+          reason: 'secrets live in secure storage, never in the settings box');
+      expect((await repo.getApiKey(service: 'default')).data, equals('sk-all-at-once'));
       expect(settings.apiBaseUrl, equals('https://all.at.once.com'));
       expect(settings.selectedModel, equals('test-model'));
       expect(settings.themeMode, equals(ThemeMode.dark.index));
@@ -587,7 +591,7 @@ void sharedSettingsRepositoryTests({
       await repo.saveApiKey(service: 'ollama', key: 'sk-ollama');
       expect((await repo.getApiKey(service: 'openai')).data, equals('sk-openai'));
       expect((await repo.getApiKey(service: 'ollama')).data, equals('sk-ollama'));
-      expect((await repo.getApiKey(service: 'default')).data, equals('sk-ollama'));
+      expect((await repo.getApiKey(service: 'default')).data, equals(''));
     });
 
     test('non-default service key does not appear in unrelated service', () async {

@@ -8,6 +8,7 @@ class ExtractionResult {
   final String text;
   final String extractionMethod;
   final int? pageCount;
+  final List<int> pagesWithoutText;
   final double? ocrConfidence;
   final double? transcriptionConfidence;
   final int? durationSeconds;
@@ -37,10 +38,19 @@ class ExtractionResult {
   /// large). Set when [truncated] is `true`.
   final String? truncationNote;
 
+  /// Non-fatal problems that did not discard the extracted text (e.g. some
+  /// ASR chunks failed but the rest transcribed, or PDF text dropped because
+  /// it had no Unicode mapping). Unlike [errorMessage] these keep the result
+  /// successful; the pipeline persists them into `extractionMeta` and
+  /// surfaces them on [Source.errorMessage] so the student is told part of
+  /// the material failed (#2147, #2226).
+  final List<String> warnings;
+
   ExtractionResult({
     required this.text,
     this.extractionMethod = 'direct',
     this.pageCount,
+    this.pagesWithoutText = const [],
     this.ocrConfidence,
     this.transcriptionConfidence,
     this.durationSeconds,
@@ -51,6 +61,7 @@ class ExtractionResult {
     this.figures = const [],
     this.truncated = false,
     this.truncationNote,
+    this.warnings = const [],
   });
 
   bool get isError => errorMessage != null;
@@ -60,11 +71,13 @@ class ExtractionResult {
       'extractionMethod': extractionMethod,
     };
     if (pageCount != null) meta['pageCount'] = pageCount;
+    if (pagesWithoutText.isNotEmpty) meta['pagesWithoutText'] = pagesWithoutText;
     if (ocrConfidence != null) meta['ocrConfidence'] = ocrConfidence;
     if (transcriptionConfidence != null) meta['transcriptionConfidence'] = transcriptionConfidence;
     if (durationSeconds != null) meta['durationSeconds'] = durationSeconds;
     if (mimeType != null) meta['mimeType'] = mimeType;
     if (errorMessage != null) meta['errorMessage'] = errorMessage;
+    if (warnings.isNotEmpty) meta['warnings'] = warnings;
     if (errorKind != null) meta['errorKind'] = errorKind!.name;
     if (truncated) {
       meta['truncated'] = true;

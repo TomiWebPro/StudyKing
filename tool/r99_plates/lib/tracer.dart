@@ -5,6 +5,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'outside.dart';
+
 class Rng {
   Rng(int seed) : _s = (seed * 0x9E3779B1 + 0x7F4A7C15) & 0x7FFFFFFF | 1;
   int _s;
@@ -30,11 +32,28 @@ class Hit {
 class Surf {
   double r = 0.5, g = 0.5, b = 0.5;
   double er = 0, eg = 0, eb = 0;
+
+  /// How dull it is, from 0 (a mirror) to 1, how much of the light it throws
+  /// back unchanged when it is looked at straight, and whether it is a metal,
+  /// which colours what it throws back.
+  double rough = _dull, spec = 0.04, metal = 0;
+  static const double _dull = 0.8;
+
   void rgb(double r, double g, double b) {
     this.r = r;
     this.g = g;
     this.b = b;
     er = eg = eb = 0;
+    rough = _dull;
+    spec = 0.04;
+    metal = 0;
+  }
+
+  /// After [rgb], which makes it dull.
+  void shine(double rough, {double spec = 0.04, double metal = 0}) {
+    this.rough = rough;
+    this.spec = spec;
+    this.metal = metal;
   }
 
   void scale(double k) {
@@ -77,6 +96,10 @@ double _hash(int x, int y, int z) {
   return (h & 0xFFFF) / 0xFFFF;
 }
 
+/// [x] from 0 to 1.
+@pragma('vm:prefer-inline')
+double unit(double x) => x < 0 ? 0 : (x > 1 ? 1 : x);
+
 double noise(double x, double y, double z) {
   final xi = x.floor(), yi = y.floor(), zi = z.floor();
   var fx = x - xi, fy = y - yi, fz = z - zi;
@@ -99,6 +122,47 @@ double noise(double x, double y, double z) {
   );
 }
 
+/// Broken stones: how deep inside of one a point is, from 0 at its edge, and a
+/// number that belongs to that stone.
+(double, double) stones(double x, double y, double z) {
+  final xi = x.floor(), yi = y.floor(), zi = z.floor();
+  final fx = x - xi, fy = y - yi, fz = z - zi;
+  var near = 9.0, next = 9.0;
+  var na = 0, nb = 0, nc = 0;
+  // The nearest cells come first, and those too far off to matter are left out.
+  for (var k = 0; k < 3; k++) {
+    final oz = k == 0 ? 0 : 2 * k - 3, c = zi + oz;
+    final wz = oz == 0 ? 0.0 : (oz < 0 ? fz : 1 - fz);
+    if (wz * wz >= next) continue;
+    for (var j = 0; j < 3; j++) {
+      final oy = j == 0 ? 0 : 2 * j - 3, b = yi + oy;
+      final wy = oy == 0 ? 0.0 : (oy < 0 ? fy : 1 - fy);
+      final wide = wz * wz + wy * wy;
+      if (wide >= next) continue;
+      for (var i = 0; i < 3; i++) {
+        final ox = i == 0 ? 0 : 2 * i - 3;
+        final wx = ox == 0 ? 0.0 : (ox < 0 ? fx : 1 - fx);
+        if (wide + wx * wx >= next) continue;
+        final a = xi + ox;
+        final dx = ox + _hash(a, b, c) - fx,
+            dy = oy + _hash(a + 71, b, c) - fy,
+            dz = oz + _hash(a, b + 37, c) - fz;
+        final d = dx * dx + dy * dy + dz * dz;
+        if (d < near) {
+          next = near;
+          near = d;
+          na = a;
+          nb = b;
+          nc = c;
+        } else if (d < next) {
+          next = d;
+        }
+      }
+    }
+  }
+  return (math.sqrt(next) - math.sqrt(near), _hash(na, nb, nc + 19));
+}
+
 double fbm(double x, double y, double z) =>
     noise(x, y, z) * 0.55 +
     noise(x * 2.1, y * 2.1, z * 2.1) * 0.28 +
@@ -108,6 +172,9 @@ abstract class Shape {
   Shape(this.tex);
   final Tex tex;
   bool castsShadow = true;
+
+  /// How deep the grain of its texture is, in metres: what is dark lies lower.
+  double relief = 0.0010;
 
   /// Mirror-like share of the surface (0 = plaster).
   double gloss = 0;
@@ -183,6 +250,20 @@ abstract class Placed extends Shape {
     final c = px * px + py * py + pz * pz - radius * radius;
     if (c > 0 && b > 0) return;
     if (b * b - c < 0) return;
+    turned(px, py, pz, dx, dy, dz, h);
+  }
+
+  /// The same for a ray that is known to meet the sphere around it, from a
+  /// point relative to its middle.
+  void turned(
+    double px,
+    double py,
+    double pz,
+    double dx,
+    double dy,
+    double dz,
+    Hit h,
+  ) {
     final m = rot.m;
     local(
       m[0] * px + m[1] * py + m[2] * pz,
@@ -206,6 +287,10 @@ abstract class Placed extends Shape {
     double nz,
     int face,
   ) {
+    if (h.shadow) {
+      h.shape = this;
+      return;
+    }
     final m = rot.m;
     h
       ..t = t
@@ -220,6 +305,34 @@ abstract class Placed extends Shape {
   }
 }
 
+/// How far an edge is rounded whose thing is [half] thick at most. Only the
+/// light sees it: nothing that is made has an edge without a gleam.
+double _edge(double half) => math.min(0.010, half * 0.4);
+
+/// Edges are where hands have been: the colour is rubbed off there.
+Tex _worn(Tex tex, double hx, double hy, double hz, double wear) {
+  if (wear <= 0 || math.min(hx, math.min(hy, hz)) < 0.004) return tex;
+  return (x, y, z, f, o) {
+    tex(x, y, z, f, o);
+    if (o.er + o.eg + o.eb > 0) return;
+    final dx = f < 2 ? 1.0 : hx - x.abs(),
+        dy = f == 2 || f == 3 ? 1.0 : hy - y.abs(),
+        dz = f > 3 ? 1.0 : hz - z.abs();
+    final d = math.min(dx, math.min(dy, dz));
+    if (d > 0.022) return;
+    final n = fbm(x * 31 + hx * 90, y * 31 + 7, z * 31 + hz * 50);
+    final reach = 0.0035 + 0.036 * math.max(0, n - 0.46);
+    if (d > reach) return;
+    final t = 1 - d / reach, k = wear * t * (0.45 + 0.55 * t);
+    final l = 0.3 * o.r + 0.59 * o.g + 0.11 * o.b;
+    o
+      ..r += (o.r * 0.9 + l * 0.55 + 0.035 - o.r) * k
+      ..g += (o.g * 0.9 + l * 0.55 + 0.031 - o.g) * k
+      ..b += (o.b * 0.9 + l * 0.55 + 0.025 - o.b) * k
+      ..rough += (0.62 - o.rough) * k * 0.5;
+  };
+}
+
 class Box extends Placed {
   Box(
     Tex tex,
@@ -230,8 +343,10 @@ class Box extends Placed {
     this.hy,
     this.hz, {
     Rot? rot,
+    double wear = 0.75,
+    this.sharp = false,
   }) : super(
-         tex,
+         _worn(tex, hx, hy, hz, wear),
          cx,
          cy,
          cz,
@@ -239,6 +354,24 @@ class Box extends Placed {
          math.sqrt(hx * hx + hy * hy + hz * hz) + 1e-4,
        );
   final double hx, hy, hz;
+
+  /// One of many that make up a longer thing: its ends are no edges.
+  final bool sharp;
+
+  @override
+  void hit(
+    double ox,
+    double oy,
+    double oz,
+    double dx,
+    double dy,
+    double dz,
+    Hit h,
+  ) {
+    // Long things along the floor have a sphere around them that is of no use.
+    if (hx > 4 && dy >= 0 && oy > cy + hy + hz) return;
+    super.hit(ox, oy, oz, dx, dy, dz, h);
+  }
 
   @override
   void local(
@@ -288,17 +421,22 @@ class Box extends Placed {
     final x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
     final s = (ax == 0 ? dx : (ax == 1 ? dy : dz)) > 0 ? -1.0 : 1.0;
     final out = inside ? -s : s;
-    put(
-      h,
-      t,
-      x,
-      y,
-      z, //
-      ax == 0 ? s : 0,
-      ax == 1 ? s : 0,
-      ax == 2 ? s : 0,
-      ax * 2 + (out > 0 ? 0 : 1),
-    );
+    var nx = ax == 0 ? s : 0.0, ny = ax == 1 ? s : 0.0, nz = ax == 2 ? s : 0.0;
+    if (!inside && !sharp && !h.shadow) {
+      // Towards an edge the face turns to the one beyond it.
+      final e = _edge(math.min(hx, math.min(hy, hz)));
+      final qx = (e - hx + x.abs()) / e,
+          qy = (e - hy + y.abs()) / e,
+          qz = (e - hz + z.abs()) / e;
+      if (ax != 0 && qx > 0) nx = x.sign * qx;
+      if (ax != 1 && qy > 0) ny = y.sign * qy;
+      if (ax != 2 && qz > 0) nz = z.sign * qz;
+      final l = math.sqrt(nx * nx + ny * ny + nz * nz);
+      nx /= l;
+      ny /= l;
+      nz /= l;
+    }
+    put(h, t, x, y, z, nx, ny, nz, ax * 2 + (out > 0 ? 0 : 1));
   }
 }
 
@@ -353,6 +491,9 @@ class Frustum extends Placed {
         final l = math.sqrt(x * x + z * z);
         if (l < 1e-9) continue;
         var nx = x / l, ny = -k, nz = z / l;
+        final e = _edge(math.min(h2, math.max(r0, r1)));
+        final over = (e - h2 + y.abs()) / e;
+        if (over > 0) ny += y.sign * over;
         final n = math.sqrt(nx * nx + ny * ny + nz * nz);
         nx /= n;
         ny /= n;
@@ -373,8 +514,22 @@ class Frustum extends Placed {
         final t = (cap - oy) / dy;
         if (t < 1e-5 || t >= h.t) continue;
         final x = ox + dx * t, z = oz + dz * t;
-        if (x * x + z * z > r * r) continue;
-        put(h, t, x, cap, z, 0, dy > 0 ? -1 : 1, 0, i + 1);
+        final q = math.sqrt(x * x + z * z);
+        if (q > r) continue;
+        final e = _edge(math.min(h2, r));
+        final over = math.max(0.0, (e - r + q) / e);
+        final l = math.sqrt(1 + over * over) * math.max(q, 1e-9);
+        put(
+          h,
+          t,
+          x,
+          cap,
+          z,
+          x * over / l,
+          (dy > 0 ? -1 : 1) * q.clamp(1e-9, 1e9) / l,
+          z * over / l,
+          i + 1,
+        );
       }
     }
   }
@@ -425,6 +580,9 @@ class Convex extends Placed {
   }) : _p = Float64List.fromList([for (final p in planes) ..._unit(p)]),
        super(tex, cx, cy, cz, rot ?? Rot(), radius);
   final Float64List _p;
+
+  /// Its faces, four numbers each: which way they look and how far out.
+  Float64List get planes => _p;
 
   /// How far a local point is outside the nearest face.
   double distance(double x, double y, double z) {
@@ -479,17 +637,28 @@ class Convex extends Placed {
       s = -1;
     }
     if (t < 1e-5 || t >= h.t) return;
-    put(
-      h,
-      t,
-      ox + dx * t,
-      oy + dy * t,
-      oz + dz * t, //
-      s * _p[f],
-      s * _p[f + 1],
-      s * _p[f + 2],
-      f ~/ 4,
-    );
+    final x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
+    var nx = _p[f], ny = _p[f + 1], nz = _p[f + 2];
+    if (!h.shadow) {
+      final e = _edge(radius * 0.1);
+      final ax = nx, ay = ny, az = nz;
+      for (var i = 0; i < _p.length; i += 4) {
+        if (i == f) continue;
+        final d = _p[i + 3] - _p[i] * x - _p[i + 1] * y - _p[i + 2] * z;
+        if (d >= e || _p[i] * ax + _p[i + 1] * ay + _p[i + 2] * az > 0.95) {
+          continue;
+        }
+        final k = 1 - d / e;
+        nx += _p[i] * k;
+        ny += _p[i + 1] * k;
+        nz += _p[i + 2] * k;
+      }
+      final l = math.sqrt(nx * nx + ny * ny + nz * nz);
+      nx /= l;
+      ny /= l;
+      nz /= l;
+    }
+    put(h, t, x, y, z, s * nx, s * ny, s * nz, f ~/ 4);
   }
 }
 
@@ -518,7 +687,7 @@ class Field extends Placed {
   ) {
     final b = ox * dx + oy * dy + oz * dz;
     final c = ox * ox + oy * oy + oz * oz - radius * radius;
-    final q = math.sqrt(math.max(0, b * b - c));
+    final q = math.sqrt(math.max(0.0, b * b - c));
     var t = math.max(1e-4, -b - q);
     final end = math.min(h.t, -b + q);
     final start = sdf(ox + dx * t, oy + dy * t, oz + dz * t);
@@ -527,7 +696,7 @@ class Field extends Placed {
       final x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
       final d = sdf(x, y, z) * sign;
       if (d < 4e-4 && t > 2e-3) {
-        const e = 6e-4;
+        final e = this is Glass ? 6e-3 : 6e-4;
         var nx = sdf(x + e, y, z) - sdf(x - e, y, z);
         var ny = sdf(x, y + e, z) - sdf(x, y - e, z);
         var nz = sdf(x, y, z + e) - sdf(x, y, z - e);
@@ -599,6 +768,10 @@ class WindowWall extends Shape {
     }
     final tb = dz < 0 ? (-RoomSpec.depth - oz) / dz : -oz / dz;
     if (RoomSpec.inArch(ox + dx * tb, oy + dy * tb)) return;
+    if (h.shadow && ta >= 1e-5 && tb < h.t) {
+      h.shape = this;
+      return;
+    }
     var lo = ta, hi = tb;
     for (var i = 0; i < 24; i++) {
       final m = (lo + hi) / 2;
@@ -617,7 +790,7 @@ class WindowWall extends Shape {
       final l = math.sqrt(nx * nx + ny * ny);
       nx /= l;
       ny /= l;
-    } else if (y - RoomSpec.sill < 0.004) {
+    } else if (y - RoomSpec.sill < 1e-5) {
       ny = 1;
     } else {
       nx = x > RoomSpec.wx ? -1 : 1;
@@ -684,7 +857,10 @@ class Look {
     required this.spot,
     required this.spotCos,
     required this.spotEdge,
-    required this.city,
+    required this.hour,
+    this.pane = 9,
+    this.spotSize = 0.22,
+    this.fall = 0,
   });
 
   /// Direction towards the sun or moon.
@@ -699,8 +875,45 @@ class Look {
   final double spotCos;
   final double spotEdge;
 
-  /// What stands outside: x in -1..1 across the window, y in 0..1 up it.
-  final void Function(double x, double y, Surf out) city;
+  /// The light over the town outside.
+  final Hour hour;
+
+  /// How bright the window behind the viewer is in what mirrors it.
+  final double pane;
+
+  /// How wide the lamp is, in metres.
+  final double spotSize;
+
+  /// How much less light there is on the far left.
+  final double fall;
+}
+
+extension Lights on Look {
+  /// The same light without some of it. An [open] lamp shines to all sides.
+  Look only({
+    bool moon = false,
+    bool rest = false,
+    bool lamp = false,
+    bool open = false,
+  }) {
+    const none = [0.0, 0.0, 0.0];
+    return Look(
+      sunDir: sunDir,
+      sun: moon ? sun : none,
+      sunSoft: sunSoft,
+      sky: rest ? sky : none,
+      ambient: rest ? ambient : none,
+      spotFrom: spotFrom,
+      spotAt: spotAt,
+      spot: lamp ? spot : none,
+      spotCos: open ? -2 : spotCos,
+      spotEdge: spotEdge,
+      hour: hour,
+      pane: pane,
+      spotSize: spotSize,
+      fall: fall,
+    );
+  }
 }
 
 class Scene {
@@ -722,7 +935,19 @@ class Camera {
 }
 
 class Tracer {
-  Tracer(this.scene, int seed) : rng = Rng(seed) {
+  /// The camera sees only the shapes of [shown], if they are given. The others
+  /// still throw their shadows. Without [bounce] light goes one way only. What
+  /// it sees gets its light straight from [near] and not from all lights of
+  /// the scene, if that is given.
+  Tracer(
+    this.scene,
+    int seed, {
+    List<Shape>? shown,
+    Look? near,
+    this.bounce = true,
+  }) : rng = Rng(seed),
+       shown = shown ?? scene.shapes,
+       near = near ?? scene.look {
     final l = scene.look;
     final d = [for (var i = 0; i < 3; i++) l.spotAt[i] - l.spotFrom[i]];
     final n = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -738,6 +963,12 @@ class Tracer {
 
   final Scene scene;
   final Rng rng;
+  final List<Shape> shown;
+  final Look near;
+  final bool bounce;
+
+  /// What the last sample saw first, but for glass.
+  Shape? first;
   late final double _sx, _sy, _sz, _lx, _ly, _lz;
 
   final Hit _h = Hit(), _h2 = Hit(), _sh = Hit();
@@ -750,6 +981,94 @@ class Tracer {
   /// What the first surface was like: its colour, its own light, its normal
   /// and how far away it was. The denoiser keeps edges with these.
   final Float64List seen = Float64List(10);
+
+  // The first surface as light glances off it: the way to the eye, how dull
+  // it is, and the colour of what it throws back.
+  double _vx = 0, _vy = 0, _vz = 0, _dull = 0;
+  double _fr = 0, _fg = 0, _fb = 0;
+
+  /// What glints on the glass in front.
+  double _gr = 0, _gg = 0, _gb = 0;
+
+  /// The gleam of light from [lx], [ly], [lz], pi times what comes back of it
+  /// but for the colour. [fresnel] is how much whiter it is at this angle.
+  double _gleam(
+    double nx,
+    double ny,
+    double nz,
+    double lx,
+    double ly,
+    double lz,
+    double dull,
+  ) {
+    var hx = lx + _vx, hy = ly + _vy, hz = lz + _vz;
+    final l = math.sqrt(hx * hx + hy * hy + hz * hz) + 1e-9;
+    hx /= l;
+    hy /= l;
+    hz /= l;
+    final nh = nx * hx + ny * hy + nz * hz;
+    if (nh <= 0) return 0;
+    final lh = math.max(0.0, lx * hx + ly * hy + lz * hz);
+    final a = dull * dull, a2 = a * a;
+    final d = nh * nh * (a2 - 1) + 1;
+    final w = 1 - lh, w2 = w * w;
+    _white = w2 * w2 * w;
+    return math.min(
+      24,
+      a2 / (d * d) / (4 * math.max(0.1, lh * lh) * (dull + 0.5)),
+    );
+  }
+
+  double _white = 0;
+
+  // How much of the light from [dx], [dy], [dz] a grain catches. Where light
+  // only grazes a surface its bumps lie in each other's shadow, and it is lit
+  // as if it were smooth.
+  @pragma('vm:prefer-inline')
+  double _catches(
+    double nx,
+    double ny,
+    double nz,
+    double dx,
+    double dy,
+    double dz,
+  ) {
+    final c = nx * dx + ny * dy + nz * dz;
+    if (_dull <= 0) return c;
+    final flat = _gx * dx + _gy * dy + _gz * dz;
+    return flat <= 0 ? 0 : flat + (c - flat) * math.min(1.0, flat * 1.8);
+  }
+
+  // Adds light of the strength [kr], [kg], [kb] from [dx], [dy], [dz] that
+  // falls on the colour [r], [g], [b]. A wide light needs no lobe sharper than
+  // itself, [least], which chance would hardly ever hit.
+  void _add(
+    double r,
+    double g,
+    double b,
+    double nx,
+    double ny,
+    double nz,
+    double kr,
+    double kg,
+    double kb,
+    double dx,
+    double dy,
+    double dz,
+    double least,
+  ) {
+    if (_dull <= 0) {
+      lr += r * kr;
+      lg += g * kg;
+      lb += b * kb;
+      return;
+    }
+    final s = _gleam(nx, ny, nz, dx, dy, dz, math.max(_dull, least));
+    final w = _white;
+    lr += (r + s * (_fr + (1 - _fr) * w)) * kr;
+    lg += (g + s * (_fg + (1 - _fg) * w)) * kg;
+    lb += (b + s * (_fb + (1 - _fb) * w)) * kb;
+  }
 
   void _see(Surf s, double nx, double ny, double nz, double far) {
     seen[0] = s.r;
@@ -771,12 +1090,13 @@ class Tracer {
     double dx,
     double dy,
     double dz,
-    Hit h,
-  ) {
+    Hit h, [
+    List<Shape>? of,
+  ]) {
     h
       ..t = 1e30
       ..shape = null;
-    final shapes = scene.shapes;
+    final shapes = of ?? scene.shapes;
     for (var i = 0; i < shapes.length; i++) {
       shapes[i].hit(ox, oy, oz, dx, dy, dz, h);
     }
@@ -804,8 +1124,9 @@ class Tracer {
     return false;
   }
 
-  /// Light arriving at a diffuse point, added to lr/lg/lb times [k].
+  /// The light of [look] at a diffuse point, added to lr/lg/lb.
   void _direct(
+    Look look,
     double x,
     double y,
     double z,
@@ -816,27 +1137,42 @@ class Tracer {
     double g,
     double b,
   ) {
-    final look = scene.look;
     final px = x + nx * 2e-3, py = y + ny * 2e-3, pz = z + nz * 2e-3;
 
     // Moon or sun, through the window.
     if (look.sun[0] + look.sun[2] > 0) {
-      final dx = _lx + (rng.next() - 0.5) * look.sunSoft;
-      final dy = _ly + (rng.next() - 0.5) * look.sunSoft;
+      _even(0);
+      final a = _evenA, e = _evenB;
+      final dx = _lx + (a - 0.5) * look.sunSoft;
+      final dy = _ly + (e - 0.5) * look.sunSoft;
       final dz = _lz + (rng.next() - 0.5) * look.sunSoft;
-      final c = nx * dx + ny * dy + nz * dz;
+      final c = _catches(nx, ny, nz, dx, dy, dz);
       if (c > 0 && !_blocked(px, py, pz, dx, dy, dz, 1e29)) {
-        lr += r * look.sun[0] * c;
-        lg += g * look.sun[1] * c;
-        lb += b * look.sun[2] * c;
+        _add(
+          r,
+          g,
+          b,
+          nx,
+          ny,
+          nz, //
+          look.sun[0] * c,
+          look.sun[1] * c,
+          look.sun[2] * c,
+          _lx,
+          _ly,
+          _lz,
+          0.3,
+        );
       }
     }
 
     // The sky, sampled as a glowing pane.
     {
-      final wx = RoomSpec.wx + (rng.next() * 2 - 1) * RoomSpec.r;
+      _even(1);
+      final a = _evenA, e = _evenB;
+      final wx = RoomSpec.wx + (a * 2 - 1) * RoomSpec.r;
       const h = RoomSpec.spring + RoomSpec.r - RoomSpec.sill;
-      final wy = RoomSpec.sill + rng.next() * h;
+      final wy = RoomSpec.sill + e * h;
       if (RoomSpec.inArch(wx, wy)) {
         var dx = wx - px, dy = wy - py, dz = -RoomSpec.depth - 0.01 - pz;
         final d2 = dx * dx + dy * dy + dz * dz;
@@ -844,20 +1180,36 @@ class Tracer {
         dx /= d;
         dy /= d;
         dz /= d;
-        final c = nx * dx + ny * dy + nz * dz;
+        final c = _catches(nx, ny, nz, dx, dy, dz);
         if (c > 0 && dz < 0 && !_blocked(px, py, pz, dx, dy, dz, d - 1e-3)) {
-          final k = c * -dz * (2 * RoomSpec.r * h) / (d2 * math.pi);
-          lr += r * look.sky[0] * k;
-          lg += g * look.sky[1] * k;
-          lb += b * look.sky[2] * k;
+          // Right at the pane the sky is no brighter than the sky.
+          final k =
+              c * -dz * (2 * RoomSpec.r * h) / (math.max(d2, 0.35) * math.pi);
+          _add(
+            r,
+            g,
+            b,
+            nx,
+            ny,
+            nz, //
+            look.sky[0] * k,
+            look.sky[1] * k,
+            look.sky[2] * k,
+            dx,
+            dy,
+            dz,
+            0.5,
+          );
         }
       }
     }
 
-    // A theatre lamp from the side of the audience.
+    // A theatre lamp from the side of the audience, or by day the window there.
     if (look.spot[0] > 0) {
-      final sx = look.spotFrom[0] + (rng.next() - 0.5) * 0.22;
-      final sy = look.spotFrom[1] + (rng.next() - 0.5) * 0.22;
+      _even(2);
+      final a = _evenA, e = _evenB;
+      final sx = look.spotFrom[0] + (a - 0.5) * look.spotSize;
+      final sy = look.spotFrom[1] + (e - 0.5) * look.spotSize;
       final sz = look.spotFrom[2] + (rng.next() - 0.5) * 0.22;
       var dx = sx - px, dy = sy - py, dz = sz - pz;
       final d2 = dx * dx + dy * dy + dz * dz;
@@ -865,7 +1217,7 @@ class Tracer {
       dx /= d;
       dy /= d;
       dz /= d;
-      final c = nx * dx + ny * dy + nz * dz;
+      final c = _catches(nx, ny, nz, dx, dy, dz);
       if (c > 0) {
         final a = -(dx * _sx + dy * _sy + dz * _sz);
         var f = (a - look.spotCos) / look.spotEdge;
@@ -874,9 +1226,21 @@ class Tracer {
           f = f * f * (3 - 2 * f);
           if (!_blocked(px, py, pz, dx, dy, dz, d - 1e-3)) {
             final k = c * f / d2;
-            lr += r * look.spot[0] * k;
-            lg += g * look.spot[1] * k;
-            lb += b * look.spot[2] * k;
+            _add(
+              r,
+              g,
+              b,
+              nx,
+              ny,
+              nz, //
+              look.spot[0] * k,
+              look.spot[1] * k,
+              look.spot[2] * k,
+              dx,
+              dy,
+              dz,
+              0,
+            );
           }
         }
       }
@@ -906,15 +1270,58 @@ class Tracer {
           q.v[0] * q.v[0] + q.v[1] * q.v[1] + q.v[2] * q.v[2],
         );
         final k = c * cl * 4 * ul * vl * rects.length / (d2 * math.pi);
-        lr += r * q.power.r * k;
-        lg += g * q.power.g * k;
-        lb += b * q.power.b * k;
+        _add(
+          r,
+          g,
+          b,
+          nx,
+          ny,
+          nz, //
+          q.power.r * k,
+          q.power.g * k,
+          q.power.b * k,
+          dx,
+          dy,
+          dz,
+          0,
+        );
       }
     }
   }
 
-  void sample(double u, double v, double aspect) {
+  /// Two numbers from 0 to 1 for the light [which]. Over the samples of one
+  /// pixel they cover it evenly, which chance alone does not.
+  void _even(int which) {
+    // Light on the way to the first surface has numbers of its own.
+    final k = which * 2 + (_dull > 0 ? 0 : 6);
+    final a = _starts[k] + _count * 0.7548776662,
+        b = _starts[k + 1] + _count * 0.5698402910;
+    _evenA = a - a.floorToDouble();
+    _evenB = b - b.floorToDouble();
+  }
+
+  double _evenA = 0, _evenB = 0;
+
+  final Float64List _starts = Float64List(12);
+  int _count = 0;
+
+  /// The geometry under the grain.
+  double _gx = 0, _gy = 0, _gz = 0;
+
+  /// Begins another pixel, with the numbers of [other] if the two share it.
+  void begin([Tracer? other]) {
+    _count = 0;
+    for (var i = 0; i < _starts.length; i++) {
+      _starts[i] = other == null ? rng.next() : other._starts[i];
+    }
+  }
+
+  /// Follows one ray, the [index]th of its pixel or the next one.
+  void sample(double u, double v, double aspect, [int? index]) {
+    _count = index ?? _count + 1;
     lr = lg = lb = 0;
+    _gr = _gg = _gb = 0;
+    _dull = 0;
     glassy = false;
     final tx = Camera.ex + (u - 0.5) * Camera.height * aspect;
     final ty = Camera.cy + (0.5 - v) * Camera.height;
@@ -928,17 +1335,17 @@ class Tracer {
 
     // Glass in front of the subject: at most a few thin crossings.
     for (var depth = 0; depth < 6; depth++) {
-      _trace(ox, oy, oz, dx, dy, dz, _h);
-      final shape = _h.shape;
+      _trace(ox, oy, oz, dx, dy, dz, _h, shown);
+      final shape = first = _h.shape;
       if (shape == null) {
         _outside(ox, oy, oz, dx, dy, dz);
         _s
           ..rgb(0, 0, 0)
           ..glow(lr, lg, lb);
         _see(_s, 0, 0, 0, 20);
-        lr *= tr;
-        lg *= tg;
-        lb *= tb;
+        lr = lr * tr + _gr;
+        lg = lg * tg + _gg;
+        lb = lb * tb + _gb;
         return;
       }
       if (shape is Glass) {
@@ -947,6 +1354,7 @@ class Tracer {
         final f = 0.03 + 0.97 * math.pow(1 - c, 5);
         final hx = ox + dx * _h.t, hy = oy + dy * _h.t, hz = oz + dz * _h.t;
         final nx = _h.nx, ny = _h.ny, nz = _h.nz;
+        _glint(hx, hy, hz, nx, ny, nz, dx, dy, dz, tr);
         if (rng.next() < f) {
           final k = 2 * (dx * nx + dy * ny + dz * nz);
           dx -= k * nx;
@@ -973,29 +1381,55 @@ class Tracer {
     }
 
     final x = ox + dx * _h.t, y = oy + dy * _h.t, z = oz + dz * _h.t;
-    final nx = _h.nx, ny = _h.ny, nz = _h.nz;
     final shape = _h.shape!;
     _s.rgb(0.5, 0.5, 0.5);
     shape.tex(_h.lx, _h.ly, _h.lz, _h.face, _s);
+    _gx = _h.nx;
+    _gy = _h.ny;
+    _gz = _h.nz;
+    // From the side the bumps are smaller than a pixel, and even out.
+    _bump(shape, unit((-(dx * _gx + dy * _gy + dz * _gz) - 0.12) * 2));
+    final nx = _h.nx, ny = _h.ny, nz = _h.nz;
     _see(_s, nx, ny, nz, 7.5 - z);
     lr = _s.er;
     lg = _s.eg;
     lb = _s.eb;
-    final r = _s.r, g = _s.g, b = _s.b;
-    _direct(x, y, z, nx, ny, nz, r, g, b);
+    // A metal has no colour under its gleam, but for the dirt on it.
+    final own = 1 - 0.72 * _s.metal, m = _s.metal, f0 = _s.spec * (1 - m);
+    final r = _s.r * own, g = _s.g * own, b = _s.b * own;
+    _vx = -dx;
+    _vy = -dy;
+    _vz = -dz;
+    _dull = _s.rough;
+    _fr = f0 + _s.r * m;
+    _fg = f0 + _s.g * m;
+    _fb = f0 + _s.b * m;
+    _direct(near, x, y, z, nx, ny, nz, r, g, b);
+    final dull = _dull;
+    _dull = 0;
+    if (!bounce) {
+      lr = lr * tr + _gr;
+      lg = lg * tg + _gg;
+      lb = lb * tb + _gb;
+      return;
+    }
 
     // One bounce, which is what fills the shadows with the room's own colour.
-    final gloss = shape.gloss;
+    final gloss = dull < 0.55;
+    var mirrors = false;
     double bx, by, bz;
     var br = r, bg = g, bb = b;
-    if (gloss > 0 && rng.next() < 0.5) {
-      final k = 2 * (dx * nx + dy * ny + dz * nz);
-      bx = dx - k * nx + (rng.next() - 0.5) * 0.12;
-      by = dy - k * ny + (rng.next() - 0.5) * 0.12;
-      bz = dz - k * nz + (rng.next() - 0.5) * 0.12;
-      final c = 1 - (dx * nx + dy * ny + dz * nz).abs();
-      final f = 2 * gloss * (0.25 + 0.75 * c * c * c);
-      br = bg = bb = f;
+    if (gloss && rng.next() < 0.5) {
+      mirrors = true;
+      final k = 2 * (dx * nx + dy * ny + dz * nz), wide = 1.7 * dull * dull;
+      bx = dx - k * nx + (rng.next() - 0.5) * wide;
+      by = dy - k * ny + (rng.next() - 0.5) * wide;
+      bz = dz - k * nz + (rng.next() - 0.5) * wide;
+      final c = 1 - (dx * nx + dy * ny + dz * nz).abs(), c2 = c * c;
+      final w = c2 * c2 * c * (1 - dull);
+      br = 2 * (_fr + (1 - _fr) * w);
+      bg = 2 * (_fg + (1 - _fg) * w);
+      bb = 2 * (_fb + (1 - _fb) * w);
     } else {
       final a = 2 * math.pi * rng.next();
       final q = rng.next();
@@ -1013,7 +1447,7 @@ class Tracer {
       bx = tx * ca + sx * sa + nx * w;
       by = tyy * ca + sy * sa + ny * w;
       bz = tz * ca + sz * sa + nz * w;
-      if (gloss > 0) {
+      if (gloss) {
         br *= 2;
         bg *= 2;
         bb *= 2;
@@ -1023,20 +1457,28 @@ class Tracer {
     bx /= bl;
     by /= bl;
     bz /= bl;
-    final amb = scene.look.ambient;
+    // By day it comes from windows on the right behind the viewer.
+    final far = unit((x + 3.4) / 4.6);
+    final fall = 1 - scene.look.fall * (1 - far * far * (3 - 2 * far));
+    final ambient = scene.look.ambient;
+    final ambR = ambient[0] * fall,
+        ambG = ambient[1] * fall,
+        ambB = ambient[2] * fall;
     _trace(x + nx * 2e-3, y + ny * 2e-3, z + nz * 2e-3, bx, by, bz, _h2);
     final s2 = _h2.shape;
     if (s2 == null || s2 is Glass) {
       if (bz > 0 || s2 is Glass) {
-        lr += br * amb[0];
-        lg += bg * amb[1];
-        lb += bb * amb[2];
+        final k = mirrors ? _studio(bx, by, bz) : 1.0;
+        lr += br * ambR * k;
+        lg += bg * ambG * k;
+        lb += bb * ambB * k;
       }
     } else {
       _s2.rgb(0.5, 0.5, 0.5);
       s2.tex(_h2.lx, _h2.ly, _h2.lz, _h2.face, _s2);
       final qx = x + bx * _h2.t, qy = y + by * _h2.t, qz = z + bz * _h2.t;
       _direct(
+        scene.look,
         qx,
         qy,
         qz,
@@ -1047,14 +1489,151 @@ class Tracer {
         bg * _s2.g,
         bb * _s2.b,
       );
-      lr += br * _s2.r * amb[0] * 0.55;
-      lg += bg * _s2.g * amb[1] * 0.55;
-      lb += bb * _s2.b * amb[2] * 0.55;
+      lr += br * _s2.r * ambR * 0.55;
+      lg += bg * _s2.g * ambG * 0.55;
+      lb += bb * _s2.b * ambB * 0.55;
     }
-    lr *= tr;
-    lg *= tg;
-    lb *= tb;
+    lr = lr * tr + _gr;
+    lg = lg * tg + _gg;
+    lb = lb * tb + _gb;
   }
+
+  /// What a smooth thing mirrors of the room behind the viewer, as a multiple
+  /// of the light there on the whole: a tall window with a curtain on the
+  /// left, a dark floor, dark furniture and a paler wall between them.
+  double _studio(double x, double y, double z) {
+    double band(double v, double at, double half, double soft) {
+      final t = unit((half - (v - at).abs()) / soft + 0.5);
+      return t * t * (3 - 2 * t);
+    }
+
+    final turn = math.atan2(x, z), up = y / math.sqrt(x * x + z * z + 1e-6);
+    final pane =
+        band(turn, -0.62, 0.13, 0.05) * band(up, 0.42, 0.55, 0.12) +
+        0.35 * band(turn, 0.85, 0.05, 0.05) * band(up, 0.3, 0.5, 0.15);
+    final wall = 0.10 + 0.85 * band(up, 0.75, 0.6, 0.5);
+    return wall + pane * scene.look.pane;
+  }
+
+  /// Turns the normal of the first surface as its grain does.
+  void _bump(Shape shape, double seen) {
+    final h = _h, relief = shape.relief * seen;
+    if (relief <= 0 || _s.er + _s.eg + _s.eb > 0) return;
+    const step = 0.0032;
+    double tone(Surf s) => math.log(0.3 * s.r + 0.59 * s.g + 0.11 * s.b + 0.02);
+    final nx = h.nx, ny = h.ny, nz = h.nz;
+    final flat = nx.abs() > 0.7;
+    var ax = flat ? 0.0 : 1.0, ay = flat ? 1.0 : 0.0, az = 0.0;
+    final d = ax * nx + ay * ny;
+    ax -= d * nx;
+    ay -= d * ny;
+    az -= d * nz;
+    final l = math.sqrt(ax * ax + ay * ay + az * az);
+    ax /= l;
+    ay /= l;
+    az /= l;
+    final bx = ny * az - nz * ay,
+        by = nz * ax - nx * az,
+        bz = nx * ay - ny * ax;
+    final here = tone(_s);
+    double rise(double x, double y, double z) {
+      var u = x * step, v = y * step, w = z * step;
+      if (shape is Placed) {
+        final m = shape.rot.m, a = u, b = v, c = w;
+        u = m[0] * a + m[1] * b + m[2] * c;
+        v = m[3] * a + m[4] * b + m[5] * c;
+        w = m[6] * a + m[7] * b + m[8] * c;
+      }
+      _c.rgb(0.5, 0.5, 0.5);
+      shape.tex(h.lx + u, h.ly + v, h.lz + w, h.face, _c);
+      final up = (tone(_c) - here) * relief / step, most = 0.2 * seen;
+      return up < -most ? -most : (up > most ? most : up);
+    }
+
+    final p = rise(ax, ay, az), q = rise(bx, by, bz);
+    final mx = nx - p * ax - q * bx,
+        my = ny - p * ay - q * by,
+        mz = nz - p * az - q * bz;
+    final k = math.sqrt(mx * mx + my * my + mz * mz);
+    h
+      ..nx = mx / k
+      ..ny = my / k
+      ..nz = mz / k;
+  }
+
+  /// The lamp and the moon, or the sun, on a clear surface.
+  void _glint(
+    double x,
+    double y,
+    double z,
+    double nx,
+    double ny,
+    double nz,
+    double dx,
+    double dy,
+    double dz,
+    double through,
+  ) {
+    _vx = -dx;
+    _vy = -dy;
+    _vz = -dz;
+    final look = scene.look;
+    void shine(
+      double lx,
+      double ly,
+      double lz,
+      List<double> power,
+      double far,
+    ) {
+      final c = (nx * lx + ny * ly + nz * lz).abs();
+      final side = nx * lx + ny * ly + nz * lz < 0 ? -1.0 : 1.0;
+      final s =
+          _gleam(nx * side, ny * side, nz * side, lx, ly, lz, 0.24) *
+          (0.04 + 0.96 * _white) *
+          c *
+          through;
+      if (s < 2e-3) return;
+      if (_blocked(
+        x + lx * 0.02,
+        y + ly * 0.02,
+        z + lz * 0.02,
+        lx,
+        ly,
+        lz,
+        far,
+      )) {
+        return;
+      }
+      final k = far > 1e20 ? s : s / (far * far);
+      _gr += power[0] * k;
+      _gg += power[1] * k;
+      _gb += power[2] * k;
+    }
+
+    // The outer face mirrors the window behind the viewer.
+    if (nx * dx + ny * dy + nz * dz < 0) {
+      final k = 2 * (dx * nx + dy * ny + dz * nz);
+      final rx = dx - k * nx, ry = dy - k * ny, rz = dz - k * nz;
+      if (rz > 0) {
+        final c = 1 + k / 2, c2 = c * c;
+        final s =
+            (0.05 + 0.95 * c2 * c2 * c) * through * _studio(rx, ry, rz) * 0.9;
+        _gr += look.ambient[0] * s;
+        _gg += look.ambient[1] * s;
+        _gb += look.ambient[2] * s;
+      }
+    }
+    if (look.sun[0] > 0) shine(_lx, _ly, _lz, look.sun, 1e29);
+    if (look.spot[0] > 0) {
+      final ax = look.spotFrom[0] - x,
+          ay = look.spotFrom[1] - y,
+          az = look.spotFrom[2] - z;
+      final d = math.sqrt(ax * ax + ay * ay + az * az);
+      shine(ax / d, ay / d, az / d, look.spot, d);
+    }
+  }
+
+  static final Outside _outsideHere = Outside.here;
 
   void _outside(
     double ox,
@@ -1065,25 +1644,61 @@ class Tracer {
     double dz,
   ) {
     if (dz >= 0) return;
-    final t = (-RoomSpec.depth - oz) / dz;
-    final x = (ox + dx * t - RoomSpec.wx) / RoomSpec.r;
-    final y =
-        (oy + dy * t - RoomSpec.sill) /
-        (RoomSpec.spring + RoomSpec.r - RoomSpec.sill);
-    _c.rgb(0, 0, 0);
-    scene.look.city(x, y, _c);
-    lr = _c.r;
-    lg = _c.g;
-    lb = _c.b;
+    final t = -oz / dz;
+    final c = _outsideHere.at(ox + dx * t, oy + dy * t, scene.look.hour);
+    lr = c[0];
+    lg = c[1];
+    lb = c[2];
   }
 }
 
 /// Shapes that share a bounding sphere, so most rays skip them all at once.
 class Group extends Shape {
   Group(this.shapes, this.cx, this.cy, this.cz, this.radius)
-    : super((_, _, _, _, _) {});
+    : super((_, _, _, _, _) {}) {
+    for (var i = 0; i < shapes.length; i++) {
+      final s = shapes[i];
+      if (s is! Placed) throw ArgumentError('no middle: ${s.runtimeType}');
+      _own.add(s);
+      _spheres
+        ..[i * 4] = s.cx
+        ..[i * 4 + 1] = s.cy
+        ..[i * 4 + 2] = s.cz
+        ..[i * 4 + 3] = s.radius;
+    }
+    // Neighbours in the list are mostly neighbours in the room.
+    for (var j = 0; j * _few < shapes.length; j++) {
+      final from = j * _few, to = math.min(from + _few, shapes.length);
+      for (var a = 0; a < 3; a++) {
+        var lo = 1e30, hi = -1e30;
+        for (var i = from; i < to; i++) {
+          final at = _spheres[i * 4 + a], r = _spheres[i * 4 + 3];
+          lo = math.min(lo, at - r);
+          hi = math.max(hi, at + r);
+        }
+        _bunches[j * 4 + a] = (lo + hi) / 2;
+      }
+      for (var i = from; i < to; i++) {
+        final x = _spheres[i * 4] - _bunches[j * 4],
+            y = _spheres[i * 4 + 1] - _bunches[j * 4 + 1],
+            z = _spheres[i * 4 + 2] - _bunches[j * 4 + 2];
+        _bunches[j * 4 + 3] = math.max(
+          _bunches[j * 4 + 3],
+          math.sqrt(x * x + y * y + z * z) + _spheres[i * 4 + 3] + 1e-6,
+        );
+      }
+    }
+  }
   final List<Shape> shapes;
   final double cx, cy, cz, radius;
+
+  /// So many shapes share another sphere.
+  static const int _few = 6;
+  final List<Placed> _own = [];
+
+  /// The spheres around the shapes and around each few of them.
+  late final Float64List _spheres = Float64List(shapes.length * 4),
+      _bunches = Float64List((shapes.length / _few).ceil() * 4);
 
   @override
   void hit(
@@ -1099,9 +1714,27 @@ class Group extends Shape {
     final b = px * dx + py * dy + pz * dz;
     final c = px * px + py * py + pz * pz - radius * radius;
     if ((c > 0 && b > 0) || b * b - c < 0) return;
-    for (var i = 0; i < shapes.length; i++) {
-      if (h.shadow && !shapes[i].castsShadow) continue;
-      shapes[i].hit(ox, oy, oz, dx, dy, dz, h);
+    final own = _own, spheres = _spheres, bunches = _bunches;
+    final n = own.length, shadow = h.shadow;
+    for (var from = 0, j = 0; from < n; from += _few, j += 4) {
+      final qx = ox - bunches[j], qy = oy - bunches[j + 1];
+      final qz = oz - bunches[j + 2], s = bunches[j + 3];
+      final e = qx * dx + qy * dy + qz * dz;
+      final f = qx * qx + qy * qy + qz * qz - s * s;
+      if ((f > 0 && e > 0) || e * e - f < 0 || -e - s > h.t) continue;
+      final to = from + _few < n ? from + _few : n;
+      for (var i = from; i < to; i++) {
+        final k = i * 4;
+        final px = ox - spheres[k], py = oy - spheres[k + 1];
+        final pz = oz - spheres[k + 2], r = spheres[k + 3];
+        final b = px * dx + py * dy + pz * dz;
+        final c = px * px + py * py + pz * pz - r * r;
+        if ((c > 0 && b > 0) || b * b - c < 0) continue;
+        final shape = own[i];
+        if (shadow && !shape.castsShadow) continue;
+        shape.turned(px, py, pz, dx, dy, dz, h);
+        if (shadow && h.shape != null) return;
+      }
     }
   }
 }
@@ -1113,8 +1746,12 @@ class Glass extends Field {
     double cy,
     double cz,
     double radius,
-    double Function(double, double, double) sdf,
-  ) : super((_, _, _, _, _) {}, cx, cy, cz, radius, sdf) {
+    double Function(double, double, double) sdf, {
+    this.top = double.infinity,
+  }) : super((_, _, _, _, _) {}, cx, cy, cz, radius, sdf) {
     castsShadow = false;
   }
+
+  /// How far up it is there, from its middle. [sdf] knows that too.
+  final double top;
 }

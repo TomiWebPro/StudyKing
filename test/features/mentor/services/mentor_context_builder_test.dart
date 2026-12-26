@@ -20,7 +20,6 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
-import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
@@ -141,7 +140,7 @@ class _CountingSourceRepo extends _FakeSourceRepo {
   }
 
   @override
-  Future<Result<List<SourceChunkSearchMatch>>> searchChunks(
+  Future<Result<SourceChunkSearchResults>> searchChunks(
     String query,
     String studentId, {
     String? subjectId,
@@ -1144,6 +1143,59 @@ void main() {
         expect(result.data, contains('Aldol Condensation'));
         expect(result.data, contains('p.102-105'));
         expect(result.data, contains('Aldol condensation is a carbon-carbon'));
+      });
+
+      test('injects the matching passage when it sits deep inside a chunk',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals([
+          {'subjectId': 'bio-1', 'subjectTitle': 'Biology'},
+        ]));
+        planner.setScheduledLessons([
+          Session(
+            id: 's1',
+            studentId: 'test-student',
+            subjectId: 'bio-1',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+            tutorMetadata: const TutorMetadata(topicTitle: 'Photosynthesis'),
+          ),
+        ]);
+
+        final sourceRepo = _FakeSourceRepo();
+        final leading = 'BEGIN-MARKER ${'Long introductory passage. ' * 30}';
+        sourceRepo.setSources([
+          Source(
+            id: 'bio-textbook',
+            title: 'Biology Textbook',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            subjectId: 'bio-1',
+            chunks: jsonEncode([
+              {
+                'chunkIndex': 0,
+                'pageStart': 42,
+                'pageEnd': 43,
+                'text': '$leading Photosynthesis converts light energy into '
+                    'chemical energy stored in glucose.${' More detail.' * 20}',
+              },
+            ]),
+          ),
+        ]);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+        );
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // The matched passage is injected even though it is far past the
+        // chunk start...
+        expect(
+          result.data,
+          contains('Photosynthesis converts light energy'),
+        );
+        // ...because the excerpt is windowed around the match.
+        expect(result.data, isNot(contains('BEGIN-MARKER')));
       });
 
       test('non-numeric topicConfidence drops only that header segment, not '

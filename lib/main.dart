@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
@@ -8,17 +9,24 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/log_file_sink.dart';
 import 'core/errors/result.dart';
 import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_ui_style.dart';
+import 'core/theme/n77_style.dart';
+import 'core/theme/r99_han.dart';
 import 'core/theme/r99_style.dart';
+import 'core/theme/room_behind.dart';
 import 'core/widgets/app_messenger.dart';
+import 'core/widgets/n77/n77_nav.dart';
+import 'core/widgets/n77/n77_room.dart';
 import 'core/widgets/r99/r99_conductor.dart';
 import 'core/widgets/r99/r99_cover.dart';
 import 'core/widgets/r99/r99_nav.dart';
@@ -29,6 +37,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
+import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
@@ -40,6 +49,9 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart'
+    show BulkIngestionJob;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -99,15 +111,46 @@ AppStartupState get startupState => _startupStateNotifier.value;
 ValueNotifier<AppStartupState> get startupStateNotifier =>
     _startupStateNotifier;
 
-/// Set when the guarded pre-`runApp` setup in [main] failed (#2268), so
-/// the first frame can render the error state instead of launching an
-/// initialization that is doomed to fail on unopened boxes.
-bool _preRunAppFailed = false;
+/// Runs the pre-`runApp` setup under a guard and a bounded timeout
+/// (#2268, #1435): a failure here must still reach `runApp` so the user
+/// sees the startup error/retry screen instead of a blank window, and the
+/// retry can re-attempt exactly this stage. [hiveInit] is injectable so a
+/// test can drive the throwing path without touching real storage.
+@visibleForTesting
+Future<Result<void>> initializePreRunApp({
+  Future<void> Function()? hiveInit,
+}) async {
+  try {
+    // Persist warn/error logs for release builds (#2285) before anything
+    // else runs, so startup failures leave a trail too. A missing sink is
+    // not fatal: the app keeps running with console-only logging.
+    try {
+      final supportDir =
+          await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+      Logger.configurePersistentSink(
+        LogFileSink(directory: Directory('${supportDir.path}/logs')),
+      );
+    } catch (e, stackTrace) {
+      _mainLogger.w('Persistent log sink unavailable', e, stackTrace);
+    }
 
-/// Startup work the app shell runs after the first frame. Returns a
-/// [Result] so required-resource failures are reported as values, never
-/// as a discarded success.
-typedef StartupInitializer = Future<Result<void>> Function();
+    SecurityConfig.enforceStartupGuards();
+    AppConstants.initialize();
+    await (hiveInit ?? Hive.initFlutter)().timeout(kPreRunAppTimeout);
+    return Result<void>.success(null);
+  } catch (e, stackTrace) {
+    _mainLogger.e('Pre-launch initialization failed', e, stackTrace);
+    return startupFailureFor(e);
+  }
+}
+
+/// Startup work the app shell runs after the first frame. Receives the
+/// shell's guarded settings callback so a run can report freshly loaded
+/// settings; returns a [Result] so required-resource failures are
+/// reported as values, never as a discarded success.
+typedef StartupInitializer = Future<Result<void>> Function({
+  void Function(SettingsBox)? onSettingsLoaded,
+});
 
 /// Cancellation handle for a startup run started by
 /// [runStartupWithTimeout]. Cancelling disarms the timeout timer so it
@@ -127,7 +170,7 @@ class StartupRunHandle {
 /// letting startup hang or die silently (#2268). Pass a [handle] to
 /// disarm the timeout timer when the launching widget is disposed.
 Future<Result<void>> runStartupWithTimeout(
-  StartupInitializer initializer, {
+  Future<Result<void>> Function() initializer, {
   required Duration timeout,
   StartupRunHandle? handle,
 }) async {
@@ -190,6 +233,28 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
     return resolved.languageCode;
   }
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
+}
+
+/// Persists the first-launch detected language and reports the outcome
+/// truthfully (#1434): a failed profile write is logged as an error and
+/// never announced as saved, while a successful write is logged at info
+/// level.
+@visibleForTesting
+Future<void> persistDetectedLanguage(
+  SettingsRepository repository,
+  UserProfile baseProfile,
+  String language,
+) async {
+  final saveProfileResult = await repository.saveProfileData(
+    baseProfile.copyWith(language: language),
+  );
+  if (saveProfileResult.isFailure) {
+    _mainLogger.w(
+      'Failed to auto-save detected language: ${saveProfileResult.error}',
+    );
+  } else {
+    _mainLogger.i('Auto-saved detected language: $language');
+  }
 }
 
 /// Runs one auto-backup check: when the configured interval has elapsed
@@ -301,9 +366,17 @@ Future<void> _performAutoBackupCheck({
       outputDir: BackupDirectory.persistent,
     );
     if (result.isSuccess) {
-      box.put('lastAutoBackupDate', current.toIso8601String());
-      box.put('lastAutoBackupPath', result.data);
-      _mainLogger.i('Auto-backup completed: ${result.data}');
+      // Await both stamp writes (#604): dropped futures hide write errors and
+      // the timestamp might not be persisted before shutdown. Path first:
+      // the date is the due-predicate, so a failed write must leave the next
+      // check due instead of skipping the missing path forever.
+      try {
+        await box.put('lastAutoBackupPath', result.data);
+        await box.put('lastAutoBackupDate', current.toIso8601String());
+        _mainLogger.i('Auto-backup completed: ${result.data}');
+      } catch (e) {
+        _mainLogger.w('Auto-backup timestamp write failed', e);
+      }
     } else {
       _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
@@ -324,41 +397,60 @@ void main() async {
     return true;
   };
 
-  // Guard the pre-runApp setup (#2268): a failure here must still reach
-  // runApp so the user sees the startup error state instead of a blank
-  // window. The timeout keeps a hung storage init from blocking launch.
-  try {
-    SecurityConfig.enforceStartupGuards();
-    AppConstants.initialize();
-    await Hive.initFlutter().timeout(kPreRunAppTimeout);
-  } catch (e, stackTrace) {
-    _mainLogger.e('Pre-launch initialization failed', e, stackTrace);
-    _preRunAppFailed = true;
+  final preRunAppResult = await initializePreRunApp();
+  final preRunAppFailed = preRunAppResult.isFailure;
+  if (preRunAppFailed) {
     _startupStateNotifier.value = AppStartupState.failed;
   }
 
   // Show splash screen immediately; run heavy init after first frame
-  runApp(ProviderScope(child: StudyKingApp()));
+  runApp(ProviderScope(child: StudyKingApp(preRunAppFailed: preRunAppFailed)));
 }
 
-/// Runs the full startup sequence and reports the outcome as a [Result]
-/// (#2268). Required resources (Hive boxes, database, settings) gate
-/// success: a failure in any of them returns [Result.failure] so the
-/// caller keeps the error state instead of rendering the shell on top of
-/// unopened boxes. A [HiveKeyUnavailableException] is rethrown instead of
-/// flattened to a message, so the app shell can read its
-/// [HiveKeyUnavailableException.kind] (#3403). Optional subsystems
-/// (scheduler, locale persistence, secure-storage reads) log their
-/// [Result] failures without failing startup.
-///
-/// [onSettingsLoaded] receives the persisted settings as soon as they are
-/// loaded, so the caller can apply them explicitly to the settings
-/// controller (#1790) instead of relying on provider creation order.
-Future<Result<void>> _runAppInitialization({
-  void Function(SettingsBox)? onSettingsLoaded,
-}) async {
-  SettingsBox? settings;
-  try {
+@visibleForTesting
+typedef StartupRepositoryPair = ({
+  DatabaseService database,
+  SettingsRepository settings,
+});
+
+/// A timeout can leave repository setup in progress. Retry shares that work,
+/// including credential migration, and only the current run installs the
+/// successfully initialized repositories (#3841, #3384).
+@visibleForTesting
+class StartupRepositories {
+  Future<Result<StartupRepositoryPair>>? _initialization;
+  bool _installed = false;
+
+  Future<Result<SettingsRepository>> initialize({
+    required bool Function() isCurrent,
+    @visibleForTesting Future<Result<StartupRepositoryPair>> Function()? prepare,
+  }) async {
+    final initialization = _initialization ??= (prepare ?? _prepare)();
+    Result<StartupRepositoryPair>? result;
+    try {
+      result = await initialization;
+    } finally {
+      // A failure or exception must leave the next Retry free to start over.
+      if (result?.isSuccess != true &&
+          identical(_initialization, initialization)) {
+        _initialization = null;
+      }
+    }
+    if (!isCurrent()) return _supersededStartupResult();
+    if (result.isFailure) {
+      return Result.failure(result.error, errorKind: result.errorKind);
+    }
+    final repositories = result.data!;
+    if (!_installed) {
+      // Publish only after successful init (#1550).
+      initDatabaseService(repositories.database);
+      initSettingsRepository(repositories.settings);
+      _installed = true;
+    }
+    return Result.success(repositories.settings);
+  }
+
+  Future<Result<StartupRepositoryPair>> _prepare() async {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
 
@@ -376,58 +468,97 @@ Future<Result<void>> _runAppInitialization({
     final dbInitResult = await mainDb.init();
     if (dbInitResult.isFailure) {
       _mainLogger.w('Failed to init database: ${dbInitResult.error}');
-      return Result<void>.failure(
+      return Result<StartupRepositoryPair>.failure(
         dbInitResult.error ?? 'Database initialization failed',
       );
     }
-    // Publish the service only after a successful init: installing it first
-    // left the provider handing out a half-initialized DatabaseService on a
-    // failed startup (#1550).
-    initDatabaseService(mainDb);
-
     // Initialize settings repository
     final initSettingsRepo = SettingsRepository();
     final initResult = await initSettingsRepo.init();
     if (initResult.isFailure) {
       _mainLogger.w('Failed to init settings: ${initResult.error}');
-      return Result<void>.failure(
+      return Result<StartupRepositoryPair>.failure(
         initResult.error ?? 'Settings initialization failed',
       );
     }
-    initSettingsRepository(initSettingsRepo);
+    return Result.success((database: mainDb, settings: initSettingsRepo));
+  }
+}
+
+/// Runs the full startup sequence and reports the outcome as a [Result]
+/// (#2268). Required resources (Hive boxes, database, settings) gate
+/// success: a failure in any of them returns [Result.failure] so the
+/// caller keeps the error state instead of rendering the shell on top of
+/// unopened boxes. A [HiveKeyUnavailableException] is rethrown instead of
+/// flattened to a message, so the app shell can read its
+/// [HiveKeyUnavailableException.kind] (#3403). Optional subsystems
+/// (scheduler, locale persistence, secure-storage reads) log their
+/// [Result] failures without failing startup.
+///
+/// [onSettingsLoaded] receives the persisted settings as soon as they are
+/// loaded, so the caller can apply them explicitly to the settings
+/// controller (#1790) instead of relying on provider creation order.
+///
+/// [isCurrent] reports whether this run is still the newest startup run:
+/// a retry supersedes the previous run, and the superseded one must stop
+/// before installing singletons or applying settings (#3384).
+Future<Result<void>> _runAppInitialization({
+  void Function(SettingsBox)? onSettingsLoaded,
+  required bool Function() isCurrent,
+  required StartupRepositories repositories,
+}) async {
+  // A retried startup supersedes this run (#3384): once a newer run has
+  // started, stop before installing singletons or applying settings so
+  // the late run cannot overwrite the fresh run's state.
+  bool superseded() => !isCurrent();
+  SettingsBox? settings;
+  try {
+    final initialized = await repositories.initialize(isCurrent: isCurrent);
+    if (initialized.isFailure) {
+      return Result<void>.failure(initialized.error, errorKind: initialized.errorKind);
+    }
+    final initSettingsRepo = initialized.data!;
+
+    // Restore the model prices learned from catalogs in earlier runs: the
+    // pricing table is process-local, so without this every launch forgot
+    // them and non-built-in models fell back to the meter's default price
+    // (#393). Best-effort: a missing or unreadable entry keeps the defaults.
+    final restoredModelPrices = ModelPricingStore.restore();
+    if (restoredModelPrices > 0) {
+      _mainLogger.d('Restored $restoredModelPrices learned model prices');
+    }
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
 
 
-    // Load saved locale
+    // Load saved locale. Resolved outside the profile read so the #3739
+    // source reconciliation below can still render its reason in the user's
+    // language when the profile cannot be loaded.
+    final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
+    var initialLanguage = AppLocale.fromLocale(deviceLocale)
+        .locale
+        .languageCode;
     try {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
         final profile = initProfileResult.data;
-        final deviceLocale =
-            WidgetsBinding.instance.platformDispatcher.locale;
-        final initialLanguage = resolveInitialLanguageCode(
+        initialLanguage = resolveInitialLanguageCode(
           profile?.language,
           deviceLocale,
         );
+        if (superseded()) return _supersededStartupResult();
         setInitialLanguageCode(initialLanguage);
         if (profile == null || profile.language.normalized.isEmpty) {
           // First launch ("no language chosen yet"): persist the detected
           // device language so it is never re-detected.
           final baseProfile =
               profile ?? UserProfile(id: 'default_profile', name: '');
-          final saveProfileResult = await initSettingsRepo.saveProfileData(
-            baseProfile.copyWith(language: initialLanguage),
+          await persistDetectedLanguage(
+            initSettingsRepo,
+            baseProfile,
+            initialLanguage,
           );
-          if (saveProfileResult.isFailure) {
-            _mainLogger.w(
-              'Failed to auto-save detected language: '
-              '${saveProfileResult.error}',
-            );
-          } else {
-            _mainLogger.w('Auto-saved detected language: $initialLanguage');
-          }
         }
       } else {
         _mainLogger.w('Error loading profile: ${initProfileResult.error}');
@@ -436,13 +567,43 @@ Future<Result<void>> _runAppInitialization({
       _mainLogger.w('Error loading profile locale', e, stackTrace);
     }
 
+    // #3739: a source left mid-processing by a killed process would show
+    // "in progress" forever - no finally path runs on process death and
+    // nothing reads those rows on the next launch. Nothing can still be
+    // processing them at startup, so reconcile them once, here, before the
+    // shell (and any restored prep job) can run: they become failed, which
+    // is exactly the retry affordance the library already renders.
+    final l10n = lookupAppLocalizations(
+      AppLocale.resolveSupportedLocale(initialLanguage),
+    );
+    final interruptedSources = await SourceRepository()
+        .reconcileInterruptedSources(
+          keepSourceIds: Hive.isBoxOpen(HiveBoxNames.bulkIngestionJobs)
+              ? BulkIngestionJob.queuedSourceIds(
+                  Hive.box(HiveBoxNames.bulkIngestionJobs).values,
+                )
+              : const {},
+          reason: l10n.sourceProcessingInterrupted,
+        );
+    if (interruptedSources.isFailure) {
+      _mainLogger.w(
+        'Failed to reconcile interrupted sources: '
+        '${interruptedSources.error}',
+      );
+    } else if ((interruptedSources.data ?? 0) > 0) {
+      _mainLogger.i(
+        'Marked ${interruptedSources.data} interrupted source(s) as failed',
+      );
+    }
+
     // Initialize student ID service. Deliberately NOT recording
     // activity at launch: absence gates (welcome-back banner, plan
     // auto-extension) must measure against the previous session's
     // timestamp. Activity is recorded on app resume, on session
     // completion, and by the periodic in-use heartbeat instead.
     final studentIdService = StudentIdService.shared;
-    await studentIdService.init();
+    final identity = await studentIdService.init();
+    if (identity.isFailure) return identity;
 
     // Load initial settings, reading API keys from secure storage if available
     final settingsResult = await initSettingsRepo.getSettings();
@@ -466,6 +627,7 @@ Future<Result<void>> _runAppInitialization({
     // Hand the loaded settings to the caller, which applies them
     // explicitly to the SettingsController (#1790) so startup settings
     // do not depend on provider creation order.
+    if (superseded()) return _supersededStartupResult();
     onSettingsLoaded?.call(settings);
     final secureKeyResult = await secureApiKeyService.getApiKey();
     if (secureKeyResult.isFailure) {
@@ -487,6 +649,7 @@ Future<Result<void>> _runAppInitialization({
     if (jevKey.isFailure) {
       _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
     }
+    if (superseded()) return _supersededStartupResult();
     _effectiveJevApiKey = ApiCredential.resolve(
       jevKey,
       _effectiveJevApiKey,
@@ -501,6 +664,7 @@ Future<Result<void>> _runAppInitialization({
     );
 
     // Run auto-backup check
+    if (superseded()) return _supersededStartupResult();
     unawaited(_runAutoBackupCheck());
 
     return Result<void>.success(null);
@@ -515,6 +679,12 @@ Future<Result<void>> _runAppInitialization({
     return startupFailureFor(e);
   }
 }
+
+/// Outcome of a startup run that a retry superseded (#3384): the newer run
+/// owns the app state, so the old one stops without surfacing a
+/// user-visible failure.
+Result<T> _supersededStartupResult<T>() =>
+    Result<T>.failure('Superseded by a newer startup run');
 
 /// Maps a startup [error] to the failure [Result] shown on the startup error
 /// screen.
@@ -839,6 +1009,16 @@ class StudyKingApp extends ConsumerStatefulWidget {
   /// failure/timeout paths without touching Hive (#2268).
   final StartupInitializer? startupInitializer;
 
+  /// Re-runs the pre-`runApp` setup when the error screen's retry is pressed
+  /// after that stage failed (#1435); defaults to [initializePreRunApp].
+  final Future<Result<void>> Function()? preRunAppInitializer;
+
+  /// Whether the pre-`runApp` setup (security guards, constants, Hive) has
+  /// already failed for this launch, so the first frame shows the
+  /// error/retry state instead of launching a doomed initialization
+  /// (#1435).
+  final bool preRunAppFailed;
+
   /// Budget for [startupInitializer]; exceeding it lands on
   /// [StartupErrorScreen] instead of hanging on the splash.
   final Duration startupTimeout;
@@ -852,6 +1032,8 @@ class StudyKingApp extends ConsumerStatefulWidget {
   const StudyKingApp({
     super.key,
     this.startupInitializer,
+    this.preRunAppInitializer,
+    this.preRunAppFailed = false,
     this.startupTimeout = kStartupTimeout,
     this.storageResetter,
   });
@@ -865,11 +1047,20 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _providersInited = false;
   bool _initialized = false;
   bool _startupLaunched = false;
-  bool _startupFailed = _preRunAppFailed;
+  bool _preRunAppFailed = false;
+  bool _startupFailed = false;
 
   /// Known soon after the start: the splash then looks like the app will.
   SettingsBox? _splashSettings;
   String? _startupErrorDetail;
+
+  /// Generation of the active startup run (#3384). A retry starts a new run,
+  /// incrementing this so the previous run's late settings callback and
+  /// completion are ignored instead of overwriting the fresh run's state.
+  int _startupGeneration = 0;
+
+  /// A second tap must not repeat pre-launch setup while Retry awaits it.
+  bool _retryingStartup = false;
 
   /// Kind of the last storage-key failure, when there was one: gates the
   /// destructive reset action on [StartupErrorScreen] (#3403).
@@ -892,6 +1083,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// shell then offers the existing backup import (#3403).
   bool _restoreEntryPending = false;
   StartupRunHandle? _startupHandle;
+  var _repositories = StartupRepositories();
   Timer? _autoBackupTimer;
 
   // The single EngagementScheduler owned by engagementSchedulerProvider.
@@ -903,6 +1095,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   @override
   void initState() {
     super.initState();
+    _preRunAppFailed = widget.preRunAppFailed;
+    _startupFailed = _preRunAppFailed;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_preRunAppFailed) {
@@ -915,21 +1109,21 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// (#2268): a failure [Result], a thrown error, or a timeout all land
   /// on [StartupErrorScreen]; only a successful result flips the app to
   /// ready. [_startupLaunched] prevents a second launch from racing the
-  /// first (e.g. a rebuild scheduling another post-frame callback).
+  /// first (e.g. a rebuild scheduling another post-frame callback), and
+  /// [_startupGeneration] marks the run as superseded once a retry starts
+  /// a newer one (#3384).
   void _launchStartup() {
     if (_startupLaunched) return;
     _startupLaunched = true;
+    final generation = ++_startupGeneration;
+    bool isCurrent() => mounted && generation == _startupGeneration;
     _startupStateNotifier.value = AppStartupState.initializing;
 
-    final innerInitializer = widget.startupInitializer ??
-        () => _runAppInitialization(
-              onSettingsLoaded: (settings) {
-                if (!mounted) return;
-                setState(() => _splashSettings = settings);
-                ref
-                    .read(settingsProvider.notifier)
-                    .applyPreloadedSettings(settings);
-              },
+    final StartupInitializer innerInitializer = widget.startupInitializer ??
+        ({onSettingsLoaded}) => _runAppInitialization(
+              onSettingsLoaded: onSettingsLoaded,
+              isCurrent: isCurrent,
+              repositories: _repositories,
             );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
@@ -937,24 +1131,48 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     HiveKeyFailureKind? keyFailureKind;
     Future<Result<void>> initializer() async {
       try {
-        return await innerInitializer();
+        return await innerInitializer(
+          onSettingsLoaded: (settings) {
+            if (!isCurrent()) return;
+            _applySavedLanguage();
+            setState(() => _splashSettings = settings);
+            ref
+                .read(settingsProvider.notifier)
+                .applyPreloadedSettings(settings);
+          },
+        );
       } on HiveKeyUnavailableException catch (e) {
         keyFailureKind = e.kind;
         return Result<void>.failure(e.message);
       }
     }
 
+    _startupHandle?.cancel();
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
-      initializer,
+      () async {
+        final result = await initializer();
+        if (result.isFailure) return result;
+        // #1156: the box-backed LLM core services init is fired by their
+        // synchronous providers; await it here so the shell only flips
+        // ready once it settled, and surface a failed init as a startup
+        // failure instead of running with services that cannot persist.
+        try {
+          await ref.read(llmCoreServicesReadyProvider.future);
+        } catch (error) {
+          final message = error is StateError ? error.message : '$error';
+          return Result<void>.failure(message);
+        }
+        return result;
+      },
       timeout: widget.startupTimeout,
       handle: handle,
     );
     unawaited(
       startupFuture
           .then<void>((result) {
-            if (!mounted) return;
+            if (!isCurrent()) return;
             if (result.isFailure) {
               _mainLogger.w(
                 'Startup initialization failed: ${result.error}',
@@ -967,7 +1185,15 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               });
               return;
             }
+            _applySavedLanguage();
             _startupStateNotifier.value = AppStartupState.ready;
+            // Startup resolves the persisted locale through
+            // SettingsRepository.getProfileData() after the first frame has
+            // already read the device fallback; refresh the single locale
+            // source so the persisted language wins without visiting the
+            // Profile screen.
+            ref.invalidate(localeProvider);
+            _seedProviders();
             setState(() {
               _initialized = true;
               _startupKeyFailureKind = null;
@@ -976,7 +1202,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
           })
           .onError((Object error, StackTrace stackTrace) {
             _mainLogger.w('Startup initialization failed', error, stackTrace);
-            if (!mounted) return;
+            if (!isCurrent()) return;
             _startupStateNotifier.value = AppStartupState.failed;
             setState(() {
               _startupFailed = true;
@@ -986,20 +1212,115 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
   }
 
-  void _retryStartup() {
+  /// The splash is built before the profile is read, and with it
+  /// [localeProvider], from the language of the device. A saved language has
+  /// to be handed over, or it is forgotten at every start (#3339).
+  void _applySavedLanguage() {
+    final code = initialLanguageCode;
+    if (code == null || code.isEmpty) return;
+    ref.read(localeProvider.notifier).state =
+        AppLocale.resolveSupportedLocale(code);
+  }
+
+  Future<void> _retryStartup() async {
     // A reset that outlived its timeout may still be closing and deleting
     // boxes; reopening them now would let the late reset tear the fresh
     // startup down (#3975).
-    if (_pendingStorageReset != null) return;
-    _startupLaunched = false;
-    setState(() {
-      _startupFailed = false;
-      _initialized = false;
-      _startupErrorDetail = null;
-      _startupKeyFailureKind = null;
-      _resetLocalDataFailed = false;
-    });
-    _launchStartup();
+    if (_pendingStorageReset != null || _retryingStartup) return;
+    _retryingStartup = true;
+    try {
+      _startupLaunched = false;
+      // #1156: a failed LLM core init must be re-attempted on retry; without
+      // invalidation the ready provider would replay the cached error.
+      ref.invalidate(llmCoreServicesReadyProvider);
+      setState(() {
+        _startupFailed = false;
+        _initialized = false;
+        _startupErrorDetail = null;
+        _startupKeyFailureKind = null;
+        _resetLocalDataFailed = false;
+      });
+      // A failure before the first frame (security guards, Hive) is not
+      // re-attempted by the post-first-frame startup path, so redo that stage
+      // here before relaunching (#1435).
+      if (_preRunAppFailed) {
+        _startupStateNotifier.value = AppStartupState.initializing;
+        final preRunApp =
+            await (widget.preRunAppInitializer ?? initializePreRunApp)();
+        if (!mounted) return;
+        if (preRunApp.isFailure) {
+          _startupStateNotifier.value = AppStartupState.failed;
+          setState(() {
+            _startupFailed = true;
+            _startupErrorDetail = preRunApp.error;
+          });
+          return;
+        }
+        _preRunAppFailed = false;
+      }
+      if (!mounted) return;
+      _launchStartup();
+    } finally {
+      _retryingStartup = false;
+    }
+  }
+
+  /// One-time seeding of the AI configuration providers from the values
+  /// loaded during startup (#1436). Runs from the mounted-guarded startup
+  /// completion instead of [build]'s post-frame callback, so a disposed
+  /// state can never write providers; the done flag is set only after every
+  /// write succeeded, so a partial failure is retried rather than marked
+  /// done.
+  void _seedProviders() {
+    if (_providersInited) return;
+    try {
+      final settings = ref.read(settingsProvider);
+      ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
+      ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
+      ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
+      final providerName = settings.llmProviderName;
+      if (providerName.isNotEmpty) {
+        final provider = LlmProvider.tryParse(providerName);
+        if (provider != null) {
+          ref.read(llmProviderProvider.notifier).state = provider;
+        } else {
+          _mainLogger.w(
+            'Unknown LLM provider "$providerName" in settings; '
+            'keeping the current provider instead of guessing',
+          );
+          ref.read(llmProviderNameErrorProvider.notifier).state = providerName;
+        }
+      }
+      final backupProviderName = settings.backupLlmProviderName;
+      if (backupProviderName.isNotEmpty) {
+        final backupProvider = LlmProvider.tryParse(backupProviderName);
+        if (backupProvider != null) {
+          ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
+        } else {
+          _mainLogger.w(
+            'Unknown backup LLM provider "$backupProviderName" in settings; '
+            'keeping the current backup provider instead of guessing',
+          );
+          ref.read(llmProviderNameErrorProvider.notifier).state =
+              backupProviderName;
+        }
+      }
+      ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
+      final effectiveBackupApiKey = _effectiveBackupApiKey;
+      if (effectiveBackupApiKey.isNotEmpty) {
+        ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
+      }
+      if (settings.backupBaseUrl.isNotEmpty) {
+        ref.read(backupBaseUrlProvider.notifier).state = settings.backupBaseUrl;
+      }
+      if (settings.backupModel.isNotEmpty) {
+        ref.read(backupModelProvider.notifier).state = settings.backupModel;
+      }
+      markAiConfigReady();
+      _providersInited = true;
+    } catch (e, stackTrace) {
+      _mainLogger.w('Failed to seed AI configuration providers', e, stackTrace);
+    }
   }
 
   /// Confirmed destructive recovery for a permanent storage-key failure:
@@ -1069,9 +1390,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _resettingLocalData = false;
       // Fresh, empty installation: offer the existing backup import once
       // startup succeeds.
+      _repositories = StartupRepositories();
       _restoreEntryPending = true;
     });
-    _retryStartup();
+    // Fire-and-forget like master's void _retryStartup(): on this branch
+    // _retryStartup is async because it re-attempts the pre-runApp stage
+    // (#1435), and the reset UI must not wait on that storage layer again.
+    unawaited(_retryStartup());
   }
 
   void _startAutoBackupTimer() {
@@ -1081,7 +1406,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Periodic in-use heartbeat: a long-running session must keep
       // lastActivityAt fresh so absence gates measure real days
       // since activity, not days since the app was launched.
-      unawaited(StudentIdService.shared.updateLastActivity());
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        unawaited(StudentIdService.shared.updateLastActivity());
+      }
     });
   }
 
@@ -1113,7 +1441,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // running re-arms the daily reminder in the new zone (#1576). The
       // applied-spec dedupe keeps this a no-op when nothing changed.
       final settings = ref.read(settingsProvider);
-      unawaited(_scheduler?.updateSettings(settings));
+      final scheduler = _scheduler;
+      if (scheduler != null) {
+        unawaited(scheduler.updateSettings(settings).then((result) {
+          if (result.isFailure) {
+            _mainLogger.w(
+              'Failed to sync engagement reminder settings: ${result.error}',
+            );
+          }
+        }));
+      }
     }
   }
 
@@ -1188,10 +1525,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         locale: locale,
         home: SplashScreen(
           pending: _splashSettings == null && widget.startupInitializer == null,
-          archive:
-              _splashSettings?.effectiveUiStyle == AppUiStyle.archive1999 &&
-              !_splashSettings!.highContrastEnabled &&
-              !MediaQuery.highContrastOf(context),
+          interface:
+              (_splashSettings?.highContrastEnabled ?? true) ||
+                  MediaQuery.highContrastOf(context)
+              ? AppUiStyle.standard
+              : _splashSettings!.effectiveUiStyle,
         ),
         themeMode: _splashSettings?.themeModeEnum ?? ThemeMode.system,
       );
@@ -1207,19 +1545,22 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final MentorService? liveMentorService = liveStudentId.isNotEmpty
         ? ref.watch(mentorServiceProvider(liveStudentId))
         : null;
-    // Only hand a mentor that can actually reach the LLM to the
-    // scheduler; without a usable key the proactive nudges must fall
-    // back to their non-LLM checks instead of failing every call.
-    final MentorService? schedulerMentor =
-        liveMentorService != null && liveMentorService.hasApiKey
-            ? liveMentorService
-            : null;
+    // The scheduler's only mentor use is the local wellbeing check, which
+    // needs no LLM. Hand it the live mentor even without a usable key so
+    // keyless students still get late-night/streak/inactivity nudges
+    // (#3343); LLM-backed mentor chat gates itself on `hasApiKey` at its
+    // own call sites.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // engagementSchedulerProvider owns the single EngagementScheduler:
       // apply settings before init() (init delivers the weekly digest and
       // runs the first lesson check, #474), then init once per instance.
       final scheduler = ref.read(engagementSchedulerProvider);
-      await scheduler.updateSettings(settings);
+      final settingsResult = await scheduler.updateSettings(settings);
+      if (settingsResult.isFailure) {
+        _mainLogger.w(
+          'Failed to sync engagement reminder settings: ${settingsResult.error}',
+        );
+      }
       if (!identical(_scheduler, scheduler)) {
         final initResult = await scheduler.init();
         if (initResult.isFailure) {
@@ -1231,52 +1572,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         }
       }
       if (liveStudentId.isNotEmpty) {
-        scheduler.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(liveMentorService);
       }
       // Arm the periodic proactive-trigger evaluation (streak/revision/
       // pre-lesson) so nudges fire while the app runs without opening chat.
       // Idempotent: an existing timer is replaced, and a disposed scheduler
       // is a no-op.
       await scheduler.startProactiveTriggerChecks();
-      if (!_providersInited) {
-        _providersInited = true;
-        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
-        ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
-        ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
-        final providerName = settings.llmProviderName;
-        if (providerName.isNotEmpty) {
-          final provider = LlmProvider.tryParse(providerName);
-          if (provider == null) {
-            _mainLogger.w('Unknown stored LLM provider: $providerName');
-          } else {
-            ref.read(llmProviderProvider.notifier).state = provider;
-          }
-        }
-        final backupProviderName = settings.backupLlmProviderName;
-        if (backupProviderName.isNotEmpty) {
-          final backupProvider = LlmProvider.tryParse(backupProviderName);
-          if (backupProvider == null) {
-            _mainLogger.w(
-              'Unknown stored backup LLM provider: $backupProviderName',
-            );
-          } else {
-            ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
-          }
-        }
-        ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
-        final effectiveBackupApiKey = _effectiveBackupApiKey;
-        if (effectiveBackupApiKey.isNotEmpty) {
-          ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
-        }
-        if (settings.backupBaseUrl.isNotEmpty) {
-          ref.read(backupBaseUrlProvider.notifier).state =
-              settings.backupBaseUrl;
-        }
-        if (settings.backupModel.isNotEmpty) {
-          ref.read(backupModelProvider.notifier).state = settings.backupModel;
-        }
-        markAiConfigReady();
-      }
     });
 
     final systemBoldText = MediaQuery.boldTextOf(context) || settings.boldText;
@@ -1290,12 +1592,39 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
     // High contrast wins: an accessibility setting must not lose to a
     // decorative one.
-    final use1999 =
-        !useHighContrast &&
-        settings.effectiveUiStyle == AppUiStyle.archive1999;
+    final uiStyle = useHighContrast
+        ? AppUiStyle.standard
+        : settings.effectiveUiStyle;
     // Radii are read outside ThemeData too, so the switch is set before the
     // tree below rebuilds with the new theme.
-    AppRadius.squareCorners = use1999;
+    AppRadius.squareCorners = uiStyle != AppUiStyle.standard;
+    if (settings.experimentalModeEnabled &&
+        locale.languageCode == AppLocale.zh.locale.languageCode) {
+      unawaited(R99Han.load());
+    }
+
+    ThemeData themeFor(Brightness brightness) => switch (uiStyle) {
+      AppUiStyle.archive1999 => AppTheme.archive1999Theme(
+        brightness: brightness,
+        fontSize: effectiveFontSize,
+        largeTouchTargets: settings.largeTouchTargets,
+      ),
+      AppUiStyle.city2077 => AppTheme.city2077Theme(
+        brightness: brightness,
+        fontSize: effectiveFontSize,
+        largeTouchTargets: settings.largeTouchTargets,
+      ),
+      AppUiStyle.standard =>
+        brightness == Brightness.light
+            ? AppTheme.lightTheme(
+                fontSize: effectiveFontSize,
+                largeTouchTargets: settings.largeTouchTargets,
+              )
+            : AppTheme.darkTheme(
+                fontSize: effectiveFontSize,
+                largeTouchTargets: settings.largeTouchTargets,
+              ),
+    };
 
     return MaterialApp(
       locale: locale,
@@ -1338,31 +1667,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
-          : use1999
-          ? AppTheme.archive1999Theme(
-              brightness: Brightness.light,
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            )
-          : AppTheme.lightTheme(
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            ),
+          : themeFor(Brightness.light),
       darkTheme: useHighContrast
           ? AppTheme.highContrastDarkTheme(
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
-          : use1999
-          ? AppTheme.archive1999Theme(
-              brightness: Brightness.dark,
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            )
-          : AppTheme.darkTheme(
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            ),
+          : themeFor(Brightness.dark),
       themeMode: settings.themeModeEnum,
       home: MainScreen(
         restoreBackupPrompt: _restoreEntryPending,
@@ -1481,13 +1792,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       'apiKeyBannerPermanentlyDismissed';
 
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
-  late final List<Widget> _tabNavigators;
 
   @override
   void initState() {
     super.initState();
-    _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
       // after a reset has no profile); the restore prompt must come after
       // it, or its snackbar would expire behind the modal barrier.
@@ -1498,33 +1808,49 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     });
   }
 
-  /// Persists an API-key banner dismissal (#2272): guards the settings
-  /// box with `Hive.isBoxOpen`, awaits the write, and logs failures
-  /// instead of throwing from the tap handler or silently discarding a
-  /// failed `put`. The banner hides regardless of the write outcome.
+  /// Locale last seeded into [l10nProvider]. The seed is deferred to a
+  /// post-frame and only runs when the locale actually changed (#2201),
+  /// instead of registering a new callback on every build.
+  String? _seededLocaleName;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    final localeName = l10n.localeName;
+    if (_seededLocaleName == localeName) return;
+    _seededLocaleName = localeName;
+    // The engagement scheduler already listens to l10nProvider
+    // (app_providers.dart), so seeding the provider is enough.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(l10nProvider.notifier).state = l10n;
+    });
+  }
+
+  /// Persists an API-key banner dismissal through the settings repository
+  /// (#1706) instead of writing Hive directly from the tap handler. The
+  /// banner is hidden only after the write actually succeeded; a failed
+  /// write is logged and keeps it visible, so the dismissal is retried
+  /// instead of silently reappearing on the next launch.
   Future<void> _persistBannerDismissal(String key, Object value) async {
+    final result = await ref
+        .read(settingsProvider.notifier)
+        .setApiKeyBannerDismissed(key, value);
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to persist banner dismissal for key $key: ${result.error}',
+      );
+      return;
+    }
     if (mounted) {
       setState(() => _apiKeyBannerDismissed = true);
-    }
-    try {
-      if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-        _mainLogger.w(
-          'Settings box is not open; cannot persist banner dismissal '
-          'for key $key',
-        );
-        return;
-      }
-      await Hive.box(HiveBoxNames.settings).put(key, value);
-    } catch (e, stackTrace) {
-      _mainLogger.w(
-        'Failed to persist banner dismissal for key $key',
-        e,
-        stackTrace,
-      );
     }
   }
 
   Future<void> _handleFirstLaunch() async {
+    if (!mounted) return;
     try {
       final result = await ref
           .read(onboardingServiceProvider)
@@ -1643,11 +1969,19 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (l10n == null) return;
 
       final studentId = _resolveStudentId();
+      if (studentId.trim().isEmpty) {
+        _mainLogger.w('Skipping plan extension without a student id'); // #602
+        return;
+      }
       // The provider-built service carries the app's locale, clock and
       // repository wiring; a bare `PlannerService()` would silently drop
       // them (#2649).
       final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
+      if (planResult.isFailure) {
+        _mainLogger.w('Failed to load plan for extension: ${planResult.error}');
+        return;
+      }
       final plan = planResult.data;
       if (plan == null) return;
 
@@ -1697,13 +2031,24 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final db = ref.read(databaseProvider);
       // Honor the fixed-id seam instead of always resolving the singleton:
       // tests pass fixedStudentId precisely so no Hive-backed service is
-      // touched (#1566).
-      final fixedStudentId = widget.fixedStudentId;
-      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
-          ? fixedStudentId
-          : await ref.read(studentIdProvider.future);
+      // touched (#1566). Use the shell's student-id seam like the
+      // neighbouring checks: reading studentIdProvider here aborted the
+      // check on a closed settings box (#2272) and ignored
+      // MainScreen.fixedStudentId in widget tests (#2647).
+      final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
+      // A failed lookup is not an empty recovery list (#601).
+      if (activeResult.isFailure) {
+        _mainLogger.w('Failed to query active sessions: ${activeResult.error}');
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.somethingWentWrong),
+          action: SnackBarAction(label: l10n.retry, onPressed: _checkOrphanedSessions),
+        ));
+        return;
+      }
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
@@ -1760,7 +2105,22 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       endTime: DateTime.now(),
     );
     final saveResult = await repository.saveSession(cancelled);
-    if (saveResult.isSuccess) return;
+    if (saveResult.isSuccess) {
+      // The booked planner row is a separate record (#3662): restore it so
+      // the lost lesson is reschedulable instead of staying inProgress
+      // forever now that its tutor session is discarded.
+      final plannerService = ref.read(plannerServiceProvider);
+      final restoreResult = await plannerService
+          .restoreBookedLessonForTutorSession(session.id);
+      if (restoreResult.isFailure) {
+        _mainLogger.w(
+          'Failed to restore the booked lesson for discarded tutor session '
+          '${session.id}',
+          restoreResult.error,
+        );
+      }
+      return;
+    }
     _mainLogger.w(
       'Failed to persist orphaned session cancel: ${saveResult.error}',
     );
@@ -1836,42 +2196,47 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return top;
   }
 
-  List<Widget> _buildTabNavigators() {
+  List<Widget> _buildTabNavigators(int selectedIndex) {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
         rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
+        isActive: selectedIndex == 0,
       ),
       TabNavigator(
         key: const ValueKey('tab_subjects'),
         rootScreen: const SubjectListScreen(),
         navigatorKey: _navigatorKeys[1],
+        isActive: selectedIndex == 1,
       ),
       TabNavigator(
         key: const ValueKey('tab_practice'),
         rootScreen: const PracticeScreen(),
         navigatorKey: _navigatorKeys[2],
+        isActive: selectedIndex == 2,
       ),
       TabNavigator(
         key: const ValueKey('tab_mentor'),
         rootScreen: const MentorScreen(),
         navigatorKey: _navigatorKeys[3],
+        isActive: selectedIndex == 3,
       ),
       TabNavigator(
         key: const ValueKey('tab_study'),
         rootScreen: const FocusTimerScreen(),
         navigatorKey: _navigatorKeys[4],
+        isActive: selectedIndex == 4,
       ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
+    // Rebuilt per frame so each TabNavigator knows whether it is the active
+    // tab (#3366); the GlobalKeys keep every tab's NavigatorState alive.
+    final tabNavigators = _buildTabNavigators(selectedIndex);
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
     });
@@ -1888,12 +2253,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       baseUrl: ref.watch(apiBaseUrlProvider),
     );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // engagementSchedulerProvider keeps its scheduler's localization in
-      // sync (it watches l10nProvider), so publishing the locale is enough.
-      ref.read(l10nProvider.notifier).state = l10n;
-    });
-
     // Keep every tab's Navigator mounted (#2635): replacing the child (the
     // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
     // after the switch animation, so a route pushed in tab A was lost once
@@ -1904,27 +2263,28 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // animation for stack preservation.
     final bodyContent = Builder(
       builder: (context) {
-        // In the 1999 interface the old tab stays until it is turned away.
-        final shown = R99PageTurn.pageOf(context) ?? selectedIndex;
+        // Where there is a room the old tab stays until it is turned away.
+        final shown = R99PageTurn.shownOf(context) ?? {selectedIndex};
         return Stack(
           fit: StackFit.expand,
           children: [
-            for (var i = 0; i < _tabNavigators.length; i++)
+            for (var i = 0; i < tabNavigators.length; i++)
               Offstage(
-                offstage: i != shown,
+                offstage: !shown.contains(i),
                 child: TickerMode(
-                  enabled: i == shown,
+                  enabled: shown.contains(i),
                   child: ExcludeFocus(
                     excluding: i != selectedIndex,
                     child: IgnorePointer(
                       ignoring: i != selectedIndex,
                       child: R99Place(
                         cover: i == ShellTab.home.index,
+                        page: i,
                         // Per-tab error boundary (#856): a build error
                         // inside a tab shows the retryable fallback in the
                         // tab body while the shell navigation keeps working.
                         child: ErrorBoundary(
-                          child: RepaintBoundary(child: _tabNavigators[i]),
+                          child: RepaintBoundary(child: tabNavigators[i]),
                         ),
                       ),
                     ),
@@ -1947,9 +2307,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         }
       },
       bodyContent: bodyContent,
-      focusRemaining: R99Style.maybeOf(context) == null
-          ? null
-          : ref.watch(focusCountdownProvider),
+      focusRemaining: hasRoomBehind(context)
+          ? ref.watch(focusCountdownProvider)
+          : null,
       banner: _apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
               !providerConfig.canUseProvider
@@ -1989,12 +2349,18 @@ class StudyKingShell extends StatelessWidget {
   final Widget bodyContent;
   final Widget? banner;
 
-  /// What is left of a running focus session. Only the 1999 interface shows
-  /// it outside the page of the timer.
+  /// What is left of a running focus session. Only an interface with a room
+  /// shows it outside the page of the timer.
   final Countdown? focusRemaining;
 
   @override
   Widget build(BuildContext context) => R99Cover(builder: _build);
+
+  /// The names of the destinations with their icons.
+  static List<N77Item> _keys(List<DestinationData> destinations) => [
+    for (final d in destinations)
+      (icon: d.icon, selectedIcon: d.selectedIcon, label: d.label),
+  ];
 
   /// `entered` says whether a page lies over home.
   Widget _build(BuildContext context, bool entered) {
@@ -2004,13 +2370,23 @@ class StudyKingShell extends StatelessWidget {
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
+    final roomy = hasRoomBehind(context);
     final destinations = _buildDestinations(l10n);
     // Only home is a cover. The other tabs are read, beside their figure, and
     // so are the pages opened on home.
     final page = selectedIndex == ShellTab.home.index && !entered
         ? R99Page.cover
         : R99Page.sheet;
-    final railWidth = isWideScreen ? R99Rail.widthIn(context) : 0.0;
+    final railWidth = !isWideScreen
+        ? 0.0
+        : city != null
+        ? N77Rail.widthIn(context)
+        : R99Rail.widthIn(context);
+    final running = switch (focusRemaining) {
+      final left? => (ShellTab.focus.index, left),
+      null => null,
+    };
     final media = MediaQuery.of(context);
     final aside = R99Room.asideIn(media.size, railWidth);
     final band = R99Room.bandIn(
@@ -2020,11 +2396,12 @@ class StudyKingShell extends StatelessWidget {
     );
     // The banner lies on the sheet as well, so then it makes the space.
     final tab = R99Plan(
-      active: archive != null,
+      active: roomy,
+      rail: railWidth,
       aside: aside,
       band: band == 0 || banner != null ? 0 : band + media.padding.top,
       child: R99PageTurn(
-        page: archive == null ? null : selectedIndex,
+        page: roomy ? selectedIndex : null,
         cover: entered ? null : ShellTab.home.index,
         aside: aside,
         child: bodyContent,
@@ -2047,7 +2424,7 @@ class StudyKingShell extends StatelessWidget {
             children: [
               if (banner != null) ...[
                 SizedBox(
-                  height: archive == null || page == R99Page.cover ? 0 : band,
+                  height: !roomy || page == R99Page.cover ? 0 : band,
                 ),
                 banner!,
               ],
@@ -2061,11 +2438,16 @@ class StudyKingShell extends StatelessWidget {
                               selectedIndex: selectedIndex,
                               onSelected: onSelected,
                               year: DateTime.now().year,
-                              running: switch (focusRemaining) {
-                                final left? => (ShellTab.focus.index, left),
-                                null => null,
-                              },
+                              running: running,
                               items: [for (final d in destinations) d.label],
+                            )
+                          else if (city != null)
+                            N77Rail(
+                              style: city,
+                              selectedIndex: selectedIndex,
+                              onSelected: onSelected,
+                              running: running,
+                              items: _keys(destinations),
                             )
                           else
                             NavigationRail(
@@ -2095,7 +2477,7 @@ class StudyKingShell extends StatelessWidget {
                               }).toList(),
                             ),
                           // Nothing divides the rail from the room it is in.
-                          if (archive == null)
+                          if (!roomy)
                             VerticalDivider(
                               width: thickness,
                               thickness: thickness,
@@ -2136,32 +2518,39 @@ class StudyKingShell extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Labels are capped, so they can all stay (#266).
-                child: MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.35,
-                  child: NavigationBar(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onSelected,
-                    labelBehavior:
-                        NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      for (final (index, d) in destinations.indexed)
-                        NavigationDestination(
-                          icon: _withRemaining(index, Icon(d.icon)),
-                          selectedIcon: _withRemaining(
-                            index,
-                            Icon(d.selectedIcon),
+                // The label role owns the 1.35x cap (#293); the policy
+                // replaces the former raw clamp. Labels are capped, so they
+                // can all stay (#266).
+                child: ResponsiveUtils.withTextScaleRole(
+                  TextScaleRole.label,
+                  _withLight(
+                    city,
+                    destinations.length,
+                    NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onSelected,
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (final (index, d) in destinations.indexed)
+                          NavigationDestination(
+                            icon: _withRemaining(index, Icon(d.icon)),
+                            selectedIcon: _withRemaining(
+                              index,
+                              Icon(d.selectedIcon),
+                            ),
+                            tooltip: d.tooltip,
+                            label: d.label,
                           ),
-                          tooltip: d.tooltip,
-                          label: d.label,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
       ),
     );
     // The page keeps its place in the tree when the interface changes.
+    final sunk = R99Cover.maybeOf(context)?.sunk;
     return R99Conductor(
       child: Stack(
         fit: StackFit.expand,
@@ -2173,13 +2562,37 @@ class StudyKingShell extends StatelessWidget {
               page: page,
               railWidth: railWidth,
               remaining: focusRemaining,
-              sunk: R99Cover.maybeOf(context)?.sunk,
+              sunk: sunk,
+            )
+          else if (city != null)
+            N77Room(
+              style: city,
+              thing: selectedIndex,
+              page: page,
+              railWidth: railWidth,
+              remaining: focusRemaining,
+              sunk: sunk,
+              pose: R99Cover.maybeOf(context)?.pose,
+              stand: R99Cover.maybeOf(context)?.stand,
+              foot: R99Cover.maybeOf(context)?.foot,
             ),
           KeyedSubtree(key: const ValueKey('shell-chrome'), child: chrome),
         ],
       ),
     );
   }
+
+  /// The bottom bar, which tells the room when a finger lies on it.
+  Widget _withLight(N77Style? city, int count, Widget bar) => R99Touch(
+    child: city == null
+        ? bar
+        : N77BarLight(
+            style: city,
+            index: selectedIndex,
+            count: count,
+            child: bar,
+          ),
+  );
 
   /// The minutes that are left, on the icon of the focus tab.
   Widget _withRemaining(int index, Widget icon) {
@@ -2188,11 +2601,12 @@ class StudyKingShell extends StatelessWidget {
     return ValueListenableBuilder(
       valueListenable: focusRemaining,
       builder: (context, left, child) {
-        final style = R99Style.maybeOf(context);
-        if (left == null || style == null) return child!;
+        final archive = R99Style.maybeOf(context);
+        final city = N77Style.maybeOf(context);
+        if (left == null || archive == null && city == null) return child!;
         return Badge(
-          backgroundColor: style.accent,
-          textColor: style.onAccent,
+          backgroundColor: archive?.accent ?? city?.signal,
+          textColor: archive?.onAccent ?? city?.onSignal,
           // Beside the icon, which stays whole.
           alignment: AlignmentDirectional.topEnd,
           offset: const Offset(16, -5),

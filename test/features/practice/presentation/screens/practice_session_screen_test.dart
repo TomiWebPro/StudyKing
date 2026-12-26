@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,14 +23,19 @@ import 'package:studyking/features/practice/services/practice_session_sizer.dart
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
@@ -95,6 +103,32 @@ class _DraftProbeRecorder extends FakeMasteryRecorder {
     answersInDraft
         .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
     return Result.success(null);
+  }
+}
+
+/// Returns the committed-but-partial failure the recorder produces when the
+/// mastery write succeeded and a follow-up write failed (#3044): retrying
+/// the answer would advance mastery/SM-2 a second time.
+class _PartialMasteryRecorder extends FakeMasteryRecorder {
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: '
+      'attempt write failed after mastery commit',
+    );
   }
 }
 
@@ -194,6 +228,61 @@ class _OneMistakeReviewService extends FakeMistakeReviewService {
 }
 
 void main() {
+  testWidgets(
+      'voice button reports listening state and announces start/stop once (#4099)',
+      (tester) async {
+    final announcements = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockDecodedMessageHandler<Object?>(
+      SystemChannels.accessibility,
+      (message) async {
+        final event = message as Map<Object?, Object?>?;
+        if (event?['type'] == 'announce') {
+          final data = event!['data'] as Map<Object?, Object?>;
+          announcements.add(data['message'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => messenger.setMockDecodedMessageHandler<Object?>(
+        SystemChannels.accessibility,
+        null,
+      ),
+    );
+
+    final voice = _RecordingVoiceService();
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      voiceService: voice,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(_l10n.voiceInput), findsOneWidget);
+
+    // The FAB clearance pushes the action row below the fold at 800x600.
+    await tester.ensureVisible(find.byTooltip(_l10n.voiceInput));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(_l10n.voiceInput));
+    await tester.pump();
+    expect(find.byTooltip(_l10n.stopRecording), findsOneWidget);
+    expect(announcements, [_l10n.stopRecording]);
+
+    await tester.tap(find.byTooltip(_l10n.stopRecording));
+    await tester.pump();
+    expect(find.byTooltip(_l10n.voiceInput), findsOneWidget);
+    expect(announcements, [_l10n.stopRecording, _l10n.recordingComplete]);
+  });
+
   testWidgets('create question only offers unique topics for this session',
       (tester) async {
     await tester.pumpWidget(sessionAppWithRepo(
@@ -248,10 +337,91 @@ void main() {
 
     await tester.tap(find.text('a'));
     await tester.pump();
+    // The FAB clearance pushes Submit below the fold at 800x600.
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(_l10n.submitAnswer));
     await tester.pumpAndSettle();
 
     expect(recorder.answersInDraft, [1]);
+  });
+
+  testWidgets(
+      'a committed-but-partial mastery write keeps the answer (#3044)',
+      (tester) async {
+    final drafts = FakeSessionDraftRepository();
+    final recorder = _PartialMasteryRecorder();
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+        question(
+          id: 'q2',
+          text: 'Q2',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      masteryRecorder: recorder,
+      draftRepo: drafts,
+      orderedQuestionIds: ['q1', 'q2'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('a'));
+    await tester.pump();
+    // The FAB clearance pushes Submit below the fold at 800x600.
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+
+    expect(recorder.attempts, 1);
+    // Warned, not retried: feedback is up and Submit is gone.
+    expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    // The committed answer stays in the draft and is not restored as a
+    // pending answer that could be submitted again.
+    expect(drafts.drafts, hasLength(1));
+    expect(
+      drafts.drafts.single.answers.map((a) => a.questionId),
+      contains('q1'),
+    );
+    expect(drafts.drafts.single.pendingAnswers.containsKey('q1'), isFalse);
+
+    // Revisiting the question restores its submitted state, not an editable
+    // one, so the student cannot advance mastery/SM-2 a second time.
+    // Let the warning SnackBar expire first: it covers the nav buttons.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pumpAndSettle();
+
+    // Answer q2 as well so the Previous button is available, then go back.
+    await tester.tap(find.text('a').last);
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pumpAndSettle();
+
+    // q1 is restored as already submitted, not as a fresh editable answer.
+    expect(find.text('Q1'), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    expect(find.text(_l10n.next), findsOneWidget);
   });
 
   testWidgets('an ordered session loads a question with no subject (#3956)',
@@ -363,6 +533,39 @@ void main() {
       await tester.tap(find.byTooltip(_l10n.createQuestion));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('answer controls name the option and expose selection (#3424)',
+        (tester) async {
+      await openCreateDialog(tester, topicRepo: _SessionTopics());
+      for (final multiple in [false, true]) {
+        if (multiple) {
+          final type = find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(DropdownButton<String>),
+          ).first;
+          await tester.ensureVisible(type);
+          await tester.tap(type);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.multipleSelect).last);
+          await tester.pumpAndSettle();
+        }
+        final controls = multiple ? find.byType(Checkbox) : find.byType(Radio<int?>);
+        expect(controls, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          await tester.ensureVisible(controls.at(i));
+          await tester.pumpAndSettle();
+          final label = find.bySemanticsLabel(_l10n.markOptionCorrect(i + 1));
+          expect(label, findsOneWidget);
+          expect(tester.getSemantics(label).getSemanticsData().flagsCollection.isChecked,
+              CheckedState.isFalse);
+        }
+        await tester.tap(controls.last);
+        await tester.pumpAndSettle();
+        final selected = find.bySemanticsLabel(_l10n.markOptionCorrect(2));
+        expect(tester.getSemantics(selected).getSemanticsData().flagsCollection.isChecked,
+            CheckedState.isTrue);
+      }
+    });
 
     testWidgets('successful loads still populate topics and sources',
         (tester) async {
@@ -688,6 +891,32 @@ void main() {
         expect(button.onPressed, isNotNull);
       });
 
+      testWidgets('submit is enabled for graphDrawing after typing a description (#3738)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Sketch y = 2x + 1',
+              type: QuestionType.graphDrawing,
+              markschemeText: 'a line with slope 2 through (0,1)',
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        var button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNull);
+
+        final field = find.byType(TextField);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, 'a rising line crossing the y axis at 1');
+        await tester.pump();
+
+        button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNotNull);
+      });
+
       testWidgets('shows correct feedback after submitting correct singleChoice', (tester) async {
         await tester.pumpWidget(sessionApp(
           result: Result.success([
@@ -703,7 +932,12 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('4'));
+        // Scope to the question card: the confidence selector also
+        // renders a "4" before submission.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('4'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -712,6 +946,49 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.correctFeedback), findsWidgets);
+      });
+
+      testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'What is 2+2?',
+              type: QuestionType.singleChoice,
+              markschemeText: '4',
+              options: ['3', '4', '5', '6'],
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        // Scope to the question card: the confidence selector also
+        // renders a "4" before submission.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('4'),
+        ));
+        await tester.pump();
+
+        // Focus the Submit button that the submitted layout removes.
+        Focus.of(tester.element(find.text(_l10n.submitAnswer))).requestFocus();
+        await tester.pump();
+        expect(Focus.of(tester.element(find.text(_l10n.submitAnswer))).hasFocus, isTrue);
+
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+
+        final next = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, _l10n.next),
+        );
+        expect(
+          next.focusNode?.hasFocus,
+          isTrue,
+          reason: 'the focused Submit button is gone; focus must land on Next',
+        );
       });
 
       testWidgets('shows incorrect feedback after submitting wrong singleChoice', (tester) async {
@@ -729,7 +1006,10 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('3'));
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('3'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -761,6 +1041,59 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.text(_l10n.next), findsOneWidget);
+      });
+
+      testWidgets('FAB does not cover the next button at the end of the list (375x800)', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        addTearDown(tester.view.reset);
+
+        Question longQuestion(String id, String prefix) => question(
+              id: id,
+              text: '$prefix question text so the session list overflows the viewport at '
+                  '375x800 and the next button reaches the floating action button region '
+                  'when scrolled to the end. ' * 6,
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([longQuestion('q1', 'First'), longQuestion('q2', 'Second')]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Scroll to the end of the session list.
+        await tester.drag(find.byType(ListView), const Offset(0, -2000));
+        await tester.pumpAndSettle();
+
+        double sessionProgress() => tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value!;
+        expect(sessionProgress(), 0.5);
+
+        final fabRect = tester.getRect(find.byType(FloatingActionButton));
+        final nextRect = tester.getRect(find.ancestor(
+          of: find.text(_l10n.next),
+          matching: find.byType(ElevatedButton),
+        ));
+        expect(fabRect.overlaps(nextRect), isFalse, reason: 'FAB $fabRect must not overlap Next $nextRect');
+
+        // Tap the right side of Next at the FAB's horizontal centre - exactly
+        // the point the FAB intercepts when there is no bottom clearance.
+        await tester.tapAt(Offset(fabRect.center.dx, nextRect.center.dy));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing, reason: 'tapping Next must not open the create-question dialog');
+        expect(sessionProgress(), 1.0, reason: 'tapping Next must advance to the second question');
       });
 
       testWidgets('completes session after last question', (tester) async {
@@ -1049,6 +1382,10 @@ void main() {
         expect(find.text(_l10n.errorUnexpected), findsWidgets);
         final retryButton = find.text(_l10n.retry);
         expect(retryButton, findsWidgets);
+        // #3353: the failure persists as an error view, not only a
+        // four-second snackbar over an endless spinner.
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
 
         await tester.tap(retryButton.last);
         await tester.pump();
@@ -1056,6 +1393,48 @@ void main() {
 
         expect(repo.calls, 2);
         expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
+      });
+
+      testWidgets('keeps the load-error view after a repeated failure, then recovers', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 2,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // First retry fails again: the error view returns, never a bare
+        // spinner.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(repo.calls, 2);
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.byType(LoadingIndicator), findsNothing);
+
+        // Second retry succeeds and restores the question flow.
+        await tester.tap(find.text(_l10n.retry).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(repo.calls, 3);
+        expect(find.text('Q1'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
       });
 
       // #1730: the dialog is not barrier-dismissible, and the body behind
@@ -2244,13 +2623,16 @@ void main() {
 
           await tester.enterText(find.byType(TextField).first, 'a');
           await tester.pump();
-          await tester.ensureVisible(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
 
-          // Change confidence to 5
-          await tester.tap(find.text('5'));
+          // Pick confidence 5 before submitting: the rating feeds the
+          // recorded attempt (#635). Scroll first: FAB clearance can push
+          // the selector below the fold at the default 800x600 surface.
+          await tester.ensureVisible(find.byType(ConfidenceSelector));
+          await tester.pumpAndSettle();
+          await tester.tap(find.descendant(
+            of: find.byType(ConfidenceSelector),
+            matching: find.text('5'),
+          ));
           await tester.pump();
 
           expect(find.textContaining('Very'), findsOneWidget);
@@ -2361,7 +2743,10 @@ void main() {
           // Skip button should be visible when no answer selected
           expect(find.text(_l10n.skip), findsOneWidget);
 
-          // Tap skip to go to next question
+          // Tap skip to go to next question (scroll first: the FAB
+          // clearance pushes the action row below the fold at 800x600).
+          await tester.ensureVisible(find.text(_l10n.skip));
+          await tester.pumpAndSettle();
           await tester.tap(find.text(_l10n.skip));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 100));
@@ -2465,6 +2850,9 @@ void main() {
             expect(before, hasLength(1), reason: 'only the app-bar progress live region may exist');
             expect(before.single, contains(_l10n.sessionProgressLabel(1, 2)));
 
+            // The FAB clearance pushes Skip below the fold at 800x600.
+            await tester.ensureVisible(find.text(_l10n.skip));
+            await tester.pumpAndSettle();
             await tester.tap(find.text(_l10n.skip));
             await tester.pump(const Duration(milliseconds: 50));
 
@@ -2616,7 +3004,7 @@ void main() {
 
 
   group('confidence selector', () {
-    testWidgets('shows confidence selector after submission', (tester) async {
+    testWidgets('shows confidence selector before submission', (tester) async {
       final questions = [
         question(id: 'q1', text: 'What is 2+2?', type: QuestionType.typedAnswer, markschemeText: '4'),
       ];
@@ -2628,9 +3016,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '4');
       await tester.pump();
 
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('How confident are you?'), findsOneWidget);
@@ -2647,14 +3033,12 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('5'));
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
       await tester.pump();
 
       expect(find.text('Very confident'), findsOneWidget);
@@ -2669,11 +3053,7 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('Moderately confident'), findsOneWidget);
@@ -2973,6 +3353,197 @@ void main() {
         await tester.tap(find.text(_l10n.previous));
         await tester.pumpAndSettle();
         expect(find.text('Retry variant'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'keeps the navigated draft under its own id when the variant inserts behind it',
+      (tester) async {
+        final variantService = _ControllableQuestionVariantService();
+        final draftRepo = FakeSessionDraftRepository();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ).copyWith(variantIds: ['v1']),
+          question(
+            id: 'q2',
+            text: 'Second',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+        ];
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: ['q1', 'q2'],
+          variantService: variantService,
+          draftRepo: draftRepo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Answer q1 incorrectly; the retry-variant lookup stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Navigate to q2 and type a draft there before the lookup completes.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pump();
+        // Let the question switcher finish so only q2's field remains.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.enterText(find.byType(TextField).first, 'q2 draft');
+        await tester.pump();
+        expect(find.text('q2 draft'), findsOneWidget, reason: 'typed draft visible on q2');
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, _l10n.submitAnswer))
+              .onPressed,
+          isNotNull,
+          reason: 'typed draft enables submit on q2',
+        );
+
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The insert landed behind q2 (#1729): q2 stays displayed with its
+        // own typed draft, and the draft was persisted under q2 - never
+        // under the variant (#3801).
+        expect(find.text('Second'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('q2 draft'), findsOneWidget);
+        expect(
+          draftRepo.drafts.single.pendingAnswers,
+          {'q2': 'q2 draft'},
+          reason: 'persisted right after the insert '
+              '(saves=${draftRepo.saveCount}, drafts=${draftRepo.drafts.map((d) => d.pendingAnswers).toList()})',
+        );
+
+        // Submit q2, then walk back to the variant: it must show its own
+        // pristine state, never q2's answer under the variant's id.
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry variant'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+          isEmpty,
+        );
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, _l10n.submitAnswer))
+              .onPressed,
+          isNull,
+        );
+        expect(
+          draftRepo.drafts.single.pendingAnswers.containsKey('v1'),
+          isFalse,
+          reason: 'q2\'s answer must never be stored under the variant id',
+        );
+
+        // Forward again (skip the unsubmitted variant): q2 keeps its own
+        // submitted answer.
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        expect(find.text('Second'), findsOneWidget);
+        expect(find.text('q2 draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'keeps the displayed question when the variant inserts behind a further-navigated index',
+      (tester) async {
+        final variantService = _ControllableQuestionVariantService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ).copyWith(variantIds: ['v1']),
+          question(
+            id: 'q2',
+            text: 'Second',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+          question(
+            id: 'q3',
+            text: 'Third',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'c',
+          ),
+        ];
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: ['q1', 'q2', 'q3'],
+          variantService: variantService,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Answer q1 incorrectly; the retry-variant lookup stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Navigate past the insertion point before the lookup completes.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Third'), findsOneWidget);
+
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // The insert happened behind the current index: the displayed
+        // question must not change.
+        expect(find.text('Third'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('Second'), findsNothing);
       },
     );
 
@@ -3292,4 +3863,38 @@ class _ControllableQuestionVariantService extends QuestionVariantService {
 class _NoopLlmService implements LlmService {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Toggles real listening state and emits it, like [VoiceService] does.
+class _RecordingVoiceService extends VoiceService {
+  _RecordingVoiceService() : super(platform: TargetPlatform.linux);
+
+  final StreamController<bool> _listeningChanges =
+      StreamController<bool>.broadcast();
+  bool _isListening = false;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  bool get isListening => _isListening;
+
+  @override
+  Stream<bool> get listeningState => _listeningChanges.stream;
+
+  @override
+  Stream<String> get transcribedText => const Stream.empty();
+
+  @override
+  Future<Result<void>> startListening({String? localeName}) async {
+    _isListening = true;
+    _listeningChanges.add(true);
+    return Result.success(null);
+  }
+
+  @override
+  Future<void> stopListening() async {
+    _isListening = false;
+    _listeningChanges.add(false);
+  }
 }

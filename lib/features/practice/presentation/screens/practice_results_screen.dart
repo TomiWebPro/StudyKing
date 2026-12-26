@@ -1,9 +1,13 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -78,10 +82,11 @@ class PracticeResultsScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final accuracy = _accuracy;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.sessionResults),
+        title: N77Head(l10n.sessionResults),
         actions: [
           IconButton(
             icon: const Icon(Icons.share),
@@ -96,7 +101,7 @@ class PracticeResultsScreen extends StatelessWidget {
         // Makes the FocusTraversalOrder below count (#3440).
         policy: OrderedTraversalPolicy(),
         child: SingleChildScrollView(
-            padding: archive == null
+            padding: !hasRoomBehind(context)
                 ? ResponsiveUtils.screenPadding(context)
                 // Label and figure of a row must be read together.
                 : ResponsiveUtils.screenPadding(context).add(
@@ -110,21 +115,33 @@ class PracticeResultsScreen extends StatelessWidget {
               children: [
                 if (archive != null)
                   _verdict(context, archive, l10n)
+                else if (city != null)
+                  _score(context, city, l10n)
                 else
                   Text(
                     l10n.practiceComplete,
                     style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
                   ),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                MergeSemantics(
-                  child: _buildStatRow(context, l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
-                ),
-                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                MergeSemantics(
-                  child: _buildStatRow(context, l10n.correctAnswers, l10n.correctOf(correctAnswers, totalQuestions)),
-                ),
+                if (city != null)
+                  N77Strip(
+                    style: city,
+                    items: [
+                      (l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
+                      (l10n.correctAnswers, formatDecimal(correctAnswers.toDouble(), l10n.localeName)),
+                    ],
+                  )
+                else ...[
+                  MergeSemantics(
+                    child: _buildStatRow(context, l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
+                  ),
+                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+                  MergeSemantics(
+                    child: _buildStatRow(context, l10n.correctAnswers, l10n.correctOf(correctAnswers, totalQuestions)),
+                  ),
+                ],
                 // Told by the figure at the top.
-                if (archive == null) ...[
+                if (!hasRoomBehind(context)) ...[
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                   MergeSemantics(
                     child: _buildStatRow(context, l10n.accuracy, formatPercentWhole(accuracy, l10n.localeName)),
@@ -137,11 +154,14 @@ class PracticeResultsScreen extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  ...topicBreakdown.entries.map((e) => _buildStatRow(
-                    context,
-                    e.key,
-                    formatPercentWhole(e.value * 100, l10n.localeName),
-                  )),
+                  if (city != null)
+                    _topics(context, city, l10n)
+                  else
+                    ...topicBreakdown.entries.map((e) => _buildStatRow(
+                      context,
+                      e.key,
+                      formatPercentWhole(e.value * 100, l10n.localeName),
+                    )),
                 ],
                 if (_answeredReviewQuestions.isNotEmpty) ...[
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -150,8 +170,9 @@ class PracticeResultsScreen extends StatelessWidget {
                 ],
                 if (_answeredReviewQuestions.isNotEmpty) ...[
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  Center(
-                    child: Semantics(
+                  _placed(
+                    city,
+                    Semantics(
                       label: l10n.reviewMistakes,
                       child: OutlinedButton.icon(
                         onPressed: () => _showReviewDialog(context),
@@ -162,8 +183,9 @@ class PracticeResultsScreen extends StatelessWidget {
                   ),
                 ],
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                Center(
-                  child: FocusTraversalOrder(
+                _placed(
+                  city,
+                  FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
                     child: Semantics(
                       label: l10n.practiceAgain,
@@ -221,6 +243,102 @@ class PracticeResultsScreen extends StatelessWidget {
     );
   }
 
+  Widget _placed(N77Style? city, Widget key) =>
+      city == null ? Center(child: key) : N77Key(child: key);
+
+  /// What went well and what did not, to be compared at a glance.
+  Widget _topics(BuildContext context, N77Style style, AppLocalizations l10n) {
+    final wide = !ResponsiveUtils.breakpointOf(context).isXs;
+    return N77Panel(
+      style: style,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: Column(
+        children: [
+          for (final MapEntry(key: name, value: share)
+              in topicBreakdown.entries)
+            MergeSemantics(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Row(
+                  spacing: 14,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                    ),
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: wide ? 260 : 96,
+                        child: LinearProgressIndicator(
+                          value: share.clamp(0.0, 1.0),
+                          minHeight: 8,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: MediaQuery.textScalerOf(context).scale(48),
+                      child: Text(
+                        formatPercentWhole(share * 100, l10n.localeName),
+                        textAlign: TextAlign.end,
+                        style: N77Type.style(size: 17, color: style.text),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The result as one large figure, and one mark for each answer.
+  Widget _score(BuildContext context, N77Style style, AppLocalizations l10n) {
+    final wide = MediaQuery.sizeOf(context).width >= 560;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.practiceComplete,
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 18),
+        MergeSemantics(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                formatPercentWhole(_accuracy, l10n.localeName),
+                textScaler: MediaQuery.textScalerOf(
+                  context,
+                ).clamp(maxScaleFactor: 1.3),
+                style: N77Type.style(
+                  size: wide ? 112 : 84,
+                  color: style.text,
+                  height: 1,
+                ),
+              ),
+              Text(
+                l10n.accuracy,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(color: style.textSoft),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        N77Tally(
+          style: style,
+          filled: correctAnswers,
+          count: _accuracyDenominator,
+        ),
+      ],
+    );
+  }
+
   void _showReviewDialog(BuildContext context) {
     final answeredReviews = _answeredReviewQuestions;
     final l10n = AppLocalizations.of(context)!;
@@ -254,25 +372,41 @@ class PracticeResultsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            item.isCorrect ? Icons.check_circle : Icons.cancel,
-                            color: item.isCorrect
-                                ? Theme.of(ctx).colorScheme.primary
-                                : Theme.of(ctx).colorScheme.error,
-                            size: AppIconSize.inline,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.questionNumber(i + 1),
-                              style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                      MergeSemantics(
+                        child: Row(
+                          children: [
+                            Icon(
+                              item.isCorrect ? Icons.check_circle : Icons.cancel,
+                              color: item.isCorrect
+                                  ? Theme.of(ctx).colorScheme.primary
+                                  : Theme.of(ctx).colorScheme.error,
+                              size: AppIconSize.inline,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.questionNumber(i + 1),
+                                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                                  fontWeight: AppWeight.title,
+                                ),
+                              ),
+                            ),
+                            // The verdict must not rely on colour alone
+                            // (WCAG 1.4.1) and must reach screen readers
+                            // (WCAG 4.1.2) - #3742.
+                            Text(
+                              item.isCorrect
+                                  ? l10n.correctFeedback
+                                  : l10n.incorrectFeedback,
+                              style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
+                                color: item.isCorrect
+                                    ? Theme.of(ctx).colorScheme.primary
+                                    : Theme.of(ctx).colorScheme.error,
                                 fontWeight: AppWeight.title,
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -400,6 +534,13 @@ class PracticeResultsScreen extends StatelessWidget {
             archive,
           ).apply(fontSizeFactor: 0.62),
         ),
+      );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      return N77Row(
+        style: city,
+        title: label,
+        trailing: Text(value, style: N77Type.style(size: 19, color: city.text)),
       );
     }
     return Row(

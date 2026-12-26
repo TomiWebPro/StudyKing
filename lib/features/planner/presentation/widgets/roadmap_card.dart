@@ -171,10 +171,11 @@ class RoadmapCard extends StatelessWidget {
               const Divider(height: 1),
               const SizedBox(height: 8),
               ...roadmap.milestones.map(
-                (milestone) => SizedBox(
-                  height: 56,
+                (milestone) => ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
                   child: CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
+                    dense: true,
                     title: Text(
                       milestone.title,
                       style: theme.textTheme.bodySmall?.copyWith(

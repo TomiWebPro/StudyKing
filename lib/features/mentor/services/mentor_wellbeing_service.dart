@@ -42,8 +42,20 @@ class MentorWellbeingService {
         _studentId = studentId,
         _restDaysLoader = restDaysLoader;
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
+  /// [isNudgeEnabled] optionally decides whether a nudge may be delivered
+  /// (#2800). It receives the whole record so the gate can decide by cause
+  /// (`overwork_` vs `wellbeing_`/`inactive_`, which share a type) - the
+  /// canonical gate is `SettingsBox.allowsNudge`. Disabled candidates are
+  /// dropped before any write, so they neither deliver a message nor
+  /// consume budget. A null predicate keeps the legacy behaviour (every
+  /// category allowed).
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
+    return Result.capture(
+      () => _checkWellbeingInner(isNudgeEnabled: isNudgeEnabled),
+      context: 'checkWellbeingAndGenerateNudges',
+    );
   }
 
   /// `yyyyMMdd` for deterministic per-day nudge ids.
@@ -64,7 +76,9 @@ class MentorWellbeingService {
     }
   }
 
-  Future<List<String>> _checkWellbeingInner() async {
+  Future<List<String>> _checkWellbeingInner({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
     final messages = <String>[];
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
@@ -88,33 +102,38 @@ class MentorWellbeingService {
     if (streakOrInactivity != null) candidates.add(streakOrInactivity);
     if (candidates.isEmpty) return messages;
 
+    // Drop candidates the user disabled (#2800) before ordering/writing,
+    // so a disabled category never delivers and never spends budget.
+    final enabledCandidates = <({EngagementNudgeModel nudge, String message})>[];
+    for (final candidate in candidates) {
+      if (isNudgeEnabled != null && !isNudgeEnabled(candidate.nudge)) {
+        _logger.d(
+          'Skipping wellbeing nudge ${candidate.nudge.id}: disabled by '
+          'user preferences',
+        );
+        continue;
+      }
+      enabledCandidates.add(candidate);
+    }
+    if (enabledCandidates.isEmpty) return messages;
+
     // Stable severity-descending sort (Dart's sort is not stable, so
     // break ties by collection order).
-    final order = List<int>.generate(candidates.length, (i) => i)
+    final order = List<int>.generate(enabledCandidates.length, (i) => i)
       ..sort((a, b) {
-        final bySeverity = _severityRank(candidates[b].nudge.severity)
-            .compareTo(_severityRank(candidates[a].nudge.severity));
+        final bySeverity = _severityRank(enabledCandidates[b].nudge.severity)
+            .compareTo(_severityRank(enabledCandidates[a].nudge.severity));
         return bySeverity != 0 ? bySeverity : a.compareTo(b);
       });
 
-    final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
-    if (todayNudgesResult.isFailure) {
-      // Fail closed (#1347): a failed count read is not an empty day.
-      // Treating it as zero would lift the daily cap and let a storage
-      // error create up to maxPerStudentPerDay nudges.
-      _logger.w(
-        'Failed to read today\'s nudge count; skipping nudge generation',
-        todayNudgesResult.error,
-      );
-      return messages;
-    }
-    final todayNudges = todayNudgesResult.data ?? 0;
-    final remaining =
-        EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
-    if (remaining <= 0) return messages;
-
-    for (final index in order.take(remaining)) {
-      final candidate = candidates[index];
+    // Walk the FULL ordered list (#2802): slicing with a pre-computed
+    // remaining budget wasted the last slot when the next candidate was
+    // rejected as a duplicate (nothing persisted, yet later candidates
+    // were never tried). The repository is the single budget authority -
+    // it enforces the shared cap, the overwork reserved slot and dedupe -
+    // so this loop only decides priority order and reports what persisted.
+    for (final index in order) {
+      final candidate = enabledCandidates[index];
       final createResult = await _nudgeRepo.create(candidate.nudge);
       if (createResult.isFailure) {
         _logger.w(

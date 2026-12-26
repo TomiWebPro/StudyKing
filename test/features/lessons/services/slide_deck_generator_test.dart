@@ -69,11 +69,15 @@ class _FakeLessonRepository extends LessonRepository {
   final Map<String, Lesson> _storage = {};
   bool throwOnCreate = false;
   bool failOnlyToc = false;
+  int? failAfter;
+  bool failDelete = false;
   int createCallCount = 0;
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
-    if (throwOnCreate) return Result.failure('Create failed');
+    if (throwOnCreate || createCallCount == failAfter) {
+      return Result.failure('Create failed');
+    }
     if (failOnlyToc && lesson.title.startsWith('Table of Contents')) {
       return Result.failure('TOC create failed');
     }
@@ -126,6 +130,7 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> delete(String id) async {
+    if (failDelete) return Result.failure('delete failed');
     _storage.remove(id);
     return Result.success(null);
   }
@@ -371,6 +376,46 @@ void main() {
         expect(fakeLessonRepo.createCallCount, 0);
       });
 
+      test('chapter failure rolls back only this run and retry saves once (#501)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async => Result.success(feature == 'slide_deck_structure'
+            ? '{"chapters":[{"title":"A"},{"title":"B"}]}'
+            : '[{"slideType":"concept","content":"ok"}]'));
+
+        Future<Result<List<Lesson>>> generate() => generator.generateSlideDeck(
+          subjectId: 's', topicId: 't', topicTitle: 'Lesson',
+          sourceContent: 'First second', localeName: 'en',
+        );
+        fakeLessonRepo.failAfter = 1;
+        expect((await generate()).isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+        fakeLessonRepo.failAfter = null;
+        final retry = await generate();
+        expect(retry.data, hasLength(3));
+        expect((await fakeLessonRepo.getAll()).data, hasLength(3));
+
+        fakeLessonRepo.failOnlyToc = true;
+        expect((await generate()).isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, unorderedEquals(retry.data!));
+
+        fakeLessonRepo.failDelete = true;
+        final failure = await generate();
+        final pending = (await fakeLessonRepo.getAll()).data!
+            .where((lesson) => !retry.data!.contains(lesson));
+        expect(pending, hasLength(2));
+        for (final lesson in pending) {
+          expect(failure.error, contains(lesson.id));
+        }
+      });
+
       test('propagates table of contents save failure', () async {
         fakeLlm.setHandler(({
           required String message,
@@ -413,6 +458,124 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('TOC create failed'));
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+      });
+
+      test('rolls back persisted chapters when the TOC save fails (#1996)',
+          () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Chapter 1',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': 100,
+                },
+                {
+                  'title': 'Chapter 2',
+                  'sections': [],
+                  'startIndex': 100,
+                  'endIndex': 200,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'title', 'content': 'Title', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        fakeLessonRepo.failOnlyToc = true;
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        // Both chapters were created before the TOC failure, then rolled
+        // back: no partial deck is left behind.
+        expect(fakeLessonRepo.createCallCount, 2);
+        final remaining = await fakeLessonRepo.getAll();
+        expect(remaining.data, isEmpty);
+      });
+
+      test('re-running after a failed save does not duplicate chapters (#1996)',
+          () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Chapter 1',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': 100,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'title', 'content': 'Title', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        fakeLessonRepo.failOnlyToc = true;
+        final failed = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+        expect(failed.isFailure, isTrue);
+
+        fakeLessonRepo.failOnlyToc = false;
+        final rerun = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+        expect(rerun.isSuccess, isTrue);
+
+        final all = (await fakeLessonRepo.getAll()).data!;
+        expect(all.length, 2); // TOC + one chapter, none from the failed run
+        expect(
+          all.where((l) => l.title == 'Chapter 1').length,
+          1,
+          reason: 'the failed run must not leave a duplicate chapter',
+        );
       });
 
       test('propagates save failure in single-chapter fallback path', () async {
@@ -1147,6 +1310,46 @@ void main() {
             reason: 'valid chapters after the malformed entry must be kept');
         expect(titles, contains('42'),
             reason: 'badly typed fields are coerced, not fatal');
+      });
+
+      test('long sources use local analysis offsets and keep every window (#502)', () async {
+        final analyses = <String>[];
+        final slides = <String>[];
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            analyses.add(message);
+            if (analyses.length == 2) return Result.failure('no structure');
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'First', 'startIndex': 0, 'endIndex': 2},
+                {'title': 'Second', 'startIndex': 3},
+              ],
+            }));
+          }
+          slides.add(message);
+          return Result.success('[{"slideType":"concept","content":"ok"}]');
+        });
+
+        final source = 'HEAD${'a' * 7995}🚀MIDDLE${'b' * 8000}TAIL';
+        final result = await generator.generateSlideDeck(
+          subjectId: 's', topicId: 't', topicTitle: 'Lesson',
+          sourceContent: source, localeName: 'en',
+        );
+        expect(result.isSuccess, isTrue);
+        expect(analyses, hasLength(3));
+        expect(analyses[1], contains('🚀MIDDLE'));
+        expect(analyses.last, contains('TAIL'));
+        expect(slides.where((message) => message.contains('🚀MIDDLE')), hasLength(1));
+        expect(slides.where((message) => message.contains('TAIL')), hasLength(1));
       });
 
       test('chapter longer than 6000 chars produces slides covering content past the first chunk (#1094)', () async {

@@ -189,8 +189,22 @@ class ConversationManager {
   int _adaptiveReviewExchanges = 0;
   double adaptivePace = 1.0;
   LessonPlan? lessonPlan;
+
+  /// Why the last [generateLessonPlan] substituted the generic default plan
+  /// (LLM failure or an unparseable reply), or null when the tailored plan was
+  /// used. The tutor screen surfaces this to the student instead of silently
+  /// replacing their plan (#2618).
+  String? lessonPlanFallbackReason;
+
   EvaluationResult? lastEvaluationResult;
   String _lastExerciseQuestion = '';
+
+  /// When the pending exercise question was posed, or when the previous
+  /// answer in the same exercise block was recorded. Used to measure the
+  /// active exercise interval per attempt (#3312): each attempt owns a
+  /// disjoint slice of the exercise block, so overlapping retries cannot
+  /// double-count time. Null means no interval is being measured.
+  DateTime? _exerciseIntervalStart;
 
   /// Every exercise answered this lesson, oldest first, bounded by
   /// [_maxRecordedExercises]. Lesson end persists one question + one
@@ -221,6 +235,17 @@ class ConversationManager {
 
   bool _pendingExerciseQuestionCapture = false;
 
+  /// The last assistant reply that still needs the "does it pose an
+  /// exercise?" judgement. It is folded into the next student-intent call
+  /// (#3471) so one LLM decision covers both, instead of a second call per
+  /// turn. Cleared when consumed or when the reply was captured directly.
+  String? _previousTutorReply;
+
+  /// When [_previousTutorReply] was delivered, used as the start of the
+  /// active exercise interval once the next turn confirms it posed an
+  /// exercise (#3312).
+  DateTime? _previousTutorReplyAt;
+
   /// Tutor reply whose exercise classification failed, kept for exactly one
   /// re-classification on the student's next turn (#3473). A failed
   /// resolution is not the same as "does not pose an exercise": dropping it
@@ -228,6 +253,11 @@ class ConversationManager {
   /// mastery / SM-2 write-through - for the rest of the lesson. At most one
   /// reply is kept: a newer reply replaces it and any resolution clears it.
   String? _unclassifiedTutorReply;
+
+  /// When the deferred [_unclassifiedTutorReply] was delivered, so a
+  /// confirmed pose still measures from the question rather than from the
+  /// deferred re-classification (#3312).
+  DateTime? _unclassifiedTutorReplyAt;
 
   /// Pre-stream markers for the last started turn (#2251). Kept while its
   /// reply stream is failing so a retry of the same message is idempotent;
@@ -283,6 +313,7 @@ class ConversationManager {
     this.learningPreferences,
     AgentLoop? agentLoop,
     ConversationIntentResolver? intentResolver,
+    String? intentModelId,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -296,7 +327,10 @@ class ConversationManager {
             LlmConversationIntentResolver(
               syllabusTitles: availableSyllabi.map((g) => g.subjectTitle).toList(),
               llmService: llmService,
-              modelId: modelId,
+              // Intent classification is cheap structured judgement, not
+              // tutoring: it runs on the classification model (#3471) so a
+              // tutor turn does not spend a full tutor-model call on it.
+              modelId: intentModelId ?? modelId,
             ),
         sessionStartTime = (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
@@ -402,6 +436,12 @@ class ConversationManager {
 
   Future<void> initialize() async {
     phase = ConversationPhase.greeting;
+    // A manager reused for a fresh lesson must not judge the old lesson's
+    // last reply (#3471) or revive its deferred retry (#3473).
+    _previousTutorReply = null;
+    _previousTutorReplyAt = null;
+    _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
     await _loadPersistedMessages();
   }
 
@@ -431,7 +471,15 @@ class ConversationManager {
       sessionId: sessionId,
     );
 
-    Future<Result<LessonPlan>> buildDefaultPlan() async {
+    Future<Result<LessonPlan>> buildDefaultPlan(
+      String reason, {
+      String? rawResponse,
+    }) async {
+      lessonPlanFallbackReason = reason;
+      _logger.w(
+        'Substituting the default lesson plan: $reason'
+        '${rawResponse == null ? '' : '. Raw LLM reply: $rawResponse'}',
+      );
       final l10n = lookupAppLocalizations(Locale(localeName));
       final plan = LessonPlan.defaultPlan(
         durationMinutes,
@@ -448,16 +496,20 @@ class ConversationManager {
     }
 
     if (result.isFailure) {
-      return buildDefaultPlan();
+      return buildDefaultPlan('the LLM call failed (${result.error})');
     }
     final response = result.data!;
 
     final plan = LessonPlan.fromJson(response);
     if (plan != null) {
+      lessonPlanFallbackReason = null;
       lessonPlan = plan;
       return Result.success(plan);
     }
-    return buildDefaultPlan();
+    return buildDefaultPlan(
+      'the tailored plan could not be parsed',
+      rawResponse: response,
+    );
   }
 
   /// Ends the tutor turn currently streaming, keeping whatever text has
@@ -514,10 +566,6 @@ class ConversationManager {
       // before deciding how this turn is handled, so a confirmed exercise is
       // captured and this message is graded instead of being treated as chat.
       await _resolveDeferredTutorReply();
-      // Captured before any evaluation below mutates [phase] (#862): a turn
-      // that STARTED in the exercise phase is an exercise ANSWER, so keyword
-      // detection must not run on its text afterwards.
-      final beganInExercisePhase = phase == ConversationPhase.exercise;
       if (!turn.messagePersisted) {
         final memResult = await _memory.addUserMessage(content);
         if (memResult.isFailure) {
@@ -528,14 +576,30 @@ class ConversationManager {
       }
 
       // One structured LLM decision for the whole turn: which intents the
-      // student's message expresses. Never substring matching over the text
-      // (AGENTS.md binding rule; architect marker
-      // keyword-intent-conversation-phase). A failed/unavailable decision is
-      // no-match: the message flows on untouched and nothing is guessed.
-      final studentIntent = switchResult.matched
-          ? ConversationIntentDecision({}, syllabusIndex: switchResult.syllabusTitle == null
-              ? -1 : _availableSyllabi.indexWhere((g) => g.subjectTitle == switchResult.syllabusTitle))
-          : await _classifyStudentMessage(content);
+      // student's message expresses AND whether the previous tutor reply posed
+      // an exercise (#3471, folded so a turn makes one intent call, not two).
+      // Never substring matching over the text (AGENTS.md binding rule;
+      // architect marker keyword-intent-conversation-phase). A failed or
+      // unavailable decision is no-match: the message flows on untouched and
+      // nothing is guessed.
+      final ({ConversationIntentDecision decision, bool resolved})
+          studentIntentResult;
+      if (switchResult.matched) {
+        studentIntentResult = (
+          decision: ConversationIntentDecision({}, syllabusIndex: switchResult.syllabusTitle == null
+              ? -1 : _availableSyllabi.indexWhere((g) => g.subjectTitle == switchResult.syllabusTitle)),
+          resolved: true,
+        );
+      } else {
+        studentIntentResult = await _classifyStudentMessage(content);
+        // Applied before the phase branches so this message is graded as the
+        // answer when the previous reply posed the exercise.
+        _applyPreviousReplyIntents(
+          studentIntentResult.decision,
+          resolved: studentIntentResult.resolved,
+        );
+      }
+      final studentIntent = studentIntentResult.decision;
       final target = studentIntent.syllabusIndex;
       if (!studentIntent.ambiguous && target != null && target >= -1 && target < _availableSyllabi.length) {
         final l10n = lookupAppLocalizations(Locale(localeName));
@@ -556,6 +620,10 @@ class ConversationManager {
         return;
       }
 
+      // Captured before any evaluation below mutates [phase] (#862): a turn
+      // that STARTED in the exercise phase is an exercise ANSWER, so exercise-
+      // request detection must not run on its text afterwards.
+      final beganInExercisePhase = phase == ConversationPhase.exercise;
       final isUnderstandingSignal =
           studentIntent.has(ConversationIntent.continueConversation);
       final isConfusionSignal =
@@ -601,6 +669,7 @@ class ConversationManager {
         } else {
           if (isUnderstandingSignal && !isConfusionSignal) {
             _lastExerciseQuestion = '';
+            _exerciseIntervalStart = null;
           }
           if (_consecutiveIncorrect >= 2) {
             // #1452: a fresh adaptive-review block starts here. Resetting on
@@ -776,36 +845,29 @@ class ConversationManager {
 
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
+      _exerciseIntervalStart = _clock.now();
       _pendingExerciseQuestionCapture = false;
     } else if (phase != ConversationPhase.closing) {
-      final replyIntent = await _classifyAssistantReply(assistantContent);
-      if (!replyIntent.resolved) {
-        // #3473: a failed resolution is not "does not pose an exercise".
-        // Keep the reply for one bounded re-classification on the student's
-        // next turn instead of silently skipping capture and grading.
-        _unclassifiedTutorReply = assistantContent;
-      } else {
-        // A newer, resolved reply supersedes any deferred candidate.
-        _unclassifiedTutorReply = null;
-        if (replyIntent.decision.has(ConversationIntent.posesExercise)) {
-          // #1007: the tutor posed an exercise inline during a normal lesson
-          // turn (the student never typed an exercise keyword). Enter the
-          // exercise phase and capture the reply as the pending question so
-          // the student's next message is graded against it — otherwise
-          // exerciseCount/mastery never move in the normal lesson flow.
-          _logTransition(
-            phase,
-            ConversationPhase.exercise,
-            'tutor-posed inline exercise detected in assistant reply',
-          );
-          phase = ConversationPhase.exercise;
-          _lastExerciseQuestion = assistantContent;
-        }
-      }
+      // #1007: the tutor may have posed an exercise inline during a normal
+      // lesson turn (the student never typed an exercise keyword). The
+      // judgement is made BY THE NEXT TURN's single intent call (#3471)
+      // instead of a second LLM call here; [_applyPreviousReplyIntents] then
+      // enters the exercise phase and captures this reply as the pending
+      // question, so the student's next message is graded against it. A
+      // failed judgement is retried once via [_resolveDeferredTutorReply]
+      // (#3473) instead of being treated as "does not pose an exercise".
+      _previousTutorReply = assistantContent;
+      // Pose time for the active exercise interval (#3312): the attempt is
+      // measured from when this reply was delivered to the student's answer,
+      // even though the intent judgement is deferred to the next turn.
+      _previousTutorReplyAt = _clock.now();
     } else {
       // Closing has no next student turn to defer to: drop any pending
       // re-classification instead of reviving it if teaching resumes.
       _unclassifiedTutorReply = null;
+      _unclassifiedTutorReplyAt = null;
+      _previousTutorReply = null;
+      _previousTutorReplyAt = null;
     }
 
     if (enableVoiceOutput) {
@@ -825,9 +887,19 @@ class ConversationManager {
   /// [mediaType] declares the payload's MIME type when the caller knows it
   /// (the drawing canvas always encodes PNG); when omitted it is sniffed
   /// from the payload's magic bytes, so a PNG drawing is no longer declared
-  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
-  /// payloads keep the historical `image/jpeg` fallback.
+  /// as JPEG and a picked photo keeps its real type. Unknown signatures retain the
+  /// JPEG fallback. An undecodable prefix fails the stream with a
+  /// [FormatException] before the turn is recorded.
   Stream<String> processImage(String base64Image, {String? mediaType}) async* {
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    if (mimeType == null) {
+      // Surface as a stream error (the caller observes it like a thrown
+      // exception) instead of a raw throw in this service file.
+      yield* Stream<Never>.error(
+        const FormatException('Invalid base64 image prefix'),
+      );
+      return;
+    }
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -840,8 +912,18 @@ class ConversationManager {
     // exercise classification failed before deciding whether this image is
     // the answer, so it is graded instead of leaking into a later text turn.
     await _resolveDeferredTutorReply();
+    // A previous text reply may have posed an exercise; judge it with the
+    // same single folded intent call before the image turn, so an image
+    // submitted as the answer still reaches mastery/SM-2 (#2099, #3471).
+    if (_previousTutorReply != null) {
+      final imageIntent =
+          await _classifyStudentMessage('[Image submitted for analysis]');
+      _applyPreviousReplyIntents(
+        imageIntent.decision,
+        resolved: imageIntent.resolved,
+      );
+    }
 
-    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
     final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
     // The image travels as a real multimodal content part (#2427); the text
@@ -1223,11 +1305,21 @@ class ConversationManager {
     bool evaluable = true,
     String? questionText,
   }) {
+    final now = _clock.now();
+    final intervalStart = _exerciseIntervalStart;
+    // Active interval for this attempt, then restart the lap: a retry of the
+    // same pending question measures from this answer, not from the pose, so
+    // intervals stay disjoint instead of overlapping (#3312).
+    final activeMs =
+        intervalStart == null ? null : now.difference(intervalStart).inMilliseconds;
+    _exerciseIntervalStart = now;
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
-      evaluatedAt: _clock.now(),
+      evaluatedAt: now,
+      activeDurationMs:
+          activeMs == null || activeMs < 0 ? null : activeMs,
       evaluable: evaluable,
       // Capture the scope at answer time: the lesson may switch syllabus
       // later, and attribution must follow the answer, not the final scope
@@ -1247,15 +1339,15 @@ class ConversationManager {
   /// ([_intentResolver]). A failure or unavailable model is no-match: the
   /// message flows on untouched and nothing is guessed (AGENTS.md: no
   /// keyword matching for user intent; #2792).
-  Future<ConversationIntentDecision> _classifyStudentMessage(
-    String content,
-  ) async {
+  Future<({ConversationIntentDecision decision, bool resolved})>
+  _classifyStudentMessage(String content) async {
     try {
       final result = await _intentResolver.classifyStudentMessage(
         message: content,
         phase: phase,
         pendingExerciseQuestion:
             _lastExerciseQuestion.isEmpty ? null : _lastExerciseQuestion,
+        previousTutorReply: _previousTutorReply,
         currentSyllabusTitle: _currentSyllabusTitle,
         localeName: localeName,
       );
@@ -1264,13 +1356,63 @@ class ConversationManager {
           'Conversation intent resolution failed; treating message as '
           'no-match: ${result.error}',
         );
-        return ConversationIntentDecision.none;
+        return (
+          decision: ConversationIntentDecision.none,
+          resolved: false,
+        );
       }
-      return result.data ?? ConversationIntentDecision.none;
+      return (
+        decision: result.data ?? ConversationIntentDecision.none,
+        resolved: true,
+      );
     } catch (e, st) {
       _logger.w('Conversation intent resolution threw', e, st);
-      return ConversationIntentDecision.none;
+      return (
+        decision: ConversationIntentDecision.none,
+        resolved: false,
+      );
     }
+  }
+
+  /// Applies the tutor-reply half of the folded intent decision (#3471).
+  ///
+  /// The single student-intent call also judges whether the previous tutor
+  /// reply posed an exercise. When it did, this turn's message is an answer:
+  /// enter the exercise phase and capture that reply as the pending question
+  /// before the phase branches evaluate the message. The stored reply is
+  /// consumed exactly once - unless the decision failed, in which case it is
+  /// handed to the bounded deferred retry (#3473).
+  void _applyPreviousReplyIntents(
+    ConversationIntentDecision decision, {
+    required bool resolved,
+  }) {
+    final previousReply = _previousTutorReply;
+    final previousReplyAt = _previousTutorReplyAt;
+    if (previousReply == null || previousReply.trim().isEmpty) return;
+    if (!resolved) {
+      // #3473: a failed decision is not "does not pose an exercise". Keep the
+      // reply for one re-classification on the next turn instead of silently
+      // skipping exercise capture and grading.
+      _previousTutorReply = null;
+      _previousTutorReplyAt = null;
+      _unclassifiedTutorReply = previousReply;
+      _unclassifiedTutorReplyAt = previousReplyAt;
+      return;
+    }
+    _previousTutorReply = null;
+    _previousTutorReplyAt = null;
+    if (!decision.has(ConversationIntent.posesExercise)) return;
+    // The phase can enter closing between turns (minute timer); a wrap-up
+    // turn must never be flipped back into an exercise answer.
+    if (phase == ConversationPhase.closing) return;
+    _logTransition(
+      phase,
+      ConversationPhase.exercise,
+      'tutor-posed inline exercise detected in assistant reply',
+    );
+    phase = ConversationPhase.exercise;
+    _lastExerciseQuestion = previousReply;
+    _exerciseIntervalStart = previousReplyAt ?? _clock.now();
   }
 
   /// Classifies the tutor's latest reply through the structured LLM decision
@@ -1315,8 +1457,10 @@ class ConversationManager {
   /// - never retried more than once, never guessed on a second failure.
   Future<void> _resolveDeferredTutorReply() async {
     final reply = _unclassifiedTutorReply;
+    final replyAt = _unclassifiedTutorReplyAt;
     if (reply == null) return;
     _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
     if (phase == ConversationPhase.closing) return;
     final intent = await _classifyTutorReply(reply);
     if (!intent.resolved) return;
@@ -1328,6 +1472,7 @@ class ConversationManager {
       );
       phase = ConversationPhase.exercise;
       _lastExerciseQuestion = reply;
+      _exerciseIntervalStart = replyAt ?? _clock.now();
     }
   }
 
@@ -1341,27 +1486,6 @@ class ConversationManager {
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;
     }
-  }
-
-  /// Classifies whether an assistant reply actually poses an exercise to the
-  /// student (#1007), decided by the LLM tool call: a reply that merely
-  /// mentions practice is not a posed exercise. Detected on the assistant
-  /// message because the tutor prompt asks the model to run planned exercises
-  /// inline during teaching, so in a normal lesson the exercise is posed while
-  /// the phase is teaching/feedback and the student's next answer would
-  /// otherwise never be evaluated.
-  ///
-  /// An empty reply is a confident no-match. A resolver failure is returned
-  /// with `resolved: false` so the caller defers it (#3473).
-  Future<({ConversationIntentDecision decision, bool resolved})>
-  _classifyAssistantReply(String assistantContent) async {
-    if (assistantContent.trim().isEmpty) {
-      return (
-        decision: ConversationIntentDecision.none,
-        resolved: true,
-      );
-    }
-    return _classifyTutorReply(assistantContent);
   }
 
   /// Tracks free-text confusion signals expressed during a teaching/feedback
@@ -1525,6 +1649,10 @@ class ConversationManager {
       status: SessionStatus.completed,
       startTime: sessionStartTime,
       endTime: _clock.now(),
+      // endLesson/cancelActiveSession save this over the start record, so it
+      // must keep the requested class length instead of the 45-min model
+      // default (#1202).
+      plannedDurationMinutes: plannedDurationMinutes,
       questionsAsked: exerciseCount,
       questionsCorrect: correctCount,
       confidenceRating: (confidenceRating * 5).round(),
@@ -1554,7 +1682,31 @@ class ConversationManager {
       }
     }
     _memory.clear();
+    _resetClearedConversationState();
     return Result.success(null);
+  }
+
+  /// Drops the in-memory state that belonged to the transcript
+  /// [clearMessages] just deleted (#3756).
+  ///
+  /// A cleared conversation has no pending exercise question and no
+  /// half-finished turn, so the next message must be treated as plain
+  /// teaching chat instead of being graded as an answer to a question the
+  /// student can no longer see. The exercise-block streak counters reset with
+  /// it; the lesson-level totals ([exerciseCount], [correctCount],
+  /// [_evaluatedExercises], pace and token usage) are kept because they
+  /// belong to the lesson, not to the cleared block.
+  void _resetClearedConversationState() {
+    phase = ConversationPhase.teaching;
+    _lastExerciseQuestion = '';
+    _exerciseIntervalStart = null;
+    _unfinishedTurn = null;
+    _unclassifiedTutorReply = null;
+    _unclassifiedTutorReplyAt = null;
+    _pendingExerciseQuestionCapture = false;
+    _consecutiveIncorrect = 0;
+    _consecutiveConfusionSignals = 0;
+    _adaptiveReviewExchanges = 0;
   }
 
   Future<void> addAssistantMessage(String content) async {
@@ -1596,16 +1748,21 @@ class ConversationManager {
 /// Only the signature prefix is decoded (a padded 24-character slice is
 /// always a whole number of base64 quanta), so sniffing a multi-MB drawing
 /// costs nothing. Falls back to `image/jpeg` - the type every image used to
-/// be declared as - when the payload is not decodable or not a recognized
-/// image format.
-String _imageMediaTypeFromBase64(String base64Image) {
+/// be declared as - for decodable payloads with unrecognized signatures.
+/// Returns null (after logging) when the prefix is not decodable base64.
+String? _imageMediaTypeFromBase64(String base64Image) {
   final prefix =
       base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
   List<int> bytes;
   try {
     bytes = base64.decode(base64.normalize(prefix));
-  } catch (_) {
-    return 'image/jpeg';
+  } on FormatException catch (error) {
+    // FormatException.source may contain student image data.
+    ConversationManager._logger.w(
+      'Failed to decode tutor image prefix',
+      error.message,
+    );
+    return null;
   }
   bool startsWith(List<int> signature) {
     if (bytes.length < signature.length) return false;

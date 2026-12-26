@@ -14,6 +14,7 @@ import 'package:studyking/core/providers/app_providers.dart'
         shellTabRequestProvider,
         shellTabReselectedProvider;
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
@@ -22,7 +23,10 @@ import 'package:studyking/core/widgets/r99/r99_cover.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_room.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/city_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/badges_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart'
     show DashboardCard;
@@ -70,6 +74,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen>
     with AutomaticKeepAliveClientMixin {
+  static final Logger _logger = const Logger('DashboardScreen');
   final _exportSectionKey = GlobalKey();
   final _scrollController = ScrollController();
 
@@ -280,8 +285,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final vs = ResponsiveUtils.verticalSpacing(context);
     final archive = R99Style.maybeOf(context);
-    // The 1999 interface leaves out a section that has nothing to say.
-    final quiet = archive != null;
+    final city = N77Style.maybeOf(context);
+    // Behind a cover a section that has nothing to say is left out.
+    final quiet = archive != null || city != null;
 
     final padding = ResponsiveUtils.centeredPadding(
       context,
@@ -677,16 +683,52 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final toolbarHeight = ScreenAppBar.heightFor(context);
     final header = DashboardHeader(
       toolbarHeight: toolbarHeight,
-      maxWidth: archive == null
-          ? ResponsiveUtils.dashboardMaxWidth
-          : double.infinity,
+      maxWidth: quiet ? double.infinity : ResponsiveUtils.dashboardMaxWidth,
       onExportTap: _scrollToExport,
     );
-    if (archive != null) {
+    if (quiet) {
       final topInset = MediaQuery.paddingOf(context).top + toolbarHeight;
+      final dueReviews = dueReviewsData?.totalDue ?? 0;
+      final activeDays = {
+        for (final day in dailyTrendData)
+          if (day.attempts > 0 || day.sessions > 0 || day.focusSeconds > 0)
+            day.date,
+      };
+      void practice() => ref.read(shellTabRequestProvider.notifier).state =
+          ShellTabRequest(ShellTab.practice);
+      final links = [
+        // In 2077 the navigation beside it has the same words.
+        if (city == null)
+          (
+            Icons.timer_outlined,
+            l10n.focusTab,
+            () => _openTab(ShellTab.focus),
+          ),
+        (
+          Icons.event_note_outlined,
+          l10n.studyPlanner,
+          () => unawaited(Navigator.pushNamed(context, AppRoutes.planner)),
+        ),
+        (
+          Icons.style_outlined,
+          l10n.flashcards,
+          () => unawaited(Navigator.pushNamed(context, AppRoutes.flashcards)),
+        ),
+      ];
+      final below = Padding(
+        padding: padding + EdgeInsets.only(top: city == null ? 20 : 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: sections,
+        ),
+      );
       return Scaffold(
         extendBodyBehindAppBar: true,
-        appBar: R99CoverBar(style: archive, offset: _offset, child: header),
+        appBar: R99CoverBar(
+          ground: archive?.background ?? city!.ground,
+          offset: _offset,
+          child: header,
+        ),
         body: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (notification.depth == 0) {
@@ -698,55 +740,37 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           },
           child: RefreshIndicator(
             edgeOffset: topInset,
-            onRefresh: () async {
-              ref.invalidate(dashboardInitProvider);
-            },
+            onRefresh: () => _refreshDashboard(studentId),
             child: SingleChildScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ArchiveCover(
-                    onMore: _scrollBelowCover,
-                    style: archive,
-                    topInset: topInset,
-                    stats: overallStatsData,
-                    dueReviews: dueReviewsData?.totalDue ?? 0,
-                    activeDays: {
-                      for (final day in dailyTrendData)
-                        if (day.attempts > 0 ||
-                            day.sessions > 0 ||
-                            day.focusSeconds > 0)
-                          day.date,
-                    },
-                    onPractice: () =>
-                          ref.read(shellTabRequestProvider.notifier).state =
-                              ShellTabRequest(ShellTab.practice),
-                    links: [
-                      (l10n.focusTab, () => _openTab(ShellTab.focus)),
-                      (
-                        l10n.studyPlanner,
-                        () => Navigator.pushNamed(context, AppRoutes.planner),
-                      ),
-                      (
-                        l10n.flashcards,
-                        () =>
-                            Navigator.pushNamed(context, AppRoutes.flashcards),
-                      ),
-                    ],
-                  ),
-                  R99Sheet(
-                    key: _belowCover,
-                    style: archive,
-                    child: Padding(
-                      padding: padding + const EdgeInsets.only(top: 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: sections,
-                      ),
+                  if (archive != null) ...[
+                    ArchiveCover(
+                      onMore: _scrollBelowCover,
+                      style: archive,
+                      topInset: topInset,
+                      stats: overallStatsData,
+                      dueReviews: dueReviews,
+                      activeDays: activeDays,
+                      onPractice: practice,
+                      links: [for (final (_, name, open) in links) (name, open)],
                     ),
-                  ),
+                    R99Sheet(key: _belowCover, style: archive, child: below),
+                  ] else if (city != null) ...[
+                    CityCover(
+                      style: city,
+                      topInset: topInset,
+                      stats: overallStatsData,
+                      dueReviews: dueReviews,
+                      activeDays: activeDays,
+                      onPractice: practice,
+                      links: links,
+                    ),
+                    N77Sheet(key: _belowCover, style: city, child: below),
+                  ],
                 ],
               ),
             ),
@@ -758,9 +782,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     return Scaffold(
       appBar: header,
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(dashboardInitProvider);
-        },
+        onRefresh: () => _refreshDashboard(studentId),
         child: SingleChildScrollView(
           padding: padding,
           physics: const AlwaysScrollableScrollPhysics(),
@@ -771,6 +793,42 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         ),
       ),
     );
+  }
+
+  /// Reloads all dashboard cards and waits for the active card queries
+  /// before the refresh indicator is dismissed (#353).
+  Future<void> _refreshDashboard(String studentId) async {
+    // These cards bypass dashboardInitProvider and otherwise stay cached
+    // across pulls (#353).
+    ref.invalidate(dashboardInitProvider);
+    try {
+      await Future.wait<void>([
+        ref.read(dashboardInitProvider.future),
+        ref.refresh(dashboardSourceCountProvider(studentId).future),
+        ref.refresh(dashboardSyllabusProgressProvider(studentId).future),
+        ref.refresh(dashboardChecklistProgressProvider(studentId).future),
+        ref.refresh(dashboardUpcomingLessonsProvider(studentId).future),
+        ref.refresh(dashboardWeakTopicsProvider(studentId).future),
+        ref.refresh(lessonsNeedingReviewProvider(studentId).future),
+        ref.refresh(flashcardDueCountProvider.future),
+        ref.read(dashboardAllMasteryProvider(studentId).future),
+        ref.read(dashboardMasterySnapshotProvider(studentId).future),
+        ref.read(dashboardOverallStatsProvider(studentId).future),
+        ref.read(dashboardDailyTrendProvider(studentId).future),
+        ref.read(dashboardFocusStatsProvider(studentId).future),
+        ref.read(dashboardAdherenceDataProvider(studentId).future),
+        ref.read(dashboardTopicNamesProvider(studentId).future),
+        ref.read(dashboardBadgesProvider(studentId).future),
+        ref.read(dashboardWorkloadProvider(studentId).future),
+        ref.read(dashboardDueReviewsProvider(studentId).future),
+        ref.read(dashboardLastFocusSessionProvider(studentId).future),
+        ref.read(dashboardLearningInsightsProvider(studentId).future),
+        ref.read(dashboardSyllabusBreakdownProvider(studentId).future),
+      ]);
+    } catch (e) {
+      // The cards that watch dashboardInitProvider show the error.
+      _logger.w('Dashboard refresh failed', e);
+    }
   }
 
   VoidCallback _onRetry(ProviderBase<Object?> provider) => () {

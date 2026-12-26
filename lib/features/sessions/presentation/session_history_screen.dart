@@ -1,6 +1,10 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -18,6 +22,7 @@ import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/badge_service.dart';
@@ -246,9 +251,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     const sessionFormats = {'csv', 'pdf', 'json'};
     if (sessions.isEmpty && sessionFormats.contains(format)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noSessionsYet)),
-        );
+        showAppSnackBar(context, l10n.noSessionsYet, kind: AppSnackBarKind.info);
       }
       return;
     }
@@ -260,15 +263,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedCsv, kind: AppSnackBarKind.success);
             } else if (csvResult.isSuccess) {
               _showShareOutcome(l10n, csvResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'pdf':
@@ -276,30 +275,22 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedPdf, kind: AppSnackBarKind.success);
             } else if (pdfResult.isSuccess) {
               _showShareOutcome(l10n, pdfResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'json':
           final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedJson, kind: AppSnackBarKind.success);
             } else if (jsonResult.isSuccess) {
               _showShareOutcome(l10n, jsonResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'comprehensive':
@@ -371,15 +362,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             };
             if (mounted) {
               if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n.comprehensiveReportExported)),
-                );
+                showAppSnackBar(context, l10n.comprehensiveReportExported, kind: AppSnackBarKind.success);
               } else if (compResult.isSuccess) {
                 _showShareOutcome(l10n, compResult.data!);
               } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-                );
+                showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
               }
             }
           }
@@ -387,18 +374,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     } catch (e) {
       _logger.w('Export failed', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-        );
+        showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
       }
     }
   }
 
   void _showExportFailure(AppLocalizations l10n) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-    );
+    showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
   }
 
   /// Feedback for a share that completed without a confirmed target: a
@@ -408,9 +391,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     if (!mounted) return;
     final message = ShareHelper.outcomeMessage(l10n, outcome);
     if (message == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    showAppSnackBar(context, message, kind: AppSnackBarKind.info);
   }
 
   /// Anchor for the iPad share popover: the screen's global rect, or null
@@ -509,9 +490,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
     if (_isRunningLive(session)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.sessionRunningCannotDelete)),
-      );
+      showAppSnackBar(context, l10n.sessionRunningCannotDelete, kind: AppSnackBarKind.info);
       return false;
     }
     final confirmed = await showDialog<bool>(
@@ -539,9 +518,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
         if (deleteResult.isFailure) {
           _logger.w('Failed to delete session', deleteResult.error);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.failedToDeleteSession(l10n.somethingWentWrong))),
-            );
+            showAppSnackBar(context, l10n.failedToDeleteSession(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
           }
           return false;
         }
@@ -550,12 +527,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             _allSessions.remove(session);
             _filteredSessions.remove(session);
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.sessionDeleted),
-              action: SnackBarAction(
-                label: l10n.undo,
-                onPressed: () async {
+          showAppSnackBar(
+            context,
+            l10n.sessionDeleted,
+            kind: AppSnackBarKind.success,
+            action: SnackBarAction(
+              label: l10n.undo,
+              onPressed: () async {
                   try {
                     final saveResult =
                         await _sessionRepository.save(session.id, session);
@@ -563,11 +541,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       _logger.w(
                           'Failed to restore session on undo', saveResult.error);
                       if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(l10n.failedToSaveSession(
-                                saveResult.error ?? l10n.somethingWentWrong)),
-                          ),
+                        showAppSnackBar(
+                          context,
+                          l10n.failedToSaveSession(
+                              saveResult.error ?? l10n.somethingWentWrong),
+                          kind: AppSnackBarKind.error,
                         );
                       }
                       return;
@@ -575,11 +553,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   } catch (e) {
                     _logger.w('Failed to restore session on undo', e);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(l10n.failedToSaveSession(
-                              l10n.somethingWentWrong)),
-                        ),
+                      showAppSnackBar(
+                        context,
+                        l10n.failedToSaveSession(l10n.somethingWentWrong),
+                        kind: AppSnackBarKind.error,
                       );
                     }
                     return;
@@ -587,7 +564,6 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   if (!mounted) return;
                   await _loadSessions();
                 },
-              ),
             ),
           );
         }
@@ -595,9 +571,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       } catch (e) {
         _logger.w('Failed to delete session', e);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.failedToDeleteSession(l10n.somethingWentWrong))),
-          );
+          showAppSnackBar(context, l10n.failedToDeleteSession(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
         }
         return false;
       }
@@ -621,7 +595,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.sessionHistory),
+        title: N77Head(
+          l10n.sessionHistory,
+          fact: _isLoading || _hasError
+              ? null
+              : l10n.sessionsCount(_filteredSessions.length),
+        ),
         actions: [
           if (_selectedDate != null || _selectedSubject != null)
             Semantics(
@@ -646,11 +625,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           : _hasError
               ? _buildErrorState(theme)
               : FocusTraversalGroup(
-            child: Column(
-              children: [
-                Container(
+            // One page: with long words or large text the summary may be
+            // higher than a phone.
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: Container(
                   padding: ResponsiveUtils.screenPadding(context),
-                  color: R99Style.maybeOf(context) != null
+                  color: hasRoomBehind(context)
                       ? null
                       : theme.colorScheme.primary.withValues(alpha: 0.05),
                   child: Column(
@@ -706,19 +687,19 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       ),
                     ],
                   ),
-                ),
+                )),
 
-                MergeSemantics(
+                SliverToBoxAdapter(child: MergeSemantics(
                   child: Padding(
                   padding: ResponsiveUtils.screenPadding(context),
                   child: SizedBox(
-                  width: R99Style.maybeOf(context) == null ? null : double.infinity,
+                  width: hasRoomBehind(context) ? double.infinity : null,
                   child: Wrap(
                     spacing: R99Style.maybeOf(context) == null ? 12 : 36,
                     runSpacing: 12,
-                    alignment: R99Style.maybeOf(context) == null
-                        ? WrapAlignment.spaceEvenly
-                        : WrapAlignment.start,
+                    alignment: hasRoomBehind(context)
+                        ? WrapAlignment.start
+                        : WrapAlignment.spaceEvenly,
                     children: [
                       _buildSummaryStat(context, l10n.sessionsLabel, formatDecimal(_filteredSessions.length.toDouble(), l10n.localeName), Icons.history),
                       _buildSummaryStat(context, l10n.totalTime, formatDurationFromContext(context, Duration(milliseconds: totalMs)), Icons.access_time),
@@ -740,13 +721,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   ),
                   ),
                 ),
-                ),
+                )),
 
-                Expanded(
-                  child: _filteredSessions.isEmpty
-                      ? _buildEmptyState(theme)
-                      : _buildSessionsList(theme),
-                ),
+                if (_filteredSessions.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildEmptyState(theme),
+                  )
+                else
+                  _buildSessionsList(theme),
               ],
             ),
             ),
@@ -754,11 +737,24 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
   }
 
   Widget _buildSummaryStat(BuildContext context, String label, String value, IconData icon) {
-    return MetricCard(
+    final card = MetricCard(
       label: label,
       value: value,
       icon: icon,
       accent: Theme.of(context).colorScheme.primary,
+    );
+    if (N77Style.maybeOf(context) == null) return card;
+    final wide = MediaQuery.textScalerOf(context).scale(148);
+    // On a phone two of them are as wide as the page.
+    final half = (MediaQuery.sizeOf(context).width -
+            ResponsiveUtils.screenPadding(context).horizontal -
+            12) /
+        2;
+    return SizedBox(
+      width: ResponsiveUtils.breakpointOf(context).isXs
+          ? math.max(wide, half)
+          : wide,
+      child: card,
     );
   }
 
@@ -868,9 +864,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          showAppSnackBar(context, l10n.somethingWentWrong, kind: AppSnackBarKind.error);
         }
         return;
       }
@@ -883,11 +877,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
   Widget _buildSessionsList(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
-    return ListView.separated(
+    return SliverList.separated(
       itemCount: _filteredSessions.length,
-      separatorBuilder: (context, index) => R99Style.maybeOf(context) == null
-          ? const Divider(height: 1)
-          : const SizedBox.shrink(),
+      separatorBuilder: (context, index) => hasRoomBehind(context)
+          ? const SizedBox.shrink()
+          : const Divider(height: 1),
       itemBuilder: (context, index) {
         final session = _filteredSessions[index];
         final position = _allSessions.indexOf(session);
@@ -909,8 +903,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             color: Theme.of(context).colorScheme.error,
             child: Icon(Icons.delete, color: Theme.of(context).colorScheme.onError),
           ),),
-          child: R99Style.maybeOf(context) != null
-              ? _buildLedgerEntry(session, _allSessions.length - position)
+          child: hasRoomBehind(context)
+              ? _buildEntry(session, _allSessions.length - position)
               : Card(
             margin: EdgeInsets.symmetric(horizontal: ResponsiveUtils.horizontalSpacing(context), vertical: 4),
             child: ListTile(
@@ -923,30 +917,19 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 child: Icon(isStale ? Icons.error_outline : icon,
                     color: isStale ? theme.colorScheme.error : color),
               ),
-              title: Row(
+              title: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     l10n.sessionNumber(_allSessions.length - position),
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: AppWeight.title,
                     ),
                   ),
-                  const SizedBox(width: 8),
                   Icon(icon, size: 14, color: color),
-                  if (isStale) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: AppRadius.circularSm,
-                      ),
-                      child: Text(l10n.staleSessionLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onErrorContainer,
-                          )),
-                    ),
-                  ],
                 ],
               ),
               subtitle: Column(
@@ -954,30 +937,54 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 children: [
                   const SizedBox(height: 4),
                   ..._sessionFacts(session),
-                ],
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
                   if (isStale)
-                    TextButton.icon(
-                      onPressed: () => _dismissStaleSession(session),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissSession),
-                    )
-                  else ...[
-                    Text(
-                      formatDurationFromContext(context, session.actualDuration),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: AppWeight.emphasis,
-                        color: theme.colorScheme.primary,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.errorContainer,
+                              borderRadius: AppRadius.circularSm,
+                            ),
+                            child: Text(l10n.staleSessionLabel,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onErrorContainer,
+                                )),
+                          ),
+                          _dismissButton(session, flush: false),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    _sessionControl(session),
-                  ],
                 ],
               ),
+              // The stale chip and its dismiss action live in the subtitle:
+              // keeping the wide labelled button in the trailing slot left
+              // the title row ~70px and overflowed it at phone widths
+              // (#3398). Non-stale rows keep the duration/delete trailing.
+              trailing: isStale
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            formatDurationFromContext(context, session.actualDuration),
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: AppWeight.emphasis,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _sessionControl(session),
+                      ],
+                    ),
               isThreeLine: true,
             ),
           ),
@@ -986,6 +993,21 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       },
     );
   }
+
+  /// The dismiss action of a stale session, under its facts.
+  Widget _dismissButton(Session session, {bool flush = true}) =>
+      TextButton.icon(
+        onPressed: () => _dismissStaleSession(session),
+        style: !flush
+            ? null
+            : const ButtonStyle(
+                padding: WidgetStatePropertyAll(
+                  EdgeInsetsDirectional.only(end: 12),
+                ),
+              ),
+        icon: const Icon(Icons.close, size: 16),
+        label: Text(AppLocalizations.of(context)!.dismissSession),
+      );
 
   /// What is known about [session], one line each.
   List<Widget> _sessionFacts(Session session) {
@@ -1018,52 +1040,65 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     ];
   }
 
-  /// The entry as a line of the 1999 ledger.
-  Widget _buildLedgerEntry(Session session, int number) {
+  /// The entry as a line of the 1999 ledger, or as a key.
+  Widget _buildEntry(Session session, int number) {
     final l10n = AppLocalizations.of(context)!;
-    final style = R99Style.maybeOf(context)!;
+    final style = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     final stale = _isStale(session);
+    final icon = stale ? Icons.error_outline : sessionIcon(session.type);
+    final title = l10n.sessionNumber(number);
+    // That it was not finished is no danger.
+    final alarm = style?.alarm ?? city!.low;
+    final facts = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (stale) Text(l10n.staleSessionLabel, style: TextStyle(color: alarm)),
+        ..._sessionFacts(session),
+        if (stale) _dismissButton(session),
+      ],
+    );
+    final time = stale
+        ? null
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                formatDurationFromContext(context, session.actualDuration),
+                style: style != null
+                    ? R99Figure.valueStyle(
+                        context,
+                        style,
+                      ).apply(fontSizeFactor: 0.62)
+                    : N77Type.style(size: 17, color: city!.text),
+              ),
+              const SizedBox(width: 8),
+              _sessionControl(session),
+            ],
+          );
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: ResponsiveUtils.screenPadding(context).left,
       ),
-      child: R99LedgerRow(
-        style: style,
-        icon: stale ? Icons.error_outline : sessionIcon(session.type),
-        title: l10n.sessionNumber(number),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (stale)
-              Text(l10n.staleSessionLabel, style: TextStyle(color: style.alarm)),
-            ..._sessionFacts(session),
-            if (stale)
-              // Beside the title there is no room for it on a phone.
-              TextButton.icon(
-                onPressed: () => _dismissStaleSession(session),
-                style: const ButtonStyle(
-                  padding: WidgetStatePropertyAll(EdgeInsetsDirectional.only(end: 12)),
-                ),
-                icon: const Icon(Icons.close, size: 16),
-                label: Text(l10n.dismissSession),
+      child: style != null
+          ? R99LedgerRow(
+              style: style,
+              icon: icon,
+              title: title,
+              subtitle: facts,
+              trailing: time,
+            )
+          : N77Row(
+              style: city!,
+              leading: N77Tile(
+                style: city,
+                icon: icon,
+                color: stale ? alarm : null,
               ),
-          ],
-        ),
-        trailing: stale
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    formatDurationFromContext(context, session.actualDuration),
-                    style: R99Figure.valueStyle(context, style)
-                        .apply(fontSizeFactor: 0.62),
-                  ),
-                  const SizedBox(width: 8),
-                  _sessionControl(session),
-                ],
-              ),
-      ),
+              title: title,
+              subtitle: facts,
+              trailing: time,
+            ),
     );
   }
 

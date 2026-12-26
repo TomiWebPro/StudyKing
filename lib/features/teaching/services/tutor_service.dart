@@ -32,6 +32,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart'
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/mentor/services/tools/pre_generate_lesson_tool.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -61,6 +62,11 @@ class TutorService {
   final MasteryGraphService _masteryService;
   final SpacedRepetitionService _spacedRepetitionService;
   final String _modelId;
+
+  /// Model for the per-turn conversation-intent call (#3471). Cheap
+  /// structured judgement, so it runs on the classification model instead of
+  /// the tutor model; null keeps the tutor model (tests/offline).
+  final String? _intentModelId;
   final PlanAdherenceOrchestrator _planOrchestrator;
   final ExerciseEvaluator _exerciseEvaluator;
   final Clock _clock;
@@ -90,11 +96,29 @@ class TutorService {
   final LearningMethodAnalyticsService? _learningAnalytics;
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
+  /// Removes this service's [TaskReconstructor] from the [IdleExecutor] it was
+  /// registered on. Replaced on every re-attach and released by [dispose]
+  /// (issue #2214), so a torn-down TutorService is never consulted again.
+  VoidCallback? _taskReconstructorDisposer;
   ConversationManager? _currentManager;
+
+  /// The running [endLesson] call, shared by every overlapping caller.
+  ///
+  /// The lesson outcome (session save, per-exercise mastery attempts, recap,
+  /// prep tasks) must be recorded exactly once even when the End-Lesson
+  /// dialog, the closing grace timer and the back-navigation save overlap:
+  /// [_currentManager] is only cleared at the very end of the flow, so a
+  /// second call entering during its awaits would otherwise re-run all of it
+  /// and double-record mastery and recaps (#643).
+  Future<Result<void>>? _endLessonInFlight;
   String? _scheduledSessionId;
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
   String _localeName;
+  /// Canonical active-elapsed measurement for the running lesson, shared with
+  /// focus and practice (#2451). Session id of the lesson it measures.
+  late final ActiveElapsed _lessonElapsed;
+  String? _elapsedSessionId;
 
   /// Reads the current app locale at use time when wired (from
   /// `localeProvider` via `tutorServiceProvider`). Restored prep tasks run
@@ -114,6 +138,7 @@ class TutorService {
     required MasteryGraphService masteryService,
     required SpacedRepetitionService spacedRepetitionService,
     required String modelId,
+    String? intentModelId,
     required ExerciseEvaluator exerciseEvaluator,
     required ConversationRepository conversationRepository,
     LessonRepository? lessonRepository,
@@ -139,6 +164,7 @@ class TutorService {
         _masteryService = masteryService,
         _spacedRepetitionService = spacedRepetitionService,
         _modelId = modelId,
+        _intentModelId = intentModelId,
         _exerciseEvaluator = exerciseEvaluator,
         _conversationRepository = conversationRepository,
         _lessonRepository = lessonRepository ?? LessonRepository(),
@@ -160,6 +186,7 @@ class TutorService {
         _learningAnalytics = learningAnalytics,
         _topicRepository = topicRepository ?? TopicRepository(),
         _clock = clock ?? SystemClock() {
+    _lessonElapsed = ActiveElapsed(clock: _clock);
     _attachLlmAgent(llmAgent);
     _feedbackAnalyzer = FeedbackAnalyzer(_feedbackRepository);
   }
@@ -167,6 +194,13 @@ class TutorService {
   ConversationManager? get currentManager => _currentManager;
 
   List<LessonBlock>? get currentLessonBlocks => _currentLessonBlocks;
+
+  /// Id of the lesson currently being taught, or null when none is active.
+  ///
+  /// Cleared by the end-of-lesson reset, so callers that need it after
+  /// [endLesson] (e.g. the summary dialog's feedback widget) must capture it
+  /// before ending.
+  String? get currentLessonId => _currentLessonId;
 
   LlmAgent? get llmAgent => _llmAgent;
 
@@ -186,6 +220,9 @@ class TutorService {
     _llmAgent = agent;
     if (agent != null) {
       _registerPrepTaskReconstructor(agent);
+    } else {
+      _taskReconstructorDisposer?.call();
+      _taskReconstructorDisposer = null;
     }
   }
 
@@ -201,7 +238,13 @@ class TutorService {
   /// that originally enqueued the task — without the original `TutorSession`,
   /// which cannot survive process termination.
   void _registerPrepTaskReconstructor(LlmAgent agent) {
-    agent.idleExecutor.addTaskReconstructor((IdleTask task) {
+    // Re-attaching (constructor + every TutorScreen visit) must not grow the
+    // executor's registry: release the previous registration first, and tag
+    // this one with `owner: this` so the executor also replaces it on
+    // re-register (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer =
+        agent.idleExecutor.addTaskReconstructor((IdleTask task) {
       final payload = task.payload;
       if (payload == null) return null;
 
@@ -231,19 +274,32 @@ class TutorService {
           final subjectId = task.subjectId;
           if (subjectId == null) return null;
           final self = this;
+          // Entity ids use the shared Uuid mechanism, not wall time: two
+          // restored tasks under the same clock tick must not collide
+          // (#2257 architect rework). The start time still reads the
+          // injected Clock so it stays deterministic under a fake clock.
+          final restoredAt = _clock.now();
           final session = TutorSession(
-            id: 'restored_${DateTime.now().millisecondsSinceEpoch}',
+            id: const Uuid().v4(),
             studentId: studentId,
             subjectId: subjectId,
             topicId: '',
             topicTitle: '',
-            startTime: _clock.now(),
+            startTime: restoredAt,
           );
           return () => IdleTask.runPrep(() => self.generateNextTopicLesson(session));
         default:
           return null;
       }
-    });
+    }, owner: this);
+  }
+
+  /// Releases this service's [TaskReconstructor] registration from the
+  /// [IdleExecutor] (issue #2214). Called by the owning provider when it is
+  /// rebuilt or disposed; a disposed service must never reconstruct tasks.
+  void dispose() {
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer = null;
   }
 
   int _getDefaultDurationMinutes() {
@@ -282,8 +338,6 @@ class TutorService {
         return Result.failure(cancelResult.error);
       }
     }
-    _localeName = localeName;
-    _scheduledSessionId = scheduledSessionId;
     final actualDuration = durationMinutes > 0 ? durationMinutes : _getDefaultDurationMinutes();
     final sessionId = 'tutor_${_clock.now().millisecondsSinceEpoch}';
 
@@ -297,14 +351,33 @@ class TutorService {
       startTime: _clock.now(),
       plannedDurationMinutes: actualDuration,
     );
-    final initialSaveResult =
+    // The in-progress row is the only durable trace of a running lesson: the
+    // startup orphan recovery reads it, so teaching must not begin without it
+    // (#4077). Retry once (the repository overwrites by id, so a retry is
+    // idempotent), then fail closed like focus mode and lesson persistence.
+    var initialSaveResult =
         await _database.tutorSessionRepository.saveSession(session);
+    if (initialSaveResult.isFailure) {
+      _logger.w(
+        'Failed to persist tutor session ${session.id} at lesson start; '
+        'retrying once',
+        initialSaveResult.error,
+      );
+      initialSaveResult =
+          await _database.tutorSessionRepository.saveSession(session);
+    }
     if (initialSaveResult.isFailure) {
       _logger.w(
         'Failed to persist tutor session ${session.id} at lesson start',
         initialSaveResult.error,
       );
+      return Result.failure(
+        initialSaveResult.error ??
+            'Failed to persist tutor session at lesson start',
+      );
     }
+    _localeName = localeName;
+    _scheduledSessionId = scheduledSessionId;
 
     // Capture the scheduled session so startLesson can check whether a
     // pre-generated lesson is ready to consume (Vision Next-Term §4.3).
@@ -314,8 +387,13 @@ class TutorService {
         final existingResult = await _database.sessionRepository.get(scheduledSessionId);
         if (existingResult.isSuccess && existingResult.data != null) {
           scheduledSession = existingResult.data;
+          // Persist the link to the tutor session that is starting (#3662):
+          // if the process dies mid-lesson, startup recovery finds the
+          // booked row by tutorSessionId and can restore it to planned
+          // instead of leaving it inProgress forever.
           final updatedSession = scheduledSession!.copyWith(
             status: SessionStatus.inProgress,
+            tutorSessionId: session.id,
           );
           final scheduledSaveResult = await _database.sessionRepository
               .save(updatedSession.id, updatedSession);
@@ -353,6 +431,7 @@ class TutorService {
     final manager = ConversationManager(
       llmService: _llmService,
       modelId: _modelId,
+      intentModelId: _intentModelId,
       sessionId: sessionId,
       studentId: studentId,
       topicTitle: topicTitle,
@@ -533,7 +612,32 @@ class TutorService {
       await _rollbackFailedLessonStart(session, scheduledSessionId, error);
       return Result.failure(lessonPlanError);
     }
+    // The lesson is live from here: measure active time through the shared
+    // seam until endLesson (or a lifecycle pause) stops it.
+    _elapsedSessionId = session.id;
+    _lessonElapsed.start();
     return Result.success(manager);
+  }
+
+  /// Active study time of the running lesson (canonical active-elapsed,
+  /// pause-folded). The tutor screen drives pause/resume from the app
+  /// lifecycle exactly like the focus and practice screens (#2451).
+  int get lessonElapsedMinutes => _lessonElapsed.elapsed.inMinutes;
+
+  /// True while a started lesson clock is paused (app in background).
+  bool get isLessonTimerPaused =>
+      _elapsedSessionId != null &&
+      _lessonElapsed.hasStarted &&
+      !_lessonElapsed.isRunning;
+
+  void pauseLessonTimer() {
+    if (_elapsedSessionId == null) return;
+    _lessonElapsed.pause();
+  }
+
+  void resumeLessonTimer() {
+    if (_elapsedSessionId == null) return;
+    _lessonElapsed.resume();
   }
 
   Future<void> _injectMasteryContext(
@@ -631,9 +735,26 @@ class TutorService {
   /// current manager is retained, so the caller can surface the failure and
   /// retry [endLesson] instead of losing the lesson outcome or recording it
   /// twice (#1008).
-  Future<Result<void>> endLesson() async {
+  ///
+  /// Overlapping calls share one in-flight run (#643): the second caller
+  /// awaits the first outcome instead of persisting and recording everything
+  /// again.
+  Future<Result<void>> endLesson() {
+    final inFlight = _endLessonInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _endLessonOnce().whenComplete(() {
+      _endLessonInFlight = null;
+    });
+    _endLessonInFlight = future;
+    return future;
+  }
+
+  Future<Result<void>> _endLessonOnce() async {
     final manager = _currentManager;
     if (manager == null) return Result.success(null);
+    // Freeze active time first so a retry after a failed save measures the
+    // same lesson, not the time spent retrying.
+    _lessonElapsed.pause();
 
     final session = manager.toSession().copyWith(
       lessonId: _currentLessonId,
@@ -682,8 +803,8 @@ class TutorService {
     }
     await _recordLessonActivity(session);
     await _recordLearningMethodEffectiveness(session);
-    await _saveAsSessionModel(session);
-    await _updateScheduledSession(session);
+    final bookedRowMerged = await _saveAsSessionModel(session);
+    await _updateScheduledSession(session, bookedRowMerged: bookedRowMerged);
     await _updateLessonRecord(session);
     _enqueueBackgroundTasks(session);
     await _generateAndStoreSessionSummary(session);
@@ -879,7 +1000,13 @@ class TutorService {
     }
   }
 
-  Future<void> _saveAsSessionModel(TutorSession session) async {
+  /// Persists the lesson outcome as a Session record.
+  ///
+  /// Returns whether the booked planner row (when one was involved) was
+  /// merged with the outcome. `false` means the outcome was saved as a
+  /// standalone Session instead, so the booked row must not be completed as
+  /// if the lesson had been recorded there (#3358).
+  Future<bool> _saveAsSessionModel(TutorSession session) async {
     try {
       final now = _clock.now();
       final elapsedMs = _elapsedMinutes(session) * msPerMinute;
@@ -917,20 +1044,22 @@ class TutorService {
           );
           final mergeResult = await _database.sessionRepository
               .save(merged.id, merged);
-          if (mergeResult.isFailure) {
-            _logger.w(
-              'Failed to merge tutor session ${session.id} into booked '
-              'session $scheduledSessionId',
-              mergeResult.error,
-            );
-          }
-          return;
+          if (mergeResult.isSuccess) return true;
+          _logger.w(
+            'Failed to merge tutor session ${session.id} into booked '
+            'session $scheduledSessionId; saving the tutor session as a '
+            'standalone Session instead',
+            mergeResult.error,
+          );
+          // Fall through to the standalone save below: a failed merge must
+          // never lose the lesson outcome (#3358).
+        } else {
+          _logger.w(
+            'Booked session $scheduledSessionId not found; saving tutor '
+            'session ${session.id} as a standalone Session',
+            existingResult.error,
+          );
         }
-        _logger.w(
-          'Booked session $scheduledSessionId not found; saving tutor '
-          'session ${session.id} as a standalone Session',
-          existingResult.error,
-        );
       }
 
       final sessionToSave = Session(
@@ -956,13 +1085,29 @@ class TutorService {
           saveAsResult.error,
         );
       }
+      return false;
     } catch (e) {
       _logger.w('Failed to save tutor session as Session', e);
+      return false;
     }
   }
 
-  Future<void> _updateScheduledSession(TutorSession session) async {
+  Future<void> _updateScheduledSession(
+    TutorSession session, {
+    bool bookedRowMerged = true,
+  }) async {
     if (_scheduledSessionId == null) return;
+    if (!bookedRowMerged) {
+      // The lesson outcome was not merged into the booked row (it lives in
+      // the standalone Session saved by `_saveAsSessionModel`), so completing
+      // the row here would mark a lesson done that holds none of its data and
+      // disarm a reminder for a record that still needs reconciling (#3358).
+      _logger.w(
+        'Not completing booked session $_scheduledSessionId: the tutor '
+        'outcome could not be merged into it; its reminder stays armed',
+      );
+      return;
+    }
     try {
       final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
       if (existingResult.isSuccess && existingResult.data != null) {
@@ -1212,14 +1357,16 @@ class TutorService {
   /// generated artefact to that session.
   ///
   /// Returns `null` when there is nothing schedule-shaped to do (no upcoming
-  /// booking, or no prep tool wired so real blocks cannot be built), letting
-  /// the caller fall back to weak-topic prep. Returns a result map when the
-  /// schedule was handled — including the already-prepared skip case, so no
-  /// duplicate tokens are spent on the same lesson.
+  /// booking, no upcoming booking with a topicId, or no prep tool wired so
+  /// real blocks cannot be built), letting the caller fall back to
+  /// weak-topic prep. Returns a result map when the schedule was handled —
+  /// including the already-prepared skip case, so no duplicate tokens are
+  /// spent on the same lesson.
   Future<Map<String, dynamic>?> _prepareScheduledLesson(
     TutorSession fallbackSession,
   ) async {
     Session? scheduled;
+    String? scheduledTopicId;
     try {
       final scheduledLessons =
           await _database.sessionRepository.getScheduledLessons(fallbackSession.studentId);
@@ -1236,28 +1383,46 @@ class TutorService {
               s.studentId == fallbackSession.studentId &&
               s.type == SessionType.tutoring &&
               !s.completed &&
-              s.startTime.isAfter(now) &&
-              (s.topicId ?? '').isNotEmpty)
+              s.startTime.isAfter(now))
           .toList()
         ..sort((a, b) => a.startTime.compareTo(b.startTime));
       if (upcoming.isEmpty) return null;
-      scheduled = upcoming.first;
+      // Pick the first booking that can actually be prepared. A booking
+      // without a topicId is skipped and the scan continues: ending prep for
+      // the whole cycle on the first topic-less booking starves the later,
+      // valid one (#2192). When none is eligible, fall through to the
+      // weak-topic fallback in [generateNextTopicLesson].
+      for (final candidate in upcoming) {
+        // Already prepared ahead of time - do not pay for it twice. This is
+        // the only skip that is genuinely handled.
+        if (candidate.lessonReady && candidate.lessonIds.isNotEmpty) {
+          _logger.d(
+            'Next scheduled lesson ${candidate.id} is already prepared; skipping',
+          );
+          return {
+            'success': true,
+            'skipped': true,
+            'reason': 'lesson_already_prepared',
+          };
+        }
+        final candidateTopicId = candidate.topicId;
+        if (candidateTopicId == null || candidateTopicId.isEmpty) {
+          _logger.w(
+            'Scheduled lesson ${candidate.id} has no topicId; skipping prep',
+          );
+          continue;
+        }
+        scheduled = candidate;
+        scheduledTopicId = candidateTopicId;
+        break;
+      }
     } catch (e) {
       _logger.w('Failed to resolve the next scheduled lesson for prep', e);
       return null;
     }
 
-    // Already prepared ahead of time — do not pay for the same lesson twice.
-    if (scheduled.lessonReady && scheduled.lessonIds.isNotEmpty) {
-      _logger.d(
-        'Next scheduled lesson ${scheduled.id} is already prepared; skipping',
-      );
-      return {
-        'success': true,
-        'skipped': true,
-        'reason': 'lesson_already_prepared',
-      };
-    }
+    final topicId = scheduledTopicId;
+    if (scheduled == null || topicId == null) return null;
 
     // Without the prep tool there are only placeholder blocks, which would
     // suppress the live lesson's default plan. Leave the booking to live
@@ -1265,7 +1430,6 @@ class TutorService {
     final prepTool = _preGenerateLessonTool;
     if (prepTool == null) return null;
 
-    final topicId = scheduled.topicId!;
     final subjectId = (scheduled.subjectId?.isNotEmpty ?? false)
         ? scheduled.subjectId!
         : fallbackSession.subjectId;
@@ -1318,6 +1482,18 @@ class TutorService {
         '${scheduled.id}',
         saveResult.error,
       );
+      // The lesson exists but is not linked to its booking: reporting success
+      // would mark the prep task done, orphan the lesson and force the next
+      // run to regenerate it at full token cost. Surface the failure instead
+      // and carry the orphan id in the error so the portal/retry can see it
+      // (#2101).
+      return {
+        'success': false,
+        'error': 'Failed to link prepared lesson $lessonId to scheduled '
+            'session ${scheduled.id}: '
+            '${saveResult.error ?? 'unknown error'}',
+        'lessonId': lessonId,
+      };
     }
     return result;
   }
@@ -1390,6 +1566,8 @@ class TutorService {
     _scheduledSessionId = null;
     _currentLessonId = null;
     _currentLessonBlocks = null;
+    _elapsedSessionId = null;
+    _lessonElapsed.reset();
   }
 
   Future<void> _generateAndStoreSessionSummary(TutorSession session) async {
@@ -1548,8 +1726,14 @@ class TutorService {
   }
 
   int _elapsedMinutes(TutorSession session) {
-    // Canonical study-time rule (#448): endTime wins, a running session uses
-    // the injected clock, and a negative span never leaks out.
+    // The running lesson measures canonical active elapsed time (suspended
+    // time folded out). Historical/restored sessions have no live measurement
+    // and fall back to the canonical study-time rule (#448, #2451): endTime
+    // wins, a running row uses the injected clock, and a negative span never
+    // leaks out.
+    if (session.id == _elapsedSessionId && _lessonElapsed.hasStarted) {
+      return _lessonElapsed.elapsed.inMinutes;
+    }
     return session.durationAt(_clock.now()).inMinutes;
   }
 
@@ -1607,11 +1791,8 @@ class TutorService {
       return false;
     }
 
-    final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
-    final perExerciseMs =
-        (elapsedMs ~/ gradable.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
-
     var recorded = 0;
+    var failed = 0;
     for (final exercise in gradable) {
       // Attribute each answer to the syllabus/topic scope it was answered in,
       // not to whatever scope is active at lesson end: a mid-lesson switch
@@ -1642,17 +1823,33 @@ class TutorService {
           'Failed to persist lesson exercise question ${question.id}',
           createResult.error,
         );
+        failed++;
         continue;
       }
 
-      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+      // Time on the exercise itself, measured by the conversation manager
+      // (#3312), not an equal share of the class hour: a two-minute answer
+      // next to a ten-minute one must not both be recorded as six minutes.
+      // An unmeasured interval (question restored without a start time) is
+      // recorded as an explicit 0 - a missing observation, not a guess.
+      final activeMs = exercise.activeDurationMs;
+      final timeSpentMs = activeMs == null
+          ? 0
+          : activeMs.clamp(msPerMinute ~/ 60, 60 * msPerMinute).toInt();
+      // Confidence is self-reported, never derived from the correctness
+      // score: a confidently wrong answer must keep its high confidence and
+      // an unrated answer must be recorded as missing (0), not as a neutral
+      // 3 or as `score * 5` (#3312). Teaching collects no per-attempt
+      // self-report, so attempts carry 0; the lesson-level rating stays a
+      // separate observation on the session and its recap.
+      const confidence = 0;
       final attemptResult = await recorder.recordAttempt(
         studentId: session.studentId,
         questionId: question.id,
         subjectId: exerciseSubjectId,
         topicId: exerciseTopicId,
         isCorrect: exercise.isCorrect,
-        timeSpentMs: perExerciseMs,
+        timeSpentMs: timeSpentMs,
         confidence: confidence,
         userAnswer: exercise.studentAnswer,
         timestamp: exercise.evaluatedAt,
@@ -1662,12 +1859,35 @@ class TutorService {
           'Failed to record lesson exercise attempt for ${question.id}',
           attemptResult.error,
         );
+        // The recorder needs the question to exist while it records, so the
+        // question was persisted first. Compensate the failed attempt by
+        // deleting it: an orphan bank question has no attempt, no SM-2 data
+        // and no mastery state, and it silently drops the answer from the
+        // learning record (#2109).
+        final deleteResult =
+            await _database.questionRepository.delete(question.id);
+        if (deleteResult.isFailure) {
+          _logger.w(
+            'Failed to remove orphan exercise question ${question.id} after '
+            'attempt failure',
+            deleteResult.error,
+          );
+        }
+        failed++;
         continue;
       }
       if (!exercise.isCorrect) {
         missedQuestionIds?.add(question.id);
       }
       recorded++;
+    }
+
+    if (failed > 0) {
+      _logger.w(
+        'Exercise attempt write-through for session ${session.id} was '
+        'partial: $recorded recorded, $failed failed out of '
+        '${gradable.length} gradable exercise(s)',
+      );
     }
 
     return recorded > 0;

@@ -17,6 +17,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import '../shared_test_helpers.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -154,7 +155,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordCalls++;
     return Result.success(null);
   }
@@ -543,6 +546,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -612,6 +617,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -666,6 +673,8 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.byIcon(Icons.mic_none));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pump();
       expect(voiceService.isListening, isTrue);
@@ -788,11 +797,9 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'wrong');
       await tester.pump();
       clock.advance(const Duration(seconds: 5));
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      // Confidence 5 on the wrong answer must not leak into the redo.
+      // Confidence is picked BEFORE submitting since it feeds the
+      // recorded attempt (#635); 5 on the wrong answer must not leak
+      // into the redo.
       await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -802,6 +809,10 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
       // Time spent reading the mistake review sheet.
       clock.advance(const Duration(seconds: 60));
       await tester.ensureVisible(find.text(_l10n.next));
@@ -855,6 +866,9 @@ void main() {
         recorder.attempts.single.timeSpentMs,
         5000,
       );
+      // The student's non-default rating reaches the recorded attempt
+      // instead of always recording the default 3 (#635).
+      expect(recorder.attempts.single.confidence, 5);
 
       await tester.ensureVisible(find.text(_l10n.redoIncorrectQuestions));
       await tester.pumpAndSettle();

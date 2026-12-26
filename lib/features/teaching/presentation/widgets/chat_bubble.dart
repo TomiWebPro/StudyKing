@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -27,6 +32,10 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onThumbsUp;
   final VoidCallback? onThumbsDown;
 
+  /// Takes up one of the things that the mentor offers in the welcome. Without
+  /// it they are only a list.
+  final ValueChanged<String>? onAsk;
+
   /// Draws a tinted surface, with the student's turns at the end side, so the
   /// two voices can be told apart (#236). Off keeps the flat transcript.
   final bool bubble;
@@ -39,6 +48,7 @@ class ChatBubble extends StatelessWidget {
     this.onSpeak,
     this.onThumbsUp,
     this.onThumbsDown,
+    this.onAsk,
     this.bubble = false,
   });
 
@@ -55,7 +65,9 @@ class ChatBubble extends StatelessWidget {
       _ => l10n.senderSystem,
     };
 
-    if (R99Style.maybeOf(context) case final archive?) {
+    final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
+    if (archive != null || city != null) {
       return Padding(
         padding: EdgeInsets.symmetric(
           horizontal: ResponsiveUtils.screenPadding(context).left,
@@ -63,7 +75,17 @@ class ChatBubble extends StatelessWidget {
         ),
         child: isStudent
             ? _slip(context, sender)
-            : _voice(context, archive, sender),
+            : _voice(
+                context,
+                archive != null
+                    ? R99StarMark(color: archive.star, size: 16)
+                    : N77Tile(
+                        style: city!,
+                        icon: isMentor ? Icons.auto_awesome : Icons.smart_toy,
+                        size: 30,
+                      ),
+                sender,
+              ),
       );
     }
 
@@ -109,7 +131,12 @@ class ChatBubble extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          _buildContent(context),
+          _StreamCompletionAnnouncer(
+            messageId: message.id,
+            isStreaming: message.isStreaming,
+            completionLabel: l10n.assistantResponseComplete,
+            child: _buildContent(context),
+          ),
           if (!isStudent &&
               !message.isStreaming &&
               (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
@@ -148,46 +175,104 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  /// What the student said: a slip of paper handed across the desk.
+  /// The question first, and then what the student may want to answer, in the
+  /// words of a student.
+  Widget _offers(
+    BuildContext context,
+    N77Style style,
+    ValueChanged<String> onAsk,
+    String question,
+  ) {
+    final l10n = _localizations(context);
+    final offers = [
+      l10n.mentorAskNext,
+      l10n.mentorAskWeek,
+      l10n.mentorAskProgress,
+      l10n.mentorAskMove,
+      l10n.mentorAskGoal,
+      l10n.mentorAskMotivation,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 16,
+      children: [
+        Text(question, style: Theme.of(context).textTheme.headlineSmall),
+        LayoutBuilder(
+          builder: (context, constraints) => ResponsiveUtils.cardRows(
+            [
+              for (final offer in offers)
+                N77Row(
+                  style: style,
+                  dense: true,
+                  margin: EdgeInsets.zero,
+                  title: offer,
+                  onTap: () => onAsk(offer),
+                ),
+            ],
+            columns: constraints.maxWidth >= 520 ? 2 : 1,
+            gap: 8,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// What the student said: a slip of paper handed across the desk, or a plate
+  /// with a corner cut off towards the one who said it.
   Widget _slip(BuildContext context, String sender) => Align(
     alignment: AlignmentDirectional.centerEnd,
     child: ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: MediaQuery.sizeOf(context).width * (bubble ? 0.72 : 0.86),
       ),
-      child: R99Paper(
-        lift: 0.4,
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
-        child: Builder(
-          builder: (context) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (showSender) _speaker(context, sender),
-              _buildContent(context),
-            ],
-          ),
+      child: switch (N77Style.maybeOf(context)) {
+        final city? => N77Panel(
+          style: city,
+          color: city.raised,
+          edge: city.lineStrong,
+          cuts: const N77Cuts(topRight: 14),
+          padding: const EdgeInsets.fromLTRB(16, 10, 20, 12),
+          child: _said(sender),
         ),
-      ),
+        null => R99Paper(
+          lift: 0.4,
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          child: _said(sender),
+        ),
+      },
     ),
   );
 
-  /// What the room answers: plain text beside a star, without a balloon.
-  Widget _voice(BuildContext context, R99Style style, String sender) => Row(
+  Widget _said(String sender) => Builder(
+    builder: (context) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showSender) _speaker(context, sender),
+        _buildContent(context),
+      ],
+    ),
+  );
+
+  /// What the room answers: plain text beside a mark, without a balloon.
+  Widget _voice(BuildContext context, Widget mark, String sender) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 14,
     children: [
       Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: ExcludeSemantics(
-          child: R99StarMark(color: style.star, size: 16),
-        ),
+        child: ExcludeSemantics(child: mark),
       ),
       Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (showSender) _speaker(context, sender),
+            // Over the first words of all stands the name of the page, which
+            // says who it is.
+            if (showSender &&
+                (message.id != 'welcome' ||
+                    N77Style.maybeOf(context) == null))
+              _speaker(context, sender),
             _buildContent(context),
             if (!message.isStreaming &&
                 (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
@@ -205,7 +290,9 @@ class ChatBubble extends StatelessWidget {
       child: Text(
         sender,
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: R99Style.maybeOf(context)?.camel,
+          color:
+              R99Style.maybeOf(context)?.camel ??
+              N77Style.maybeOf(context)?.signalText,
           fontWeight: AppWeight.title,
         ),
       ),
@@ -264,6 +351,10 @@ class ChatBubble extends StatelessWidget {
     if (message.role == MessageRole.mentor && message.id == 'welcome') {
       final lines = _localizations(context).mentorWelcomeBody.split('\n');
       final text = Theme.of(context).textTheme;
+      final city = N77Style.maybeOf(context);
+      if ((city, onAsk) case (final city?, final onAsk?)) {
+        return _offers(context, city, onAsk, lines.last);
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -289,6 +380,7 @@ class ChatBubble extends StatelessWidget {
     if (message.isStreaming && content.isEmpty) {
       return _TypingIndicator(
         reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
+        label: _localizations(context).assistantResponding,
       );
     }
 
@@ -305,9 +397,20 @@ class ChatBubble extends StatelessWidget {
     );
 
     if (message.isStreaming) {
-      return Semantics(
-        liveRegion: message.content.length < 50,
-        child: textWidget,
+      // Stable status node: the label never depends on the reply length, so a
+      // streaming reply stays announced once instead of dropping out after 50
+      // characters (and growing content never re-triggers the live region).
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            container: true,
+            liveRegion: true,
+            label: _localizations(context).assistantResponding,
+            child: const SizedBox.shrink(),
+          ),
+          textWidget,
+        ],
       );
     }
 
@@ -398,10 +501,53 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
+/// Announces the end of a streaming reply exactly once (screen readers), and
+/// otherwise stays invisible. The start of a reply is announced by the stable
+/// live-region status node rendered while [isStreaming] is true.
+class _StreamCompletionAnnouncer extends StatefulWidget {
+  final String messageId;
+  final bool isStreaming;
+  final String completionLabel;
+  final Widget child;
+
+  const _StreamCompletionAnnouncer({
+    required this.messageId,
+    required this.isStreaming,
+    required this.completionLabel,
+    required this.child,
+  });
+
+  @override
+  State<_StreamCompletionAnnouncer> createState() =>
+      _StreamCompletionAnnouncerState();
+}
+
+class _StreamCompletionAnnouncerState extends State<_StreamCompletionAnnouncer> {
+  @override
+  void didUpdateWidget(_StreamCompletionAnnouncer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.messageId == widget.messageId &&
+        oldWidget.isStreaming &&
+        !widget.isStreaming) {
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          widget.completionLabel,
+          Directionality.of(context),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _TypingIndicator extends StatefulWidget {
   final bool reduceMotion;
+  final String label;
 
-  const _TypingIndicator({this.reduceMotion = false});
+  const _TypingIndicator({this.reduceMotion = false, required this.label});
 
   @override
   State<_TypingIndicator> createState() => _TypingIndicatorState();
@@ -439,18 +585,23 @@ class _TypingIndicatorState extends State<_TypingIndicator>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) {
-      return _buildStaticDots(context);
-    }
-    return SizedBox(
-      width: 40,
-      child: Row(
-        children: [
-          _animatedDot(context, 0),
-          _animatedDot(context, 0.2),
-          _animatedDot(context, 0.4),
-        ],
-      ),
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: widget.reduceMotion
+          ? _buildStaticDots(context)
+          : SizedBox(
+              width: 40,
+              child: Row(
+                children: [
+                  _animatedDot(context, 0),
+                  _animatedDot(context, 0.2),
+                  _animatedDot(context, 0.4),
+                ],
+              ),
+            ),
     );
   }
 

@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -121,6 +124,14 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         child: Builder(builder: (context) => _sheet(context, ref)),
       );
     }
+    if (N77Style.maybeOf(context) case final city?) {
+      return N77Panel(
+        style: city,
+        cuts: const N77Cuts.end(18),
+        padding: ResponsiveUtils.cardPadding(context),
+        child: _content(context, ref),
+      );
+    }
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
@@ -187,6 +198,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
   Widget _content(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final city = N77Style.maybeOf(context);
     return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -215,8 +227,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               ),
               // Never let an unreviewed AI-generated question look like a
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
-              if (question.validationStatus == ValidationStatus.pending ||
-                  question.validationStatus == ValidationStatus.needsReview) ...[
+              if (question.answerVerification !=
+                  AnswerVerification.verified) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -240,7 +252,15 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
           Text(
             question.text,
-            style: Theme.of(
+            style: city != null
+                // To be read, so it is not in the cut face.
+                ? Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    fontSize: 22,
+                    height: 1.4,
+                    fontWeight: FontWeight.w500,
+                    color: city.text,
+                  )
+                : Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.medium),
           ),
@@ -287,6 +307,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           initialDrawing: currentAnswer,
           isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
+          onAlternativeAnswer: (answer) =>
+              onAnswerSelected(answer.trim().isEmpty ? null : answer),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
 
@@ -639,18 +661,24 @@ class _CanvasAnswerWithVisionState
         if (_recognizedPreview != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              l10n.recognizedFromImage(_recognizedPreview!),
-              style: Theme.of(context).textTheme.bodySmall,
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.recognizedFromImage(_recognizedPreview!),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
         if (_visionFailed)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              l10n.visionInterpretationFailed,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.error,
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.visionInterpretationFailed,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
           ),

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
@@ -63,15 +65,16 @@ void main() {
       });
 
       test('creates with optional fields', () {
+        const pricing = TokenPricingConfig(inputCostPerToken: 0.01);
         final model = AiModel(
           id: 'test',
           name: 'Test',
           provider: 'P',
           contextLength: '8192',
-          pricing: '0.01',
+          pricing: pricing,
         );
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, same(pricing));
       });
     });
 
@@ -170,13 +173,45 @@ void main() {
           'id': 'openrouter/test-model',
           'name': 'Test Model',
           'context_length': 8192,
-          'pricing': {'prompt': '0.01'},
+          'pricing': {
+            'prompt': '0.01',
+            'completion': '0.02',
+            'input_cache_read': '0.005',
+          },
         };
         final model = AiModel.fromOpenRouter(data);
         expect(model.id, 'openrouter/test-model');
         expect(model.name, 'Test Model');
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.01);
+        expect(model.pricing!.outputCostPerToken, 0.02);
+        expect(model.pricing!.cachedInputCostPerToken, 0.005);
+      });
+
+      test('catalog price is null without a completion price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('catalog price is null on malformed prices', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': 'n/a', 'completion': '0.02'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('missing cached-input price falls back to the prompt price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01', 'completion': '0.02'},
+        };
+        final pricing = AiModel.fromOpenRouter(data).pricing!;
+        expect(pricing.cachedInputCostPerToken, 0.01);
       });
 
       test('derives name from id when name is null', () {
@@ -271,7 +306,12 @@ void main() {
         expect(model.provider, 'anthropic');
         expect(model.provider, isNot('Unknown'));
         expect(model.contextLength, '200000');
-        expect(model.pricing, '0.000003');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.000003);
+        expect(model.pricing!.outputCostPerToken, 0.000015);
+        // No cached-input price in the payload: cached input is billed at
+        // the prompt price, never below it.
+        expect(model.pricing!.cachedInputCostPerToken, 0.000003);
       });
 
       test('providers map takes precedence over id prefix', () {
@@ -427,6 +467,22 @@ void main() {
 
   group('ModelListingService', () {
     group('fetchAvailableModels', () {
+      test('a stalled catalog request returns a timeout failure (#3425)',
+          () async {
+        final stalled = Completer<http.Response>();
+        final client = _FakeHttpClient()..handler = (_) => stalled.future;
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 50),
+        );
+
+        final result = await service.fetchAvailableModels()
+            .timeout(const Duration(seconds: 2));
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.timeout);
+      });
+
       test('returns list of models on success', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {
@@ -563,6 +619,11 @@ void main() {
             apiKey: 'key',
             httpClient: client,
             provider: LlmProvider.openRouter,
+          ),
+      'OpenCode Go': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openCodeGo,
           ),
       'custom': (client) => ModelListingService(
             apiKey: 'key',
@@ -1079,6 +1140,258 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data![0].id, 'local-model');
+      });
+    });
+  });
+
+  group('registerCatalogPricing', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
+
+    test('prices two catalog models differently for equal tokens', () {
+      // The production path: the fetched listing teaches the single table
+      // the usage meter reads; nothing here calls registerModelPricing.
+      final cheap = AiModel.fromOpenRouter({
+        'id': 'vendor/cheap',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+      });
+      final flagship = AiModel.fromOpenRouter({
+        'id': 'vendor/flagship',
+        'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+      });
+
+      expect(registerCatalogPricing([cheap, flagship]), 2);
+
+      final at = DateTime.utc(2026, 12, 21);
+      final cheapCost = TokenPricingConfig.pricingFor('vendor/cheap', at)!
+          .calculateTotalCost(1000, 500, 0);
+      final flagshipCost = TokenPricingConfig.pricingFor('vendor/flagship', at)!
+          .calculateTotalCost(1000, 500, 0);
+      expect(flagshipCost, greaterThan(cheapCost));
+    });
+
+    test('skips models without a published price', () {
+      final unpriced = AiModel.fromOllama({'name': 'llama3.2:latest'});
+      expect(registerCatalogPricing([unpriced]), 0);
+      expect(
+        TokenPricingConfig.pricingFor('llama3.2:latest', DateTime.utc(2026)),
+        isNull,
+      );
+    });
+
+    test('a later listing overwrites the earlier price', () {
+      final first = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000001'},
+      });
+      final second = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000002', 'completion': '0.000002'},
+      });
+      registerCatalogPricing([first]);
+      registerCatalogPricing([second]);
+      expect(
+        TokenPricingConfig.pricingFor('vendor/m', DateTime.utc(2026))!
+            .inputCostPerToken,
+        0.000002,
+      );
+    });
+
+    group('fromOpenAICompatible metadata', () {
+      test('derives the name from the id when name is blank', () {
+        final model =
+            AiModel.fromOpenAICompatible({'id': 'my_model-x', 'name': '  '});
+        expect(model.name, 'my model x');
+      });
+
+      test('reads vision support from architecture input_modalities', () {
+        final vision = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text', 'image'],
+          },
+        });
+        expect(vision.supportsVision, isTrue);
+
+        final textOnly = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text'],
+          },
+        });
+        expect(textOnly.supportsVision, isFalse);
+      });
+
+      test('reads vision support from the architecture modality string', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text+image->text'},
+          }).supportsVision,
+          isTrue,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text->text'},
+          }).supportsVision,
+          isFalse,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': ''},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('unknown modality shapes stay unknown instead of guessing', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'modalities': {'input': 'text'},
+          }).supportsVision,
+          isNull,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': <String, dynamic>{},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('tolerates null context and pricing fields', () {
+        final model = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'limit': {'context': null},
+          'cost': {
+            'text': {
+              'input': {'price': null},
+            },
+          },
+        });
+        expect(model.contextLength, isNull);
+        expect(model.pricing, isNull);
+      });
+    });
+
+    group('OpenCode Go provider', () {
+      test('fromOpenCodeGo parses metadata including name, context, pricing, and vision', () {
+        final visionModel = AiModel.fromOpenCodeGo({
+          'id': 'deepseek-v4.1-flash',
+          'name': 'DeepSeek V4.1 Flash 1214',
+          'type': 'chat',
+          'modalities': {
+            'input': ['text', 'image/jpeg', 'image/png'],
+            'output': ['text'],
+          },
+          'limit': {'context': 1000000, 'output': 384000},
+          'cost': {
+            'text': {
+              'input': {'price': 0.15},
+              'output': {'price': 0.30},
+            },
+          },
+        });
+        expect(visionModel.id, 'deepseek-v4.1-flash');
+        expect(visionModel.name, 'DeepSeek V4.1 Flash 1214');
+        expect(visionModel.provider, 'OpenCode Go');
+        expect(visionModel.contextLength, '1000000');
+        expect(visionModel.pricing, isNotNull);
+        expect(visionModel.pricing!.inputCostPerToken, closeTo(0.15 / 1000000, 1e-12));
+        expect(visionModel.pricing!.outputCostPerToken, closeTo(0.30 / 1000000, 1e-12));
+        expect(visionModel.supportsVision, isTrue);
+
+        final textOnlyModel = AiModel.fromOpenCodeGo({
+          'id': 'glm-5.3',
+          'name': 'GLM-5.3',
+          'type': 'chat',
+          'modalities': {
+            'input': ['text'],
+            'output': ['text'],
+          },
+        });
+        expect(textOnlyModel.supportsVision, isFalse);
+
+        final unknownModalityModel = AiModel.fromOpenCodeGo({
+          'id': 'custom-go-model',
+        });
+        expect(unknownModalityModel.supportsVision, isNull);
+      });
+
+      test('fetches chat models from opencode go endpoint and excludes non-chat models', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.method, 'GET');
+          expect(request.url.toString(), 'https://opencode.ai/inference/go/openai/v1/models');
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+                {'id': 'iceman-contributor-free', 'name': 'Iceman Contributor Free', 'type': 'chat'},
+                {'id': 'text-embedding-3-small', 'name': 'text-embedding-3-small', 'type': 'embedding'},
+                {'id': 'jev-1.14', 'name': 'Jev 1.14', 'type': 'decision'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: 'oc_sk_test',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((m) => m.id).toList(), [
+          'kimi-k3',
+          'iceman-contributor-free',
+        ]);
+        expect(result.data!.first.provider, 'OpenCode Go');
+      });
+
+      test('normalizes /chat/completions and bare /inference/go base URLs', () async {
+        final requestedUrls = <String>[];
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrls.add(request.url.toString());
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final fromCompletions = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final fromRoot = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+
+        await fromCompletions.fetchAvailableModels();
+        await fromRoot.fetchAvailableModels();
+
+        expect(requestedUrls, [
+          'https://opencode.ai/inference/go/openai/v1/models',
+          'https://opencode.ai/inference/go/openai/v1/models',
+        ]);
       });
     });
   });

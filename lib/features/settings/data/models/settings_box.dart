@@ -1,11 +1,31 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 
 part 'settings_box.g.dart';
+
+/// Typed classification of one JSON field of [SettingsBox].
+///
+/// [credentialBound] fields belong to a secret kept outside the box (an API
+/// key in secure storage): a backup must never re-pair them with another
+/// configuration. [identity] fields mark a payload as settings data when a
+/// legacy backup carries no record-type tag.
+class SettingsJsonField {
+  final String key;
+  final bool credentialBound;
+  final bool identity;
+
+  const SettingsJsonField(
+    this.key, {
+    this.credentialBound = false,
+    this.identity = false,
+  });
+}
 
 @HiveType(typeId: 4)
 class SettingsBox {
@@ -127,6 +147,27 @@ class SettingsBox {
   @HiveField(35)
   late String uiStyle;
 
+  // SR / focus configuration used to live as untyped raw Hive keys
+  // ('srMinIntervalDays', 'dailyCapMinutes', ...) read by static
+  // SettingsService getters. They are typed fields now so one channel
+  // (SettingsBox via SettingsController) owns every setting; the repository
+  // migrates legacy raw keys on first read. New HiveField ids with defaults
+  // are read-compatible with older boxes.
+  @HiveField(36)
+  late int srMinIntervalDays;
+
+  @HiveField(37)
+  late int srMaxIntervalDays;
+
+  @HiveField(38)
+  late int srDailyReviewLimit;
+
+  @HiveField(39)
+  late int dailyCapMinutes;
+
+  @HiveField(40)
+  late int autoBackupIntervalDays;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -164,6 +205,11 @@ class SettingsBox {
     this.weakTopicsEnabled = true,
     this.experimentalModeEnabled = false,
     this.uiStyle = defaultUiStyle,
+    this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
+    this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
+    this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
+    this.dailyCapMinutes = 0,
+    this.autoBackupIntervalDays = 0,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -176,6 +222,106 @@ class SettingsBox {
   }
 
   OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
+
+  /// One JSON field emitted by [toJson], with the cross-cutting roles it
+  /// plays. The registry lives here, next to the fields it describes, so
+  /// consumers (backup/restore, legacy-payload detection) never mirror the
+  /// settings shape themselves (#2877, hand-enumerated-mirror-list).
+  static const List<SettingsJsonField> jsonFields = [
+    SettingsJsonField('apiBaseUrl', credentialBound: true, identity: true),
+    SettingsJsonField('selectedModel', credentialBound: true),
+    SettingsJsonField('themeMode', identity: true),
+    SettingsJsonField('fontSize', identity: true),
+    SettingsJsonField('totalSessionCount'),
+    SettingsJsonField('totalStudyTimeMs'),
+    SettingsJsonField('totalQuestions'),
+    SettingsJsonField('studyRemindersEnabled'),
+    SettingsJsonField('requestTimeoutSeconds'),
+    SettingsJsonField('sessionDurationMinutes'),
+    SettingsJsonField('highContrastEnabled'),
+    SettingsJsonField('largeTouchTargets'),
+    SettingsJsonField('reduceMotion'),
+    SettingsJsonField('boldText'),
+    SettingsJsonField('revisionRemindersEnabled'),
+    SettingsJsonField('lessonNotificationsEnabled'),
+    SettingsJsonField('overworkAlertsEnabled'),
+    SettingsJsonField('planAdjustmentNotificationsEnabled'),
+    SettingsJsonField('breakDurationSeconds'),
+    SettingsJsonField('dailyReminderHour'),
+    SettingsJsonField('dailyReminderMinute'),
+    SettingsJsonField('firstFocusVisit'),
+    SettingsJsonField('dailyReminderEnabled'),
+    SettingsJsonField('llmProviderName', credentialBound: true),
+    SettingsJsonField('lastConnectionTestMs'),
+    SettingsJsonField('lastLlmError'),
+    SettingsJsonField('backupLlmProviderName', credentialBound: true),
+    SettingsJsonField('backupBaseUrl', credentialBound: true),
+    SettingsJsonField('backupModel', credentialBound: true),
+    SettingsJsonField('weeklyDigestEnabled'),
+    SettingsJsonField('ocrMode'),
+    SettingsJsonField('weakTopicsEnabled'),
+    SettingsJsonField('experimentalModeEnabled'),
+    SettingsJsonField('uiStyle'),
+  ];
+
+  /// Fields bound to a secret stored outside this box (the API keys live in
+  /// secure storage). A restore keeps the local values of these fields so a
+  /// stored key is never re-paired with a backup's endpoint/provider/model
+  /// (#828).
+  static final Set<String> credentialBoundJsonFields = {
+    for (final field in jsonFields)
+      if (field.credentialBound) field.key,
+  };
+
+  /// Fields always emitted by [toJson] and stable enough to recognise an
+  /// untagged legacy settings payload in a backup.
+  static final Set<String> identityJsonFields = {
+    for (final field in jsonFields)
+      if (field.identity) field.key,
+  };
+
+  /// The single per-category nudge gate (#2800): every nudge writer and
+  /// renderer (engagement scheduler, mentor wellbeing service, mentor
+  /// screen) asks here instead of keeping its own type-to-switch copy.
+  ///
+  /// [nudgeType] is the nudge's `nudgeType` string. Pass [nudgeId] whenever
+  /// the record is at hand: the leading id segment is the *cause*, and one
+  /// nudge type covers several unrelated causes - `wellbeing_` (late-night)
+  /// and `inactive_` share the `overwork` type with the real `overwork_`
+  /// warning, and `streak_` shares `planAdjustment` with actual plan
+  /// adjustments. Gating by type alone would silence late-night
+  /// wellbeing messages when "overwork alerts" is turned off.
+  bool allowsNudge(String nudgeType, {String? nudgeId}) {
+    // Master switch: no study reminder of any kind while this is off.
+    if (!studyRemindersEnabled) return false;
+    if (nudgeId != null) {
+      bool causeIs(String prefix) =>
+          nudgeId == prefix || nudgeId.startsWith('${prefix}_');
+      // The real overwork warning only. Late-night (`wellbeing_`) and
+      // inactivity (`inactive_`) keep their own identity.
+      if (causeIs('overwork')) return overworkAlertsEnabled;
+      if (causeIs('revision') || causeIs('proactive_revision')) {
+        return revisionRemindersEnabled;
+      }
+      if (causeIs('plan') || causeIs('adp_reg')) {
+        return planAdjustmentNotificationsEnabled;
+      }
+      if (causeIs('lesson')) return lessonNotificationsEnabled;
+      if (causeIs('weak')) return weakTopicsEnabled;
+      // Causes with no dedicated switch (late-night, streak, inactivity,
+      // welcome-back, proactive streak).
+      return true;
+    }
+    return switch (nudgeType) {
+      'overwork' => overworkAlertsEnabled,
+      'revision' => revisionRemindersEnabled,
+      'planAdjustment' => planAdjustmentNotificationsEnabled,
+      'lessonReminder' => lessonNotificationsEnabled,
+      'weeklyDigest' => weeklyDigestEnabled,
+      'weakTopics' => weakTopicsEnabled,
+      _ => true,
+    };
+  }
 
   AppUiStyle get uiStyleEnum => AppUiStyle.fromStorage(uiStyle);
 
@@ -219,6 +365,11 @@ class SettingsBox {
       'weakTopicsEnabled': weakTopicsEnabled,
       'experimentalModeEnabled': experimentalModeEnabled,
       'uiStyle': uiStyle,
+      'srMinIntervalDays': srMinIntervalDays,
+      'srMaxIntervalDays': srMaxIntervalDays,
+      'srDailyReviewLimit': srDailyReviewLimit,
+      'dailyCapMinutes': dailyCapMinutes,
+      'autoBackupIntervalDays': autoBackupIntervalDays,
     };
   }
 
@@ -306,7 +457,89 @@ class SettingsBox {
           ? json['experimentalModeEnabled'] as bool
           : false,
       uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
+      srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMinIntervalDays,
+      srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMaxIntervalDays,
+      srDailyReviewLimit: (json['srDailyReviewLimit'] as num?)?.toInt() ??
+          SrConfig.defaultDailyReviewLimit,
+      dailyCapMinutes: (json['dailyCapMinutes'] as num?)?.toInt() ?? 0,
+      autoBackupIntervalDays:
+          (json['autoBackupIntervalDays'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// Decodes the field map of a persisted Hive frame written by an older
+  /// [SettingsBoxAdapter] version (see `settings_box.g.dart`).
+  ///
+  /// A field missing from the frame - a record written before that field
+  /// existed - keeps the constructor default. A present field with an
+  /// unexpected type is corruption rather than legacy data, so it fails with
+  /// the field name and both types instead of being silently defaulted.
+  /// `null` values are treated as absent: Hive writes no entry for a null
+  /// field, and the generated adapter already tolerated null where it cast to
+  /// a nullable type.
+  static Result<SettingsBox> fromLegacyFields(Map<int, dynamic> fields) {
+    final decoded = SettingsBox();
+    final problems = <String>[];
+
+    void take<T>(int id, String name, void Function(T value) assign) {
+      if (!fields.containsKey(id)) return;
+      final value = fields[id];
+      if (value == null) return;
+      if (value is T) {
+        assign(value);
+      } else {
+        problems.add('$name (HiveField $id): expected $T, got ${value.runtimeType}');
+      }
+    }
+
+    take<String>(0, 'apiKey', (v) => decoded.apiKey = v);
+    take<String>(1, 'apiBaseUrl', (v) => decoded.apiBaseUrl = v);
+    take<String>(2, 'selectedModel', (v) => decoded.selectedModel = v);
+    take<int>(3, 'themeMode', (v) => decoded.themeMode = v);
+    take<double>(4, 'fontSize', (v) => decoded.fontSize = v);
+    take<int>(5, 'totalSessionCount', (v) => decoded.totalSessionCount = v);
+    take<int>(6, 'totalStudyTimeMs', (v) => decoded.totalStudyTimeMs = v);
+    take<int>(7, 'totalQuestions', (v) => decoded.totalQuestions = v);
+    take<bool>(8, 'studyRemindersEnabled', (v) => decoded.studyRemindersEnabled = v);
+    take<int>(9, 'requestTimeoutSeconds', (v) => decoded.requestTimeoutSeconds = v);
+    take<int>(10, 'sessionDurationMinutes', (v) => decoded.sessionDurationMinutes = v);
+    take<bool>(11, 'highContrastEnabled', (v) => decoded.highContrastEnabled = v);
+    take<bool>(12, 'largeTouchTargets', (v) => decoded.largeTouchTargets = v);
+    take<bool>(13, 'reduceMotion', (v) => decoded.reduceMotion = v);
+    take<bool>(14, 'revisionRemindersEnabled', (v) => decoded.revisionRemindersEnabled = v);
+    take<bool>(15, 'lessonNotificationsEnabled', (v) => decoded.lessonNotificationsEnabled = v);
+    take<bool>(16, 'overworkAlertsEnabled', (v) => decoded.overworkAlertsEnabled = v);
+    take<bool>(17, 'planAdjustmentNotificationsEnabled', (v) => decoded.planAdjustmentNotificationsEnabled = v);
+    take<int>(18, 'breakDurationSeconds', (v) => decoded.breakDurationSeconds = v);
+    take<int>(19, 'dailyReminderHour', (v) => decoded.dailyReminderHour = v);
+    take<int>(20, 'dailyReminderMinute', (v) => decoded.dailyReminderMinute = v);
+    take<bool>(21, 'firstFocusVisit', (v) => decoded.firstFocusVisit = v);
+    take<bool>(22, 'dailyReminderEnabled', (v) => decoded.dailyReminderEnabled = v);
+    take<String>(23, 'llmProviderName', (v) => decoded.llmProviderName = v);
+    take<int>(24, 'lastConnectionTestMs', (v) => decoded.lastConnectionTestMs = v);
+    take<String>(25, 'lastLlmError', (v) => decoded.lastLlmError = v);
+    take<bool>(26, 'boldText', (v) => decoded.boldText = v);
+    take<String>(27, 'backupLlmProviderName', (v) => decoded.backupLlmProviderName = v);
+    take<String>(28, 'backupApiKey', (v) => decoded.backupApiKey = v);
+    take<String>(29, 'backupBaseUrl', (v) => decoded.backupBaseUrl = v);
+    take<String>(30, 'backupModel', (v) => decoded.backupModel = v);
+    take<bool>(31, 'weeklyDigestEnabled', (v) => decoded.weeklyDigestEnabled = v);
+    take<String>(32, 'ocrMode', (v) => decoded.ocrMode = v);
+    take<bool>(33, 'weakTopicsEnabled', (v) => decoded.weakTopicsEnabled = v);
+    take<bool>(34, 'experimentalModeEnabled', (v) => decoded.experimentalModeEnabled = v);
+    take<String>(35, 'uiStyle', (v) => decoded.uiStyle = v);
+    take<int>(36, 'srMinIntervalDays', (v) => decoded.srMinIntervalDays = v);
+    take<int>(37, 'srMaxIntervalDays', (v) => decoded.srMaxIntervalDays = v);
+    take<int>(38, 'srDailyReviewLimit', (v) => decoded.srDailyReviewLimit = v);
+    take<int>(39, 'dailyCapMinutes', (v) => decoded.dailyCapMinutes = v);
+    take<int>(40, 'autoBackupIntervalDays', (v) => decoded.autoBackupIntervalDays = v);
+
+    if (problems.isNotEmpty) {
+      return Result.failure('SettingsBox.fromLegacyFields: ${problems.join('; ')}');
+    }
+    return Result.success(decoded);
   }
 
   SettingsBox copyWith({
@@ -346,6 +579,11 @@ class SettingsBox {
     bool? weakTopicsEnabled,
     bool? experimentalModeEnabled,
     String? uiStyle,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    int? dailyCapMinutes,
+    int? autoBackupIntervalDays,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -385,6 +623,12 @@ class SettingsBox {
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
+      autoBackupIntervalDays:
+          autoBackupIntervalDays ?? this.autoBackupIntervalDays,
     );
   }
 

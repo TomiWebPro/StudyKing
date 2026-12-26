@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -37,6 +39,7 @@ class LoadingIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     return Semantics(
       liveRegion: announce,
       excludeSemantics: true,
@@ -60,6 +63,13 @@ class LoadingIndicator extends StatelessWidget {
                           size: strokeWidth <= 2 ? 14 : 30,
                         ),
                       )
+                    : city != null
+                    ? Center(
+                        child: N77Pulse(
+                          color: color ?? city.signalText,
+                          size: strokeWidth <= 2 ? 16 : 40,
+                        ),
+                      )
                     : CircularProgressIndicator(
                         strokeWidth: strokeWidth,
                         color: color,
@@ -68,7 +78,12 @@ class LoadingIndicator extends StatelessWidget {
             ),
             if (message != null) ...[
               const SizedBox(height: 16),
-              Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+              // The ring only grows to the icon cap; keep the label at the
+              // label cap so it cannot overtake the ring at large text.
+              ResponsiveUtils.withTextScaleRole(
+                TextScaleRole.label,
+                Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+              ),
             ],
           ],
         ),

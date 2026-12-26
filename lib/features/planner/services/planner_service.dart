@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/widgets.dart' show Locale;
+import 'package:flutter/widgets.dart' show Locale, visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -36,6 +36,15 @@ import 'action_executor.dart';
 import 'planner_advisor_strategy.dart';
 class PlannerService {
   static final Logger _logger = const Logger('PlannerService');
+
+  /// The daily pace range the pace UI can represent (0.5-8 h/day).
+  ///
+  /// This is the single declaration of the pace bound: the `modify_plan`
+  /// tool's JSON schema and boundary validation, [adjustPace]'s defensive
+  /// guard, [updateSyllabusGoalHours] and the pace slider all consume these
+  /// constants. Never re-declare the bound as a literal elsewhere (#2850).
+  static const int minPaceMinutesPerDay = 30;
+  static const int maxPaceMinutesPerDay = 480;
 
   /// Computes the plan duration (longest goal's `targetDays`) and total
   /// daily hours (sum of per-subject `targetHoursPerDay`) from a list of
@@ -93,6 +102,12 @@ class PlannerService {
   /// exercise cap enforcement without opening the settings Hive box; in
   /// production it reads the student's configured cap via [SettingsService].
   final int Function() _dailyCapMinutesProvider;
+
+  /// Effective lesson-reminder switch: the master notification toggle AND
+  /// the lesson channel toggle (#314). Injectable so tests can exercise the
+  /// notifications-off path without a Hive settings box; in production it
+  /// reads the persisted settings record via [SettingsService].
+  final bool Function() _lessonRemindersEnabledProvider;
   ActionExecutor? _actionExecutor;
 
   /// Action ids with an accept call currently in flight on this
@@ -101,8 +116,7 @@ class PlannerService {
   final Set<String> _acceptingPendingActionIds = {};
 
   ActionExecutor get actionExecutor {
-    _actionExecutor ??= ActionExecutor(plannerService: this);
-    return _actionExecutor!;
+    return _actionExecutor ??= ActionExecutor(plannerService: this);
   }
 
   PlannerService({
@@ -128,9 +142,12 @@ class PlannerService {
     Clock? clock,
     NotificationService? notificationService,
     int Function()? dailyCapMinutesProvider,
+    bool Function()? lessonRemindersEnabledProvider,
   })  : _localeName = localeName,
         _dailyCapMinutesProvider =
             dailyCapMinutesProvider ?? SettingsService.getDailyCapMinutes,
+        _lessonRemindersEnabledProvider = lessonRemindersEnabledProvider ??
+            SettingsService.getLessonRemindersEnabled,
         _notificationService = notificationService,
         planRepo = planRepo ?? PlanRepository(),
         masteryService = masteryService ?? MasteryGraphService(),
@@ -167,6 +184,39 @@ class PlannerService {
     }
   }
 
+  /// Whether lesson reminders may be armed (#314). Fail-open: a broken
+  /// settings source is treated as enabled, which the NotificationService
+  /// delivery gate may still suppress.
+  bool _lessonRemindersEnabled() {
+    try {
+      return _lessonRemindersEnabledProvider();
+    } catch (e) {
+      _logger.w(
+        'Failed to resolve the lesson reminder setting; treating it as enabled',
+        e,
+      );
+      return true;
+    }
+  }
+
+  /// Refuses plan generation above the student's configured daily cap (#3547).
+  ///
+  /// Generation is the one mutation that used to write `targetMinutesPerDay`
+  /// unchecked, so a plan could be created above the cap and then refuse
+  /// every later re-save, pace change or booking. Returns the refusal message,
+  /// or null when generation may proceed. Same cap source and fail-open
+  /// policy as [_resolveDailyCapMinutes].
+  String? _dailyCapRefusal(int requestedMinutesPerDay, String operation) {
+    final capMinutes = _resolveDailyCapMinutes();
+    if (capMinutes <= 0 || requestedMinutesPerDay <= capMinutes) return null;
+    _logger.w(
+      '$operation blocked by daily cap: requested '
+      '${requestedMinutesPerDay}min/day exceeds cap ${capMinutes}min/day',
+    );
+    return 'Creating a plan at $requestedMinutesPerDay minutes per day would '
+        'exceed the daily study cap of $capMinutes minutes';
+  }
+
   /// Minutes already planned for [day] by not-yet-completed sessions
   /// starting that calendar day (booked lessons). Completed/ended sessions
   /// are excluded: their actual minutes count separately and must not be
@@ -177,6 +227,7 @@ class PlannerService {
   /// an unknown schedule (#2048).
   Future<Result<int>> _plannedMinutesOn(DateTime day,
       {String? excludeSessionId}) async {
+    final owner = studentId;
     // Student-scoped (#1732): another student's booked lessons in the
     // shared box must never eat into this student's daily cap.
     final result = await sessionRepo.getByStudent(studentId);
@@ -191,6 +242,7 @@ class PlannerService {
     final target = day.dateOnly;
     var total = 0;
     for (final s in result.data ?? const <Session>[]) {
+      if (s.studentId != owner) continue;
       if (s.id == excludeSessionId) continue;
       if (s.completed ||
           s.endTime != null ||
@@ -498,6 +550,8 @@ class PlannerService {
     String? name,
   }) async {
     try {
+      final capRefusal = _dailyCapRefusal(hoursValue * 60, 'generatePlan');
+      if (capRefusal != null) return Result.failure(capRefusal);
       await planRepo.init();
       await roadmapRepo.init();
 
@@ -511,7 +565,10 @@ class PlannerService {
         studentId,
         courseName: course,
       );
-      if (!result.isSuccess || result.data == null) {
+      if (result.isFailure) {
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      if (result.data == null) {
         return Result.success(null);
       }
       final persisted = await _persistGeneratedPlan(result.data!, name: name ?? course);
@@ -530,6 +587,9 @@ class PlannerService {
     String? existingPlanId,
   }) async {
     try {
+      final capRefusal =
+          _dailyCapRefusal(hoursValue * 60, 'generatePlanFromSyllabus');
+      if (capRefusal != null) return Result.failure(capRefusal);
       await planRepo.init();
       await roadmapRepo.init();
 
@@ -543,7 +603,10 @@ class PlannerService {
         studentId: studentId,
         syllabusGoals: syllabusGoals,
       );
-      if (!result.isSuccess || result.data == null) {
+      if (result.isFailure) {
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      if (result.data == null) {
         return Result.success(null);
       }
       if (existingPlanId != null && existingPlanId.isNotEmpty) {
@@ -606,8 +669,38 @@ class PlannerService {
 
       await planRepo.init();
       await roadmapRepo.init();
-
-      final combinedGoals = [...existingGoals, newGoal];
+      // #2124: plans generated by the single-subject path (or by the mentor's
+      // create_plan) persist no `syllabus_goals` metadata, and the getter
+      // correctly reports that absence as an empty list. Rebuilding from only
+      // the new goal would silently drop every existing subject, so
+      // reconstruct the existing goals from the plan itself first and refuse
+      // the add when nothing can be reconstructed.
+      final List<SyllabusGoal> effectiveGoals;
+      if (existingGoals.isEmpty) {
+        final synthesized = await _synthesizeSyllabusGoals(existingPlan);
+        if (synthesized.isFailure) {
+          _logger.w(
+            'addSubjectToPlan failed to reconstruct plan subjects',
+            synthesized.error,
+          );
+          return Result.failure(synthesized.error ??
+              'Could not reconstruct the plan subjects; nothing was changed');
+        }
+        effectiveGoals = synthesized.data ?? const <SyllabusGoal>[];
+      } else {
+        effectiveGoals = existingGoals;
+      }
+      if (effectiveGoals.isEmpty) {
+        _logger.w(
+          'addSubjectToPlan refused: plan ${existingPlan.planId} has no '
+          'syllabus goals and no subject topics to reconstruct them from',
+        );
+        return Result.failure(
+          'This plan has no per-subject goals and no subject topics to '
+          'reconstruct them from. Regenerate the plan first, then add the subject.',
+        );
+      }
+      final combinedGoals = [...effectiveGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
       // `adjustPace` rescales the daily targets without rewriting
@@ -706,6 +799,76 @@ class PlannerService {
       _logger.w('addSubjectToPlan failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Reconstructs per-subject syllabus goals for a plan persisted without
+  /// `syllabus_goals` metadata (single-subject `generatePlan` or mentor
+  /// `create_plan`).
+  ///
+  /// Groups the plan's scheduled priority topics by subject (falling back to
+  /// the topic repository when a [PlannedTopic] carries no subject id),
+  /// derives each subject's daily hours from its planned minutes per study
+  /// day, and uses the plan's own duration as the target days. This keeps
+  /// every existing subject in the regenerated plan when a subject is added
+  /// (#2124) instead of rebuilding from the new goal alone. Returns an empty
+  /// list when no scheduled topic resolves to a subject, so the caller can
+  /// refuse rather than drop subjects; returns a failure (never a partial
+  /// list) when the topics box cannot be initialized or a topic read fails,
+  /// so a failed subject is never silently dropped.
+  Future<Result<List<SyllabusGoal>>> _synthesizeSyllabusGoals(
+    PersonalLearningPlan plan,
+  ) async {
+    final minutesBySubject = <String, int>{};
+    final daysBySubject = <String, Set<DateTime>>{};
+    var topicsInitialized = false;
+    for (final day in plan.dailyPlans) {
+      for (final topic in day.priorityTopics) {
+        var subjectId = topic.subjectId;
+        if (subjectId.isEmpty) {
+          // #2124: the topics box may not be open yet on this path
+          // (addSubjectToPlan only initialized plan and roadmap). Open it
+          // lazily, propagating failure, before the fallback lookups.
+          if (!topicsInitialized) {
+            final initResult = await topicRepository.init();
+            if (initResult.isFailure) {
+              _logger.w(
+                'Failed to initialize the topics box while reconstructing '
+                'syllabus goals for plan ${plan.planId}',
+                initResult.error,
+              );
+              return Result.failure(
+                initResult.error ?? 'Failed to initialize the topics box',
+              );
+            }
+            topicsInitialized = true;
+          }
+          final topicResult = await topicRepository.get(topic.topicId);
+          if (topicResult.isFailure) {
+            _logger.w('Failed to read topic ${topic.topicId}', topicResult.error);
+            return Result.failure(
+                topicResult.error ?? 'Failed to read topic ${topic.topicId}');
+          }
+          subjectId = topicResult.data?.subjectId ?? '';
+        }
+        if (subjectId.isEmpty) continue;
+        minutesBySubject[subjectId] =
+            (minutesBySubject[subjectId] ?? 0) + topic.estimatedMinutes;
+        daysBySubject
+            .putIfAbsent(subjectId, () => <DateTime>{})
+            .add(day.date.dateOnly);
+      }
+    }
+    final targetDays = plan.planDurationDays > 0 ? plan.planDurationDays : 30;
+    return Result.success(minutesBySubject.entries.map((entry) {
+      final studyDays = daysBySubject[entry.key]!.length;
+      final perDayMinutes = studyDays > 0 ? entry.value / studyDays : 0.0;
+      return SyllabusGoal(
+        subjectId: entry.key,
+        subjectTitle: entry.key,
+        targetDays: targetDays,
+        targetHoursPerDay: (perDayMinutes / 60).round().clamp(1, 8),
+      );
+    }).toList());
   }
 
   /// Carries the student's scheduling decisions (manual rest days and
@@ -985,7 +1148,7 @@ class PlannerService {
       final roadmap = result.data;
       if (roadmap == null) return Result.success(null);
 
-      final now = DateTime.now();
+      final now = _clock.now();
       final plannedVsActual = Map<String, double>.from(roadmap.plannedVsActual ?? {});
 
       final updatedMilestones = roadmap.milestones.map((m) {
@@ -1006,7 +1169,10 @@ class PlannerService {
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
         status: newPercentage >= 100 ? 'completed' : roadmap.status,
-        plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
+        // Always pass the map, even when empty: copyWith treats null as
+        // "keep", so un-completing the last milestone would otherwise save
+        // the stale completion timestamps back (#555).
+        plannedVsActual: plannedVsActual,
       );
 
       final saveResult = await roadmapRepo.saveRoadmap(updated);
@@ -1181,7 +1347,8 @@ class PlannerService {
       savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
-      if (lessonAgentService != null && topicId.isNotEmpty) {
+      final lessonAgent = lessonAgentService;
+      if (lessonAgent != null && topicId.isNotEmpty) {
         final executor = idleExecutor;
         if (executor != null) {
           // Vision Next-Term §4.1: lesson pre-generation is preparation and
@@ -1199,7 +1366,7 @@ class PlannerService {
           }
         } else {
           try {
-            final lessonResult = await lessonAgentService!.generateLesson(
+            final lessonResult = await lessonAgent.generateLesson(
               subjectId: subjectId,
               topicId: topicId,
               topicTitle: topicTitle,
@@ -1324,6 +1491,17 @@ class PlannerService {
     Session session,
     String topicTitle,
   ) async {
+    final lessonAgent = lessonAgentService;
+    if (lessonAgent == null) {
+      _logger.w(
+        'Lesson pre-generation is not configured; skipping prep for '
+        'session ${session.id}',
+      );
+      return {
+        'success': false,
+        'error': 'Lesson pre-generation is not configured',
+      };
+    }
     try {
       final booked = (await sessionRepo.get(session.id)).data;
       if (booked == null ||
@@ -1332,7 +1510,7 @@ class PlannerService {
           booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lessonResult = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgent.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -1392,6 +1570,16 @@ class PlannerService {
     }
   }
 
+  /// Runs the lesson-prep task body for [session]: generates the lesson and
+  /// links it back. Exposed for tests because the production caller runs it
+  /// inside the [IdleExecutor] closure, so the missing-[lessonAgentService]
+  /// guard in [_generateAndLinkLesson] is unreachable through the public API.
+  @visibleForTesting
+  Future<Map<String, dynamic>> runLessonPrep(
+    Session session,
+    String topicTitle,
+  ) => _generateAndLinkLesson(session, topicTitle);
+
   Future<bool> _persistLessonState(String sessionId, Session session) async {
     final saveResult = await sessionRepo.save(sessionId, session);
     if (saveResult.isFailure) {
@@ -1416,7 +1604,13 @@ class PlannerService {
   Future<Result<bool>> _armLessonReminder(Session session) async {
     final ns = _notificationService;
     if (ns == null) return Result.success(false);
-    if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
+    if (!_lessonRemindersEnabled()) {
+      // #314: the lesson channel (or the master switch) is off. Never arm an
+      // OS alarm the user disabled; reconcileLessonReminders cancels any
+      // stale one instead.
+      return Result.success(false);
+    }
+    if (!session.startTime.isAfter(_clock.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
       lessonTitle:
@@ -1489,30 +1683,86 @@ class PlannerService {
     return Result.success(true);
   }
 
-  /// Reconciles persisted `reminderScheduled` flags with the alarms the OS
-  /// actually still holds (#476).
+  /// Persists [reminderScheduled] on the stored row for [lessonId],
+  /// re-reading it first so a concurrent lesson-prep link
+  /// (`lessonIds`/`lessonReady`) is not clobbered by a stale snapshot
+  /// (#1578). Returns false (logged) when the row cannot be read or saved.
+  Future<bool> _persistReminderFlag(
+    String lessonId,
+    bool reminderScheduled,
+  ) async {
+    final currentResult = await sessionRepo.get(lessonId);
+    if (currentResult.isFailure) {
+      _logger.w(
+        'Failed to re-read session $lessonId before persisting its reminder '
+        'flag',
+        currentResult.error,
+      );
+      return false;
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session $lessonId disappeared before its reminder flag could be '
+        'persisted',
+      );
+      return false;
+    }
+    if (current.reminderScheduled == reminderScheduled) return true;
+    final updated = current.copyWith(reminderScheduled: reminderScheduled);
+    final saveResult = await sessionRepo.save(updated.id, updated);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled=$reminderScheduled for '
+        '$lessonId',
+        saveResult.error,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /// Reconciles lesson OS alarms and their persisted `reminderScheduled`
+  /// flags with the OS pending set and the effective notification setting
+  /// (#314, #476).
   ///
-  /// The flag is written on a successful arm and otherwise only cleared by a
-  /// reschedule or a completed/cancelled lesson, so an OS-side loss
-  /// (force-stop, reboot, revoked permission, iOS's 64-pending cap) leaves it
-  /// true forever and the foreground engagement timer skips the lesson. Any
-  /// flag whose OS alarm is gone is cleared here so the foreground fallback
-  /// can remind again; a lesson that was re-armed keeps its flag.
+  /// - Notifications off: every lesson still carrying an armed alarm is
+  ///   cancelled and its flag cleared, so switching the toggle off takes
+  ///   effect immediately instead of leaving OS alarms that still fire.
+  /// - Notifications on: a flag whose OS alarm is gone is cleared so the
+  ///   foreground fallback can remind again (#476); an OS alarm whose flag is
+  ///   missing gets the flag persisted so the foreground timer does not
+  ///   double-fire; an upcoming lesson with neither is armed again, so
+  ///   switching the toggle back on restores reminders for lessons booked
+  ///   while it was off.
   ///
-  /// Returns the number of cleared flags.
+  /// Returns the number of lesson reminders changed (armed, cancelled or
+  /// flag repaired).
   Future<Result<int>> reconcileLessonReminders() async {
     final ns = _notificationService;
     if (ns == null) return Result.success(0);
     try {
+      final enabled = _lessonRemindersEnabled();
+      Set<int> pending = const {};
       final pendingResult = await ns.pendingNotificationIds();
       if (pendingResult.isFailure) {
+        if (enabled) {
+          _logger.w(
+            'Failed to read pending notifications for lesson reminder reconciliation',
+            pendingResult.error,
+          );
+          return Result.failure(pendingResult.error);
+        }
+        // Cancelling by flag is still safe with an unreadable pending set:
+        // never leave disabled alarms armed because of a read failure.
         _logger.w(
-          'Failed to read pending notifications for lesson reminder reconciliation',
+          'Failed to read pending notifications while cancelling lesson '
+          'reminders; cancelling flagged lessons only',
           pendingResult.error,
         );
-        return Result.failure(pendingResult.error);
+      } else {
+        pending = pendingResult.data!;
       }
-      final pending = pendingResult.data!;
       final lessonsResult = await getScheduledLessons();
       if (lessonsResult.isFailure) {
         _logger.w(
@@ -1521,35 +1771,78 @@ class PlannerService {
         );
         return Result.failure(lessonsResult.error);
       }
-      var cleared = 0;
+      var changed = 0;
       for (final lesson in lessonsResult.data ?? const <Session>[]) {
-        if (!lesson.reminderScheduled) continue;
-        if (pending.contains(NotificationService.lessonNotificationId(lesson.id))) {
+        final notificationId =
+            NotificationService.lessonNotificationId(lesson.id);
+        final osArmed = pending.contains(notificationId);
+        if (!enabled) {
+          if (!lesson.reminderScheduled && !osArmed) continue;
+          final cancelResult = await ns.cancelLessonReminder(lesson.id);
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel lesson reminder for ${lesson.id} while '
+              'notifications are off',
+              cancelResult.error,
+            );
+            continue;
+          }
+          if (lesson.reminderScheduled) {
+            if (!await _persistReminderFlag(lesson.id, false)) continue;
+          }
+          changed++;
           continue;
         }
-        final updated = lesson.copyWith(reminderScheduled: false);
-        final saveResult = await sessionRepo.save(updated.id, updated);
-        if (saveResult.isFailure) {
+        if (lesson.reminderScheduled) {
+          if (osArmed) continue;
+          if (!await _persistReminderFlag(lesson.id, false)) continue;
+          changed++;
+          continue;
+        }
+        if (osArmed) {
+          // The OS alarm exists but its flag was lost (e.g. a failed flag
+          // write): persist it so the foreground timer does not double-fire.
+          if (!await _persistReminderFlag(lesson.id, true)) continue;
+          changed++;
+          continue;
+        }
+        final armResult = await _armLessonReminder(lesson);
+        if (armResult.isFailure) {
           _logger.w(
-            'Failed to clear stale reminderScheduled for ${lesson.id}',
-            saveResult.error,
+            'Failed to arm lesson reminder for ${lesson.id} during '
+            'reconciliation',
+            armResult.error,
           );
           continue;
         }
-        cleared++;
+        if (armResult.data == true) changed++;
       }
-      return Result.success(cleared);
+      return Result.success(changed);
     } catch (e) {
       _logger.w('Failed to reconcile lesson reminders', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Cancels the planned lesson [sessionId].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053): it must never be
+  /// reported as `success(false)`, which is reserved for the genuine
+  /// not-found no-op documented here.
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for cancellation',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: there is nothing to cancel, so this is a
+      // business no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
@@ -1570,13 +1863,26 @@ class PlannerService {
         }
       }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist cancelled lesson ${cancelled.id}',
+          saveResult.error,
+        );
+        return Result.failure(
+          saveResult.error ?? 'Failed to persist cancelled lesson',
+        );
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Moves the lesson [sessionId] to [newStartTime].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053); `success(false)`
+  /// is reserved for the genuine not-found no-op.
   Future<Result<bool>> rescheduleLesson({
     required String sessionId,
     required DateTime newStartTime,
@@ -1586,7 +1892,16 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for reschedule',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: nothing to move, so this is a business
+      // no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Stale-original guard (#363): the confirmation may be accepted long
       // after it was proposed. Refuse to move a session that was completed,
       // cancelled or already moved elsewhere, so the student never loses
@@ -1684,8 +1999,12 @@ class PlannerService {
         reminderScheduled: false,
       );
       final saveResult = await sessionRepo.save(rescheduled.id, rescheduled);
-      if (!saveResult.isSuccess) {
-        return Result.success(false);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist rescheduled lesson ${rescheduled.id}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
       }
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
@@ -1712,7 +2031,7 @@ class PlannerService {
           'the new one was not armed; the stale alarm may still fire',
         );
       }
-      return Result.success(saveResult.isSuccess);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
       return Result.failure(e.toString());
@@ -1786,6 +2105,69 @@ class PlannerService {
       return Result.success(lessons);
     } catch (e) {
       _logger.w('Failed to get missed lessons', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Restores the booked lesson linked to [tutorSessionId] to `planned` when
+  /// its tutor session is discarded as an orphan (#3662).
+  ///
+  /// A crashed lesson leaves the booked row `inProgress`; `_isStillRunning`
+  /// then treats it as running forever and `_isMissedLesson` excludes it, so
+  /// the student can never reschedule it. Restoring it to `planned` (with no
+  /// end time) puts it back under the shared missed/scheduled classification.
+  /// Returns the number of restored rows.
+  Future<Result<int>> restoreBookedLessonForTutorSession(
+    String tutorSessionId,
+  ) async {
+    if (tutorSessionId.isEmpty) return Result.success(0);
+    try {
+      await sessionRepo.init();
+      final allResult = await sessionRepo.getAll();
+      if (allResult.isFailure) {
+        _logger.w(
+          'Failed to read sessions while restoring the booked lesson for '
+          'discarded tutor session $tutorSessionId',
+          allResult.error,
+        );
+        return Result.failure(allResult.error);
+      }
+      var restored = 0;
+      for (final session in allResult.data ?? const <Session>[]) {
+        if (session.tutorSessionId != tutorSessionId) continue;
+        if (session.status != SessionStatus.inProgress) continue;
+        final restoredSession = session.copyWith(
+          status: SessionStatus.planned,
+          completed: false,
+          clearEndTime: true,
+        );
+        final saveResult = await sessionRepo.save(
+          restoredSession.id,
+          restoredSession,
+        );
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to restore booked lesson ${session.id} after discarding '
+            'tutor session $tutorSessionId',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error);
+        }
+        restored++;
+      }
+      if (restored > 0) {
+        _logger.i(
+          'Restored $restored booked lesson(s) to planned after discarding '
+          'tutor session $tutorSessionId',
+        );
+      }
+      return Result.success(restored);
+    } catch (e) {
+      _logger.w(
+        'Failed to restore the booked lesson for discarded tutor session '
+        '$tutorSessionId',
+        e,
+      );
       return Result.failure(e.toString());
     }
   }
@@ -1918,6 +2300,18 @@ class PlannerService {
             'Active plan changed since the proposal '
             '("$expected" -> "$current"); rejecting pending action $actionId',
           );
+          // The action was claimed (executing) before this check, and a
+          // dismiss/reject only applies to a pending action: revert the
+          // claim first so the rejection is a legal transition and an
+          // in-flight execution is never overwritten as rejected.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert pending action $actionId before rejecting it after plan change',
+              revertResult.error,
+            );
+            return Result.failure(revertResult.error);
+          }
           final rejectResult = await pendingActionRepo.markRejected(actionId);
           if (rejectResult.isFailure) {
             _logger.w(
@@ -1941,21 +2335,23 @@ class PlannerService {
           'Reschedule action $actionId can never succeed unchanged; '
           'rejecting it instead of reverting to pending: $staleReschedule',
         );
+        // The action was claimed (executing) above, and rejection only
+        // applies to a pending action: revert the claim first so the
+        // rejection is a legal transition.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert stale reschedule action $actionId to pending',
+            revertResult.error,
+          );
+          return Result.failure(revertResult.error);
+        }
         final rejectResult = await pendingActionRepo.markRejected(actionId);
         if (rejectResult.isFailure) {
           _logger.w(
             'Failed to mark stale reschedule action $actionId rejected',
             rejectResult.error,
           );
-          // It was claimed above; hand it back rather than leave it stuck
-          // in `executing` when the rejection write fails.
-          final revertResult = await pendingActionRepo.markPending(actionId);
-          if (revertResult.isFailure) {
-            _logger.w(
-              'Failed to revert stale reschedule action $actionId to pending',
-              revertResult.error,
-            );
-          }
         }
         return Result.failure(staleReschedule);
       }
@@ -2130,6 +2526,7 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
+      final owner = studentId;
       // Student-scoped (#1732): another student's sessions must not
       // produce conflicts for this student.
       final result = await sessionRepo.getByStudent(studentId);
@@ -2144,6 +2541,7 @@ class PlannerService {
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {
+        if (session.studentId != owner) continue;
         if (_isInactiveLesson(session)) continue;
         if (session.id == excludeSessionId) continue;
         final plannedDur = session.plannedDurationMinutes ?? durationMinutes;
@@ -2233,7 +2631,7 @@ class PlannerService {
         );
       }
       final records = recordsResult.data ?? [];
-      final now = DateTime.now();
+      final now = _clock.now();
       final todayStart = now.dateOnly;
 
       int actualMinutesToday = 0;
@@ -2257,9 +2655,21 @@ class PlannerService {
 
   Future<Result<void>> adjustPace(double newTargetMinutesPerDay, {bool recalculateDuration = false}) async {
     try {
-      if (newTargetMinutesPerDay <= 0) {
-        _logger.w('adjustPace rejected non-positive target: $newTargetMinutesPerDay');
-        return Result.failure('newTargetMinutesPerDay must be positive');
+      // Single defensive guard against the shared pace bound (#2850): the
+      // tool schema and its requireRange already reject out-of-range values,
+      // but every caller funnels through here, so the bound is enforced once
+      // against the same constants instead of per-surface literals.
+      if (newTargetMinutesPerDay < minPaceMinutesPerDay ||
+          newTargetMinutesPerDay > maxPaceMinutesPerDay) {
+        _logger.w(
+          'adjustPace rejected out-of-range target: $newTargetMinutesPerDay '
+          '(allowed $minPaceMinutesPerDay-$maxPaceMinutesPerDay min/day)',
+        );
+        return Result.failure(
+          'newTargetMinutesPerDay must be between $minPaceMinutesPerDay and '
+          '$maxPaceMinutesPerDay minutes per day '
+          '(got ${newTargetMinutesPerDay.round()})',
+        );
       }
       // Daily-cap gate (#814): pacing the plan above the student's
       // configured daily cap is blocked before anything is written.
@@ -2282,89 +2692,13 @@ class PlannerService {
         return Result.failure('No plan found for student $studentId');
       }
 
-      final oldTarget = plan.targetMinutesPerDay;
-      if (oldTarget <= 0) {
-        _logger.w('adjustPace found invalid target $oldTarget on plan ${plan.planId}; nothing was written');
-        return Result.failure('Plan ${plan.planId} has invalid targetMinutesPerDay $oldTarget');
-      }
-
-      final ratio = newTargetMinutesPerDay / oldTarget;
-
-      // #544: derive the current workload from the daily plans, never the
-      // stored summary -- a summary left stale by an earlier mutation would
-      // compress the plan to the wrong number of days.
-      final currentTotalMinutes =
-          plan.dailyPlans.fold<int>(0, (sum, day) => sum + day.targetMinutes);
-
-      if (recalculateDuration && currentTotalMinutes > 0) {
-        final newTotalDays = (currentTotalMinutes / newTargetMinutesPerDay).ceil();
-        final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
-        if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
-          final compressedPlans = plan.dailyPlans.where((d) => !d.isRestDay).toList();
-          final step = compressedPlans.length / newTotalDays;
-          final newPlans = <DailyPlan>[];
-          final now = plan.dailyPlans.first.date;
-          for (var i = 0; i < newTotalDays; i++) {
-            final startIdx = (i * step).round();
-            final endIdx = ((i + 1) * step).round().clamp(0, compressedPlans.length);
-            final topics = compressedPlans.sublist(startIdx, endIdx)
-                .expand((d) => d.priorityTopics)
-                .toList();
-            newPlans.add(DailyPlan(
-              date: addCalendarDays(now, i),
-              dayNumber: i + 1,
-              priorityTopics: topics,
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: newTargetMinutesPerDay.toInt() ~/ 4,
-              targetMinutes: newTargetMinutesPerDay.round(),
-              focus: 'Adjusted pace',
-            ));
-          }
-          final updatedPlan = plan.copyWith(
-            targetMinutesPerDay: newTargetMinutesPerDay,
-            targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
-            dailyPlans: newPlans,
-            planDurationDays: newTotalDays,
-            // #544: the summary totals must follow the compressed days.
-            summary: PersonalLearningPlanService.summaryWithTotalsFrom(
-              plan.summary,
-              newPlans,
-            ),
-          );
-          final saveResult = await planRepo.savePlan(updatedPlan);
-          if (saveResult.isFailure) {
-            _logger.w(
-              'adjustPace failed to save compressed plan ${updatedPlan.planId}',
-              saveResult.error,
-            );
-            return Result.failure(saveResult.error);
-          }
-          return Result.success(null);
-        }
-      }
-
-      final updatedPlans = plan.dailyPlans.map((day) {
-        if (day.isRestDay) return day;
-        final newMinutes = (day.targetMinutes * ratio).round().clamp(0, (newTargetMinutesPerDay * 2).round());
-        final newQuestions = (day.targetQuestions * ratio).round().clamp(0, 50);
-        return day.copyWith(
-          targetMinutes: newMinutes,
-          targetQuestions: newQuestions,
-        );
-      }).toList();
-
-      final newTargetQuestions = (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50);
-      final updatedPlan = plan.copyWith(
-        targetMinutesPerDay: newTargetMinutesPerDay,
-        targetQuestionsPerDay: newTargetQuestions,
-        dailyPlans: updatedPlans,
-        // #544: rescaling the days must rescale the summary totals too.
-        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
-          plan.summary,
-          updatedPlans,
-        ),
+      final rescaled = _rescalePlan(
+        plan,
+        newTargetMinutesPerDay,
+        recalculateDuration: recalculateDuration,
       );
+      if (rescaled.isFailure) return Result.failure(rescaled.error);
+      final updatedPlan = rescaled.data!;
 
       final saveResult = await planRepo.savePlan(updatedPlan);
       if (saveResult.isFailure) {
@@ -2379,6 +2713,142 @@ class PlannerService {
       _logger.w('adjustPace failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Rescales [plan]'s daily targets to [newTargetMinutesPerDay] in memory.
+  ///
+  /// Pure computation, no writes: shared by [adjustPace] and
+  /// [updateSyllabusGoalHours] so the latter can persist the goal metadata
+  /// and the rescaled daily plans in ONE `savePlan` write. A failed rescale
+  /// therefore leaves both the stored goals and the stored daily targets
+  /// untouched (#2045). With [recalculateDuration] a plan whose total
+  /// workload compresses into fewer days is re-dated onto consecutive
+  /// calendar days.
+  Result<PersonalLearningPlan> _rescalePlan(
+    PersonalLearningPlan plan,
+    double newTargetMinutesPerDay, {
+    bool recalculateDuration = false,
+  }) {
+    final oldTarget = plan.targetMinutesPerDay;
+    if (oldTarget <= 0) {
+      _logger.w(
+        'Cannot rescale plan ${plan.planId}: invalid targetMinutesPerDay '
+        '$oldTarget; nothing was written',
+      );
+      return Result.failure(
+        'Plan ${plan.planId} has invalid targetMinutesPerDay $oldTarget',
+      );
+    }
+
+    final ratio = newTargetMinutesPerDay / oldTarget;
+
+    // #544: derive the current workload from the daily plans, never the
+    // stored summary -- a summary left stale by an earlier mutation would
+    // compress the plan to the wrong number of days.
+    final currentTotalMinutes =
+        plan.dailyPlans.fold<int>(0, (sum, day) => sum + day.targetMinutes);
+
+    if (recalculateDuration && currentTotalMinutes > 0) {
+      final newTotalDays = (currentTotalMinutes / newTargetMinutesPerDay).ceil();
+      final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
+      if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
+        // Anchor the compressed plan at today (never before the plan's
+        // first day), taken from the injected clock: compressing an old
+        // plan must not rebuild it entirely in the past (#2046).
+        final today = _clock.now().dateOnly;
+        final firstDay = plan.dailyPlans.first.date.dateOnly;
+        final anchor = today.isAfter(firstDay) ? today : firstDay;
+
+        // Keep only the study days still ahead of the student; when the
+        // whole plan is already in the past, keep every study day so the
+        // remaining topics are re-planned instead of silently lost.
+        final remainingStudyDays = plan.dailyPlans
+            .where((d) => !d.isRestDay && !d.date.dateOnly.isBefore(today))
+            .toList();
+        final sourceDays = remainingStudyDays.isNotEmpty
+            ? remainingStudyDays
+            : plan.dailyPlans.where((d) => !d.isRestDay).toList();
+
+        // Never stretch: when fewer study days remain than the new pace
+        // needs, build one day per remaining study day instead of empty
+        // days.
+        final daysToBuild = newTotalDays.clamp(1, sourceDays.length);
+        final step = sourceDays.length / daysToBuild;
+
+        // Rest days still ahead survive inside the new horizon at their
+        // calendar dates instead of being dropped by the rebuild.
+        final restDaysByDate = <DateTime, DailyPlan>{
+          for (final d in plan.dailyPlans)
+            if (d.isRestDay && !d.date.dateOnly.isBefore(anchor))
+              d.date.dateOnly: d,
+        };
+
+        final newPlans = <DailyPlan>[];
+        var dayOffset = 0;
+        var builtDays = 0;
+        while (builtDays < daysToBuild) {
+          final date = addCalendarDays(anchor, dayOffset);
+          dayOffset++;
+          final restDay = restDaysByDate.remove(date);
+          if (restDay != null) {
+            newPlans.add(restDay.copyWith(dayNumber: newPlans.length + 1));
+            continue;
+          }
+          final startIdx = (builtDays * step).round();
+          final endIdx = ((builtDays + 1) * step).round().clamp(0, sourceDays.length);
+          final chunk = sourceDays.sublist(startIdx, endIdx);
+          newPlans.add(DailyPlan(
+            date: date,
+            dayNumber: newPlans.length + 1,
+            priorityTopics: chunk.expand((d) => d.priorityTopics).toList(),
+            reviewQuestionIds:
+                chunk.expand((d) => d.reviewQuestionIds).toSet().toList(),
+            stretchGoalQuestionIds:
+                chunk.expand((d) => d.stretchGoalQuestionIds).toSet().toList(),
+            targetQuestions: newTargetMinutesPerDay.toInt() ~/ 4,
+            targetMinutes: newTargetMinutesPerDay.round(),
+            focus: 'Adjusted pace',
+            // A merged day is completed only when every source day it
+            // carries was completed; the flag is preserved, not reset.
+            isCompleted: chunk.isNotEmpty && chunk.every((d) => d.isCompleted),
+          ));
+          builtDays++;
+        }
+        return Result.success(plan.copyWith(
+          targetMinutesPerDay: newTargetMinutesPerDay,
+          targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
+          dailyPlans: newPlans,
+          planDurationDays: newPlans.length,
+          // #544: the summary totals must follow the compressed days.
+          summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+            plan.summary,
+            newPlans,
+          ),
+        ));
+      }
+    }
+
+    final updatedPlans = plan.dailyPlans.map((day) {
+      if (day.isRestDay) return day;
+      final newMinutes = (day.targetMinutes * ratio).round().clamp(0, (newTargetMinutesPerDay * 2).round());
+      final newQuestions = (day.targetQuestions * ratio).round().clamp(0, 50);
+      return day.copyWith(
+        targetMinutes: newMinutes,
+        targetQuestions: newQuestions,
+      );
+    }).toList();
+
+    final newTargetQuestions = (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50);
+    return Result.success(plan.copyWith(
+      targetMinutesPerDay: newTargetMinutesPerDay,
+      targetQuestionsPerDay: newTargetQuestions,
+      dailyPlans: updatedPlans,
+      // #544: rescaling the days must rescale the summary totals too.
+      summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+        plan.summary,
+        updatedPlans,
+      ),
+    ));
   }
 
   /// Sets the plan's daily question target to [newTargetQuestionsPerDay]
@@ -2428,6 +2898,29 @@ class PlannerService {
     }
   }
 
+  /// Restores [plan] as the persisted active plan (#2844).
+  ///
+  /// Used to roll back a multi-write change whose later write failed, so the
+  /// student is never left with half a change while being told it failed.
+  /// The caller decides what to report when this rollback itself fails.
+  Future<Result<void>> restorePlan(PersonalLearningPlan plan) async {
+    try {
+      await planRepo.init();
+      final saveResult = await planRepo.savePlan(plan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'restorePlan failed to save plan ${plan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('restorePlan failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Updates a single [SyllabusGoal.targetHoursPerDay] for [subjectId] and
   /// recomputes the plan's global daily target as the sum of all per-subject
   /// goals (the same convention used at plan creation), rescaling daily plans
@@ -2473,6 +2966,25 @@ class PlannerService {
         (sum, goal) => sum + goal.targetHoursPerDay * 60,
       );
 
+      // Shared pace bound (#2850): the summed per-subject target is the
+      // plan-wide pace [adjustPace] will receive below, so validate it here
+      // BEFORE persisting the goals. Otherwise adjustPace would reject the
+      // total after the goals were already written, leaving the stored goals
+      // and the pace out of sync.
+      if (totalMinutes < minPaceMinutesPerDay ||
+          totalMinutes > maxPaceMinutesPerDay) {
+        _logger.w(
+          'updateSyllabusGoalHours blocked by the pace range: summed target '
+          '${totalMinutes.round()}min/day is outside '
+          '$minPaceMinutesPerDay-${maxPaceMinutesPerDay}min/day',
+        );
+        return Result.failure(
+          'Syllabus goals totalling ${totalMinutes.round()} minutes per day '
+          'are outside the supported pace range of $minPaceMinutesPerDay to '
+          '$maxPaceMinutesPerDay minutes per day',
+        );
+      }
+
       // Daily-cap gate (#814): the summed per-subject target must not exceed
       // the cap. Checked before any write so a blocked change leaves both
       // the stored goals and the daily plans untouched.
@@ -2490,20 +3002,34 @@ class PlannerService {
 
       final metadata = Map<String, dynamic>.from(plan.metadata ?? {});
       metadata['syllabus_goals'] = updatedGoals.map((g) => g.toJson()).toList();
-      final saveResult = await planRepo.savePlan(plan.copyWith(metadata: metadata));
-      if (saveResult.isFailure) {
-        // #810: never rescale daily plans based on a goal change that was
-        // not persisted.
+
+      // #2045: rescale the daily plans in memory FIRST and persist the goals
+      // and the rescaled days in one savePlan write. Saving the goals before a
+      // rescale that can fail left the stored goals and the stored daily
+      // targets disagreeing whenever the new total was rejected (invalid old
+      // target, save failure, ...).
+      final rescaled = _rescalePlan(
+        plan.copyWith(metadata: metadata),
+        totalMinutes,
+      );
+      if (rescaled.isFailure) {
         _logger.w(
-          'updateSyllabusGoalHours failed to save syllabus goals for plan ${plan.planId}',
+          'updateSyllabusGoalHours could not rescale plan ${plan.planId}; '
+          'nothing was written',
+          rescaled.error,
+        );
+        return Result.failure(rescaled.error);
+      }
+
+      final saveResult = await planRepo.savePlan(rescaled.data!);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'updateSyllabusGoalHours failed to save plan ${plan.planId}',
           saveResult.error,
         );
         return Result.failure(saveResult.error);
       }
-
-      // Recompute the global pace as the sum of all per-subject goals
-      // and rescale daily plans proportionally.
-      return await adjustPace(totalMinutes);
+      return Result.success(null);
     } catch (e) {
       _logger.w('updateSyllabusGoalHours failed', e);
       return Result.failure(e.toString());

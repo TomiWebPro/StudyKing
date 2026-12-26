@@ -1,5 +1,6 @@
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -45,6 +46,13 @@ class _SubjectSelectionScreenState
 
   bool _isLoading = false;
   String _selectedColor = ColorUtils.defaultColorHex;
+
+  /// Id of the subject row that survived a failed rollback.
+  ///
+  /// The subject is persisted before the seed topics are created; when a
+  /// later step fails and rollback cannot delete the row, the retry must
+  /// update the same subject (#3713).
+  String? _persistedSubjectId;
 
   @override
   void initState() {
@@ -118,6 +126,8 @@ class _SubjectSelectionScreenState
         'Rollback: failed to delete subject $subjectId',
         deleteSubjectResult.error,
       );
+    } else {
+      _persistedSubjectId = null;
     }
     _announceChange();
   }
@@ -133,7 +143,7 @@ class _SubjectSelectionScreenState
       final subject = Subject(
         id: widget.isEditing
             ? widget.editingSubject!.id
-            : IdGenerator.generate('subject'),
+            : (_persistedSubjectId ?? IdGenerator.generate('subject')),
         name: _nameController.text.trim(),
         code: _codeController.text.trim().isEmpty
             ? null
@@ -161,6 +171,9 @@ class _SubjectSelectionScreenState
       if (createResult.isFailure) {
         _showSaveError('Failed to save subject', createResult.error);
         return;
+      }
+      if (!widget.isEditing) {
+        _persistedSubjectId = subject.id;
       }
 
       // #2352: the cached subject list and its session counts are stale now,
@@ -404,7 +417,7 @@ class _SubjectSelectionScreenState
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.isEditing ? l10n.editSubject : l10n.addSubject),
+        title: N77Head(widget.isEditing ? l10n.editSubject : l10n.addSubject),
         actions: [
           if (_isLoading)
             Semantics(

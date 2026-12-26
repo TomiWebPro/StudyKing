@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -106,13 +107,24 @@ class PracticeModeGrid extends StatelessWidget {
           builder: (context, constraints) {
             // Count the gaps as well as the cards when enforcing the minimum.
             final ledger = R99Style.maybeOf(context) != null;
-            final gap = ledger ? 0.0 : 12.0;
+            final city = N77Style.maybeOf(context) != null;
+            final gap = ledger
+                ? 0.0
+                : city
+                ? 10.0
+                : 12.0;
             final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
             // Five enlarged cards still fit in the full desktop column.
             const desktopCard = (ResponsiveUtils.flowMaxWidth - 4 * 12) / 5;
             final minimum = largeText ? desktopCard : 160.0;
             final columns = ledger
                 ? 1
+                // Keys as wide as their words need, two beside each other.
+                : city
+                ? (constraints.maxWidth / (largeText ? 460 : 340)).floor().clamp(
+                    1,
+                    2,
+                  )
                 : ((constraints.maxWidth + gap) / (minimum + gap)).floor().clamp(
                     largeText ? 1 : 2,
                     5,
@@ -149,10 +161,15 @@ class PracticeModeGrid extends StatelessWidget {
               heights.fillRange(start, end, height);
             }
             painter.dispose();
-            return ResponsiveUtils.cardRows(
-              [
+            // What is due comes first, and has the key.
+            final due =
+                city &&
+                !isLoadingDueCounts &&
+                dueCounts.values.any((count) => count > 0);
+            final cards = <Widget>[
                 PracticeModeCard(
                   order: 1,
+                  action: city && !due ? l10n.startPractice : null,
                   icon: Icons.flash_on,
                   title: titles[0],
                   minTitleHeight: heights[0],
@@ -171,6 +188,7 @@ class PracticeModeGrid extends StatelessWidget {
                 ),
                 PracticeModeCard(
                   order: 2,
+                  action: due ? l10n.startPractice : null,
                   icon: Icons.schedule,
                   title: titles[1],
                   minTitleHeight: heights[1],
@@ -209,7 +227,7 @@ class PracticeModeGrid extends StatelessWidget {
                   title: titles[3],
                   minTitleHeight: heights[3],
                   subtitle: l10n.focusOnMistakes,
-                  color: Theme.of(context).colorScheme.error,
+                  color: N77Style.lowOf(context),
                   onTap: hasSubjects ? onWeakAreas : null,
                   onTapDisabled: !hasSubjects
                       ? () => _showDisabledCardDialog(
@@ -245,9 +263,18 @@ class PracticeModeGrid extends StatelessWidget {
                         )
                       : null,
                 ),
+              ];
+            if (!city) {
+              return ResponsiveUtils.cardRows(cards, columns: columns, gap: gap);
+            }
+            final first = cards.removeAt(due ? 1 : 0);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: gap,
+              children: [
+                first,
+                ResponsiveUtils.cardRows(cards, columns: columns, gap: gap),
               ],
-              columns: columns,
-              gap: gap,
             );
           },
         ),

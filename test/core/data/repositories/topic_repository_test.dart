@@ -40,6 +40,14 @@ class _FakeTopicRepository extends TopicRepository {
   }
 
   @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _storage[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
     return Result.success(_storage.values.where((t) => t.subjectId == subjectId).toList());
   }
@@ -65,6 +73,36 @@ class _FakeTopicRepository extends TopicRepository {
   // so failure-propagation tests exercise the production code path.
 }
 
+/// Read failures must not look like "nothing stored" (#2614).
+class _FailingReadTopicRepository extends TopicRepository {
+  @override
+  Future<Result<Topic?>> get(String id) async {
+    return Result.failure('topic read failed');
+  }
+
+  @override
+  Future<Result<List<Topic>>> getAll() async {
+    return Result.failure('topic list read failed');
+  }
+}
+
+/// Write failures must reach the caller instead of being discarded (#2614).
+class _FailingWriteTopicRepository extends TopicRepository {
+  final Topic? parent;
+
+  _FailingWriteTopicRepository({this.parent});
+
+  @override
+  Future<Result<Topic?>> get(String id) async {
+    return Result.success(parent);
+  }
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    return Result.failure('topic write failed');
+  }
+}
+
 Topic createTestTopic({
   String id = 'topic-1',
   String subjectId = 'subject-1',
@@ -88,11 +126,25 @@ Topic createTestTopic({
 }
 
 void main() {
-  group('TopicRepository', () {
-    late _FakeTopicRepository repository;
+  group('TopicRepository (real Hive)', () {
+    late TopicRepository repository;
 
-    setUp(() {
-      repository = _FakeTopicRepository();
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(0)) {
+        Hive.registerAdapter(_TestTopicAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('topic_repo_test_');
+      Hive.init(dir.path);
+      repository = TopicRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('topics');
     });
 
     group('create', () {
@@ -327,21 +379,20 @@ void main() {
       });
 
       test('surfaces failure when the parent read fails', () async {
-        final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
-        await repository.create(parent);
-        repository.failGet = true;
+        final failingRepo = _FakeTopicRepository()..failGet = true;
         final child = createTestTopic(id: 'child-1', title: 'Child');
-        final result = await repository.addParent(child, 'parent-1');
+        final result = await failingRepo.addParent(child, 'parent-1');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated read failure'));
       });
 
       test('surfaces failure when the child write fails', () async {
         final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
-        await repository.create(parent);
-        repository.failCreate = true;
+        final failingRepo = _FakeTopicRepository();
+        await failingRepo.create(parent);
+        failingRepo.failCreate = true;
         final child = createTestTopic(id: 'child-1', title: 'Child');
-        final result = await repository.addParent(child, 'parent-1');
+        final result = await failingRepo.addParent(child, 'parent-1');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated write failure'));
       });
@@ -391,6 +442,39 @@ void main() {
       });
     });
 
+    group('failure propagation', () {
+      test('getRootTopics returns failure when the read fails', () async {
+        final repo = _FailingReadTopicRepository();
+
+        final result = await repo.getRootTopics();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic list read failed'));
+      });
+
+      test('addParent returns failure when the parent read fails', () async {
+        final repo = _FailingReadTopicRepository();
+
+        final result =
+            await repo.addParent(createTestTopic(id: 'child-1'), 'parent-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic read failed'));
+      });
+
+      test('addParent returns failure when the topic write fails', () async {
+        final repo = _FailingWriteTopicRepository(
+          parent: createTestTopic(id: 'parent-1', subjectId: 's1'),
+        );
+
+        final result =
+            await repo.addParent(createTestTopic(id: 'child-1'), 'parent-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic write failed'));
+      });
+    });
+
     group('delete', () {
       test('removes topic', () async {
         await repository.create(createTestTopic(id: 't1'));
@@ -432,6 +516,86 @@ void main() {
         await repository.delete('t2');
         await repository.delete('t3');
         expect((await repository.getAll()).data, isEmpty);
+      });
+    });
+
+    group('hierarchy mirror', () {
+      test('saveWithHierarchy keeps children when an edited parent omits '
+          'the mirror', () async {
+        await repository.create(createTestTopic(id: 'p', childTopicIds: ['c1']));
+        await repository.create(createTestTopic(id: 'c1', parentId: 'p'));
+
+        // The edit dialog rebuilds the topic without childTopicIds.
+        final result = await repository.saveWithHierarchy(
+          createTestTopic(id: 'p', title: 'Renamed'),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final stored = (await repository.get('p')).data!;
+        expect(stored.title, 'Renamed');
+        expect(stored.childTopicIds, ['c1']);
+      });
+
+      test('saveWithHierarchy moves the child link on re-parent', () async {
+        await repository.create(createTestTopic(id: 'p1'));
+        await repository.create(createTestTopic(id: 'p2'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p1'));
+
+        await repository.saveWithHierarchy(
+          createTestTopic(id: 'c', parentId: 'p2'),
+        );
+
+        expect((await repository.get('p1')).data!.childTopicIds, isEmpty);
+        expect((await repository.get('p2')).data!.childTopicIds, ['c']);
+      });
+
+      test('saveWithHierarchy heals ghost entries and missing children',
+          () async {
+        await repository.create(
+          createTestTopic(id: 'p', childTopicIds: ['ghost']),
+        );
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        await repository.saveWithHierarchy(createTestTopic(id: 'p'));
+
+        expect((await repository.get('p')).data!.childTopicIds, ['c']);
+      });
+
+      test('saveWithHierarchy orders children by sortOrder then id',
+          () async {
+        await repository.create(createTestTopic(id: 'p'));
+        await repository.create(createTestTopic(id: 'b', parentId: 'p', sortOrder: 2));
+        await repository.create(createTestTopic(id: 'a', parentId: 'p', sortOrder: 1));
+
+        await repository.saveWithHierarchy(createTestTopic(id: 'p'));
+
+        expect((await repository.get('p')).data!.childTopicIds, ['a', 'b']);
+      });
+
+      test('deleteWithHierarchy re-parents children and scrubs the mirror',
+          () async {
+        await repository.create(createTestTopic(id: 'g', childTopicIds: ['p']));
+        await repository.create(createTestTopic(id: 'p', parentId: 'g'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        final result = await repository.deleteWithHierarchy(
+          (await repository.get('p')).data!,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('p')).data, isNull);
+        expect((await repository.get('c')).data!.parentId, 'g');
+        expect((await repository.get('g')).data!.childTopicIds, ['c']);
+      });
+
+      test('deleteWithHierarchy re-parents to root when the deleted topic '
+          'had no parent', () async {
+        await repository.create(createTestTopic(id: 'p'));
+        await repository.create(createTestTopic(id: 'c', parentId: 'p'));
+
+        await repository.deleteWithHierarchy((await repository.get('p')).data!);
+
+        expect((await repository.get('c')).data!.parentId, isNull);
       });
     });
 
@@ -854,7 +1018,9 @@ void main() {
     late String hivePath;
 
     setUpAll(() {
-      Hive.registerAdapter(_TestTopicAdapter());
+      if (!Hive.isAdapterRegistered(0)) {
+        Hive.registerAdapter(_TestTopicAdapter());
+      }
     });
 
     setUp(() async {

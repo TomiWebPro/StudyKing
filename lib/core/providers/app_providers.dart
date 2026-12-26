@@ -51,8 +51,6 @@ final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
   (ref) => null,
 );
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
-
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBaseUrlString);
@@ -93,7 +91,10 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
-    // Without it reconcileLessonReminders does nothing (#3365).
+    dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
+    // Without a NotificationService the startup/resume lesson-reminder
+    // reconcile is a no-op, silently leaving stale lesson alarms armed
+    // (#314, #3365).
     notificationService: ref.watch(notificationServiceProvider),
   );
 });
@@ -137,6 +138,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   })();
   final studentId = ref.watch(studentIdValueProvider);
   final scheduler = EngagementScheduler(
+    dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
     tracker: ref.watch(studyProgressTrackerProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     notificationService: ref.watch(notificationServiceProvider),

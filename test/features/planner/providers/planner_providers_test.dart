@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -31,6 +34,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
@@ -173,6 +177,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
   bool _throwOnGetRoadmaps = false;
   bool _throwOnSaveRoadmap = false;
+  bool failWrites = false;
   bool _throwOnLoadRoadmap = false;
 
   void setThrowOnGetRoadmaps() => _throwOnGetRoadmaps = true;
@@ -194,6 +199,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
     if (_throwOnSaveRoadmap) throw Exception('save roadmap error');
+    if (failWrites) return Result.failure('write failed');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }
@@ -209,6 +215,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> deleteRoadmap(String id) async {
+    if (failWrites) return Result.failure('delete failed');
     _roadmaps.remove(id);
     return Result.success(null);
   }
@@ -223,6 +230,9 @@ class _FakePlanService extends PersonalLearningPlanService {
   String? lastRedistributeStrategy;
   int? lastRedistributeMinutes;
   int? lastExtendDays;
+  int generateCalls = 0;
+  int syllabusCalls = 0;
+  Completer<void>? generateGate;
 
   _FakePlanService({
     super.masteryService,
@@ -263,6 +273,8 @@ class _FakePlanService extends PersonalLearningPlanService {
     String studentId, {
     String courseName = '',
   }) async {
+    generateCalls++;
+    if (generateGate != null) await generateGate!.future;
     if (throwsOnGenerate) throw Exception('plan generation error');
     if (returnsNull) return Result.failure('no plan generated');
     return Result.success(_plan(studentId));
@@ -273,6 +285,8 @@ class _FakePlanService extends PersonalLearningPlanService {
     required String studentId,
     required List<SyllabusGoal> syllabusGoals,
   }) async {
+    syllabusCalls++;
+    if (generateGate != null) await generateGate!.future;
     if (throwsOnSyllabus) throw Exception('syllabus generation error');
     if (returnsNull) return Result.failure('no plan generated');
     return Result.success(_plan(studentId, syllabusGoals: syllabusGoals));
@@ -302,6 +316,7 @@ class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
   bool returnFailureOnGetAll = false;
+  bool returnFailureOnSave = false;
   String? failSaveForId;
   final List<String> savedIds = [];
 
@@ -316,6 +331,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session session) async {
     savedIds.add(session.id);
+    if (returnFailureOnSave) return Result.failure('save session failure');
     if (session.id == failSaveForId) {
       return Result.failure('save failed for ${session.id}');
     }
@@ -460,7 +476,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 }
@@ -794,8 +810,7 @@ _FakeErrorPlannerService _createErrorService({
 ProviderContainer _createContainer({
   PlannerService? service,
   List<Override> extraOverrides = const [],
-}) {
-  final overrides = <Override>[
+}) {  final overrides = <Override>[
     plannerServiceProvider.overrideWithValue(
       service ?? _createService(),
     ),
@@ -804,6 +819,17 @@ ProviderContainer _createContainer({
   final container = ProviderContainer(overrides: overrides);
   addTearDown(container.dispose);
   return container;
+}
+
+class _FakePlansService extends PlannerService {
+  Result<List<PersonalLearningPlan>> _result = Result.success(const []);
+
+  _FakePlansService() : super(fixedStudentId: 'test-student');
+
+  void setResult(Result<List<PersonalLearningPlan>> result) => _result = result;
+
+  @override
+  Future<Result<List<PersonalLearningPlan>>> getPlans() async => _result;
 }
 
 void main() {
@@ -1022,7 +1048,8 @@ void main() {
         expect(notifier.currentState.successMessage, isNotNull);
       });
 
-      test('sets error when service returns null', () async {
+      test('surfaces the service failure message instead of the generic text',
+          () async {
         fakePlanService.returnsNull = true;
 
         await notifier.generatePlan(
@@ -1033,7 +1060,8 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGeneratePlan);
+        expect(notifier.currentState.error, 'no plan generated');
+        expect(notifier.currentState.error, isNot(l10n.failedToGeneratePlan));
       });
 
       test('sets error when service throws', () async {
@@ -1047,7 +1075,34 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGeneratePlan);
+        expect(notifier.currentState.error, contains('plan generation error'));
+      });
+
+      test('rejects a second generation while one is in flight', () async {
+        final gate = Completer<void>();
+        fakePlanService.generateGate = gate;
+
+        final first = notifier.generatePlan(
+          course: 'Physics',
+          daysValue: 3,
+          hoursValue: 1,
+          l10n: l10n,
+        );
+        expect(notifier.currentState.isGenerating, true);
+
+        final second = notifier.generatePlan(
+          course: 'Physics',
+          daysValue: 3,
+          hoursValue: 1,
+          l10n: l10n,
+        );
+
+        gate.complete();
+        await Future.wait([first, second]);
+
+        // One generation run persists one plan - the second call is dropped.
+        expect(fakePlanService.generateCalls, 1);
+        expect(notifier.currentState.isGenerating, false);
       });
     });
 
@@ -1082,6 +1137,57 @@ void main() {
         expect(notifier.currentState.plan!.syllabusGoals, hasLength(1));
       });
 
+      test('rejects a second syllabus generation while one is in flight',
+          () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'sub_physics',
+          title: 'Kinematics',
+          description: 'Motion',
+          syllabusText: 'IB Physics topic',
+        ));
+        masteryRepo.addMasteryState(
+          MasteryState.initial(studentId: 'test-student', topicId: 'topic-1'),
+        );
+        final gate = Completer<void>();
+        fakePlanService.generateGate = gate;
+
+        final first = notifier.generatePlanFromSyllabus(
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_physics',
+              subjectTitle: 'IB Physics',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+          daysValue: 7,
+          hoursValue: 2,
+          l10n: l10n,
+        );
+        expect(notifier.currentState.isGenerating, true);
+
+        final second = notifier.generatePlanFromSyllabus(
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_physics',
+              subjectTitle: 'IB Physics',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+          daysValue: 7,
+          hoursValue: 2,
+          l10n: l10n,
+        );
+
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(fakePlanService.syllabusCalls, 1);
+        expect(notifier.currentState.isGenerating, false);
+      });
+
       test('sets generating state', () async {
         final future = notifier.generatePlanFromSyllabus(
           syllabusGoals: [
@@ -1102,7 +1208,8 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
       });
 
-      test('sets error when service returns null', () async {
+      test('surfaces the service failure message instead of the generic text',
+          () async {
         fakePlanService.returnsNull = true;
 
         await notifier.generatePlanFromSyllabus(
@@ -1120,7 +1227,11 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGenerateSyllabusPlan);
+        expect(notifier.currentState.error, 'no plan generated');
+        expect(
+          notifier.currentState.error,
+          isNot(l10n.failedToGenerateSyllabusPlan),
+        );
       });
 
       test('sets error when service throws', () async {
@@ -1141,7 +1252,7 @@ void main() {
         );
 
         expect(notifier.currentState.isGenerating, false);
-        expect(notifier.currentState.error, l10n.failedToGenerateSyllabusPlan);
+        expect(notifier.currentState.error, contains('syllabus generation error'));
       });
 
       test('multi-create 12-subject mixed-duration uses max days and unclamped sum hours', () async {
@@ -1289,7 +1400,9 @@ void main() {
           l10n: l10n,
         );
 
-        expect(failingNotifier.currentState.error, l10n.failedToCreateRoadmap);
+        // #671: a failed mutation reports a generic error instead of the
+        // create-roadmap message.
+        expect(failingNotifier.currentState.error, l10n.somethingWentWrong);
         expect(failingNotifier.currentState.successMessage, isNull);
       });
 
@@ -1476,6 +1589,28 @@ void main() {
           l10n,
         );
         expect(result, false);
+      });
+      test('sets error when the repository fails to save the cancellation',
+          () async {
+        await notifier.scheduleLesson(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now().add(const Duration(days: 1)),
+          l10n: l10n,
+        );
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        // A failed save is a Result.failure from the service (#2053), so
+        // the provider must surface it instead of silently doing nothing.
+        sessionRepo.returnFailureOnSave = true;
+
+        final success = await notifier.cancelLesson(
+          notifier.currentState.scheduledLessons.first.id,
+          l10n,
+        );
+
+        expect(success, false);
+        expect(notifier.currentState.error, 'Failed to schedule lesson');
       });
     });
 
@@ -1752,6 +1887,112 @@ void main() {
         expect(refusingNotifier.currentState.error, refusal);
         expect(refusingNotifier.currentState.successMessage, isNull);
       });
+
+      test('acceptPendingAction reloads scheduled lessons after booking',
+          () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-lessons',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        // Only the pending list used to be reloaded, so a lesson booked by
+        // the executor stayed invisible until the tab was re-entered.
+        await notifier.acceptPendingAction('action-reload-lessons', l10n);
+
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        expect(
+          notifier.currentState.scheduledLessons.first.topicId,
+          'topic-1',
+        );
+      });
+
+      test('acceptPendingAction reloads the existing plan', () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 2)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.acceptPendingAction('action-reload-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('dismissPendingAction reloads the existing plan', () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-dismiss-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.dismissPendingAction('action-dismiss-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
+      });
     });
 
     group('regenerateFromAdherence', () {
@@ -1821,6 +2062,63 @@ void main() {
         await notifier.loadExistingPlan();
 
         expect(notifier.currentState.plan, isNull);
+      });
+
+      test('completes a day from its mean adherence, not one record (#522)',
+          () async {
+        DailyPlan day(int d) => DailyPlan(
+              date: DateTime(2026, 3, d, 10),
+              dayNumber: d,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            );
+        final dayPlanRepo = _FakePlanRepository()
+          ..setPlan(PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime(2026, 3, 1),
+            dailyPlans: [day(1), day(2)],
+            summary: PlanSummary(
+              totalQuestions: 20,
+              totalMinutes: 60,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          ));
+        PlanAdherenceModel record(String id, int d, double score) =>
+            PlanAdherenceModel(
+              id: id,
+              studentId: 'test-student',
+              date: DateTime(2026, 3, d, 9),
+              plannedMinutes: 30,
+              actualMinutes: 10,
+              adherenceScore: score,
+            );
+        final adherence = _FakeAdherenceRepo()
+          // Mar 1: one good record listed first, mean 0.3 -> not completed.
+          ..addRecord(record('a1', 1, 0.9))
+          ..addRecord(record('a2', 1, 0.0))
+          ..addRecord(record('a3', 1, 0.0))
+          // Mar 2: one weak record listed first, mean 0.6 -> completed.
+          ..addRecord(record('b1', 2, 0.3))
+          ..addRecord(record('b2', 2, 0.9));
+        final dayNotifier = PlannerNotifier(_createService(
+          planRepo: dayPlanRepo,
+          adherenceRepo: adherence,
+          fixedStudentId: 'test-student',
+        ));
+        addTearDown(dayNotifier.dispose);
+
+        await dayNotifier.loadExistingPlan();
+
+        final days = dayNotifier.currentState.plan!.dailyPlans;
+        expect(days[0].isCompleted, isFalse);
+        expect(days[1].isCompleted, isTrue);
       });
 
       test('clears the stale plan when no plan exists anymore (#2052)', () async {
@@ -1932,6 +2230,37 @@ void main() {
           container.read(planProgressProvider.future),
           throwsA(isA<PlanProgressException>()),
         );
+      });
+    });
+
+    group('roadmap mutations (#671)', () {
+      Future<void> update() => notifier.updateRoadmap(
+        roadmapId: 'r', goal: 'Updated', days: 7, l10n: l10n,
+      );
+
+      test('reports a missing roadmap', () async {
+        await update();
+        expect(notifier.currentState.error, l10n.errorApiNotFound);
+        expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('failed update clears earlier success', () async {
+        roadmapRepo.addRoadmap(RoadmapModel(
+          id: 'r', studentId: 'test-student', goal: 'Old', createdAt: DateTime.now(),
+        ));
+        await update();
+        expect(notifier.currentState.successMessage, l10n.roadmapUpdated);
+        roadmapRepo.failWrites = true;
+        await update();
+        expect(notifier.currentState.error, l10n.somethingWentWrong);
+        expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('failed delete never announces success', () async {
+        roadmapRepo.failWrites = true;
+        await notifier.deleteRoadmap('r', l10n);
+        expect(notifier.currentState.error, l10n.somethingWentWrong);
+        expect(notifier.currentState.successMessage, isNull);
       });
     });
 
@@ -2568,6 +2897,273 @@ void main() {
       });
     });
 
+    group('computeMissedMinutes (#2132)', () {
+      test('sums per-day shortfalls of past days, ignoring today and future',
+          () async {
+        final adherenceRepo = _FakeAdherenceRepo();
+        // Pinned late evening: yesterday 23:00 still counts as a past day and
+        // today 00:30 must not, so the window is calendar-day based instead of
+        // a 24-hour duration that would flip at midnight.
+        final now = DateTime(2026, 5, 10, 23, 30);
+        final today = DateTime(now.year, now.month, now.day);
+        DailyPlan day(int offset, int targetMinutes, {int hour = 8}) =>
+            DailyPlan(
+              date: DateTime(today.year, today.month, today.day + offset, hour),
+              dayNumber: offset + 3,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: targetMinutes,
+            );
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            day(-2, 60),
+            day(-1, 90, hour: 23),
+            day(0, 60, hour: 0), // today never counts as missed yet
+            day(1, 60), // future never counts
+          ],
+          summary: PlanSummary(
+            totalQuestions: 40,
+            totalMinutes: 270,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+        // Day -2 was partly studied (20 of 60); day -1 has no record at all.
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'a1',
+          studentId: 'test-student',
+          date: DateTime(today.year, today.month, today.day - 2, 10),
+          plannedMinutes: 60,
+          actualMinutes: 20,
+          adherenceScore: 0.3,
+        ));
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        // (60 - 20) + (90 - 0) = 130, never 60 * 3 from the global target.
+        expect(result.data, 130);
+      });
+
+      test('returns 0 when every past day met its target', () async {
+        final adherenceRepo = _FakeAdherenceRepo();
+        final now = DateTime(2026, 5, 10, 22, 45);
+        final today = DateTime(now.year, now.month, now.day);
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: DateTime(today.year, today.month, today.day - 1),
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'a1',
+          studentId: 'test-student',
+          date: DateTime(today.year, today.month, today.day - 1, 10),
+          plannedMinutes: 60,
+          actualMinutes: 75,
+          adherenceScore: 1.0,
+        ));
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
+      });
+
+      test('counts a calendar day once when two plan rows share it', () async {
+        // #2132: two DailyPlan rows on the same past date double-counted the
+        // day's shortfall because the window was a List. The day counts once.
+        final adherenceRepo = _FakeAdherenceRepo();
+        final now = DateTime(2026, 5, 10, 22, 45);
+        final today = DateTime(now.year, now.month, now.day);
+        DailyPlan row(int hour) => DailyPlan(
+              date: DateTime(today.year, today.month, today.day - 1, hour),
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            );
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [row(8), row(18)],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 60); // one day x 60, not two rows x 60
+      });
+
+      test(
+          'skips a completed day without a record but keeps recorded '
+          'shortfalls', () async {
+        // #2132: isCompleted is derived from adherenceScore >= 0.5 on load, so
+        // it only adds information for recordless days (a flag carried by
+        // _mergeDailyPlanState). Such a day was marked done and is not
+        // missed; a completed day WITH a record keeps its real shortfall.
+        final adherenceRepo = _FakeAdherenceRepo();
+        final now = DateTime(2026, 5, 10, 22, 45);
+        final today = DateTime(now.year, now.month, now.day);
+        DailyPlan row(int offset, {required bool isCompleted}) => DailyPlan(
+              date: DateTime(today.year, today.month, today.day + offset),
+              dayNumber: offset + 3,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+              isCompleted: isCompleted,
+            );
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            row(-2, isCompleted: true), // completed, no record -> not missed
+            row(-1, isCompleted: true), // completed but only 10 of 60 done
+          ],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'a1',
+          studentId: 'test-student',
+          date: DateTime(today.year, today.month, today.day - 1, 10),
+          plannedMinutes: 60,
+          actualMinutes: 10,
+          adherenceScore: 0.2,
+        ));
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 50); // (60 - 10) for the recorded day only
+      });
+    });
+
     group('catchUpWithStrategy', () {
       PersonalLearningPlan planWithTargetMinutes(double minutesPerDay) {
         return PersonalLearningPlan(
@@ -2655,6 +3251,33 @@ void main() {
 
         expect(notifier.currentState.successMessage, l10n.planAdjusted);
         expect(notifier.currentState.error, isNull);
+      });
+
+      test('bumps the plan revision so plan-scoped providers recompute',
+          () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          planId: 'pace-plan',
+          generatedAt: DateTime(2026, 1, 1),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+          targetQuestionsPerDay: 15,
+        ));
+        final container = _createContainer(service: service);
+        final before = container.read(planRevisionProvider);
+
+        await container.read(plannerProvider.notifier).adjustPace(45, l10n);
+
+        expect(container.read(planRevisionProvider), before + 1);
       });
 
       test('sets error (not success) when service returns a failure result',
@@ -3046,4 +3669,65 @@ void main() {
       expect(progress.todayProgress, 1.5);
     });
   });
+
+  group('plansProvider', () {
+    PersonalLearningPlan buildPlan() => PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        );
+
+    test('returns the loaded plans', () async {
+      final plan = buildPlan();
+      final service = _FakePlansService()
+        ..setResult(Result.success([plan]));
+      final container = _createContainer(service: service);
+
+      final plans = await container.read(plansProvider.future);
+
+      expect(plans, [plan]);
+    });
+
+    test('a genuinely empty plan list stays empty', () async {
+      final container = _createContainer(service: _FakePlansService());
+
+      expect(await container.read(plansProvider.future), isEmpty);
+    });
+
+    test('surfaces a failed plan-list read as an error, not []', () async {
+      // #2370: a failed read must not be indistinguishable from
+      // "no plans", which silently hides the plan switcher.
+      final service = _FakePlansService()
+        ..setResult(Result.failure('plan box read failed'));
+      final container = _createContainer(service: service);
+
+      await expectLater(
+        container.read(plansProvider.future),
+        throwsA(predicate(
+          (e) => e.toString().contains('plan box read failed'),
+        )),
+      );
+      final state = container.read(plansProvider);
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+  });
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
 }

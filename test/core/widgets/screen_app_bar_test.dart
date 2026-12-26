@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,9 +89,19 @@ void main() {
           find.text(l10n.studyDashboard),
         );
         expect(title.didExceedMaxLines, isFalse);
-        await tester.tap(find.byTooltip(l10n.moreOptions));
+        final inlineSettings = find.byTooltip(l10n.settings);
+        final overflow = find.byTooltip(l10n.moreOptions);
+        final hasInlineSettings = inlineSettings.evaluate().isNotEmpty;
+        expect(
+          hasInlineSettings || overflow.evaluate().isNotEmpty,
+          isTrue,
+          reason: 'settings must be reachable inline or through the overflow',
+        );
+        await tester.tap(hasInlineSettings ? inlineSettings : overflow);
         await tester.pumpAndSettle();
-        await tester.tap(find.text(l10n.settings));
+        await tester.tap(
+          hasInlineSettings ? inlineSettings : find.text(l10n.settings),
+        );
         await tester.pumpAndSettle();
         expect(activated, isTrue);
       }
@@ -157,6 +168,161 @@ void main() {
     );
   });
 
+  testWidgets(
+    '1.5x keeps a primary action beside the overflow and the title intact',
+    (tester) async {
+      await tester.runAsync(loadScreenshotFonts);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone;
+      addTearDown(tester.view.reset);
+      var exported = false;
+      await tester.pumpWidget(
+        _appBarHarness(
+          scale: 1.5,
+          title: const Text('Panel de Estudio'),
+          commands: [
+            AppBarAction(
+              Icons.file_download_outlined,
+              'Exportar',
+              () => exported = true,
+              primary: true,
+            ),
+            AppBarAction(
+              Icons.settings_outlined,
+              'Ajustes',
+              () {},
+              primary: true,
+            ),
+            AppBarAction(Icons.help_outline, 'Guía rápida', () {}),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final title = tester.renderObject<RenderParagraph>(
+        find.text('Panel de Estudio'),
+      );
+      expect(title.didExceedMaxLines, isFalse);
+      expect(find.byTooltip('Exportar'), findsOneWidget);
+      await tester.tap(find.byTooltip('Exportar'));
+      expect(exported, isTrue);
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Guía rápida'), findsOneWidget);
+    },
+  );
+
+  testWidgets('2.0x degrades actions one at a time as the title grows', (
+    tester,
+  ) async {
+    await tester.runAsync(loadScreenshotFonts);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    Future<int> inlineCount(String text) async {
+      await tester.pumpWidget(
+        _appBarHarness(
+          scale: 2,
+          title: Text(text),
+          commands: [
+            AppBarAction(
+              Icons.file_download_outlined,
+              'Exportar',
+              () {},
+              primary: true,
+            ),
+            AppBarAction(
+              Icons.settings_outlined,
+              'Ajustes',
+              () {},
+              primary: true,
+            ),
+            AppBarAction(Icons.help_outline, 'Guía rápida', () {}),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      return [
+        find.byTooltip('Exportar'),
+        find.byTooltip('Ajustes'),
+      ].where((finder) => finder.evaluate().isNotEmpty).length;
+    }
+
+    final short = await inlineCount('Hoy');
+    final medium = await inlineCount('Plan diario de estudio');
+    final long = await inlineCount(
+      'Plan diario de estudio con un título deliberadamente largo ' * 6,
+    );
+    expect(short, 2);
+    expect(medium, lessThanOrEqualTo(short));
+    expect(long, lessThanOrEqualTo(medium));
+    expect(long, 0);
+    expect(find.byTooltip('More options'), findsOneWidget);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    for (final label in ['Exportar', 'Ajustes', 'Guía rápida']) {
+      expect(find.text(label), findsOneWidget);
+    }
+  });
+
+  testWidgets('a headline title is measured like a plain one', (tester) async {
+    await tester.runAsync(loadScreenshotFonts);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    for (final title in const [Text('Mentor'), N77Head('Mentor')]) {
+      await tester.pumpWidget(
+        visualApp(
+          Scaffold(
+            appBar: ScreenAppBar(
+              title: title,
+              commands: [
+                AppBarAction(Icons.bar_chart, 'Report', () {}, primary: true),
+                AppBarAction(Icons.help, 'Help', () {}),
+              ],
+            ),
+          ),
+          const Locale('en'),
+          ThemeMode.light,
+          2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Report'), findsOneWidget, reason: '$title');
+    }
+  });
+
+  testWidgets('desktop keeps every command inline at 2.0x', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = desktop;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _appBarHarness(
+        size: desktop,
+        scale: 2,
+        title: const Text('Panel de Estudio'),
+        commands: [
+          AppBarAction(
+            Icons.file_download_outlined,
+            'Exportar',
+            () {},
+            primary: true,
+          ),
+          AppBarAction(
+            Icons.settings_outlined,
+            'Ajustes',
+            () {},
+            primary: true,
+          ),
+          AppBarAction(Icons.help_outline, 'Guía rápida', () {}),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final label in ['Exportar', 'Ajustes', 'Guía rápida']) {
+      expect(find.byTooltip(label), findsOneWidget);
+    }
+    expect(find.byTooltip('More options'), findsNothing);
+  });
   testWidgets('a one-line title reserves a single title line at 2x', (
     tester,
   ) async {
@@ -234,4 +400,26 @@ void main() {
     expect(hinted, plain);
     expect(hinted, 72);
   });
+}
+
+Widget _appBarHarness({
+  required Widget title,
+  required List<AppBarAction> commands,
+  Size size = phone,
+  double scale = 1,
+}) {
+  return MaterialApp(
+    home: MediaQuery(
+      data: MediaQueryData(size: size, textScaler: TextScaler.linear(scale)),
+      child: Builder(
+        builder: (context) => Scaffold(
+          appBar: ScreenAppBar(
+            toolbarHeight: ScreenAppBar.heightFor(context),
+            title: title,
+            commands: commands,
+          ),
+        ),
+      ),
+    ),
+  );
 }

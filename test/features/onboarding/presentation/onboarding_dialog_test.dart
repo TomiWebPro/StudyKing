@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -41,12 +42,14 @@ Widget _buildTestApp(
   Widget widget, {
   bool reduceMotion = false,
   Locale locale = const Locale('en'),
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
         (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
       ),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1272,6 +1275,48 @@ void main() {
     });
 
     testWidgets(
+      'uses the service from onboardingServiceProvider when none is passed',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        final result = await service.isOnboardingNeeded();
+        expect(result.data, isFalse);
+      },
+    );
+
+    testWidgets(
+      'completion invalidates the cached onboarding providers',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(OnboardingDialog)),
+        );
+        expect(await container.read(onboardingNeededProvider.future), isTrue);
+        expect(await container.read(isFirstLaunchProvider.future), isTrue);
+
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        expect(await container.read(onboardingNeededProvider.future), isFalse);
+        expect(await container.read(isFirstLaunchProvider.future), isFalse);
+      },
+    );
+
+    testWidgets(
       'failed write keeps dialog open with error and does not navigate',
       (tester) async {
         final failingService = OnboardingService(
@@ -1454,6 +1499,110 @@ void main() {
       await tester.pumpAndSettle();
       expect(pageController(tester).page, 1.0);
     });
+  });
+
+  group('short viewport reachability (#615)', () {
+    Widget buildApp({
+      double textScale = 1.0,
+      OnboardingService? service,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => _FakeSettingsController()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: child!,
+          ),
+          // The dialog is a pushed route over a home screen: the exit
+          // actions pop it (master contract), they do not push Dashboard.
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showDialog<bool>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => OnboardingDialog(service: service),
+                  ),
+                  child: const Text('Show onboarding'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> pumpAtSize(
+      WidgetTester tester,
+      Size size, {
+      double textScale = 1.0,
+      OnboardingService? service,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        buildApp(textScale: textScale, service: service),
+      );
+      await tester.tap(find.text('Show onboarding'));
+      await tester.pumpAndSettle();
+    }
+
+    OnboardingService workingService() =>
+        OnboardingService(storage: InMemoryOnboardingStorage());
+
+    testWidgets(
+      '480x360 landscape at 2.0x text scale: Get Started is reachable',
+      (tester) async {
+        await pumpAtSize(
+          tester,
+          const Size(480, 360),
+          textScale: 2.0,
+          service: workingService(),
+        );
+        expect(tester.takeException(), isNull);
+
+        await navigateToLastPage(tester);
+
+        // The page body must stay scrollable rather than overflow.
+        expect(tester.takeException(), isNull);
+        expect(find.text('Get Started').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Get Started'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Show onboarding'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      '320x480 at 2.0x text scale: Skip is reachable',
+      (tester) async {
+        await pumpAtSize(
+          tester,
+          const Size(320, 480),
+          textScale: 2.0,
+          service: workingService(),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(SingleChildScrollView), findsOneWidget);
+        expect(find.text('Skip').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Show onboarding'), findsOneWidget);
+      },
+    );
   });
 }
 
