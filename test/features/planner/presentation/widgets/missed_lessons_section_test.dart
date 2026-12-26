@@ -13,8 +13,13 @@ import 'package:studyking/features/planner/presentation/widgets/missed_lessons_s
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class _FakePlannerService extends PlannerService {
-  _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+class FakePlannerService extends PlannerService {
+  FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+
+  /// Lessons the fake reports as missed; a successful dismiss removes one.
+  List<Session> missed = [];
+  final List<String> dismissed = [];
+  bool failDismiss = false;
 
   int dismissAllMissedCalls = 0;
 
@@ -46,7 +51,15 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<List<Session>>> getMissedLessons() async {
-    return Result.success([]);
+    return Result.success(List.of(missed));
+  }
+
+  @override
+  Future<Result<void>> dismissMissed(String sessionId) async {
+    dismissed.add(sessionId);
+    if (failDismiss) return Result.failure('dismiss failure');
+    missed.removeWhere((session) => session.id == sessionId);
+    return Result.success(null);
   }
 
   @override
@@ -62,7 +75,7 @@ class _FakePlannerService extends PlannerService {
 
 Widget buildApp(Widget widget,
     {PlannerState? state, PlannerService? service}) {
-  final plannerService = service ?? _FakePlannerService();
+  final plannerService = service ?? FakePlannerService();
   return ProviderScope(
     overrides: [
       if (state == null)
@@ -134,7 +147,7 @@ void main() {
     testWidgets(
         'dismiss all asks first: cancel keeps the lessons, confirm dismisses',
         (tester) async {
-      final service = _FakePlannerService();
+      final service = FakePlannerService();
       final lessons = List.generate(
         4,
         (i) => Session(
@@ -192,6 +205,70 @@ void main() {
 
       expect(find.text('Something went wrong'), findsNothing);
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('each missed lesson card can be dismissed individually (#368)',
+        (tester) async {
+      final lessons = [
+        Session(
+          id: 'missed-a',
+          studentId: 'student-1',
+          topicId: 'topic-a',
+          startTime: DateTime(2026, 12, 15, 9),
+        ),
+        Session(
+          id: 'missed-b',
+          studentId: 'student-1',
+          topicId: 'topic-b',
+          startTime: DateTime(2026, 12, 16, 9),
+        ),
+      ];
+      final service = FakePlannerService()..missed = List.of(lessons);
+
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: PlannerState(missedLessons: lessons),
+        service: service,
+      ));
+
+      expect(find.byIcon(Icons.close), findsNWidgets(2));
+
+      await tester.tap(find.byTooltip('Dismiss').first);
+      await tester.pumpAndSettle();
+
+      // Only the tapped lesson was dismissed and the list was refreshed:
+      // its card is gone while the other lesson stays.
+      expect(service.dismissed, ['missed-a']);
+      expect(find.text('topic-a'), findsNothing);
+      expect(find.text('topic-b'), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+    });
+
+    testWidgets('a refused dismiss keeps the lesson and does not refresh the '
+        'list (#368)', (tester) async {
+      final lessons = [
+        Session(
+          id: 'missed-a',
+          studentId: 'student-1',
+          topicId: 'topic-a',
+          startTime: DateTime(2026, 12, 15, 9),
+        ),
+      ];
+      final service = FakePlannerService()
+        ..missed = List.of(lessons)
+        ..failDismiss = true;
+
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: PlannerState(missedLessons: lessons),
+        service: service,
+      ));
+
+      await tester.tap(find.byTooltip('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(service.dismissed, ['missed-a']);
+      expect(find.text('topic-a'), findsOneWidget);
     });
   });
 }
