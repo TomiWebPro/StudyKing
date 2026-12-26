@@ -807,6 +807,9 @@ void main() {
         openBackupImport: true,
       ));
       await tester.pumpAndSettle();
+      final l10n = await AppLocalizations.delegate.load(locale);
+      await tester.tap(find.text(l10n.browseFiles));
+      await tester.pumpAndSettle();
     }
 
     testWidgets('es at 1.0x on a 375dp phone renders both bulk actions '
