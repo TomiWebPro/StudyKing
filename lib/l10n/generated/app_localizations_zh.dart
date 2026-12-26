@@ -7281,6 +7281,11 @@ class AppLocalizationsZh extends AppLocalizations {
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
 
   @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    return '$count 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。';
+  }
+
+  @override
   String get cancelling => '正在取消…';
 
   @override

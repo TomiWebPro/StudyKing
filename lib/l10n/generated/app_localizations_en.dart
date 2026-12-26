@@ -7613,6 +7613,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
 
   @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generated questions were saved without a topic',
+      one: '1 generated question was saved without a topic',
+    );
+    return '$_temp0; they will not update topic mastery.';
+  }
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override
