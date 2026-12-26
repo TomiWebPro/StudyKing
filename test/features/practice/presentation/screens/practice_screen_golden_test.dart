@@ -320,7 +320,7 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
       );
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     return Result.success(
       overallStats ??
           {
