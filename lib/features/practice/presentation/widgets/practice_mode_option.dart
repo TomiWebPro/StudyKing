@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/focus_ring.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -23,9 +24,12 @@ class PracticeModeOption extends StatelessWidget {
     return Semantics(
       label: subtitle != null ? '$title, $subtitle' : title,
       button: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+      child: FocusRing(
+        borderRadius: AppRadius.circularMd,
+        child: InkWell(
+          focusColor: Colors.transparent,
+          onTap: onTap,
+          borderRadius: AppRadius.circularMd,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: MergeSemantics(
@@ -35,7 +39,7 @@ class PracticeModeOption extends StatelessWidget {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Icon(
                     icon,
@@ -72,6 +76,7 @@ class PracticeModeOption extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

@@ -222,7 +222,7 @@ class _MistakeCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -294,6 +294,7 @@ class _MistakeCard extends StatelessWidget {
                   if (onTryVariant != null && mistake.variantCount > 0) ...[
                     Expanded(
                       child: FilledButton.tonalIcon(
+                        style: AppTheme.tonalButtonStyle(context),
                         onPressed: () => onTryVariant!(mistake),
                         icon: const Icon(Icons.copy_all, size: AppIconSize.inline),
                         label: Text(l10n.tryVariant),
@@ -360,7 +361,7 @@ class _MistakeCard extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

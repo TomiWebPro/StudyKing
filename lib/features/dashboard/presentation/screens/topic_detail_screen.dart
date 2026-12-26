@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -56,7 +61,7 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(topicName),
+        title: N77Head(topicName),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_arrow),
@@ -101,10 +106,35 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
       final state = allMastery
           .where((s) => s.topicId == widget.topicId)
           .firstOrNull;
-      if (state == null) return;
+      if (state == null) {
+        // The Play button is reachable from the empty state too: give
+        // feedback instead of silently doing nothing (#2554).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noTopicDataYet)),
+        );
+        return;
+      }
       final questionRepo = ref.read(questionRepositoryProvider);
-      final allQuestions = (await questionRepo.getAll()).data ?? [];
+      final questionsResult = await questionRepo.getAll();
       if (!mounted) return;
+      if (questionsResult.isFailure) {
+        // A failed read must not look like an empty question bank (#2554).
+        _logger.w(
+          'Failed to load questions for topic practice',
+          questionsResult.error,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.failedToLoadQuestions),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _startPractice,
+            ),
+          ),
+        );
+        return;
+      }
+      final allQuestions = questionsResult.data ?? [];
       final topicQuestions =
           allQuestions.where((q) => q.topicId == widget.topicId).toList();
       if (topicQuestions.isEmpty) {
@@ -163,59 +193,54 @@ class _TopicDetailBody extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final narrow = N77Style.maybeOf(context) != null &&
+        ResponsiveUtils.breakpointOf(context).isXs;
+    final level = _buildStatBox(context, l10n.masteryLevel,
+        _masteryLevelLabel(l10n, state.masteryLevel),
+        _levelColor(state.masteryLevel, context));
 
     return SingleChildScrollView(
       padding: ResponsiveUtils.screenPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildStatCard(context, l10n.accuracy,
-              formatPercentWhole(state.accuracy * 100, l10n.localeName),
-              _accuracyColor(state.accuracy, context)),
+          // A word is longer than a number: on a phone it gets half the width.
+          _statRow(context, [
+            _buildStatCard(context, l10n.accuracy,
+                formatPercentWhole(state.accuracy * 100, l10n.localeName),
+                _accuracyColor(state.accuracy, context)),
+            if (narrow) level,
+          ]),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _buildStatBox(context, l10n.totalQuestions, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                  _levelColor(state.masteryLevel, context))),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.correctAnswers, formatDecimal(state.correctAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                  cs.primary)),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.masteryLevel,
-                  _masteryLevelLabel(l10n, state.masteryLevel),
-                  _levelColor(state.masteryLevel, context))),
-            ],
-          ),
+          _statRow(context, [
+            _buildStatBox(context, l10n.totalAttempts, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                _levelColor(state.masteryLevel, context)),
+            _buildStatBox(context, l10n.correctAnswers, formatDecimal(state.correctAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                cs.primary),
+            if (!narrow) level,
+          ]),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _buildStatBox(context, l10n.currentStreak, formatDecimal(state.currentStreak.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                  cs.tertiary)),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.bestStreak, formatDecimal(state.bestStreak.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                  cs.primary)),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.readiness,
-                  formatPercentWhole((state.readinessScore * 100).roundToDouble(), l10n.localeName),
-                  cs.tertiary)),
-            ],
-          ),
+          _statRow(context, [
+            _buildStatBox(context, l10n.currentStreak, formatDecimal(state.currentStreak.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                cs.tertiary),
+            _buildStatBox(context, l10n.bestStreak, formatDecimal(state.bestStreak.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                cs.primary),
+            _buildStatBox(context, l10n.readiness,
+                formatPercentWhole((state.readinessScore * 100).roundToDouble(), l10n.localeName),
+                cs.tertiary),
+          ]),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _buildStatBox(context, l10n.confidence,
-                  formatPercentWhole((state.confidenceTrend * 100).roundToDouble(), l10n.localeName),
-                  cs.primary)),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.forgettingRisk,
-                  formatPercentWhole((state.forgettingRisk * 100).roundToDouble(), l10n.localeName),
-                  cs.error)),
-              const SizedBox(width: 8),
-              Expanded(child: _buildStatBox(context, l10n.reviewUrgency,
-                  formatPercentWhole((state.reviewUrgency * 100).roundToDouble(), l10n.localeName),
-                  state.reviewUrgency > 0.7 ? cs.error : cs.tertiary)),
-            ],
-          ),
+          _statRow(context, [
+            _buildStatBox(context, l10n.confidence,
+                formatPercentWhole((state.confidenceTrend * 100).roundToDouble(), l10n.localeName),
+                cs.primary),
+            _buildStatBox(context, l10n.forgettingRisk,
+                formatPercentWhole((state.forgettingRisk * 100).roundToDouble(), l10n.localeName),
+                cs.error),
+            _buildStatBox(context, l10n.reviewUrgency,
+                formatPercentWhole((state.reviewUrgency * 100).roundToDouble(), l10n.localeName),
+                state.reviewUrgency > 0.7 ? cs.error : cs.tertiary),
+          ]),
           const SizedBox(height: 12),
           // A never-attempted topic has no attempt date to show: the state's
           // lastAttempt is the epoch sentinel (#2450), not a real attempt.
@@ -233,9 +258,9 @@ class _TopicDetailBody extends StatelessWidget {
             _buildTrendChart(context),
           ],
           const SizedBox(height: 24),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
+          N77Key.or(
+            context,
+            FilledButton.icon(
               onPressed: onPractice,
               icon: const Icon(Icons.play_arrow),
               label: Text(l10n.practiceThisTopic),
@@ -278,7 +303,52 @@ class _TopicDetailBody extends StatelessWidget {
     }
   }
 
+  Widget _statRow(BuildContext context, List<Widget> boxes) {
+    if (N77Style.maybeOf(context) != null) {
+      // Plates beside each other are of one height.
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [for (final box in boxes) Expanded(child: box)],
+        ),
+      );
+    }
+    return Row(
+        // Figures share their hairline, also where a label takes two lines.
+        crossAxisAlignment: R99Style.maybeOf(context) == null
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        spacing: 8,
+        children: [for (final box in boxes) Expanded(child: box)],
+      );
+  }
+
   Widget _buildStatCard(BuildContext context, String label, String value, Color color) {
+    if (N77Style.maybeOf(context) case final city?) {
+      return SizedBox(
+        width: double.infinity,
+        child: N77Figure(
+          style: city,
+          value: value,
+          label: label,
+          color: color,
+          scale: 1.5,
+        ),
+      );
+    }
+    if (R99Style.maybeOf(context) case final archive?) {
+      return SizedBox(
+        width: double.infinity,
+        child: R99Figure(
+          style: archive,
+          value: value,
+          label: label,
+          color: color,
+          scale: 1.5,
+        ),
+      );
+    }
     final theme = Theme.of(context);
     return Card(
       child: Padding(
@@ -307,6 +377,17 @@ class _TopicDetailBody extends StatelessWidget {
   }
 
   Widget _buildStatBox(BuildContext context, String label, String value, Color color) {
+    if (N77Style.maybeOf(context) case final city?) {
+      return N77Figure(style: city, value: value, label: label);
+    }
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99Figure(
+        style: archive,
+        value: value,
+        label: label,
+        scale: 0.8,
+      );
+    }
     final theme = Theme.of(context);
     return Card(
       child: Padding(
@@ -341,14 +422,23 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildTrendChart(BuildContext context) {
     final data = state.recentAccuracy;
+    final l10n = AppLocalizations.of(context)!;
+    final correct = data.where((value) => value >= 0.5).length;
+    final percent = formatPercentWhole(correct / data.length * 100, l10n.localeName);
+    final last = formatPercentWhole(data.last * 100, l10n.localeName);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: SizedBox(
-          height: 120,
-          child: CustomPaint(
-            size: Size.infinite,
-            painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+        child: Semantics(
+          label: l10n.accuracyTrendSummary(data.length, correct, percent, last),
+          child: ExcludeSemantics(
+            child: SizedBox(
+              height: 120,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+              ),
+            ),
           ),
         ),
       ),

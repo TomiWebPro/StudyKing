@@ -132,7 +132,31 @@ void main() {
       });
 
       test('cancelTimer cancels active timer', () {
-        service.cancelTimer();
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+          final svc = PracticeSessionService(
+            sessionRepo: sessionRepo,
+            srService: srService,
+            studentIdService: FakeStudentIdService(),
+            clock: clock,
+            subjectId: 'subj-1',
+          );
+          svc.startTimer();
+          clock.advance(const Duration(seconds: 2));
+          async.elapse(const Duration(seconds: 2));
+          expect(svc.elapsedNotifier.value, const Duration(seconds: 2));
+
+          svc.cancelTimer();
+          clock.advance(const Duration(seconds: 5));
+          async.elapse(const Duration(seconds: 5));
+
+          expect(
+            svc.elapsedNotifier.value,
+            const Duration(seconds: 2),
+            reason: 'a cancelled timer must stop updating elapsed time',
+          );
+          svc.dispose();
+        });
       });
     });
 
@@ -210,6 +234,18 @@ void main() {
         expect(saved.questionsAnswered, 10);
         expect(saved.correctAnswers, 7);
         expect(saved.type, SessionType.practice);
+      });
+
+      test('persists the ended session as completed, not planned', () async {
+        await service.autoSaveSession(
+          questionsAnswered: 2,
+          correctAnswers: 1,
+        );
+
+        final saved = sessionRepo.sessions.single;
+        expect(saved.completed, isTrue);
+        expect(saved.status, SessionStatus.completed);
+        expect(saved.endTime, isNotNull);
       });
 
       test('generates unique session IDs', () async {
@@ -299,6 +335,46 @@ void main() {
       });
     });
 
+    group('pause/resume lifecycle (#2451)', () {
+      test('background time is not saved as practice study time', () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+        final repo = _FakeSessionRepository();
+        final svc = PracticeSessionService(
+          sessionRepo: repo,
+          srService: srService,
+          studentIdService: FakeStudentIdService(),
+          clock: clock,
+          subjectId: 'subj-1',
+        );
+        svc.startTimer();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(svc.elapsed, const Duration(minutes: 5));
+
+        // App leaves the foreground: the screen pauses the timer.
+        svc.pauseTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          svc.elapsed,
+          const Duration(minutes: 5),
+          reason: 'suspended app time must never count as practice time',
+        );
+
+        // App returns: resume and study five more minutes.
+        svc.resumeTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await svc.autoSaveSession(questionsAnswered: 1, correctAnswers: 1);
+        expect(
+          repo.sessions.single.actualDurationMs,
+          const Duration(minutes: 10).inMilliseconds,
+        );
+        svc.dispose();
+      });
+    });
+
     group('custom clock', () {
       test('sessionStartTime reflects custom clock time', () {
         final clock = _FakeClock(DateTime(2024, 6, 15, 10, 0, 0));
@@ -357,7 +433,11 @@ void main() {
         subjectId: 'sub1',
       );
 
-      await service.updateNextReview('q1', true);
+      final result = await service.updateNextReview('q1', true);
+
+      // The SR failure is reported, not thrown out of the service.
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('SR error'));
       service.dispose();
     });
 
@@ -401,10 +481,15 @@ void main() {
         subjectId: 'sub1',
       );
 
-      await service.autoSaveSession(
+      final result = await service.autoSaveSession(
         questionsAnswered: 5,
         correctAnswers: 3,
       );
+
+      // The save failure is reported instead of throwing, and no partial
+      // session is left behind.
+      expect(result.isFailure, isTrue);
+      expect(sessionRepo.sessions, isEmpty);
       service.dispose();
     });
   });

@@ -101,7 +101,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
   }) async {
     try {
       final states = filterBy((s) => s.studentId, studentId)
-          .where(_isWeakTopic)
+          .where(isWeakTopic)
           .where((s) => subjectId == null || s.subjectId == subjectId)
           .toList();
       states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
@@ -114,8 +114,10 @@ class MasteryStateRepository extends Repository<MasteryState> {
 
   /// A topic is weak only once it has been attempted (#792): a never-studied
   /// topic has accuracy 0.0 and would otherwise outrank genuinely struggling
-  /// ones. Shared by [getWeakTopics] and [getMasterySnapshot] so both agree.
-  static bool _isWeakTopic(MasteryState s) =>
+  /// ones. Shared by [getWeakTopics] and [getMasterySnapshot] so both agree,
+  /// and by presentation code (e.g. the dashboard weak-areas card) so the UI
+  /// shows exactly the set the mentor and practice targeting consider weak.
+  static bool isWeakTopic(MasteryState s) =>
       s.totalAttempts > 0 && s.accuracy < weakTopicAccuracyThreshold;
 
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(
@@ -132,7 +134,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
 
       final masteredTopics =
           topicStates.where((s) => s.masteryLevel.index >= 3).length;
-      final weakTopics = topicStates.where(_isWeakTopic).length;
+      final weakTopics = topicStates.where(isWeakTopic).length;
       final totalAttempts =
           topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
       // Derive the snapshot age from the states (#532): stamping DateTime.now()

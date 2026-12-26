@@ -1378,5 +1378,56 @@ void main() {
         );
       }
     });
+
+    testWidgets('focused IconButton paints the 2px primary ring (#3948)', (
+      WidgetTester tester,
+    ) async {
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+      final theme = AppTheme.lightTheme();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Center(
+              child: IconButton(
+                focusNode: focusNode,
+                onPressed: () {},
+                icon: const Icon(Icons.add),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      OutlinedBorder? ringShape() {
+        for (final material in tester.widgetList<Material>(
+          find.descendant(
+            of: find.byType(IconButton),
+            matching: find.byType(Material),
+          ),
+        )) {
+          final shape = material.shape;
+          if (shape is OutlinedBorder && shape.side.width == 2) {
+            return shape;
+          }
+        }
+        return null;
+      }
+
+      expect(ringShape(), isNull);
+
+      focusNode.requestFocus();
+      await tester.pumpAndSettle();
+
+      final ring = ringShape();
+      expect(ring, isNotNull);
+      expect(ring!.side.color, theme.colorScheme.primary);
+
+      focusNode.unfocus();
+      await tester.pumpAndSettle();
+      expect(ringShape(), isNull);
+    });
   });
 }

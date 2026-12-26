@@ -56,6 +56,11 @@ final visionInterpretationServiceProvider =
     modelId: modelId,
     localeName: locale.languageCode,
   );
+  // OcrExtractor.dispose() is currently a no-op (guarded downloads create
+  // and close their client per request and injected clients stay
+  // caller-owned), so this registers uniform cleanup rather than closing a
+  // connection pool (#2636).
+  ref.onDispose(ocrExtractor.dispose);
   return VisionInterpretationService(ocrExtractor: ocrExtractor);
 });
 

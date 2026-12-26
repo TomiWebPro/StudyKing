@@ -26,8 +26,11 @@ class SyllabusProgressData {
   });
 }
 
+// Not a family: the planner service is bound to one student, so keying these
+// by studentId only duplicated identical data per key and made
+// `ref.invalidate(...)` with another key a no-op (#2557).
 final syllabusProgressProvider =
-    FutureProvider.family<SyllabusProgressData, String>((ref, studentId) async {
+    FutureProvider<SyllabusProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
@@ -58,7 +61,7 @@ final syllabusProgressProvider =
     // one of its questions (#3480). Attempts keep a timestamp per attempt,
     // unlike MasteryState.lastAttempt which only preserves the latest day.
     final attemptedTopicsByDay = <DateTime, Set<String>>{};
-    final attemptsResult = await attemptRepo.getByStudent(studentId);
+    final attemptsResult = await attemptRepo.getByStudent(service.studentId);
     final attempts = attemptsResult.data;
     if (attemptsResult.isFailure) {
       // No per-topic evidence: count nothing rather than overcount.
@@ -127,7 +130,7 @@ class RoadmapListData {
 }
 
 final roadmapListProvider =
-    FutureProvider.family<RoadmapListData, String>((ref, studentId) async {
+    FutureProvider<RoadmapListData>((ref) async {
   final service = ref.watch(plannerServiceProvider);
   try {
     final result = await service.loadRoadmaps();

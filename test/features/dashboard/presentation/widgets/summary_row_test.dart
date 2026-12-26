@@ -62,7 +62,18 @@ void main() {
         topicsStudied: 7,
         totalAttempts: 100,
       );
+      const words = {
+        'en': (today: 'Attempts Today', total: 'Total Attempts', unit: 'h'),
+        'es': (today: 'Intentos hoy', total: 'Intentos totales', unit: '\u00a0h'),
+        'de': (
+          today: 'Versuche heute',
+          total: 'Versuche insgesamt',
+          unit: '\u00a0h',
+        ),
+        'zh': (today: '今日作答', total: '作答总次数', unit: '小时'),
+      };
       for (final locale in AppLocalizations.supportedLocales) {
+        final (:today, :total, :unit) = words[locale.languageCode]!;
         for (final width in [375.0, 1200.0]) {
           tester.view.physicalSize = Size(width, 1200);
           for (final scale in [1.0, 2.0]) {
@@ -87,23 +98,14 @@ void main() {
               find.byType(MetricCard),
             );
             expect(metrics, hasLength(5));
-            expect(
-              metrics.elementAt(2).label,
-              locale.languageCode == 'es' ? 'Intentos hoy' : 'Attempts Today',
-            );
-            expect(
-              metrics.last.label,
-              locale.languageCode == 'es'
-                  ? 'Intentos totales'
-                  : 'Total Attempts',
-            );
-            expect(
-              metrics.elementAt(1).unit,
-              locale.languageCode == 'es' ? '\u00a0h' : 'h',
-            );
+            expect(metrics.elementAt(2).label, today);
+            expect(metrics.last.label, total);
+            expect(metrics.elementAt(1).unit, unit);
             expect(
               metrics.elementAt(1).value,
-              locale.languageCode == 'es' ? '12,5' : '12.5',
+              const {'es', 'de'}.contains(locale.languageCode)
+                  ? '12,5'
+                  : '12.5',
             );
             final labels = tester.semantics
                 .simulatedAccessibilityTraversal()

@@ -1,6 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'adapters/legacy_safe_settings_box_adapter.dart';
 import 'models/accessibility_preferences.dart';
-import 'models/settings_box.dart';
 import 'models/user_profile_model.dart';
 
 /// Registers every Hive adapter owned by the settings feature.
@@ -12,7 +12,9 @@ import 'models/user_profile_model.dart';
 /// caller trusting this helper (#1374).
 void registerSettingsAdapters() {
   if (!Hive.isAdapterRegistered(4)) {
-    Hive.registerAdapter(SettingsBoxAdapter());
+    // Legacy-safe read (#651): same typeId and generated write, tolerant of
+    // fields added after a record was persisted.
+    Hive.registerAdapter(LegacySafeSettingsBoxAdapter());
   }
   if (!Hive.isAdapterRegistered(10)) {
     Hive.registerAdapter(UserProfileAdapter());

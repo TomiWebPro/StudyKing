@@ -5,6 +5,8 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -468,6 +470,52 @@ void main() {
         expect(result, hasLength(2));
       });
 
+      test('loads wrong-question ids from attempts so the boost applies',
+          () async {
+        final attemptRepo = _FakeAttemptRepository(
+          attempts: [
+            StudentAttempt(
+              id: 'a1',
+              studentId: 's1',
+              questionId: 'wrong',
+              subjectId: 'sub1',
+              isCorrect: false,
+              timestamp: DateTime(2026, 5, 12),
+            ),
+          ],
+        );
+        final scorer = ReadinessScorer(
+          masteryService: _FakeMasteryGraphService(),
+          studentIdService: _FakeStudentIdService('s1'),
+          attemptRepo: attemptRepo,
+        );
+        final variantOfWrong = _createQ(id: 'variant', topicId: 't1')
+            .copyWith(variantIds: ['wrong']);
+        final unrelated = _createQ(id: 'unrelated', topicId: 't1');
+
+        final result =
+            (await scorer.scoreQuestions([variantOfWrong, unrelated])).data!;
+
+        final variantScore =
+            result.firstWhere((s) => s.question.id == 'variant').score;
+        final unrelatedScore =
+            result.firstWhere((s) => s.question.id == 'unrelated').score;
+        expect(variantScore, greaterThan(unrelatedScore));
+
+        // The set is refreshed per scoring pass: once the attempt history has
+        // no incorrect attempts the boost no longer applies.
+        attemptRepo.attempts = [];
+        final rescored =
+            (await scorer.scoreQuestions([variantOfWrong, unrelated])).data!;
+        expect(
+          rescored.firstWhere((s) => s.question.id == 'variant').score,
+          closeTo(
+            rescored.firstWhere((s) => s.question.id == 'unrelated').score,
+            1e-9,
+          ),
+        );
+      });
+
       group('variant concept mastery (#2768)', () {
         QuestionMasteryState masteryFor(
           String id, {
@@ -752,6 +800,95 @@ void main() {
       expect(second.first.score, greaterThan(firstScore));
     });
 
+    test('keeps the last good snapshot when the student id read fails',
+        () async {
+      final now = DateTime.now();
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(
+        allMastery: [
+          MasteryState(
+            studentId: 's1',
+            topicId: 't1',
+            lastAttempt: now,
+            lastUpdated: now,
+            readinessScore: 0.9,
+            reviewUrgency: 0.1,
+            accuracy: 0.8,
+          ),
+        ],
+      );
+      final studentId = _FakeStudentIdService('s1');
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: studentId,
+      );
+
+      final first = await scorer.scoreQuestions(questions);
+      expect(first.data!.first.topicMastery?.readinessScore, 0.9);
+
+      // The student-id box is unavailable on the next reload. A ''-scoped
+      // query would succeed with an empty list and wipe the snapshot, so the
+      // failure must be surfaced instead of read as an empty student id.
+      studentId.fail = true;
+      mastery.allMastery = [
+        MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: now,
+          lastUpdated: now,
+          readinessScore: 0.1,
+          reviewUrgency: 0.9,
+          accuracy: 0.2,
+        ),
+      ];
+      final second = await scorer.scoreQuestions(questions);
+      expect(second.isFailure, isTrue);
+      // No mastery read happened with a blank student id (topicReadCalls
+      // counts only the first, successful load).
+      expect(mastery.topicReadCalls, 1);
+
+      // No latch: the next successful reload replaces the snapshot.
+      studentId.fail = false;
+      final third = await scorer.scoreQuestions(questions);
+      expect(third.data!.first.topicMastery?.readinessScore, 0.1);
+    });
+
+    test('concurrent calls await the in-flight load instead of skipping it',
+        () async {
+      final now = DateTime.now();
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(
+        allMastery: [
+          MasteryState(
+            studentId: 's1',
+            topicId: 't1',
+            lastAttempt: now,
+            lastUpdated: now,
+            readinessScore: 0.9,
+            reviewUrgency: 0.1,
+            accuracy: 0.8,
+          ),
+        ],
+      );
+      final gate = Completer<void>();
+      mastery.gate = gate;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      // The second call arrives while the first load is still running: it
+      // must share that load, not score against the empty maps.
+      final first = scorer.scoreQuestions(questions);
+      final second = scorer.scoreQuestions(questions);
+      gate.complete();
+      final results = await Future.wait([first, second]);
+
+      expect(mastery.initCalls, 1);
+      expect(results[0].data!.first.topicMastery?.readinessScore, 0.9);
+      expect(results[1].data!.first.topicMastery?.readinessScore, 0.9);
+    });
+
     test('reports a failed reload instead of scoring stale data silently',
         () async {
       final now = DateTime.now();
@@ -861,6 +998,9 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   /// that keeps the first load pending while concurrent callers arrive.
   Completer<void>? topicReadGate;
 
+  /// When set, [init] waits for it so a test can hold a load in flight.
+  Completer<void>? gate;
+
   _FakeMasteryGraphService({
     this.allMastery = const [],
     this.allQuestionMastery = const [],
@@ -870,6 +1010,8 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<void>> init() async {
     initCalls++;
+    final pending = gate;
+    if (pending != null) await pending.future;
     if (throwOnInit) throw StateError('init boom');
     return Result.success(null);
   }
@@ -896,11 +1038,26 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
 class _FakeStudentIdService extends StudentIdService {
   final String _id;
+  bool fail = false;
 
   _FakeStudentIdService(this._id);
 
   @override
-  Result<String> getStudentId() => Result.success(_id);
+  Result<String> getStudentId() =>
+      fail ? Result.failure('student id box not open') : Result.success(_id);
+}
+
+class _FakeAttemptRepository extends AttemptRepository {
+  List<StudentAttempt> attempts;
+
+  _FakeAttemptRepository({this.attempts = const []});
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
+    return Result.success(
+      attempts.where((a) => a.studentId == studentId).toList(),
+    );
+  }
 }
 
 class _FailingStudentIdService extends StudentIdService {

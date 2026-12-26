@@ -483,7 +483,17 @@ void main() {
 
     test('init initializes successfully', () async {
       final repo = ConversationRepository();
-      await repo.init();
+      final result = await repo.init();
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await hiveRepo.box.close();
+      await Hive.openBox('conversations');
+      final result = await hiveRepo.init();
+      expect(result.isFailure, isTrue);
+      // tearDown's Hive.close() closes the mismatched box as well.
     });
 
     test('init can be called multiple times without error', () async {

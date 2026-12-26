@@ -53,7 +53,7 @@ import '../../../helpers/visual_goldens.dart';
 /// All Riverpod overrides use hand-written fakes (not `mockito`/`mocktail`) per
 /// `AGENTS.md`. No Hive I/O: `StudentIdService.getStudentId()` returns a UUID
 /// without requiring Hive box initialization.
-Widget _buildMentorScreen(
+Widget buildMentorGolden(
   Locale locale,
   ThemeMode theme,
   double textScale, {
@@ -141,7 +141,7 @@ void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  visualMatrix('mentor_screen', _buildMentorScreen);
+  visualMatrix('mentor_screen', buildMentorGolden);
 
   for (final (label, theme) in [
     ('dark', AppTheme.darkTheme()),
@@ -156,7 +156,7 @@ void main() {
           tester.view.physicalSize = size;
           addTearDown(tester.view.reset);
           const locale = Locale('en');
-          await tester.pumpWidget(_buildMentorScreen(
+          await tester.pumpWidget(buildMentorGolden(
             locale,
             ThemeMode.light,
             1,
@@ -174,7 +174,7 @@ void main() {
   for (final retry in [false, true]) {
     interactiveGoldens(
       retry ? 'mentor_retry' : 'mentor_conversation',
-      (locale, mode, scale) => _buildMentorScreen(
+      (locale, mode, scale) => buildMentorGolden(
         locale,
         mode,
         scale,
@@ -269,7 +269,7 @@ void main() {
             final lesson = upcomingLesson(locale);
             final theme = AppTheme.lightTheme(largeTouchTargets: largeTargets);
             await tester.pumpWidget(
-              _buildMentorScreen(
+              buildMentorGolden(
                 locale,
                 ThemeMode.light,
                 1,
@@ -310,7 +310,7 @@ void main() {
 
   interactiveGoldens(
     'mentor_upcoming',
-    (locale, mode, scale) => _buildMentorScreen(
+    (locale, mode, scale) => buildMentorGolden(
       locale,
       mode,
       scale,

@@ -141,6 +141,39 @@ void main() {
   });
 
   group('ApiConfig', () {
+    group('normalizeOpenCodeGoBaseUrl', () {
+      test('empty or whitespace input resolves to the canonical URL', () {
+        expect(ApiConfig.normalizeOpenCodeGoBaseUrl(''),
+            ApiConfig.openCodeGoBaseUrlString);
+        expect(ApiConfig.normalizeOpenCodeGoBaseUrl('   '),
+            ApiConfig.openCodeGoBaseUrlString);
+      });
+
+      test('go root and v1 aliases resolve to the canonical URL', () {
+        expect(
+          ApiConfig.normalizeOpenCodeGoBaseUrl(
+              'https://opencode.ai/inference/go'),
+          ApiConfig.openCodeGoBaseUrlString,
+        );
+        expect(
+          ApiConfig.normalizeOpenCodeGoBaseUrl(
+              'https://opencode.ai/inference/go/v1'),
+          ApiConfig.openCodeGoBaseUrlString,
+        );
+      });
+
+      test('strips a /chat/completions suffix and trailing slashes', () {
+        expect(
+          ApiConfig.normalizeOpenCodeGoBaseUrl(
+              ' https://opencode.ai/inference/go/openai/v1/chat/completions/ '),
+          'https://opencode.ai/inference/go/openai/v1',
+        );
+      });
+    });
+
+    test('OpenCode Go user agent advertises the app', () {
+      expect(ApiConfig.openCodeGoUserAgent, 'StudyKing/1.0');
+    });
     test('constructor works', () {
       final config = ApiConfig(
         openRouterBaseUrl: Uri.parse('https://example.com'),

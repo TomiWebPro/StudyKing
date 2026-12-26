@@ -88,7 +88,7 @@ class SyllabusBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.xs),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: completion,
               minHeight: AppTheme.regularProgressHeight,

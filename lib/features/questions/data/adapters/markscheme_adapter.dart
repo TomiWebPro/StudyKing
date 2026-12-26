@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class MarkschemeAdapter extends TypeAdapter<Markscheme> {
   @override
@@ -14,10 +15,10 @@ class MarkschemeAdapter extends TypeAdapter<Markscheme> {
     return Markscheme(
       questionId: fields[0] as String,
       correctAnswer: fields[1] as String,
-      acceptableAnswers: (fields[2] as List?)?.cast<String>() ?? [],
+      acceptableAnswers: AdapterDecodeUtils.filterTypedList<String>(fields[2], context: 'Markscheme.acceptableAnswers'),
       explanation: fields[3] as String?,
       markschemePoints: fields[4] as double?,
-      steps: (fields[5] as List?)?.cast<MarkSchemeStep>() ?? [],
+      steps: AdapterDecodeUtils.filterTypedList<MarkSchemeStep>(fields[5], context: 'Markscheme.steps'),
     );
   }
 

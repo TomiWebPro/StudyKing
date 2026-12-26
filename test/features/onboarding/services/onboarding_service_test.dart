@@ -179,23 +179,23 @@ void main() {
     });
 
     group('error-state: storage returning failure', () {
-      test('isOnboardingNeeded falls back to true on get failure',
+      test('isOnboardingNeeded surfaces failure instead of silent true',
           () async {
         final svc = OnboardingService(
           storage: _FailingGetOnboardingStorage(),
         );
         final result = await svc.isOnboardingNeeded();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
 
-      test('isFirstLaunch falls back to true on get failure', () async {
+      test('isFirstLaunch surfaces failure instead of silent true', () async {
         final svc = OnboardingService(
           storage: _FailingGetOnboardingStorage(),
         );
         final result = await svc.isFirstLaunch();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
 
       test('markCompleted returns failure when the write fails', () async {
@@ -230,7 +230,7 @@ void main() {
       });
 
       test(
-          'isOnboardingNeeded falls back to true when only the '
+          'isOnboardingNeeded surfaces failure when only the '
           'dont-show-again read fails', () async {
         final svc = OnboardingService(
           storage: _SelectiveFailOnboardingStorage(
@@ -238,8 +238,8 @@ void main() {
           ),
         );
         final result = await svc.isOnboardingNeeded();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('read failed'));
       });
 
       test(

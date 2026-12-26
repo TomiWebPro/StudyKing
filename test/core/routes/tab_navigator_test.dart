@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/routes/app_page_route.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/routes/tab_navigator.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/navigator_observer_helper.dart';
 
@@ -45,7 +51,75 @@ Widget _buildTestAppNoCustomRoute({
   );
 }
 
+/// Opens the page of a volume that stands lower on the shelf, and says where
+/// the volume is on the way.
+Future<Offset> _spineOnTheWay(
+  WidgetTester tester, {
+  required ThemeData theme,
+  bool still = false,
+}) async {
+  final key = GlobalKey<NavigatorState>();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: still),
+        child: child!,
+      ),
+      home: TabNavigator(
+        navigatorKey: key,
+        rootScreen: const Align(
+          alignment: Alignment.bottomLeft,
+          child: R99Spine(color: Colors.blue, tag: 'physics'),
+        ),
+        customOnGenerateRoute: (settings) => AppPageRoute(
+          page: const Align(
+            alignment: Alignment.topLeft,
+            child: R99Spine(
+              color: Colors.blue,
+              width: 18,
+              height: 66,
+              tag: 'physics',
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  unawaited(key.currentState!.pushNamed('/volume'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 16));
+  await tester.pump(const Duration(milliseconds: 120));
+  final cloth = find.byWidgetPredicate(
+    (widget) => widget is CustomPaint && '${widget.painter}'.contains('Spine'),
+  );
+  final place = tester.getTopLeft(cloth.last);
+  await tester.pumpAndSettle();
+  expect(tester.getTopLeft(cloth), Offset.zero);
+  expect(tester.takeException(), isNull);
+  return place;
+}
+
 void main() {
+  group('a volume taken off the shelf', () {
+    final archive = AppTheme.archive1999Theme(brightness: Brightness.dark);
+
+    testWidgets('flies to its page', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: archive);
+      expect(place.dy, inExclusiveRange(20, 560));
+    });
+
+    testWidgets('is just there without motion', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: archive, still: true);
+      expect(place.dy, 0);
+    });
+
+    testWidgets('stays put in the standard interface', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: ThemeData());
+      expect(place.dy, 0);
+    });
+  });
+
   group('TabNavigator', () {
     testWidgets('shows root screen at initial route', (tester) async {
       final key = GlobalKey<NavigatorState>();
@@ -843,6 +917,163 @@ void main() {
       expect(find.text('Root Screen'), findsOneWidget);
       expect(key.currentState?.canPop(), isFalse);
       expect(observer.poppedRoutes, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('TabNavigator system back with hidden tabs (#3366)', () {
+    // Mirrors the production shell: every tab stays mounted (Offstage) and
+    // only the selected one is marked active.
+    Widget buildShell({
+      required List<GlobalKey<NavigatorState>> keys,
+      required int selectedIndex,
+      required void Function(int) onSelect,
+    }) {
+      return MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              for (var i = 0; i < keys.length; i++)
+                Offstage(
+                  offstage: i != selectedIndex,
+                  child: TickerMode(
+                    enabled: i == selectedIndex,
+                    child: TabNavigator(
+                      navigatorKey: keys[i],
+                      customOnGenerateRoute: _testRouteGenerator,
+                      isActive: i == selectedIndex,
+                      rootScreen: Scaffold(body: Text('Tab$i Root')),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: selectedIndex,
+            onDestinationSelected: onSelect,
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.school), label: 'Tab0'),
+              NavigationDestination(
+                icon: Icon(Icons.play_arrow),
+                label: 'Tab1',
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    testWidgets('system back pops exactly one route, in the selected tab',
+        (tester) async {
+      final keys = List.generate(2, (_) => GlobalKey<NavigatorState>());
+      var selectedIndex = 0;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setInnerState) => buildShell(
+            keys: keys,
+            selectedIndex: selectedIndex,
+            onSelect: (index) => setInnerState(() => selectedIndex = index),
+          ),
+        ),
+      );
+
+      keys[0].currentState?.pushNamed('/tab0-route');
+      keys[1].currentState?.pushNamed('/tab1-route');
+      await tester.pumpAndSettle();
+      expect(keys[0].currentState?.canPop(), isTrue);
+      expect(keys[1].currentState?.canPop(), isTrue);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(keys[0].currentState?.canPop(), isFalse,
+          reason: 'the selected tab must handle the back press');
+      expect(keys[1].currentState?.canPop(), isTrue,
+          reason: 'a hidden tab must keep its stack');
+      expect(find.text('/tab1-route screen', skipOffstage: false),
+          findsOneWidget);
+      expect(find.text('/tab0-route screen'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'system back with a stack only in a hidden tab reaches the root',
+        (tester) async {
+      final keys = List.generate(2, (_) => GlobalKey<NavigatorState>());
+      final platformCalls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          platformCalls.add(call);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setInnerState) => buildShell(
+            keys: keys,
+            selectedIndex: 0,
+            onSelect: (_) {},
+          ),
+        ),
+      );
+
+      keys[1].currentState?.pushNamed('/hidden-route');
+      await tester.pumpAndSettle();
+      expect(keys[1].currentState?.canPop(), isTrue);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(keys[1].currentState?.canPop(), isTrue,
+          reason: 'the hidden tab stack must stay unchanged');
+      expect(find.text('/hidden-route screen', skipOffstage: false),
+          findsOneWidget);
+      expect(
+        platformCalls.map((call) => call.method),
+        contains('SystemNavigator.pop'),
+        reason: 'with the selected tab at root the app-exit path must run',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('switching tabs moves the back responsibility',
+        (tester) async {
+      final keys = List.generate(2, (_) => GlobalKey<NavigatorState>());
+      var selectedIndex = 0;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setInnerState) => buildShell(
+            keys: keys,
+            selectedIndex: selectedIndex,
+            onSelect: (index) => setInnerState(() => selectedIndex = index),
+          ),
+        ),
+      );
+
+      keys[0].currentState?.pushNamed('/tab0-route');
+      keys[1].currentState?.pushNamed('/tab1-route');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tab1'));
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(keys[1].currentState?.canPop(), isFalse,
+          reason: 'the newly selected tab must handle the back press');
+      expect(keys[0].currentState?.canPop(), isTrue,
+          reason: 'the previously selected tab must keep its stack');
+      expect(find.text('/tab0-route screen', skipOffstage: false),
+          findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

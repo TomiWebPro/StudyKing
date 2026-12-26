@@ -3,6 +3,24 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'planner_service.dart';
 
+/// Outcome of executing a pending action.
+///
+/// The pending-action claim may only be released ([notExecuted]) when no
+/// side effect happened. Once an action executed, a retry would repeat its
+/// side effects, so a missing confirmation must end in
+/// [executedUnconfirmed] instead of a release.
+enum ActionExecutionOutcome {
+  /// Nothing was changed; the claim can safely be released for a retry.
+  notExecuted,
+
+  /// The action's side effects completed.
+  executed,
+
+  /// The side effects happened but their confirmation (e.g. re-arming the
+  /// lesson reminder) failed: the claim must never be released.
+  executedUnconfirmed,
+}
+
 class ActionExecutor {
   static final Logger _logger = const Logger('ActionExecutor');
 
@@ -12,7 +30,8 @@ class ActionExecutor {
     required PlannerService plannerService,
   }) : _plannerService = plannerService;
 
-  Future<Result<bool>> execute(PendingActionModel action) async {
+  Future<Result<ActionExecutionOutcome>> execute(
+      PendingActionModel action) async {
     try {
       switch (action.actionType) {
         case 'schedule':
@@ -33,7 +52,8 @@ class ActionExecutor {
     }
   }
 
-  Future<Result<bool>> _executeSchedule(PendingActionModel action) async {
+  Future<Result<ActionExecutionOutcome>> _executeSchedule(
+      PendingActionModel action) async {
     final topicId = action.payload['topicId'] as String?;
     final subjectId = action.payload['subjectId'] as String?;
     final topicTitle = action.topicTitle;
@@ -104,14 +124,17 @@ class ActionExecutor {
         _logger.w('Failed to schedule lesson: ${result.error}');
         return Result.failure(result.error);
       }
-      return Result.success(result.data ?? false);
+      return Result.success(result.data == true
+          ? ActionExecutionOutcome.executed
+          : ActionExecutionOutcome.notExecuted);
     } catch (e) {
       _logger.w('Failed to schedule lesson', e);
       return Result.failure(e.toString());
     }
   }
 
-  Future<Result<bool>> _executeReschedule(PendingActionModel action) async {
+  Future<Result<ActionExecutionOutcome>> _executeReschedule(
+      PendingActionModel action) async {
     // Producers (MentorScheduleHandler, long-term memory) store the id on
     // the model field; only legacy rows carry it in the payload.
     final payloadSessionId = action.payload['sessionId'];
@@ -206,13 +229,35 @@ class ActionExecutor {
         );
         if (result.isFailure) {
           _logger.w('Failed to reschedule lesson $sessionId: ${result.error}');
+          // rescheduleLesson persists the moved session BEFORE it touches
+          // the OS reminder, so this failure can happen after the move
+          // (#3783): the old alarm could not be cancelled and the new one
+          // could not be armed. Decide from the observed session state,
+          // never from the error string: when the session is already at the
+          // requested time the side effect happened, so report
+          // executed-unconfirmed instead of letting the caller release the
+          // claim for a second execution.
+          final sessionResult = await _plannerService.getSession(sessionId);
+          final moved = sessionResult.data;
+          if (sessionResult.isSuccess &&
+              moved != null &&
+              moved.startTime.isAtSameMomentAs(scheduledTime)) {
+            _logger.w(
+              'Reschedule of $sessionId is persisted at '
+              '${scheduledTime.toIso8601String()} but reported '
+              '"${result.error}"; marking executed-unconfirmed so it '
+              'cannot run twice',
+            );
+            return Result.success(
+                ActionExecutionOutcome.executedUnconfirmed);
+          }
           return Result.failure(result.error);
         }
         if (result.data != true) {
           _logger.w('rescheduleLesson did not move lesson $sessionId (data=${result.data}); leaving the original untouched');
           return Result.failure('Failed to reschedule lesson $sessionId');
         }
-        return Result.success(true);
+        return Result.success(ActionExecutionOutcome.executed);
       } catch (e) {
         _logger.w('Failed to reschedule lesson $sessionId', e);
         return Result.failure(e.toString());
@@ -233,7 +278,9 @@ class ActionExecutor {
         _logger.w('Failed to schedule lesson during reschedule: ${result.error}');
         return Result.failure(result.error);
       }
-      return Result.success(result.data ?? false);
+      return Result.success(result.data == true
+          ? ActionExecutionOutcome.executed
+          : ActionExecutionOutcome.notExecuted);
     } catch (e) {
       _logger.w('Failed to schedule lesson during reschedule', e);
       return Result.failure(e.toString());
@@ -245,7 +292,8 @@ class ActionExecutor {
   /// [PlannerService.acceptPendingAction] right before this runs: this method
   /// is only reachable from that UI-confirm path, never from an agent tool
   /// result (create_plan has no consumable confirmation token).
-  Future<Result<bool>> _executeCreatePlan(PendingActionModel action) async {
+  Future<Result<ActionExecutionOutcome>> _executeCreatePlan(
+      PendingActionModel action) async {
     final storedArgs = action.payload['args'];
     if (storedArgs is! Map) {
       _logger.w('Missing args for createPlan action ${action.id}');
@@ -295,7 +343,9 @@ class ActionExecutor {
           );
         }
       }
-      return Result.success(result.data != null);
+      return Result.success(result.data != null
+          ? ActionExecutionOutcome.executed
+          : ActionExecutionOutcome.notExecuted);
     } catch (e) {
       _logger.w('Failed to create plan for action ${action.id}', e);
       return Result.failure(e.toString());
@@ -310,7 +360,8 @@ class ActionExecutor {
     return null;
   }
 
-  Future<Result<bool>> _executePlanAdjustment(PendingActionModel action) async {
+  Future<Result<ActionExecutionOutcome>> _executePlanAdjustment(
+      PendingActionModel action) async {
     final adjustmentFactor = (action.payload['adjustmentFactor'] as num?)?.toDouble();
     if (adjustmentFactor == null) {
       _logger.w('Missing adjustmentFactor for planAdjustment action');
@@ -329,7 +380,22 @@ class ActionExecutor {
         _logger.w('Failed to suggest regeneration: ${result.error}');
         return Result.failure(result.error);
       }
-      return Result.success(true);
+      final plan = result.data;
+      // The regenerated plan is only useful once it is persisted and made
+      // active (#2374): reporting success while discarding it would tell
+      // the student the adjustment was applied when nothing changed.
+      if (plan == null) {
+        _logger.w('Regeneration produced no plan; adjustment was not applied');
+        return Result.failure('Plan regeneration produced no plan');
+      }
+      final activateResult = await _plannerService.setActivePlanId(plan.planId);
+      if (activateResult.isFailure) {
+        _logger.w(
+            'Failed to activate regenerated plan ${plan.planId}: ${activateResult.error}');
+        return Result.failure(activateResult.error ??
+            'Failed to activate regenerated plan ${plan.planId}');
+      }
+      return Result.success(ActionExecutionOutcome.executed);
     } catch (e) {
       _logger.w('Failed to suggest regeneration', e);
       return Result.failure(e.toString());

@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 
@@ -108,6 +111,69 @@ void main() {
       expect(result.isError, isTrue);
     });
 
+    Future<Map<String, String>> captureFields({
+      String? model,
+      String? language,
+    }) async {
+      final dir = Directory.systemTemp.createTempSync('whisper_fields_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        late Map<String, String> capturedFields;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            capturedFields = Map.of(request.fields);
+            return http.StreamedResponse(
+              Stream.value(utf8.encode('{"text": "ok"}')),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          model: model,
+          httpClient: mockClient,
+        );
+        await engine.transcribeFile(filePath: file.path, language: language);
+        engine.dispose();
+        return capturedFields;
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+
+    test('sends the default whisper-1 model in the multipart request',
+        () async {
+      final fields = await captureFields();
+      expect(fields['model'], WhisperApiAsrEngine.defaultModel);
+      expect(fields['model'], 'whisper-1');
+    });
+
+    test('sends a custom model name for self-hosted ASR servers', () async {
+      // Self-hosted OpenAI-compatible servers (e.g. vLLM) validate the model
+      // field and reject the hardcoded whisper-1.
+      final fields = await captureFields(model: 'whisper-large-v3');
+      expect(fields['model'], 'whisper-large-v3');
+    });
+
+    test('blank model name falls back to whisper-1', () async {
+      final fields = await captureFields(model: '   ');
+      expect(fields['model'], 'whisper-1');
+    });
+
+    test('includes the language hint when provided', () async {
+      final fields = await captureFields(language: 'es');
+      expect(fields['language'], 'es');
+    });
+
+    test('omits the language field when no hint is provided', () async {
+      final fields = await captureFields();
+      expect(fields.containsKey('language'), isFalse);
+    });
+
     test('parses verbose JSON response correctly', () async {
       final dir = Directory.systemTemp.createTempSync('whisper_test_');
       try {
@@ -167,6 +233,44 @@ void main() {
       }
     });
 
+    test('rejects a response body past the byte ceiling', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_oversize_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var cancelled = false;
+        final source = StreamController<List<int>>(
+          onCancel: () => cancelled = true,
+        );
+        addTearDown(source.close);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            // Six 2 MB chunks: 12 MB, past the 10 MB ceiling.
+            for (var i = 0; i < 6; i++) {
+              source.add(List<int>.filled(2 * 1024 * 1024, 0x20));
+            }
+            return http.StreamedResponse(source.stream, 200);
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.isError, isTrue);
+        expect(result.failure!.technicalDetail, contains('exceeds'));
+        expect(cancelled, isTrue);
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
     test(
         'decodes a UTF-8 response served without a declared charset (#2149)',
         () async {
@@ -185,7 +289,6 @@ void main() {
             headers: {'content-type': 'text/plain'},
           ),
         );
-
         final engine = WhisperApiAsrEngine(
           apiKey: 'sk-test-key',
           httpClient: mockClient,
@@ -479,6 +582,103 @@ void main() {
     test('rejects a public plain-HTTP base URL', () async {
       final url = await captureRequestUrl('http://api.example.com/v1');
       expect(url, isNull);
+    });
+
+    /// Drives [WhisperApiAsrEngine.transcribeFile] under [FakeAsync] until
+    /// [reached] turns true, then advances the fake clock past the request
+    /// timeout and asserts the timeout is surfaced. The file read is real
+    /// I/O, so its continuation is queued as a microtask in the fake zone:
+    /// pump real time, then flush.
+    Future<TranscriptionResult> driveTimeoutResult(
+      WhisperApiAsrEngine engine,
+      String filePath,
+      bool Function() reached,
+    ) async {
+      final async = FakeAsync();
+      late Future<TranscriptionResult> future;
+      async.run((_) {
+        future = engine.transcribeFile(filePath: filePath);
+      });
+      for (var i = 0; i < 200 && !reached(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        async.flushMicrotasks();
+      }
+      expect(reached(), isTrue);
+      async.elapse(Timeouts.asrRequest + Timeouts.second);
+      return future.timeout(const Duration(seconds: 5));
+    }
+
+    test('times out when the Whisper endpoint never responds', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_timeout_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var sendCalled = false;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) {
+            sendCalled = true;
+            return Completer<http.StreamedResponse>().future;
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await driveTimeoutResult(
+          engine,
+          file.path,
+          () => sendCalled,
+        );
+        engine.dispose();
+        expect(result.text, '');
+        expect(result.extractionMethod, 'whisper_timeout');
+        expect(result.failure?.code, TranscriptionErrorCode.asrException);
+        expect(result.failure?.technicalDetail, contains('timed out'));
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('times out when the response stream stalls', () async {
+      final dir = Directory.systemTemp.createTempSync(
+        'whisper_stream_timeout_test_',
+      );
+      final controller = StreamController<List<int>>();
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var streamRequested = false;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            streamRequested = true;
+            // Sends headers but never emits body bytes or closes.
+            return http.StreamedResponse(controller.stream, 200);
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await driveTimeoutResult(
+          engine,
+          file.path,
+          () => streamRequested,
+        );
+        engine.dispose();
+        expect(result.text, '');
+        expect(result.extractionMethod, 'whisper_timeout');
+        expect(result.failure?.code, TranscriptionErrorCode.asrException);
+        expect(result.failure?.technicalDetail, contains('timed out'));
+      } finally {
+        await controller.close();
+        dir.deleteSync(recursive: true);
+      }
     });
   });
 }

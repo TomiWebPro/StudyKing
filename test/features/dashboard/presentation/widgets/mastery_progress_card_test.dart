@@ -6,6 +6,34 @@ import 'package:studyking/features/dashboard/presentation/widgets/mastery_progre
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 
+MasteryState _masteryState(
+  String topicId, {
+  MasteryLevel level = MasteryLevel.novice,
+  double accuracy = 0.0,
+  int attempts = 1,
+}) {
+  final when = DateTime(2026, 12, 18);
+  return MasteryState(
+    studentId: 'student-1',
+    topicId: topicId,
+    masteryLevel: level,
+    accuracy: accuracy,
+    readinessScore: accuracy,
+    totalAttempts: attempts,
+    lastAttempt: when,
+    lastUpdated: when,
+  );
+}
+
+/// Value of the stat tile labelled [label] (the three KPI tiles render a
+/// Column with the value Text above the label Text).
+String _statValue(WidgetTester tester, String label) {
+  final column = tester.widget<Column>(
+    find.ancestor(of: find.text(label), matching: find.byType(Column)).first,
+  );
+  return (column.children.first as Text).data!;
+}
+
 Widget _buildTestApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -402,6 +430,64 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
+    });
+  });
+
+  group('MasteryProgressCard in-progress arithmetic (#3991)', () {
+    testWidgets(
+        '10-topic syllabus with 1 mastered topic does not claim 9 are in '
+        'progress', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            _masteryState('t1', level: MasteryLevel.proficient, accuracy: 0.9),
+          ],
+          syllabusTotalTopics: 10,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'Remaining'), '9');
+      expect(find.text('In Progress'), findsNothing);
+    });
+
+    testWidgets('proficient state with accuracy < 0.6 never renders negative',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            _masteryState(
+              't1',
+              level: MasteryLevel.proficient,
+              accuracy: 0.5,
+            ),
+          ],
+          syllabusTotalTopics: 10,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Mastery wins over weak: the overlapping topic is counted once, so the
+      // nine unattempted topics stay remaining instead of double-subtracted.
+      expect(_statValue(tester, 'Mastered'), '1');
+      expect(_statValue(tester, 'Remaining'), '9');
+      expect(find.textContaining('-'), findsNothing);
+    });
+
+    testWidgets('snapshot path clamps a negative in-progress estimate',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(snapshot: MasterySnapshot(
+          totalTopics: 5,
+          masteredTopics: 4,
+          weakTopics: 3,
+        )),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'In Progress'), '0');
     });
   });
 }

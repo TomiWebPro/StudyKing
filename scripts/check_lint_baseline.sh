@@ -144,7 +144,7 @@ if command -v flutter >/dev/null 2>&1; then
     [ -f "${pkg}pubspec.yaml" ] || continue
     if [ -f "${pkg}.dart_tool/package_config.json" ]; then
       pkg_out="$(cd "$pkg" && flutter analyze --no-pub 2>&1 || true)"
-      prefixed="$(printf '%s\n' "$pkg_out" | sed -E "s| • ([^•]+):([0-9]+):([0-9]+) • (discarded_futures|unawaited_futures)\$| • ${pkg%/}/\1:\2:\3 • \4|")"
+      prefixed="$(printf '%s\n' "$pkg_out" | sed -E "s# • ([^•]+):([0-9]+):([0-9]+) • (discarded_futures|unawaited_futures)\$# • ${pkg%/}/\1:\2:\3 • \4#")"
       ANALYZE_OUT+=$'\n'"$prefixed"
     else
       echo "  SKIP: ${pkg%/} has no resolved dependencies; its baseline counts are not checked."
@@ -154,11 +154,13 @@ if command -v flutter >/dev/null 2>&1; then
   restore_baseline_files
   trap - EXIT
 
+  # A resolved subpackage is seen by the root analyzer as well: count a site
+  # that both report once.
   while IFS= read -r finding; do
     [ -n "$finding" ] || continue
     path="$(printf '%s\n' "$finding" | sed -E 's/^.* • ([^•]+):[0-9]+:[0-9]+ • (discarded_futures|unawaited_futures)$/\1/')"
     ACTUAL[$path]=$(( ${ACTUAL[$path]:-0} + 1 ))
-  done < <(printf '%s\n' "$ANALYZE_OUT" | grep -E '• (discarded_futures|unawaited_futures)$' || true)
+  done < <(printf '%s\n' "$ANALYZE_OUT" | grep -E '• (discarded_futures|unawaited_futures)$' | sort -u || true)
 
   # A site outside any baseline entry is a new site: fix it.
   for path in "${!ACTUAL[@]}"; do

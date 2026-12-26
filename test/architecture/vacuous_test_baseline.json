@@ -52,7 +52,6 @@
     "test/features/planner/presentation/planner_screen_confirm_test.dart": 2,
     "test/features/questions/presentation/question_bank_screen_test.dart": 2,
     "test/features/settings/presentation/profile_screen_test.dart": 2,
-    "test/features/subjects/presentation/subject_selection_screen_test.dart": 3,
     "test/features/subjects/presentation/subject_selection_screen_write_result_test.dart": 1,
     "test/integration/e2e_test.dart": 2
   }

@@ -6,6 +6,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Result of evaluating a rich answer (graph drawing, file upload, audio).
 class EvaluationResult {
@@ -350,7 +351,10 @@ class WhisperTranscriptionService extends TranscriptionService {
 
   final AsrEngine _asrEngine;
 
-  WhisperTranscriptionService({required AsrEngine asrEngine})
+  /// Optional ISO-639-1 language hint forwarded to the ASR engine.
+  final String? language;
+
+  WhisperTranscriptionService({required AsrEngine asrEngine, this.language})
       : _asrEngine = asrEngine;
 
   @override
@@ -362,7 +366,10 @@ class WhisperTranscriptionService extends TranscriptionService {
       return Result.failure('ASR engine is not configured');
     }
     try {
-      final result = await _asrEngine.transcribeFile(filePath: audioData);
+      final result = await _asrEngine.transcribeFile(
+        filePath: audioData,
+        language: language,
+      );
       final text = result.text.trim();
       if (text.isEmpty) {
         return Result.failure(
@@ -516,6 +523,16 @@ class LlmAnswerEvaluator {
       return Result.success(_manualReview(_messages.markschemeUnavailable));
     }
 
+    // A keyless markscheme guarantees manual review, so check it before the
+    // paid ASR + LLM calls instead of grading against an empty rubric (#1939).
+    if (!_hasAnswerKey(markscheme)) {
+      _logger.w(
+        'Audio evaluation markscheme has no resolvable answer key; '
+        'flagging manual review instead of grading from a partial key',
+      );
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
     final transcriptResult = await _transcriptionService.transcribe(audioData);
     if (transcriptResult.isFailure) {
       _logger.w('Audio transcription failed; flagging manual review', transcriptResult.error);
@@ -565,6 +582,14 @@ class LlmAnswerEvaluator {
     );
   }
 
+  /// Whether the markscheme carries at least one non-empty answer key.
+  ///
+  /// `Markscheme.fromJson` can leave `correctAnswer` empty when the stored key
+  /// lives only in `acceptableAnswers`, so both sources count (#1939).
+  static bool _hasAnswerKey(Markscheme markscheme) =>
+      markscheme.correctAnswer.trim().isNotEmpty ||
+      markscheme.acceptableAnswers.any((a) => a.trim().isNotEmpty);
+
   Future<Result<EvaluationResult>> evaluateTextAnswer({
     required String question,
     required String answer,
@@ -572,7 +597,11 @@ class LlmAnswerEvaluator {
     List<String> options = const [],
     String kind = 'written answer',
   }) async {
-    if (answer.trim().isEmpty || markscheme.correctAnswer.trim().isEmpty) {
+    // An empty correctAnswer is not a verdict on its own: Markscheme.fromJson
+    // leaves it empty when the stored key lives only in acceptableAnswers, so
+    // only a markscheme with no non-empty key at all short-circuits (#1939).
+    final hasAnswerKey = _hasAnswerKey(markscheme);
+    if (answer.trim().isEmpty || !hasAnswerKey) {
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
     final submission = jsonEncode({
@@ -654,4 +683,21 @@ class ValidationMessagesForEvaluator {
   });
 
   static const ValidationMessagesForEvaluator english = ValidationMessagesForEvaluator();
+
+  /// Messages for the app's resolved locale.
+  ///
+  /// Every string maps to an ARB key that already exists in `en` and `es`
+  /// (the same keys `ValidationMessages` used), so no new keys are needed.
+  factory ValidationMessagesForEvaluator.fromLocalizations(
+    AppLocalizations l10n,
+  ) {
+    return ValidationMessagesForEvaluator(
+      noDrawingDetected: l10n.noDrawingDetected,
+      pleaseProvideAnswer: l10n.addAnswerBeforeSubmitting,
+      specialHandlingRequired: l10n.specialHandlingRequired,
+      markschemeUnavailable: l10n.markschemeUnavailable,
+      correct: l10n.correctFeedback,
+      incorrect: l10n.incorrectFeedback,
+    );
+  }
 }

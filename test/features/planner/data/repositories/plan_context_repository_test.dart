@@ -74,6 +74,50 @@ void main() {
       expect(clearResult.isSuccess, isTrue);
     });
 
+    test('reconcileActivePlanIds keeps pointers that resolve', () async {
+      await repo.setActivePlanId('student-1', 'plan-1');
+
+      final result = await repo.reconcileActivePlanIds(
+        existingPlanIds: {'plan-1'},
+      );
+
+      expect(result.isSuccess, isTrue);
+      final kept = await repo.getActivePlanId('student-1');
+      expect(kept.data, equals('plan-1'));
+    });
+
+    test(
+      'reconcileActivePlanIds reverts a dangling pointer to a resolving previous one',
+      () async {
+        await repo.setActivePlanId('student-1', 'restored-missing');
+
+        final result = await repo.reconcileActivePlanIds(
+          existingPlanIds: {'local-plan'},
+          previous: {'student-1': 'local-plan'},
+        );
+
+        expect(result.isSuccess, isTrue);
+        final kept = await repo.getActivePlanId('student-1');
+        expect(kept.data, equals('local-plan'));
+      },
+    );
+
+    test(
+      'reconcileActivePlanIds drops a dangling pointer when neither resolves',
+      () async {
+        await repo.setActivePlanId('student-1', 'restored-missing');
+
+        final result = await repo.reconcileActivePlanIds(
+          existingPlanIds: {'other-plan'},
+          previous: {'student-1': 'also-missing'},
+        );
+
+        expect(result.isSuccess, isTrue);
+        final dropped = await repo.getActivePlanId('student-1');
+        expect(dropped.data, isNull);
+      },
+    );
+
     test('persisted value survives a reopen of the box', () async {
       await repo.setActivePlanId('student-1', 'plan-persist');
 
@@ -106,6 +150,14 @@ void main() {
     test('clearActivePlanId fails when not initialized', () async {
       final repo = PlanContextRepository();
       final result = await repo.clearActivePlanId('student-1');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('reconcileActivePlanIds fails when not initialized', () async {
+      final repo = PlanContextRepository();
+      final result = await repo.reconcileActivePlanIds(
+        existingPlanIds: const <String>{},
+      );
       expect(result.isFailure, isTrue);
     });
 

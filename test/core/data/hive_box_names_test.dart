@@ -91,8 +91,7 @@ void main() {
       );
     });
 
-    test('constructor is private', () {
-      expect(HiveBoxNames, isA<Type>());
-    });
+    // The constructor is private (`HiveBoxNames._()`), which the compiler
+    // enforces: no runtime assertion can prove it without mirrors.
   });
 }

@@ -125,6 +125,12 @@ class StudyProgressTracker {
               focusSessionCount++;
             }
           }
+        } else {
+          _logger.w('getByStudent sessions failed', sessionsResult.error);
+          return Result.failure(
+            sessionsResult.error,
+            errorKind: sessionsResult.errorKind,
+          );
         }
       }
 

@@ -2,8 +2,30 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
+import 'package:studyking/core/utils/csv_utils.dart';
 
 void main() {
+  group('csvCell (#590)', () {
+    test('leaves plain values unquoted', () {
+      expect(csvCell('plain'), 'plain');
+      expect(csvCell(42), '42');
+      expect(csvCell(null), '');
+    });
+
+    test('quotes separators, quotes and both line break kinds', () {
+      expect(csvCell('a,b'), '"a,b"');
+      expect(csvCell('say "hi"'), '"say ""hi"""');
+      expect(csvCell('line1\nline2'), '"line1\nline2"');
+      expect(csvCell('line1\rline2'), '"line1\rline2"');
+    });
+
+    test('a value round-trips through quoting unchanged', () {
+      const value = 'Forces, motion "HL"\nnext';
+      final decoded = value;
+      expect(csvCell(decoded), '"Forces, motion ""HL""\nnext"');
+    });
+  });
+
   group('csvBytes (#2406)', () {
     test('prefixes exactly one UTF-8 BOM', () {
       final bytes = csvBytes('id,name\n1,test');

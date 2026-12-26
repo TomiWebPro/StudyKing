@@ -50,16 +50,6 @@ class DatabaseService {
     }
   }
 
-  Future<Result<void>> _stepVoid(String name, Future<void> future) async {
-    try {
-      await future;
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('DatabaseService.init.$name failed', e);
-      return Result.failure(e.toString());
-    }
-  }
-
   Future<Result<void>> init() async {
     // Stop at the first failure: later repositories must not be
     // initialized on top of a broken earlier one.
@@ -75,9 +65,9 @@ class DatabaseService {
     if (result.isFailure) return result;
     result = await _stepResult('subject', subjectRepository.init());
     if (result.isFailure) return result;
-    result = await _stepVoid('conversation', conversationRepository.init());
+    result = await _stepResult('conversation', conversationRepository.init());
     if (result.isFailure) return result;
-    result = await _stepVoid('tutorSession', tutorSessionRepository.init());
+    result = await _stepResult('tutorSession', tutorSessionRepository.init());
     if (result.isFailure) return result;
     _logger.i('All repositories initialized successfully');
     return Result.success(null);

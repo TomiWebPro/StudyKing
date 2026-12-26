@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 
 class _TestItem {
@@ -30,6 +31,8 @@ class _TestItemAdapter extends TypeAdapter<_TestItem> {
 }
 
 class _TestRepository extends Repository<_TestItem> {
+  _TestRepository({super.boxName});
+
   List<_TestItem> filterByName(String name) {
     return filterBy((item) => item.name, name);
   }
@@ -186,6 +189,33 @@ void main() {
       expect(other.isOpen, isFalse);
       expect(existing.isOpen, isTrue);
       expect(Hive.box(name), same(existing));
+    });
+  });
+
+  group('Repository.ensureOpen', () {
+    test('returns success for an already attached box without reopening', () async {
+      final repo = _TestRepository()..attachBox(box);
+      final result = await repo.ensureOpen();
+      expect(result.isSuccess, isTrue);
+      expect(repo.box, same(box));
+    });
+
+    test('returns failure for a repository without a box name', () async {
+      final repo = _TestRepository();
+      final result = await repo.ensureOpen();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('no box name'));
+      expect(repo.isOpen, isFalse);
+    });
+
+    test('captures a HiveError from a box type mismatch as a failure', () async {
+      // The registered schema expects Box<Source> for this name, so opening it
+      // as Box<_TestItem> throws before any I/O - the deterministic path.
+      final repo = _TestRepository(boxName: HiveBoxNames.sources);
+      final result = await repo.ensureOpen();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('HiveError'));
+      expect(repo.isOpen, isFalse);
     });
   });
 }

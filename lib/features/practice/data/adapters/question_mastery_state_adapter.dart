@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class QuestionMasteryStateAdapter extends TypeAdapter<QuestionMasteryState> {
   @override
@@ -19,7 +20,7 @@ class QuestionMasteryStateAdapter extends TypeAdapter<QuestionMasteryState> {
       currentStreak: fields[4] as int? ?? 0,
       bestStreak: fields[5] as int? ?? 0,
       averageTimeMs: fields[6] as double? ?? 0.0,
-      confidenceHistory: (fields[7] as List?)?.cast<int>() ?? [],
+      confidenceHistory: AdapterDecodeUtils.filterTypedList<int>(fields[7], context: 'QuestionMasteryState.confidenceHistory'),
       lastAttempt: fields[8] as DateTime,
       lastCorrect: fields[9] as DateTime?,
       lastIncorrect: fields[10] as DateTime?,

@@ -7,6 +7,7 @@ import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 
 void main() {
   testWidgets('resetLlmConfig clears credentials and rebuilds the LLM service',
@@ -56,5 +57,23 @@ void main() {
     // Behavioural assertion: the rebuilt service no longer carries the
     // deleted key.
     expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
+  });
+
+  testWidgets('an account change tells the screens to load their subjects again',
+      (tester) async {
+    late WidgetRef capturedRef;
+    await tester.pumpWidget(ProviderScope(
+      child: Consumer(builder: (context, ref, _) {
+        capturedRef = ref;
+        return const SizedBox();
+      }),
+    ));
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(SizedBox)));
+    expect(container.read(subjectsRevisionProvider), 0);
+
+    invalidateAccountScopedProviders(capturedRef, 'student');
+
+    expect(container.read(subjectsRevisionProvider), 1);
   });
 }

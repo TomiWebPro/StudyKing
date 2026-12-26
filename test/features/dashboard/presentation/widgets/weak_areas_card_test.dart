@@ -1,15 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/weak_areas_card.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show readinessScorerProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -50,6 +54,37 @@ class _FakeReadinessScorer extends ReadinessScorer {
       );
 }
 
+/// Scorer whose first call blocks until [gate] completes, so a test can
+/// observe the in-flight window of the launchers.
+class _GatedScorer extends ReadinessScorer {
+  _GatedScorer() : super(masteryService: null, studentIdService: null);
+
+  int calls = 0;
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
+    calls++;
+    await gate.future;
+    return Result.success(
+      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+    );
+  }
+}
+
+/// Repository whose reads always fail: a failed read must never render as an
+/// empty success.
+class _FailingQuestionRepo extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('question box unavailable');
+}
+
 Question _question({
   required String id,
   required String topicId,
@@ -69,13 +104,14 @@ Question _question({
 MasteryState _state({
   required String topicId,
   double accuracy = 0.0,
+  int totalAttempts = 5,
 }) {
   return MasteryState(
     studentId: 's1',
     topicId: topicId,
     accuracy: accuracy,
-    totalAttempts: 5,
-    correctAttempts: 2,
+    totalAttempts: totalAttempts,
+    correctAttempts: totalAttempts > 0 ? 2 : 0,
     masteryLevel: MasteryLevel.novice,
     lastAttempt: DateTime(2024, 1, 1),
     lastUpdated: DateTime(2024, 1, 1),
@@ -87,6 +123,7 @@ String _resolveName(String id) {
     case 't1': return 'Algebra';
     case 't2': return 'Geometry';
     case 't3': return 'Calculus';
+    case 't4': return 'Statistics';
     default: return id;
   }
 }
@@ -108,12 +145,13 @@ void main() {
       expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
     });
 
-    testWidgets('renders weak areas with accuracy < 0.6', (tester) async {
+    testWidgets('renders weak areas below the canonical 0.7 threshold',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeakAreasCard(
           allMastery: [
             _state(topicId: 't1', accuracy: 0.4),
-            _state(topicId: 't2', accuracy: 0.5),
+            _state(topicId: 't2', accuracy: 0.65),
             _state(topicId: 't3', accuracy: 0.9),
           ],
           resolveTopicName: _resolveName,
@@ -124,6 +162,68 @@ void main() {
       expect(find.text('Algebra'), findsOneWidget);
       expect(find.text('Geometry'), findsOneWidget);
       expect(find.text('Calculus'), findsNothing);
+    });
+
+    testWidgets('shows a 65% topic as weak', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.65),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.byType(Divider), findsOneWidget);
+    });
+
+    testWidgets('hides a never-attempted topic with accuracy 0.0',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.0, totalAttempts: 0),
+            _state(topicId: 't2', accuracy: 0.5),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Algebra'), findsNothing);
+      expect(find.text('Geometry'), findsOneWidget);
+    });
+
+    testWidgets('card weak set matches MasteryStateRepository.isWeakTopic',
+        (tester) async {
+      final states = [
+        _state(topicId: 't1', accuracy: 0.0, totalAttempts: 0),
+        _state(topicId: 't2', accuracy: 0.69),
+        _state(topicId: 't3', accuracy: 0.7),
+        _state(topicId: 't4', accuracy: 0.65),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: states,
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final expected = states
+          .where(MasteryStateRepository.isWeakTopic)
+          .map((s) => _resolveName(s.topicId))
+          .toSet();
+      expect(expected, {'Geometry', 'Statistics'});
+      for (final name in ['Algebra', 'Geometry', 'Calculus', 'Statistics']) {
+        expect(
+          find.text(name),
+          expected.contains(name) ? findsOneWidget : findsNothing,
+          reason: '$name weak=${expected.contains(name)}',
+        );
+      }
     });
 
     testWidgets('limits to 5 weak areas', (tester) async {
@@ -241,11 +341,11 @@ void main() {
       expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
     });
 
-    testWidgets('boundary: accuracy exactly 0.6 is not a weak area', (tester) async {
+    testWidgets('boundary: accuracy exactly 0.7 is not a weak area', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeakAreasCard(
           allMastery: [
-            _state(topicId: 't1', accuracy: 0.6),
+            _state(topicId: 't1', accuracy: 0.7),
           ],
           resolveTopicName: _resolveName,
         ),
@@ -372,6 +472,121 @@ void main() {
       expect(args.subjectId, 's1');
       expect(args.orderedQuestionIds, containsAll(['q1', 'q2']));
       expect(args.questionCount, 2);
+    });
+  });
+
+  group('WeakAreasCard - in-flight guard and failed reads (#2555)', () {
+    List<Override> guardOverrides({
+      required QuestionRepository repo,
+      required ReadinessScorer scorer,
+    }) =>
+        [
+          questionRepositoryProvider.overrideWithValue(repo),
+          readinessScorerProvider.overrideWithValue(scorer),
+        ];
+
+    List<Route<dynamic>> practiceRoutes(TestNavigatorObserver observer) =>
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession)
+            .toList();
+
+    testWidgets('double tap launches exactly one practice session',
+        (tester) async {
+      final scorer = _GatedScorer();
+      final observer = TestNavigatorObserver();
+
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: FakeQuestionRepository(
+            seed: [_question(id: 'q1', topicId: 't1', subjectId: 's1')],
+          ),
+          scorer: scorer,
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      final rowPlayButton = find.widgetWithIcon(IconButton, Icons.play_arrow);
+      expect(rowPlayButton, findsOneWidget);
+
+      await tester.tap(rowPlayButton);
+      await tester.tap(rowPlayButton);
+      await tester.pump();
+
+      // The second tap was dropped by the shared guard.
+      expect(scorer.calls, 1);
+
+      // Both launchers are disabled while the launch is in flight.
+      expect(tester.widget<IconButton>(rowPlayButton).onPressed, isNull);
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+
+      scorer.gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(practiceRoutes(observer), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('row launcher shows a retryable failure, not an empty bank',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithIcon(IconButton, Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('practice-all shows a retryable failure, not "no weak areas"',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(
+        find.text('No questions available for your weak areas.'),
+        findsNothing,
+      );
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
     });
   });
 }

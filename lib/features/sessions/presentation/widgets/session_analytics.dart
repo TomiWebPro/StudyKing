@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -45,8 +47,14 @@ class SessionAnalyticsWidget extends StatelessWidget {
     final now = asOf ?? DateTime.now();
     final studiedSessions = sessions.where(_isStudiedSession).toList();
     final totalStudyTime = _totalStudyTime(studiedSessions);
-    final dayOfWeekCounts =
+    var dayOfWeekCounts =
         _getSessionCountByDayOfWeek(now, l10n.localeName, studiedSessions);
+    if (N77Style.maybeOf(context) != null) {
+      // Days go forward there, as in every other ruler.
+      dayOfWeekCounts = Map.fromEntries(
+        dayOfWeekCounts.entries.toList().reversed,
+      );
+    }
     final avgTimePerSession = studiedSessions.isNotEmpty
         ? totalStudyTime ~/ studiedSessions.length
         : Duration.zero;
@@ -54,7 +62,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader(l10n.sessionsByDayOfWeek, Icons.calendar_month, theme),
+        _buildSectionHeader(context, l10n.sessionsByDayOfWeek, Icons.calendar_month),
         const SizedBox(height: 12),
         AnimatedBarChart(
           data: dayOfWeekCounts,
@@ -62,7 +70,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
           reduceMotion: reduceMotion,
         ),
         const SizedBox(height: 24),
-        _buildSectionHeader(l10n.performanceMetrics, Icons.show_chart, theme),
+        _buildSectionHeader(context, l10n.performanceMetrics, Icons.show_chart),
         const SizedBox(height: 12),
         _buildMetricCards(
           context,
@@ -136,7 +144,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader(l10n.studyTimeBySubject, Icons.menu_book, theme),
+        _buildSectionHeader(context, l10n.studyTimeBySubject, Icons.menu_book),
         const SizedBox(height: 12),
         if (entries.isEmpty)
           Text(
@@ -175,7 +183,11 @@ class SessionAnalyticsWidget extends StatelessWidget {
   Color _bodySmallColor(ThemeData theme) =>
       theme.textTheme.bodySmall?.color ?? theme.colorScheme.onSurfaceVariant;
 
-  Widget _buildSectionHeader(String title, IconData icon, ThemeData theme) {
+  Widget _buildSectionHeader(BuildContext context, String title, IconData icon) {
+    if (N77Style.maybeOf(context) != null) {
+      return SectionHeader(title: title, icon: icon);
+    }
+    final theme = Theme.of(context);
     return MergeSemantics(
       child: ListTile(
         contentPadding: EdgeInsets.zero,

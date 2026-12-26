@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 @HiveType(typeId: 33)
 class PlanAdherenceModel extends HiveObject {
@@ -32,6 +33,30 @@ class PlanAdherenceModel extends HiveObject {
   @HiveField(9)
   final Map<String, dynamic>? metadata;
 
+  /// Which adherence dimensions this row actually observed.
+  ///
+  /// `null` on rows written before this field existed: both dimensions are
+  /// treated as reported so historical scores stay unchanged. New rows
+  /// carry the union of the sessions they aggregate - focus mode reports
+  /// minutes only, a quiz reports questions only, and a reported zero is a
+  /// real zero. Missingness must never be inferred from the actual values
+  /// (#1938).
+  @HiveField(10)
+  final Set<AdherenceDimension>? reportedDimensions;
+
+  bool get reportsQuestions =>
+      reportedDimensions == null ||
+      reportedDimensions!.contains(AdherenceDimension.questions);
+
+  bool get reportsMinutes =>
+      reportedDimensions == null ||
+      reportedDimensions!.contains(AdherenceDimension.minutes);
+
+  /// The dimensions this row reports, with legacy rows (no stored set)
+  /// falling back to both.
+  Set<AdherenceDimension> get effectiveReportedDimensions =>
+      reportedDimensions ?? AdherenceDimension.values.toSet();
+
   PlanAdherenceModel({
     required this.id,
     required this.studentId,
@@ -43,6 +68,7 @@ class PlanAdherenceModel extends HiveObject {
     this.adherenceScore = 0.0,
     this.planId,
     this.metadata,
+    this.reportedDimensions,
   });
 
   Map<String, dynamic> toJson() => {
@@ -56,6 +82,7 @@ class PlanAdherenceModel extends HiveObject {
     'adherenceScore': adherenceScore,
     'planId': planId,
     'metadata': metadata,
+    'reportedDimensions': reportedDimensions?.map((d) => d.name).toList(),
   };
 
   factory PlanAdherenceModel.fromJson(Map<String, dynamic> json) => PlanAdherenceModel(
@@ -69,6 +96,13 @@ class PlanAdherenceModel extends HiveObject {
     adherenceScore: (json['adherenceScore'] ?? 0.0).toDouble(),
     planId: json['planId'],
     metadata: json['metadata'] != null ? Map<String, dynamic>.from(json['metadata']) : null,
+    reportedDimensions: json['reportedDimensions'] is List
+        ? {
+            for (final name in json['reportedDimensions'] as List)
+              for (final dimension in AdherenceDimension.values)
+                if (dimension.name == name.toString()) dimension,
+          }
+        : null,
   );
 
   PlanAdherenceModel copyWith({
@@ -82,6 +116,7 @@ class PlanAdherenceModel extends HiveObject {
     double? adherenceScore,
     String? planId,
     Map<String, dynamic>? metadata,
+    Set<AdherenceDimension>? reportedDimensions,
   }) {
     return PlanAdherenceModel(
       id: id ?? this.id,
@@ -94,6 +129,7 @@ class PlanAdherenceModel extends HiveObject {
       adherenceScore: adherenceScore ?? this.adherenceScore,
       planId: planId ?? this.planId,
       metadata: metadata ?? this.metadata,
+      reportedDimensions: reportedDimensions ?? this.reportedDimensions,
     );
   }
 }

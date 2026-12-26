@@ -89,7 +89,8 @@ String formatDurationFromContext(BuildContext context, Duration duration, {bool 
 
 String formatTimer(Duration duration, {AppLocalizations? l10n}) {
   if (duration.isNegative) return formatTimer(-duration, l10n: l10n);
-  final sep = _getDurationSeparator(l10n);
+  // A clock, not a list of parts like [formatDuration].
+  const sep = ':';
   final localeName = l10n?.localeName ?? 'en';
   final h = duration.inHours;
   final m = duration.inMinutes.remainder(60);
@@ -172,6 +173,24 @@ DateTime startOfNextWeek(DateTime date) => addCalendarDays(startOfWeek(date), 7)
 bool isInSameWeek(DateTime moment, DateTime now) {
   final start = startOfWeek(now);
   return !moment.isBefore(start) && moment.isBefore(startOfNextWeek(now));
+}
+
+/// Half-open local calendar-day window `[start, end)` containing [now].
+///
+/// Both bounds are local midnights, so the window is DST-safe (a calendar
+/// day can be 23, 24 or 25 hours long) and every instant belongs to exactly
+/// one day: an event stamped exactly at midnight is inside its own day, one
+/// stamped at the next midnight is not.
+({DateTime start, DateTime end}) calendarDayWindow(DateTime now) {
+  final start = DateTime(now.year, now.month, now.day);
+  return (start: start, end: DateTime(now.year, now.month, now.day + 1));
+}
+
+/// Whether [moment] falls inside the calendar-day window of [now]
+/// (see [calendarDayWindow]): `[start, end)`.
+bool isInCalendarDay(DateTime moment, DateTime now) {
+  final window = calendarDayWindow(now);
+  return !moment.isBefore(window.start) && moment.isBefore(window.end);
 }
 
 extension DateTimeX on DateTime {

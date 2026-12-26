@@ -25,6 +25,14 @@ import 'agent_tool.dart';
 ///
 /// Tokens are bounded and short-lived so a chatty model cannot grow the store
 /// without limit. This mirrors the flow implemented by `ScheduleLessonTool`.
+///
+/// A token is also only confirmable in a LATER student turn than the one that
+/// minted it (#3708). The token is returned to the model, and a model (or
+/// prompt-injected content it processes) could otherwise call the tool again
+/// with that token in the same turn and commit a change the student never saw
+/// or confirmed. [beginStudentTurn] is called by the agent loop whenever a new
+/// student message starts a turn; a token minted during the current turn is
+/// refused (and kept) until then.
 class ConfirmationGate {
   static final Logger _logger = const Logger('ConfirmationGate');
 
@@ -38,6 +46,10 @@ class ConfirmationGate {
   final Uuid _uuid;
   final Map<String, _PendingConfirmation> _pending = {};
 
+  /// Counts student turns observed via [beginStudentTurn]. A proposal records
+  /// this value when it is minted and may only be consumed once it advanced.
+  int _studentTurns = 0;
+
   ConfirmationGate({
     this.ttl = const Duration(minutes: 15),
     this.maxPending = 32,
@@ -46,6 +58,17 @@ class ConfirmationGate {
   })  : _clock = clock ?? SystemClock(),
         _uuid = uuid ?? const Uuid();
 
+  /// Marks the start of a new student turn: one agent run triggered by a new
+  /// student message.
+  ///
+  /// Proposals minted before this call become confirmable; proposals minted
+  /// after it stay unusable until the student sends another message, so the
+  /// model can never confirm its own proposal within the turn that made it
+  /// (#3708).
+  void beginStudentTurn() {
+    _studentTurns++;
+  }
+
   /// Records [args] as the exact proposal the student must confirm and returns
   /// a one-time token.
   String propose(Map<String, dynamic> args) {
@@ -53,20 +76,32 @@ class ConfirmationGate {
     _pending[token] = _PendingConfirmation(
       fingerprint: fingerprint(args),
       createdAt: _clock.now(),
+      studentTurn: _studentTurns,
     );
     _prune();
     return token;
   }
 
-  /// Consumes [token] if it matches [args] exactly, has not expired and has not
-  /// been used before. A token is single-use; a mismatched token is discarded
-  /// so an edited proposal can never be applied with an earlier token.
+  /// Consumes [token] if it matches [args] exactly, has not expired, has not
+  /// been used before and was minted in an earlier student turn. A token is
+  /// single-use; a mismatched token is discarded so an edited proposal can
+  /// never be applied with an earlier token.
   bool consume(String token, Map<String, dynamic> args) {
-    final pending = _pending.remove(token);
+    final pending = _pending[token];
     if (pending == null) {
       _logger.w('Confirmation token is unknown or already used');
       return false;
     }
+    if (pending.studentTurn >= _studentTurns) {
+      // Keep the token: the proposal is still valid, the student has simply
+      // not replied yet. It becomes usable in their next turn.
+      _logger.w(
+        'Confirmation token was minted in the current student turn; '
+        'the student must reply before it can be used',
+      );
+      return false;
+    }
+    _pending.remove(token);
     if (_clock.now().difference(pending.createdAt) > ttl) {
       _logger.w('Confirmation token expired');
       return false;
@@ -148,9 +183,11 @@ class ConfirmationGate {
 class _PendingConfirmation {
   final String fingerprint;
   final DateTime createdAt;
+  final int studentTurn;
 
   const _PendingConfirmation({
     required this.fingerprint,
     required this.createdAt,
+    required this.studentTurn,
   });
 }

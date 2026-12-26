@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -413,6 +414,77 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test(
+      'keeps every variant when trailing prose contains another [...]',
+      () async {
+        final repo = FakeQuestionRepository();
+        final source = seededSource(repo);
+        final llm = FakeLlmService(
+          queuedResponses: [
+            Result.success(
+              '$validVariantJson\nNote: option [B] is the distractor.',
+            ),
+          ],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+
+        final result = await service.generateVariants(source, count: 2);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.length, 2);
+      },
+    );
+
+    test('skips a non-map element but keeps the remaining variants', () async {
+      final mixedJson = jsonEncode([
+        {
+          'text': 'What is 3 + 4?',
+          'options': ['6', '7', '8', '9'],
+          'correctAnswer': '7',
+        },
+        42,
+        'not a variant',
+        {
+          'text': 'What is 5 + 1?',
+          'options': ['5', '6', '7', '8'],
+          'correctAnswer': '6',
+        },
+      ]);
+      final repo = FakeQuestionRepository();
+      final source = seededSource(repo);
+      final llm = FakeLlmService(queuedResponses: [Result.success(mixedJson)]);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.length, 2);
+      expect(repo.created.length, 2);
+    });
+
+    test('returns failure for an empty variant array', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(queuedResponses: [Result.success('[]')]);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(buildSourceQuestion());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('no object entries'));
     });
 
     test('persists variants and links them via variantIds', () async {
@@ -923,8 +995,7 @@ void main() {
       expect(result.error, contains('Source save failed'));
     });
 
-    test('rolls back persisted variants when the source save fails',
-        () async {
+    test('rolls back persisted variants when the source save fails', () async {
       final repo = FailingSourceSaveRepository();
       final llm = FakeLlmService(
         queuedResponses: [Result.success(validVariantJson)],
@@ -935,8 +1006,10 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+      final result = await service.generateVariants(
+        buildSourceQuestion(),
+        count: 2,
+      );
 
       expect(result.isFailure, isTrue);
       // No variant may survive unlinked from the source question: every

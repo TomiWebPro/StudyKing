@@ -104,6 +104,33 @@ void main() {
       expect(parent.estimatedCost, 0.5);
     });
 
+    test('nested prep settles the leaf token split and cost once', () async {
+      final tm = LlmTaskManager();
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+      final result = await tool.run(() => tool.run(() async {
+        final child = tm.createTask(feature: 'llm_call', modelId: 'gpt-4o');
+        tm.startTask(child);
+        tm.completeTaskWithTokenSplit(
+          child,
+          tokensUsed: 42,
+          inputTokens: 30,
+          outputTokens: 12,
+          estimatedCost: 0.5,
+        );
+        return Result.success('ok');
+      }));
+
+      expect(result.data, 'ok');
+      final parents = tm.tasks.where((t) => t.isAggregatedParent);
+      expect(parents, hasLength(2));
+      for (final parent in parents) {
+        expect(parent.tokensUsed, 42);
+        expect(parent.inputTokens, 30);
+        expect(parent.outputTokens, 12);
+        expect(parent.estimatedCost, 0.5);
+      }
+    });
+
     test('fails the task with the body error and never completes it', () async {
       final tm = LlmTaskManager();
       final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);

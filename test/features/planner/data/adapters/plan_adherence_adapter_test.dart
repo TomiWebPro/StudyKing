@@ -71,4 +71,32 @@ void main() {
       expect(restored.metadata, isNull);
     });
   });
+
+  group('malformed frames (#2821)', () {
+    Map<int, dynamic> baseFields(dynamic metadata) => {
+          0: DateTime(2026, 1, 1),
+          1: 'stu1',
+          2: 10,
+          3: 8,
+          4: 60,
+          5: 45,
+          6: 0.75,
+          7: metadata,
+        };
+
+    test('non-map metadata yields null, not a raw TypeError', () {
+      final restored = PlanAdherenceMetricAdapter.fromFields(baseFields('corrupt'));
+      expect(restored.metadata, isNull);
+    });
+
+    test('non-String-keyed metadata yields null', () {
+      final restored = PlanAdherenceMetricAdapter.fromFields(baseFields({1: 'x'}));
+      expect(restored.metadata, isNull);
+    });
+
+    test('valid metadata is preserved', () {
+      final restored = PlanAdherenceMetricAdapter.fromFields(baseFields({'source': 'tracker'}));
+      expect(restored.metadata, {'source': 'tracker'});
+    });
+  });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 class LlmTaskService {
@@ -49,62 +50,40 @@ class LlmTaskService {
   /// per-call child tasks, which remain in [LlmTaskManager.tasks]; counting
   /// both would double-count the same physical spend. Parents keep their
   /// summed tokens for per-task display but are excluded here.
-  List<LlmTask> get _tasksCountedInTotals {
-    final aggregateIds = _aggregatedParentIds(_manager.tasks);
-    return _manager.tasks
-        .where((t) => !aggregateIds.contains(t.id))
-        .toList();
-  }
-
-  /// Ids of flagged parents plus parents persisted before the
-  /// [LlmTask.isAggregatedParent] flag existed. The latter are recognised by
-  /// a heuristic: an idle parent's children carry `sessionId == parent.id`
-  /// (the prep attribution stamp), and an agent parent's children were
-  /// created inside its start..end window. Both are recognised only when
-  /// the children's tokens and cost sum exactly to the parent's, so
-  /// genuine leaf tasks (completed sequentially, empty window) are never
-  /// excluded.
   ///
-  /// The window check runs last and never counts a known parent as a child.
-  /// A coarse clock (Windows) can stamp a parent and its only child with the
-  /// same start time; each would then look like the other's parent and both
-  /// would drop out of the totals.
-  static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
-    final ids = <String>{
-      for (final task in tasks)
-        if (task.isAggregatedParent ||
-            _isSumOf(task, tasks.where((t) => t.sessionId == task.id)))
-          task.id,
-    };
+  /// Lineage is explicit (#2003/#2004): a task is an aggregate when it was
+  /// flagged at completion or when another task names it as
+  /// [LlmTask.parentTaskId]. No time-window or identical-sum guessing.
+  List<LlmTask> get _tasksCountedInTotals {
+    final revision = _manager.revision;
+    final cached = _cachedCounted;
+    if (cached != null && _cachedRevision == revision) return cached;
+
+    totalsScanCount++;
+    final tasks = _manager.tasks;
+    // One pass to index every parent id, one pass to filter: O(n) per list
+    // version instead of O(n²) per accessor.
+    final parentIds = <String>{};
     for (final task in tasks) {
-      final end = task.endTime;
-      if (end == null || ids.contains(task.id)) continue;
-      final inWindow = tasks.where(
-        (t) =>
-            !ids.contains(t.id) &&
-            !t.startTime.isBefore(task.startTime) &&
-            !t.startTime.isAfter(end),
-      );
-      if (_isSumOf(task, inWindow)) ids.add(task.id);
+      final parentId = task.parentTaskId;
+      if (parentId != null) parentIds.add(parentId);
     }
-    return ids;
+    final counted = tasks
+        .where((t) => !t.isAggregatedParent && !parentIds.contains(t.id))
+        .toList();
+    _cachedRevision = revision;
+    _cachedCounted = counted;
+    return counted;
   }
 
-  /// Whether completed [task] carries exactly the summed spend of
-  /// [candidates], ignoring [task] itself.
-  static bool _isSumOf(LlmTask task, Iterable<LlmTask> candidates) {
-    if (task.endTime == null) return false;
-    var tokens = 0;
-    var cost = 0.0;
-    for (final child in candidates) {
-      if (child.id == task.id) continue;
-      tokens += child.tokensUsed;
-      cost += child.estimatedCost;
-    }
-    return tokens > 0 &&
-        tokens == task.tokensUsed &&
-        (cost - task.estimatedCost).abs() < 1e-9;
-  }
+  /// Number of times the totals view was recomputed from the task list.
+  /// Exposed so the #2003 iteration-budget test can assert a fixed budget
+  /// (one scan per [LlmTaskManager.revision]) instead of a wall-clock time.
+  @visibleForTesting
+  int totalsScanCount = 0;
+
+  int _cachedRevision = -1;
+  List<LlmTask>? _cachedCounted;
 
   int get totalTokenUsage =>
       _tasksCountedInTotals.fold(0, (sum, t) => sum + t.tokensUsed);
@@ -142,12 +121,14 @@ class LlmTaskService {
     required String modelId,
     String? taskType,
     String? sessionId,
+    String? parentTaskId,
   }) {
     return _manager.createTask(
       feature: feature,
       modelId: modelId,
       taskType: taskType,
       sessionId: sessionId,
+      parentTaskId: parentTaskId,
     );
   }
 
@@ -159,11 +140,18 @@ class LlmTaskService {
 
   /// Completes a parent task whose totals aggregate its per-call children
   /// and flags it so portal totals count the children once (#889).
-  void completeAggregatedTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
+  /// [childTaskIds] records explicit lineage on the children (#2003/#2004).
+  void completeAggregatedTask(
+    String taskId, {
+    int tokensUsed = 0,
+    double estimatedCost = 0.0,
+    Iterable<String> childTaskIds = const <String>[],
+  }) {
     _manager.completeAggregatedTask(
       taskId,
       tokensUsed: tokensUsed,
       estimatedCost: estimatedCost,
+      childTaskIds: childTaskIds,
     );
   }
 

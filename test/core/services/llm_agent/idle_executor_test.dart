@@ -6,11 +6,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 void main() {
   group('IdleExecutor', () {
@@ -232,6 +234,7 @@ void main() {
           taskRan = true;
         },
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -251,6 +254,7 @@ void main() {
           taskRan = true;
         },
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -442,6 +446,7 @@ void main() {
         },
         // requiresHeavy defaults to false — light jobs skip deferral.
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -464,6 +469,7 @@ void main() {
         },
         requiresHeavy: true,
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -520,6 +526,7 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -539,6 +546,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       // A hard failure is terminal: the task is done-with-error so the next
       // poll does not re-select it and re-spend tokens (issue #383).
@@ -560,6 +568,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -589,6 +598,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isFalse,
@@ -619,6 +629,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -679,6 +690,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(manager.tasks, isNotEmpty);
       expect(manager.tasks.any((t) => t.feature == 'pdf_ingestion'), isTrue);
@@ -732,6 +744,7 @@ void main() {
         feature: 'mastery_refresh',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       // Light tasks proceed even under CPU pressure.
       expect(toolRan, isTrue);
@@ -763,6 +776,9 @@ void main() {
         feature: 'background',
         taskType: 'background',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the LlmTask it produced.
+      await pumpEventQueue();
 
       final failed = manager.tasks.single;
       expect(failed.status, LlmTaskStatus.failed);
@@ -854,6 +870,7 @@ void main() {
         taskType: 'pdf_ingestion',
         subjectId: 'biology',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -882,6 +899,7 @@ void main() {
         feature: 'background',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -935,9 +953,102 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor master switch vs subject gate (#2220)', () {
+    // The PreparationGate folds `budget.enabled` into its per-subject
+    // predicate. A globally-disabled prep used to be reported as
+    // subjectDisabled, telling the student to re-enable the syllabus instead
+    // of the master switch.
+    late PreparationGate? previousGate;
+
+    setUp(() {
+      previousGate = PreparationGate.current;
+    });
+
+    tearDown(() {
+      PreparationGate.current = previousGate;
+    });
+
+    test(
+        'master switch off + subject task defers as budgetExhausted, not '
+        'subjectDisabled', () async {
+      const budget = PrepBudget(enabled: false, caps: {});
+      final gate = PreparationGate()..onBudgetChanged(budget);
+      final executor = IdleExecutor(
+        preparationGate: gate,
+        prepBudgetService: PrepBudgetService(
+          meter: LlmUsageMeter(),
+          budget: budget,
+        ),
+      );
+
+      var taskRan = false;
+      await executor.enqueuePrepTool(
+        'lesson prep while master switch is off',
+        () async {
+          taskRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        subjectId: 'math',
+      );
+
+      expect(taskRan, isFalse);
+      expect(
+        executor.queue.first.deferredReason,
+        equals(PrepDeferralReason.budgetExhausted),
+        reason: 'the master switch is the real cause, not the subject',
+      );
+
+      executor.dispose();
+    });
+
+    test(
+        'subject opt-out still yields subjectDisabled when the master switch '
+        'is on', () async {
+      const budget = PrepBudget(
+        enabled: true,
+        caps: {PrepCategory.pdfIngestion: 100000},
+        disabledSubjects: {'chemistry'},
+      );
+      final gate = PreparationGate()..onBudgetChanged(budget);
+      final executor = IdleExecutor(
+        preparationGate: gate,
+        prepBudgetService: PrepBudgetService(
+          meter: LlmUsageMeter(),
+          budget: budget,
+        ),
+      );
+
+      var taskRan = false;
+      await executor.enqueuePrepTool(
+        'ingest chemistry textbook',
+        () async {
+          taskRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        subjectId: 'chemistry',
+      );
+
+      expect(taskRan, isFalse);
+      expect(
+        executor.queue.first.deferredReason,
+        equals(PrepDeferralReason.subjectDisabled),
+        reason: 'a genuine per-subject opt-out keeps its own reason',
+      );
 
       executor.dispose();
     });
@@ -975,6 +1086,7 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      await pumpEventQueue();
 
       // The parent idle task is the one with modelId 'background'.
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
@@ -1011,6 +1123,7 @@ void main() {
         feature: 'question_variants',
         taskType: 'question_variants',
       );
+      await pumpEventQueue();
 
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
       expect(parentTask.tokensUsed, 1200);
@@ -1035,11 +1148,151 @@ void main() {
         feature: 'mastery_refresh',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
       expect(parentTask.status, LlmTaskStatus.done);
       expect(parentTask.tokensUsed, 0);
       expect(parentTask.estimatedCost, 0.0);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor failure and deferral attribution (#2211)', () {
+    test('a deferred run attributes its spend exactly once', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'deferred prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 800, estimatedCost: 0.002);
+          // Simulate the per-call meter entry the LLM service records for
+          // the child under its own (non-prep) category.
+          meter.recordUsage(
+            id: childId,
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            inputTokens: 500,
+            outputTokens: 300,
+            taskType: 'lesson_agent',
+          );
+          return {'success': false, 'deferrable': true, 'error': 'budget low'};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      // Master's #1643 made _persist() complete synchronously when no box is
+      // attached, so the fire-and-forget run can outlive the enqueue future:
+      // drain it before asserting (same pattern as the rest of this file).
+      await pumpEventQueue();
+
+      // The run's parent is finished with the real spend even though the
+      // idle task itself stays queued for a later poll.
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.done);
+      expect(parent.tokensUsed, 800);
+      expect(parent.estimatedCost, closeTo(0.002, 0.0001));
+      expect(parent.isAggregatedParent, isTrue);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a deferrable result keeps the task queued');
+
+      // The meter entry was re-attributed, not duplicated (#1289): the
+      // category holds exactly the 800 tokens spent.
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], 800);
+      expect(byType['lesson_agent'], isNull);
+
+      executor.dispose();
+    });
+
+    test('a hard-failed run attributes its spend before failing', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'failing prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 600, estimatedCost: 0.001);
+          throw StateError('kaput');
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await pumpEventQueue();
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 600,
+          reason: 'the failed parent still carries the run totals');
+      expect(parent.isAggregatedParent, isTrue,
+          reason: 'portal totals must count the children once');
+      expect(meter.getTotalTokensPerTaskType()['lesson_prep'], 600);
+
+      executor.dispose();
+    });
+
+    test('an exception escaping the run body attributes its spend too',
+        () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      var defer = true;
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+        // Hold the fire-and-forget run started by enqueue so the action can
+        // be replaced with one that throws outside Result.capture.
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueue('prep body that throws', () async {});
+      defer = false;
+      // Force the executor's exception path: the action creates a per-call
+      // child and then throws instead of returning a Result.
+      executor.queue.first.taskFn = () async {
+        final childId = manager.createTask(
+          feature: 'lesson_prep',
+          modelId: 'test-model',
+          taskType: 'lesson_agent',
+        );
+        manager.startTask(childId);
+        manager.completeTask(childId, tokensUsed: 300, estimatedCost: 0.001);
+        throw StateError('kaput');
+      };
+
+      await executor.processNext();
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 300,
+          reason: 'the exception path attributes before failing');
+      expect(parent.isAggregatedParent, isTrue);
+      expect(meter.getTotalTokensPerTaskType()['background'], 300);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.error, contains('kaput'));
 
       executor.dispose();
     });
@@ -1130,6 +1383,7 @@ void main() {
         estimatedInputTokens: 8000,
         estimatedOutputTokens: 2000,
       );
+      await pumpEventQueue();
 
       // Budget has room → task runs and completes.
       expect(taskRan, isTrue);
@@ -1184,6 +1438,7 @@ void main() {
         estimatedInputTokens: 5000,
         estimatedOutputTokens: 3000,
       );
+      await pumpEventQueue();
 
       expect(qvRan, isTrue, reason: 'Question-variant task must run when its category has budget');
       expect(manager.tasks.any((t) => t.taskType == 'question_variants'), isTrue);
@@ -1202,6 +1457,7 @@ void main() {
         estimatedInputTokens: 10000,
         estimatedOutputTokens: 2000,
       );
+      await pumpEventQueue();
 
       // PDF task deferred; not created on LlmTaskManager, not failed.
       expect(pdfRan, isFalse, reason: 'PDF task must defer when cap exhausted');
@@ -1254,6 +1510,7 @@ void main() {
         taskType: 'pdf_ingestion',
         // No estimatedInputTokens/estimatedOutputTokens — defaults to 0.
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue, reason: 'Zero-estimate task must bypass the budget gate');
       expect(executor.queue.first.isCompleted, isTrue);
@@ -1388,6 +1645,33 @@ void main() {
           reason: 'Deferral is not a failure');
       expect(executor.queue.first.deferredReason,
           equals(PrepDeferralReason.budgetExhausted));
+
+      executor.dispose();
+    });
+
+    test('enqueue() task is deferred by the prep master switch (#2213)',
+        () async {
+      // Tasks from enqueue() carry no taskType. The budget gate used to skip
+      // them entirely (`next.taskType != null`), so they ran even with
+      // "Prepare while I'm away" off. They are background work and must obey
+      // the master switch like everything else.
+      final budget = PrepBudgetService(
+        meter: LlmUsageMeter(),
+        budget: const PrepBudget(enabled: false, caps: {}),
+      );
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      var taskRan = false;
+      await executor.enqueue('generic background work', () async {
+        taskRan = true;
+      });
+
+      expect(taskRan, isFalse,
+          reason: 'Master switch off must defer an enqueue() task');
+      expect(executor.queue.first.deferredReason,
+          equals(PrepDeferralReason.budgetExhausted));
+      expect(executor.queue.first.isCompleted, isFalse);
+      expect(executor.queue.first.error, isNull, reason: 'Deferral is not a failure');
 
       executor.dispose();
     });
@@ -1946,6 +2230,135 @@ void main() {
     });
   });
 
+  group('IdleExecutor queue cap and removeTasksWhere (#1895)', () {
+    test('enqueue cap evicts oldest queued task but never the running task',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+      expect(
+        executor.queue.firstWhere((t) => t.description == 'running-task').isRunning,
+        isTrue,
+      );
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueue('queued-$i', () async {});
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'the in-flight task must survive cap pruning',
+      );
+      // Master policy (#407): pending work is never dropped to satisfy the
+      // cap - with nothing evictable the queue legitimately stays over-cap.
+      expect(
+        executor.queue.where((t) => t.description.startsWith('queued-')),
+        hasLength(50),
+        reason: 'deferred pending work must not be evicted',
+      );
+
+      // removeTasksWhere likewise never removes the in-flight task, but
+      // still removes matching queued tasks.
+      executor.removeTasksWhere((t) => t.description == 'running-task');
+      expect(
+        executor.queue.any((t) => t.description == 'running-task'),
+        isTrue,
+      );
+      executor.removeTasksWhere((t) => t.description == 'queued-49');
+      expect(
+        executor.queue.any((t) => t.description == 'queued-49'),
+        isFalse,
+      );
+      expect(
+        executor.queue.any((t) => t.description == 'running-task'),
+        isTrue,
+      );
+
+      release.complete();
+      executor.dispose();
+    });
+
+    test('enqueuePrepTool cap evicts queued work but never the running task',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueuePrepTool(
+        'running-prep-task',
+        () async {
+          if (!started.isCompleted) started.complete();
+          await release.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await started.future;
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueuePrepTool(
+          'queued-prep-$i',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'lesson_prep',
+          taskType: 'lesson_prep',
+        );
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-prep-task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'the in-flight prep task must survive cap pruning',
+      );
+      // Master policy (#407): pending prep is kept even when that leaves the
+      // queue over-cap; only completed, unowned tasks are evicted.
+      expect(
+        executor.queue.where((t) => t.description.startsWith('queued-prep-')),
+        hasLength(50),
+        reason: 'deferred pending prep must not be evicted',
+      );
+
+      release.complete();
+      executor.dispose();
+    });
+
+    test('removeTasksWhere(true) removes queued tasks but keeps the running one',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+      await executor.enqueue('queued-task', () async {});
+
+      executor.removeTasksWhere((_) => true);
+
+      expect(executor.queue, hasLength(1));
+      expect(executor.queue.first.description, 'running-task');
+      expect(executor.queue.first.isRunning, isTrue);
+
+      release.complete();
+      executor.dispose();
+    });
+  });
+
   // ------------------------------------------------------------------
   // Hive persistence for IdleTask queue (Vision Next-Term §4.2: queue
   // survives termination). Mirrors LlmTaskManager persistence tests.
@@ -2115,6 +2528,56 @@ void main() {
       await restored.persistenceComplete;
     });
 
+    // #1895: cap pruning must not drop the running task from the queue OR
+    // from the persisted box (the ordered save after eviction used to
+    // persist a queue without it, losing its state and outcome).
+    test('running task survives queue-cap pruning in queue and persisted box',
+        () async {
+      final executor = IdleExecutor();
+      await executor.init();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueue('queued-$i', () async {});
+      }
+      await executor.persistenceComplete;
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-task' && t.isRunning,
+        ),
+        isTrue,
+      );
+      final persisted = Hive.box(HiveBoxNames.idleTasks).values
+          .whereType<Map>()
+          .map((m) => m['description'])
+          .toList();
+      expect(
+        persisted,
+        contains('running-task'),
+        reason: 'running task must remain in the persisted box',
+      );
+
+      release.complete();
+      for (var i = 0; i < 100; i++) {
+        if (executor.queue
+            .firstWhere((t) => t.description == 'running-task')
+            .isCompleted) {
+          break;
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
     // Issue #1037: a save must write the snapshot taken before its first
     // await. Mutating the live queue (cancel) while a put is gated
     // mid-save used to throw ConcurrentModificationError and leave the
@@ -2204,6 +2667,124 @@ void main() {
 
       expect(executor.queue, isEmpty);
       expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'a failed box open is not cached: a later init retries and persists '
+        '(#2400)', () async {
+      // Force the first open to fail: with the box closed HiveInitializer
+      // must open it itself, which cannot happen in a unit test (secure
+      // storage is unavailable), so IdleExecutor disables persistence.
+      await Hive.box(HiveBoxNames.idleTasks).close();
+
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+
+      // Make the box available again and retry: the failed init must not be
+      // cached, or this second call would be a no-op and persistence would
+      // stay disabled for the executor's lifetime.
+      await Hive.openBox(HiveBoxNames.idleTasks);
+      await executor.init();
+
+      await executor.enqueuePrepTool(
+        'persisted after retry',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await executor.persistenceComplete;
+      executor.dispose();
+      await executor.persistenceComplete;
+
+      final restored = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await restored.init();
+
+      expect(restored.queue, hasLength(1),
+          reason: 'the task must reach disk once the retried init opened the box');
+      expect(restored.queue.first.description, equals('persisted after retry'));
+
+      restored.dispose();
+      await restored.persistenceComplete;
+    });
+
+    test(
+        'a failed box open clears the cached init so a later init retries '
+        '(#2400)', () async {
+      // Deterministically force the open to fail (independent of whether
+      // secure storage happens to be available in this environment):
+      // replace Hive's home directory with a regular file so Hive cannot
+      // create the box file.
+      await Hive.box(HiveBoxNames.idleTasks).close();
+      final home = Directory(hivePath);
+      await home.delete(recursive: true);
+      await File(hivePath).writeAsString('blocked');
+
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+      expect(Hive.isBoxOpen(HiveBoxNames.idleTasks), isFalse,
+          reason: 'the open really failed, so the retry path is under test');
+
+      // Unblock Hive and retry: a cached failed future would make this a
+      // no-op and keep persistence off for the executor's lifetime.
+      await File(hivePath).delete();
+      await home.create(recursive: true);
+      await executor.init();
+      expect(Hive.isBoxOpen(HiveBoxNames.idleTasks), isTrue,
+          reason: 'the second init must retry the open, not no-op');
+
+      await executor.enqueuePrepTool(
+        'persisted after retry',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await executor.persistenceComplete;
+      expect(
+          Hive.box(HiveBoxNames.idleTasks)
+              .values
+              .map((v) => (v as Map)['description']),
+          contains('persisted after retry'),
+          reason: 'the retried init must persist, not stay memory-only');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'a null-taskType restored task is charged to the background category '
+        '(#2213)', () async {
+      // Legacy payloads (and enqueue()) persisted tasks without a taskType.
+      // The budget gate used to skip them (`next.taskType != null`), so the
+      // background cap was never consulted.
+      final seeded = IdleTask(
+        id: 'idle_9_1000',
+        description: 'legacy background task',
+        createdAt: DateTime(2024, 1, 1),
+        taskType: null,
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final budget = RecordingFakePrepBudgetService(
+        meter: LlmUsageMeter(),
+        canSpendValue: false,
+      );
+      final executor = IdleExecutor(prepBudgetService: budget);
+      await executor.init();
+      await executor.processNext();
+
+      expect(budget.checkedCategories, equals([PrepCategory.background]),
+          reason: 'a null taskType must resolve to the background bucket');
+      expect(executor.queue.single.deferredReason,
+          equals(PrepDeferralReason.budgetExhausted));
+      expect(executor.queue.single.isCompleted, isFalse);
 
       executor.dispose();
       await executor.persistenceComplete;
@@ -2326,6 +2907,76 @@ void main() {
       await executor.persistenceComplete;
     });
 
+    test('enqueue reports a failure Result when the box write throws',
+        () async {
+      // Issue #1643: a queued task that could not be persisted must not look
+      // like a success to the caller - it is lost on the next restart.
+      final box = _ThrowingPutBox();
+      final executor = IdleExecutor()..attachBox(box);
+
+      final result = await executor.enqueue('unpersisted task', () async {});
+
+      expect(result.isFailure, isTrue,
+          reason: 'the caller must learn that the task was not persisted');
+      expect(result.error, contains('Failed to persist'));
+      expect(box.putAttempts, greaterThanOrEqualTo(1),
+          reason: 'the save must actually have attempted the write');
+      expect(executor.queue, hasLength(1),
+          reason: 'the task still runs in-process despite the failed save');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('enqueuePrepTool reports a failure Result when the box write throws',
+        () async {
+      final box = _ThrowingPutBox();
+      final executor = IdleExecutor()..attachBox(box);
+
+      final result = await executor.enqueuePrepTool(
+        'unpersisted prep task',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to persist'));
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('rapid enqueues coalesce into ordered saves persisting every task',
+        () async {
+      final executor = IdleExecutor(
+        // Defer so the tasks stay queued while the saves run.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      // Fire both without awaiting in between: the saves must serialise and
+      // the last one must persist the full queue, not just the last task.
+      final first = executor.enqueue('first queued task', () async {});
+      final second = executor.enqueue('second queued task', () async {});
+      final results = await Future.wait([first, second]);
+      await executor.persistenceComplete;
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final persisted = Hive.box(HiveBoxNames.idleTasks);
+      expect(persisted.length, equals(2),
+          reason: 'coalesced saves must keep both rapid enqueues');
+      expect(
+        persisted.values
+            .map((entry) => (entry as Map)['description'])
+            .toSet(),
+        equals({'first queued task', 'second queued task'}),
+      );
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
     test(
         'listener registered before init is notified of restored tasks '
         '(#1928)', () async {
@@ -2588,6 +3239,7 @@ void main() {
       await executor.enqueue('prep task', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
 
       expect(taskRan, isFalse);
       expect(executor.queue.length, 1);
@@ -2598,6 +3250,7 @@ void main() {
       await executor2.enqueue('prep task recovered', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
       expect(taskRan, isTrue);
       expect(executor2.queue.first.isCompleted, isTrue);
       expect(executor2.queue.first.deferredReason, isNull);
@@ -2657,6 +3310,7 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isFalse);
       expect(executor.queue.first.deferredReason, PrepDeferralReason.subjectDisabled);
@@ -2675,6 +3329,7 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isTrue);
       expect(executor2.queue.last.isCompleted, isTrue);
@@ -2758,6 +3413,7 @@ void main() {
       await executor.enqueue('light maintenance', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -2825,6 +3481,9 @@ void main() {
         taskType: 'pdf_ingestion',
         subjectId: 'biology',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(blockedRan, isFalse,
           reason: 'disabled-subject head must not run');
@@ -2942,6 +3601,9 @@ void main() {
       await executor.enqueue('light cleanup', () async {
         lightRan = true;
       });
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(heavyRan, isFalse);
       expect(lightRan, isTrue,
@@ -3145,6 +3807,48 @@ void main() {
       executor.dispose();
     });
 
+    test(
+        'restored agent prep task with no reconstructor is failed terminally '
+        'so later tasks are not starved (#1827)', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueuePrepTool(
+        'deferred agent prep',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        payload: const AgentPrepToolPayload(
+          toolName: 'gone_tool',
+          args: {'subjectId': 'math'},
+        ).encode(),
+      );
+      var laterRan = false;
+      await executor.enqueue('later task', () async {
+        laterRan = true;
+      });
+      // Restart: closures are gone and no reconstructor resumes the agent task.
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor((_) => null);
+
+      defer = false;
+      await executor.processNext();
+
+      final restored = executor.queue.first;
+      expect(restored.isCompleted, isTrue);
+      expect(restored.error, contains('gone_tool'));
+
+      await executor.processNext();
+      expect(laterRan, isTrue,
+          reason: 'the shared queue must proceed past the unrecoverable task');
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
     test('constructor-supplied reconstructor resumes restored tasks',
         () async {
       var defer = true;
@@ -3170,6 +3874,83 @@ void main() {
     });
   });
 
+  group('IdleExecutor reconstructor registry lifecycle (#2214)', () {
+    test('re-registering the same owner replaces instead of growing', () {
+      final executor = IdleExecutor();
+      final owner = Object();
+
+      executor.addTaskReconstructor((_) => null, owner: owner);
+      executor.addTaskReconstructor((_) => null, owner: owner);
+
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 're-attaching a service must not add a second entry');
+      executor.dispose();
+    });
+
+    test('disposer removes exactly its own registration', () {
+      final executor = IdleExecutor();
+      final disposeFirst = executor.addTaskReconstructor((_) => null);
+      executor.addTaskReconstructor((_) => null);
+      expect(executor.taskReconstructorCount, equals(2));
+
+      disposeFirst();
+      expect(executor.taskReconstructorCount, equals(1));
+
+      // Idempotent: a second call must not remove the other registration.
+      disposeFirst();
+      expect(executor.taskReconstructorCount, equals(1));
+
+      executor.dispose();
+    });
+
+    test('legacy setTaskReconstructor replaces all registrations', () {
+      final executor = IdleExecutor();
+      executor.addTaskReconstructor((_) => null);
+      executor.addTaskReconstructor((_) => null);
+      expect(executor.taskReconstructorCount, equals(2));
+
+      executor.setTaskReconstructor((_) => null);
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'the legacy alias keeps a single slot');
+
+      executor.setTaskReconstructor(null);
+      expect(executor.taskReconstructorCount, isZero);
+
+      executor.dispose();
+    });
+
+    test('a disposed owner reconstructor is never consulted', () async {
+      var defer = true;
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => defer);
+      var disposedOwnerConsulted = false;
+      var liveOwnerConsulted = false;
+
+      final disposeOwner = executor.addTaskReconstructor((task) {
+        disposedOwnerConsulted = true;
+        return null;
+      });
+      executor.addTaskReconstructor((task) {
+        liveOwnerConsulted = true;
+        return null;
+      });
+
+      await executor.enqueue('restored task', () async {});
+      executor.queue.first.taskFn = null;
+
+      disposeOwner();
+      defer = false;
+      await executor.processNext();
+
+      expect(disposedOwnerConsulted, isFalse,
+          reason: 'a torn-down owner must not be asked to reconstruct');
+      expect(liveOwnerConsulted, isTrue,
+          reason: 'the remaining owner is still consulted');
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'no closure matched, so the task stays queued');
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor task cancellation handlers (issue #577)', () {
     test('handler receives the cancelled task exactly once', () async {
       final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
@@ -3188,7 +3969,6 @@ void main() {
       expect(executor.cancelQueuedTask(task.id), isFalse);
       expect(cancelled, hasLength(1),
           reason: 'an unknown/already removed id must not re-notify');
-
       executor.dispose();
     });
 
@@ -3229,12 +4009,64 @@ void main() {
       expect(seen, [task.id],
           reason: 'a second owner must still be notified after a failure');
       expect(executor.queuedTasks, isEmpty);
-
       executor.dispose();
     });
   });
 
   group('IdleExecutor prep attribution (issue #575)', () {
+    test('nested prep totals do not duplicate metered calls', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(llmTaskManager: manager, usageMeter: meter);
+      addTearDown(executor.dispose);
+
+      await executor.enqueuePrepTool(
+        'nested ingestion',
+        () async {
+          for (final feature in ['inner_prep', 'llm_call']) {
+            final id = manager.createTask(feature: feature, modelId: 'test');
+            manager.startTask(id);
+            manager.completeTaskWithTokenSplit(
+              id,
+              tokensUsed: 100,
+              inputTokens: 70,
+              outputTokens: 30,
+              estimatedCost: 0.01,
+            );
+            if (feature == 'inner_prep') {
+              manager.markAggregatedParent(id);
+            } else {
+              meter.recordUsage(
+                id: id,
+                feature: feature,
+                modelId: 'test',
+                inputTokens: 70,
+                outputTokens: 30,
+                taskType: 'classification',
+              );
+            }
+          }
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+      // Master's #1643 made _persist() complete synchronously when no box is
+      // attached, so drain the fire-and-forget run before asserting.
+      await pumpEventQueue();
+
+      // The prep closure runs asynchronously after enqueue notifies; drain
+      // the event queue before asserting on the aggregated totals.
+      await pumpEventQueue();
+
+      expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
+      expect(meter.getRecords(), hasLength(1));
+      final outer = manager.tasks.singleWhere((t) => t.modelId == 'background');
+      expect(outer.tokensUsed, 100);
+      expect(outer.estimatedCost, 0.01);
+    });
+
     test('concurrent foreground LLM work is not charged to the prep task',
         () async {
       final manager = LlmTaskManager();
@@ -3276,6 +4108,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       final parent = manager.tasks.firstWhere(
         (t) => t.modelId == 'background',
@@ -3334,6 +4167,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       final parent = manager.tasks.firstWhere(
         (t) => t.modelId == 'background',
@@ -3346,6 +4180,584 @@ void main() {
       expect(byType['pdf_ingestion'], 400);
       expect(byType['lesson_prep'], isNull);
 
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor enqueue visibility while running (#576)', () {
+    // The task portal (PrepQueueService) only rebuilds from executor
+    // notifications. Enqueuing behind a running task mutates and persists the
+    // queue, but _tryExecuteNext early-returns on _isExecuting - so without a
+    // notification the queued job stays invisible until the running one ends.
+    test(
+      'enqueue behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueue('queued behind the running task', () async {});
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason:
+              'a task queued behind a running one must be visible '
+              'immediately, not only when the running task finishes',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('queued behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
+
+    test(
+      'enqueuePrepTool behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueuePrepTool(
+          'prep behind the running task',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'lesson_prep',
+          taskType: 'lesson_prep',
+        );
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason: 'prep queued behind a running job must reach the portal too',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('prep behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // Merged from the previously misplaced
+  // test/core/services/idle_executor_test.dart (issue #2523)
+  // ------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  // Quiet-hours gate
+  // ------------------------------------------------------------------
+  group('Quiet-hours gate', () {
+    test(
+      'defers non-heavy tasks during quiet hours',
+      () async {
+        var ran = false;
+        final executor = IdleExecutor(
+          shouldDeferForQuietHours: (_) => true,
+        );
+
+        await executor.enqueue('background job', () async {
+          ran = true;
+        });
+
+        await executor.processNext();
+
+        expect(ran, isFalse);
+        expect(executor.queue.first.deferredReason,
+            equals(PrepDeferralReason.quietHours));
+        executor.dispose();
+      },
+    );
+
+    test('non-quiet-hours allows execution', () async {
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => false,
+      );
+
+      await executor.enqueue('daytime job', () async {
+        ran = true;
+      });
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.deferredReason, isNull);
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // System-load gate (heavy-only)
+  // ------------------------------------------------------------------
+  group('System-load gate (heavy-only)', () {
+    test('defers heavy tasks when system cannot run heavy prep', () async {
+      final monitor = TestSystemMonitor(canRun: false);
+      var ran = false;
+      final executor = IdleExecutor(systemMonitor: monitor);
+
+      await executor.enqueuePrepTool(
+        'pdf ingestion',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 5000,
+        estimatedOutputTokens: 1000,
+      );
+
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.first.deferredReason,
+          equals(PrepDeferralReason.systemLoad));
+      executor.dispose();
+    });
+
+    test('runs heavy tasks when system is healthy', () async {
+      final monitor = TestSystemMonitor(canRun: true);
+      var ran = false;
+      final executor = IdleExecutor(systemMonitor: monitor);
+
+      await executor.enqueuePrepTool(
+        'pdf ingestion',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.deferredReason, isNull);
+      executor.dispose();
+    });
+
+    test('does NOT defer light tasks when system is stressed', () async {
+      final monitor = TestSystemMonitor(canRun: false);
+      var ran = false;
+      final executor = IdleExecutor(systemMonitor: monitor);
+
+      await executor.enqueue('light background job', () async {
+        ran = true;
+      });
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.requiresHeavy, isFalse);
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Subject-opt-in gate
+  // ------------------------------------------------------------------
+  group('Subject-opt-in gate', () {
+    test('defers tasks for disabled subjects', () async {
+      var ran = false;
+      final executor = IdleExecutor(
+        isPrepEnabledForSubject:
+            (subjectId) => subjectId != 'disabled_math',
+      );
+
+      await executor.enqueuePrepTool(
+        'lesson prep for disabled subject',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        subjectId: 'disabled_math',
+      );
+
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.first.deferredReason,
+          equals(PrepDeferralReason.subjectDisabled));
+      executor.dispose();
+    });
+
+    test('runs tasks for enabled subjects even when others are disabled',
+        () async {
+      var ran = false;
+      final executor = IdleExecutor(
+        isPrepEnabledForSubject:
+            (subjectId) => subjectId != 'disabled_physics',
+      );
+
+      await executor.enqueuePrepTool(
+        'prep for math',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        subjectId: 'active_math',
+      );
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+      executor.dispose();
+    });
+
+    test('tasks without subjectId are always allowed', () async {
+      var ran = false;
+      final executor = IdleExecutor(
+        isPrepEnabledForSubject: (_) => false, // all disabled
+      );
+
+      await executor.enqueuePrepTool(
+        'global background task',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+      );
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Budget gate
+  // ------------------------------------------------------------------
+  group('Budget gate', () {
+    test('defers when budget is exhausted', () async {
+      final fakeManager = FakeLlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: fakeManager,
+        prepBudgetService: neverAllowBudget,
+      );
+
+      await executor.enqueuePrepTool(
+        'pdf ingestion',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 1000,
+        estimatedOutputTokens: 0,
+      );
+
+      await executor.processNext();
+
+      expect(executor.queue.first.deferredReason,
+          equals(PrepDeferralReason.budgetExhausted));
+      // Manager must NOT have been called (task stays queued).
+      expect(fakeManager.lastCreatedTaskFeature, isNull);
+      executor.dispose();
+    });
+
+    test('allows spend within budget', () async {
+      final fakeManager = FakeLlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: fakeManager,
+        prepBudgetService: alwaysAllowBudget,
+      );
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'pdf ingestion',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 500,
+        estimatedOutputTokens: 0,
+      );
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(fakeManager.lastCreatedTaskFeature, equals('pdf_ingestion'));
+      executor.dispose();
+    });
+
+    test('skips budget gate when no estimate provided', () async {
+      final fakeManager = FakeLlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: fakeManager,
+        prepBudgetService: neverAllowBudget, // denies everything
+      );
+
+      var ran = false;
+      // Zero estimated tokens → budget gate skipped entirely.
+      await executor.enqueuePrepTool(
+        'background task with no estimate',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+        estimatedInputTokens: 0,
+        estimatedOutputTokens: 0,
+      );
+
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      // Even with a never-allow budget, zero-estimate tasks proceed.
+      expect(fakeManager.lastCreatedTaskFeature, equals('background'));
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Gate priority
+  // ------------------------------------------------------------------
+  group('Gate priority', () {
+    test(
+      'quiet-hours takes precedence over budget drain',
+      () async {
+        var ran = false;
+        final executor = IdleExecutor(
+          shouldDeferForQuietHours: (_) => true, // active
+          prepBudgetService: neverAllowBudget, // also exhausted
+        );
+
+        await executor.enqueue('should defer for quiet hours',
+            () async {
+          ran = true;
+        });
+
+        await executor.processNext();
+
+        expect(ran, isFalse);
+        expect(executor.queue.first.deferredReason,
+            equals(PrepDeferralReason.quietHours));
+        executor.dispose();
+      },
+    );
+
+    test(
+      'system load checked before budget when both apply to heavy task',
+      () async {
+        final monitor = TestSystemMonitor(canRun: false);
+        var ran = false;
+        final executor = IdleExecutor(
+          systemMonitor: monitor,
+          prepBudgetService: neverAllowBudget,
+        );
+
+        await executor.enqueuePrepTool(
+          'heavy task',
+          () async {
+            ran = true;
+            return {'success': true};
+          },
+          requiresHeavy: true,
+          feature: 'embeddings',
+          taskType: 'embeddings',
+          estimatedInputTokens: 5000,
+        );
+
+        await executor.processNext();
+
+        expect(ran, isFalse);
+        expect(executor.queue.first.deferredReason,
+            equals(PrepDeferralReason.systemLoad));
+        executor.dispose();
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // retryDeferredNow
+  // ------------------------------------------------------------------
+  group('retryDeferredNow', () {
+    test(
+      'retried deferred task runs immediately when conditions clear',
+      () async {
+        var ran = false;
+        var isQuietHours = true;
+        final executor = IdleExecutor(
+          shouldDeferForQuietHours: (_) => isQuietHours,
+        );
+
+        await executor.enqueue('queued task', () async {
+          ran = true;
+        });
+
+        // Initially deferred by quiet hours.
+        await executor.processNext();
+        expect(ran, isFalse);
+        expect(executor.queue.first.deferredReason,
+            equals(PrepDeferralReason.quietHours));
+
+        // Clear quiet hours.
+        isQuietHours = false;
+
+        // retryDeferredNow triggers immediate evaluation.
+        await executor.retryDeferredNow();
+
+        expect(ran, isTrue);
+        expect(executor.queue.first.isCompleted, isTrue);
+        executor.dispose();
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // LlmTaskManager integration
+  // ------------------------------------------------------------------
+  group('LlmTaskManager integration', () {
+    test('creates parent task and marks completed', () async {
+      final fakeManager = FakeLlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: fakeManager);
+
+      await executor.enqueuePrepTool(
+        'batch ingestion',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 500,
+      );
+
+      await executor.processNext();
+
+      expect(fakeManager.started, isTrue);
+      expect(fakeManager.lastCompleteTokens, isNotNull);
+      expect(executor.queue.first.isCompleted, isTrue);
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Cancel queued task
+  // ------------------------------------------------------------------
+  group('Cancel queued task', () {
+    test('removes waiting task from queue', () async {
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+
+      await executor.enqueue('cancel me', () async {});
+      expect(executor.queue, hasLength(1));
+
+      final result = executor.cancelQueuedTask(executor.queue.first.id);
+      expect(result, isTrue);
+      expect(executor.queue, isEmpty);
+      executor.dispose();
+    });
+
+    test('cannot cancel running task', () async {
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => false,
+      );
+
+      var executing = false;
+      await executor.enqueue('running task', () async {
+        executing = true;
+        await Future.delayed(const Duration(seconds: 2));
+      });
+
+      // Let processNext pick it up.
+      await executor.processNext();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(executing, isTrue);
+      // Now try to cancel — should fail because task is running.
+      if (executor.queue.isNotEmpty && executor.queue.first.isRunning) {
+        expect(executor.cancelQueuedTask(executor.queue.first.id), isFalse);
+      }
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Queue management
+  // ------------------------------------------------------------------
+  group('Queue management', () {
+    test('evicts oldest when queue exceeds max length', () async {
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueue('task $i', () async {});
+      }
+
+      // Should cap at ~50 items.
+      expect(executor.queue.length, lessThanOrEqualTo(56));
+      // Oldest tasks removed.
+      expect(executor.queue.first.description, startsWith('task '));
+      // Later items remain.
+      expect(executor.queue.last.description, equals('task 54'));
+      executor.dispose();
+    });
+
+    test('removeTasksWhere removes matching tasks', () async {
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+
+      await executor.enqueue('keep me', () async {});
+      await executor.enqueue('remove me', () async {});
+
+      executor.removeTasksWhere((t) => t.description == 'remove me');
+      expect(executor.queue, hasLength(1));
+      expect(executor.queue.first.description, 'keep me');
       executor.dispose();
     });
   });
@@ -3457,6 +4869,384 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor single-owner prep reservation (#3442)', () {
+    test('prep tool through the executor reserves its estimate once and releases it', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      int? reservedDuringRun;
+      await executor.enqueuePrepTool(
+        'pdf ingestion through executor',
+        () async {
+          // This is what the prep tools do: adopt the enclosing lease.
+          final lease = reservePrepBudget(
+            budget,
+            PrepCategory.pdfIngestion,
+            10000,
+          );
+          expect(lease, isNotNull);
+          reservedDuringRun = budget.reservations
+              .reservedFor(PrepCategory.pdfIngestion.taskTypeKey);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      // Let the executor's finally-release settle.
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        reservedDuringRun,
+        10000,
+        reason: 'executor and tool must not reserve the same estimate twice',
+      );
+      expect(
+        budget.reservations.reservedFor('pdf_ingestion'),
+        0,
+        reason: 'the lease must be released when the run completes',
+      );
+
+      executor.dispose();
+    });
+
+    test('a prep run with a metered child grows the category total once (#3442)', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        prepBudgetService: budget,
+        usageMeter: meter,
+      );
+      final tool = _MeteringPrepTool(manager);
+
+      await executor.enqueuePrepTool(
+        'metered prep through executor',
+        () async {
+          final result = await tool.run(() async {
+            final childId = manager.createTask(
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              taskType: 'pdf_ingestion',
+            );
+            manager.startTask(childId);
+            meter.recordUsage(
+              id: childId,
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              inputTokens: 60,
+              outputTokens: 40,
+              taskType: 'pdf_ingestion',
+            );
+            manager.completeTask(childId, tokensUsed: 100);
+          });
+          expect(result.isSuccess, isTrue);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 60,
+        estimatedOutputTokens: 40,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        meter.getTotalTokensPerTaskType()['pdf_ingestion'],
+        100,
+        reason: 'the aggregated parent must not be booked as fresh meter '
+            'usage on top of its metered children',
+      );
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor portal cancellation of running prep (#3846)', () {
+    test(
+      'cancel ends the run, keeps the parent cancelled and frees the executor',
+      () async {
+        final manager = LlmTaskManager();
+        final executor = IdleExecutor(llmTaskManager: manager);
+        final workStarted = Completer<void>();
+        final gate = Completer<void>();
+
+        await executor.enqueuePrepTool(
+          'long prep cancelled from the portal',
+          () async {
+            workStarted.complete();
+            await gate.future;
+            return {'success': true};
+          },
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+        await workStarted.future;
+        final parent = manager.tasks.single;
+        expect(parent.status, LlmTaskStatus.running);
+
+        manager.cancelTask(parent.id);
+        await pumpEventQueue();
+
+        // The cancelled run is terminal and its row was never flipped to done.
+        expect(executor.queue.single.isCompleted, isTrue);
+        expect(manager.tasks.single.status, LlmTaskStatus.cancelled);
+        expect(manager.tasks.single.tokensUsed, 0);
+
+        // The executor no longer waits on the abandoned closure: the next prep
+        // task runs while the first one is still blocked on its gate.
+        var secondRan = false;
+        await executor.enqueue('next prep', () async {
+          secondRan = true;
+        });
+        expect(secondRan, isTrue);
+        expect(gate.isCompleted, isFalse);
+
+        gate.complete();
+        await pumpEventQueue();
+        executor.dispose();
+      },
+    );
+
+    test('cancel aborts this run\'s in-flight child LLM task', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final childReady = Completer<Completer<void>>();
+
+      await executor.enqueuePrepTool(
+        'prep with an in-flight child call',
+        () async {
+          final childId = manager.createTask(
+            feature: 'tutor_chat',
+            modelId: 'gpt-4o',
+            taskType: 'tutor_chat',
+          );
+          final childCancel = manager.registerCancelCompleter(childId)!;
+          manager.startTask(childId);
+          childReady.complete(childCancel);
+          // Simulates LlmService._withCancellation: the call aborts when the
+          // child's cancel completer completes.
+          await childCancel.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final childCancel = await childReady.future;
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      manager.cancelTask(parent.id);
+      await pumpEventQueue();
+
+      expect(
+        childCancel.isCompleted,
+        isTrue,
+        reason: 'child calls must abort through their registered completer',
+      );
+      expect(
+        manager.tasks.where((t) => t.id != parent.id).single.status,
+        LlmTaskStatus.cancelled,
+      );
+      executor.dispose();
+    });
+
+    test(
+      'a run cancelled just before aggregation records no new usage',
+      () async {
+        final meter = LlmUsageMeter();
+        final manager = LlmTaskManager();
+        final executor = IdleExecutor(
+          llmTaskManager: manager,
+          usageMeter: meter,
+        );
+        late String parentId;
+
+        await executor.enqueuePrepTool(
+          'prep cancelled at its last await',
+          () async {
+            parentId = manager.tasks
+                .firstWhere((t) => t.status == LlmTaskStatus.running)
+                .id;
+            // A child call that spent tokens but never reached the meter.
+            final childId = manager.createTask(
+              feature: 'pdf_ingestion',
+              modelId: 'gpt-4o-mini',
+              taskType: 'classification',
+            );
+            manager.startTask(childId);
+            manager.completeTask(
+              childId,
+              tokensUsed: 600,
+              estimatedCost: 0.001,
+            );
+            // The student cancels right as the closure returns.
+            manager.cancelTask(parentId);
+            return {'success': true};
+          },
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+        await pumpEventQueue();
+
+        final parent = manager.tasks.firstWhere((t) => t.id == parentId);
+        expect(parent.status, LlmTaskStatus.cancelled);
+        expect(
+          parent.tokensUsed,
+          0,
+          reason: 'no completion may run on a cancelled parent',
+        );
+        expect(
+          meter.getTotalTokensPerTaskType(),
+          isEmpty,
+          reason: 'a cancelled run must not keep accruing usage',
+        );
+        executor.dispose();
+      },
+    );
+
+    test('a task cancelled before it starts never runs the closure', () async {
+      final manager = _CancelOnCreateTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      var ran = false;
+
+      await executor.enqueue('prep cancelled at creation', () async {
+        ran = true;
+      });
+      await pumpEventQueue();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isTrue);
+      expect(manager.tasks.single.status, LlmTaskStatus.cancelled);
+      executor.dispose();
+    });
+
+    test('cancel aborts only this run\'s children, not foreground work', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final childReady = Completer<String>();
+      final gate = Completer<void>();
+
+      await executor.enqueuePrepTool(
+        'prep with a concurrent foreground call',
+        () async {
+          final childId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'gpt-4o-mini',
+            taskType: 'background',
+          );
+          manager.startTask(childId);
+          childReady.complete(childId);
+          await gate.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final childId = await childReady.future;
+      // Foreground tutor call: its own session, created outside the prep zone.
+      final foregroundId = manager.createTask(
+        feature: 'tutor_chat',
+        modelId: 'gpt-4o',
+        taskType: 'tutor_chat',
+        sessionId: 'lesson_456',
+      );
+      manager.startTask(foregroundId);
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      manager.cancelTask(parent.id);
+      await pumpEventQueue();
+
+      expect(manager.isCancelled(childId), isTrue);
+      expect(
+        manager.isCancelled(foregroundId),
+        isFalse,
+        reason: 'concurrent foreground calls must not be aborted',
+      );
+      expect(
+        manager.tasks.firstWhere((t) => t.id == foregroundId).status,
+        LlmTaskStatus.running,
+      );
+
+      gate.complete();
+      await pumpEventQueue();
+      executor.dispose();
+    });
+
+    test('cancel of a running task notifies durable-owner handlers', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final handled = <IdleTask>[];
+      executor.addTaskCancellationHandler(handled.add);
+      final started = Completer<void>();
+      final gate = Completer<void>();
+
+      await executor.enqueue('running owned prep', () async {
+        started.complete();
+        await gate.future;
+      });
+      await started.future;
+      manager.cancelTask(manager.tasks.single.id);
+      await pumpEventQueue();
+
+      expect(handled.map((t) => t.description), [
+        'running owned prep',
+      ], reason: 'the durable owner must learn about the cancel');
+
+      gate.complete();
+      await pumpEventQueue();
+      executor.dispose();
+    });
+  });
+}
+
+/// Hand-written [LlmTaskManager] fake that cancels every task it creates,
+/// reproducing the portal-cancel race between task creation and cancel
+/// completer registration (#3846).
+class _CancelOnCreateTaskManager extends LlmTaskManager {
+  @override
+  String createTask({
+    required String feature,
+    required String modelId,
+    String? description,
+    String? taskType,
+    String? sessionId,
+    String? parentTaskId,
+    String? sourceId,
+  }) {
+    final id = super.createTask(
+      feature: feature,
+      modelId: modelId,
+      description: description,
+      taskType: taskType,
+      sessionId: sessionId,
+      parentTaskId: parentTaskId,
+      sourceId: sourceId,
+    );
+    cancelTask(id);
+    return id;
+  }
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
@@ -3539,6 +5329,198 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
       canSpendValue ? super.tryReserve(category, tokens) : null;
 }
 
+// ---------------------------------------------------------------------------
+// Fakes — LlmTaskManager
+// ---------------------------------------------------------------------------
+
+class FakeLlmTaskManager extends LlmTaskManager {
+  bool started = false;
+  String? lastCreatedTaskFeature;
+  Map<String, int>? lastCompleteTokens;
+  double? lastCompleteCost;
+
+  @override
+  String createTask({
+    required String feature,
+    required String modelId,
+    String? parentTaskId,
+    String? description,
+    String? taskType,
+    String? sessionId,
+    String? sourceId,
+  }) {
+    lastCreatedTaskFeature = feature;
+    return 'fake_${++_createCounter}';
+  }
+
+  int _createCounter = 0;
+
+  @override
+  void startTask(String taskId) {
+    started = true;
+    super.startTask(taskId);
+  }
+
+  @override
+  void completeTask(String taskId,
+      {int tokensUsed = 0, double estimatedCost = 0.0}) {
+    lastCompleteTokens ??= {};
+    lastCompleteTokens![taskId] = tokensUsed;
+    lastCompleteCost = estimatedCost;
+    super.completeTask(taskId,
+        tokensUsed: tokensUsed, estimatedCost: estimatedCost);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fakes — SystemMonitorService
+// ---------------------------------------------------------------------------
+
+/// Configurable fake [SystemMonitorService].
+class TestSystemMonitor extends SystemMonitorService {
+  bool _canRun = true;
+  int batteryLevelVal = -1;
+  bool chargingVal = false;
+  double cpuLoadVal = -1;
+  bool batterySaverVal = false;
+
+  TestSystemMonitor({bool canRun = true}) : _canRun = canRun;
+
+  set canRunHeavyPrepNow(bool v) => _canRun = v;
+
+  @override
+  bool get canRunHeavyPrepNow => _canRun;
+
+  @override
+  int get batteryLevel => batteryLevelVal;
+
+  @override
+  bool get isCharging => chargingVal;
+
+  @override
+  double get cpuLoad => cpuLoadVal;
+
+  @override
+  bool get isBatterySaver => batterySaverVal;
+
+  @override
+  String? get networkType => null;
+}
+
+// ---------------------------------------------------------------------------
+// Fakes — PrepBudgetService / meter
+// ---------------------------------------------------------------------------
+
+/// Minimal fake meter that returns a fixed per-task-type map.
+/// Extends (not implements) [LlmUsageMeter] because the meter is now a
+/// [ChangeNotifier] (#992).
+class _FakeMeter extends LlmUsageMeter {
+  final Map<String, int> _spend;
+  _FakeMeter(this._spend);
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => _spend;
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) => _spend;
+
+  @override
+  Map<String, double> getTotalCostPerTaskType() => const {};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) => const {};
+
+  @override
+  int getTotalTokens() => _spend.values.fold(0, (a, b) => a + b);
+
+  @override
+  double getTotalCost() => 0.0;
+
+  @override
+  Map<String, int> getTotalTokensPerFeature() => {};
+
+  @override
+  Map<String, double> getTotalCostPerFeature() => {};
+
+  @override
+  Future<void> get persistenceComplete => Future.value();
+
+  @override
+  List<LlmUsageRecord> getRecords(
+          {String? feature, int? limit, String? sessionId}) =>
+      [];
+
+  @override
+  LlmUsageRecord recordUsage(
+      {required String id,
+      required String feature,
+      required String modelId,
+      required int inputTokens,
+      required int outputTokens,
+      bool success = true,
+      String? taskType,
+      String? sessionId,
+      DateTime? timestamp}) =>
+      throw UnimplementedError();
+
+  @override
+  void clear() {}
+
+  @override
+  List<LlmUsageRecord> getRecordsBySession(String sessionId) => [];
+}
+
+/// Always allows spend. Uses default budget so the class satisfies
+/// PrepBudgetService's requirement for a non-null [budget] field.
+class _AlwaysAllowBudget extends PrepBudgetService {
+  _AlwaysAllowBudget() : super(meter: _FakeMeter({}));
+
+  @override
+  bool canSpend(PrepCategory category, int tokens) => true;
+}
+
+/// Never allows spend.
+class _NeverAllowBudget extends PrepBudgetService {
+  _NeverAllowBudget() : super(meter: _FakeMeter({}));
+
+  @override
+  bool canSpend(PrepCategory category, int tokens) => false;
+}
+
+// Reusable singleton instances — avoids passing function refs where PrepBudgetService? is expected.
+final alwaysAllowBudget = _AlwaysAllowBudget();
+final neverAllowBudget = _NeverAllowBudget();
+
+
+
+/// Records which category the executor charges a task to, so tests can prove a
+/// task is resolved to the right prep bucket (#2213). The category is observed
+/// both at the pre-run cap check (#2213 gate) and at the atomic reservation
+/// (issue #1933), whichever the current deferral architecture consults.
+class RecordingFakePrepBudgetService extends MutableFakePrepBudgetService {
+  final List<PrepCategory> checkedCategories = [];
+
+  RecordingFakePrepBudgetService({
+    required super.meter,
+    super.canSpendValue,
+  });
+
+  @override
+  bool canSpend(PrepCategory category, int tokens) {
+    checkedCategories.add(category);
+    return super.canSpend(category, tokens);
+  }
+
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) {
+    checkedCategories.add(category);
+    return super.tryReserve(category, tokens);
+  }
+}
+
 /// Hand-written fake Hive box whose first `put` after [armGate] blocks
 /// until [releaseGate], letting a test mutate the live queue deterministically
 /// while a save is in flight (issue #1037). Records every operation in [ops]
@@ -3592,6 +5574,70 @@ class _GatedFakeBox implements Box<dynamic> {
       await _putGate.future;
     }
     storage[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Minimal [PrepTool] exercising the real [PrepTool.runPrepTask] settlement
+/// path inside an IdleExecutor run (meter bridge test for #3442).
+class _MeteringPrepTool extends PrepTool {
+  _MeteringPrepTool(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  Future<Result<void>> run(Future<void> Function() body) => runPrepTask(
+        taskManager: taskManager,
+        feature: 'pdf_ingestion',
+        modelId: 'test_model',
+        body: () async {
+          await body();
+          return Result.success(null);
+        },
+      );
+
+  @override
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 60, output: 40);
+
+  @override
+  PrepCpuClass get cpuClass => PrepCpuClass.heavy;
+
+  @override
+  PrepCategory get prepCategory => PrepCategory.pdfIngestion;
+
+  @override
+  String get name => 'metering_prep';
+
+  @override
+  String get description => 'Metering preparation';
+
+  @override
+  Map<String, dynamic> get parameters => const {};
+
+  @override
+  Future<void> execute(Map<String, dynamic> args) async {}
+}
+
+/// Hand-written [Box] whose writes always fail, so persistence-failure paths
+/// can be exercised without corrupting real Hive storage (issue #1643).
+class _ThrowingPutBox implements Box<dynamic> {
+  int putAttempts = 0;
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Future<int> clear() async => 0;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putAttempts++;
+    throw HiveError('simulated disk failure');
   }
 
   @override

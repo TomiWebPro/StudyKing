@@ -1,4 +1,5 @@
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
@@ -21,7 +22,7 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
       subjectId: fields[3] as String,
       front: fields[4] as String,
       back: fields[5] as String,
-      tags: (fields[6] as List?)?.cast<String>() ?? [],
+      tags: AdapterDecodeUtils.filterTypedList<String>(fields[6], context: 'Flashcard.tags'),
       createdAt: fields[7] as DateTime,
       updatedAt: fields[8] as DateTime,
       nextReview: fields[9] as DateTime?,
@@ -119,8 +120,8 @@ class ConceptMapAdapter extends TypeAdapter<ConceptMap> {
       topicId: fields[2] as String,
       subjectId: fields[3] as String,
       title: fields[4] as String,
-      nodes: (fields[5] as List?)?.cast<ConceptNode>() ?? [],
-      edges: (fields[6] as List?)?.cast<ConceptEdge>() ?? [],
+      nodes: AdapterDecodeUtils.filterTypedList<ConceptNode>(fields[5], context: 'ConceptMap.nodes'),
+      edges: AdapterDecodeUtils.filterTypedList<ConceptEdge>(fields[6], context: 'ConceptMap.edges'),
       createdAt: fields[7] as DateTime,
     );
   }

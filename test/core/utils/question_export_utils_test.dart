@@ -138,11 +138,29 @@ void main() {
       expect(lines[2], contains('q_ai_2'));
     });
 
+    test('buildCsv appends srDataJson as an escaped trailing column', () {
+      final question = Question(
+        id: 'q_sr_1',
+        text: 'SR question',
+        type: QuestionType.singleChoice,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        srDataJson: '{"repetitions":2,"easeFactor":2.5}',
+        nextReview: DateTime(2026, 6, 1),
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 5, 20),
+      );
+      final lines = QuestionExportUtils.buildCsv([question]).trim().split('\n');
+      expect(lines[0].split(',').last, 'srDataJson');
+      expect(lines[1], endsWith(',"{""repetitions"":2,""easeFactor"":2.5}"'));
+    });
+
     test('buildCsv serializes timestamps as explicit UTC (Z)', () {
       final csv = QuestionExportUtils.buildCsv([sampleQuestion]);
       final row = parseCsvRow(csv.trim().split('\n')[1]);
-      // nextReview, createdAt and updatedAt are the last three columns.
-      final timestamps = row.sublist(row.length - 3);
+      // nextReview, createdAt and updatedAt precede the trailing srDataJson
+      // column (#3426).
+      final timestamps = row.sublist(row.length - 4, row.length - 1);
       expect(timestamps, hasLength(3));
       for (final ts in timestamps) {
         expect(ts, endsWith('Z'), reason: 'offsetless export timestamp: $ts');

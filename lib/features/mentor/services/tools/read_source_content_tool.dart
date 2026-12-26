@@ -89,12 +89,14 @@ class ReadSourceContentTool extends AgentTool {
   /// Lists the current student's ingested sources with bounded metadata so the
   /// agent can decide which source to open.
   Future<Map<String, dynamic>> _listSources() async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) {
-      return {'error': 'Unable to resolve studentId'};
-    }
+    // A failed/empty student id is an error, never a query id.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
 
-    final result = await _sourceRepo.getByStudent(studentId);
+    final result = await _sourceRepo.getByStudent(studentId!);
     if (result.isFailure) {
       _logger.w('Failed to load sources for student $studentId', result.error);
       return {
@@ -120,14 +122,15 @@ class ReadSourceContentTool extends AgentTool {
   ) async {
     // `sourceId` is untrusted LLM-supplied JSON. Scope the read to the
     // current student exactly like list mode (#1046): a source owned by
-    // another student (or by nobody, e.g. a legacy empty studentId, or
-    // when no student can be resolved) is indistinguishable from a
-    // missing source, so ids cannot be probed across students.
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.normalized.isEmpty) {
-      _logger.w('Source not found: $sourceId (no current student resolved)');
-      return {'error': 'Source not found: $sourceId'};
-    }
+    // another student (or by nobody, e.g. a legacy empty studentId) is
+    // indistinguishable from a missing source, so ids cannot be probed
+    // across students. A failed student-id read is a read error, not a
+    // missing source.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
 
     final result = await _sourceRepo.get(sourceId);
     if (result.isFailure || result.data == null) {
@@ -136,7 +139,7 @@ class ReadSourceContentTool extends AgentTool {
     }
 
     final source = result.data!;
-    if (source.studentId.normalized != studentId.normalized) {
+    if (source.studentId.normalized != studentId!.normalized) {
       _logger.w('Source not found: $sourceId (not owned by current student)');
       return {'error': 'Source not found: $sourceId'};
     }

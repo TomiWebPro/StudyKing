@@ -79,6 +79,15 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
+  "maxDays": "Enter at most {max} days",
+  "@maxDays": {
+    "description": "Validation error when the requested plan length exceeds the maximum",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "hoursHelper": "Hours each day (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"
@@ -379,10 +388,6 @@
       }
     }
   },
-  "comingSoon": "Coming soon",
-  "@comingSoon": {
-    "description": "Label for unavailable features"
-  },
   "spacedRepetition": "Spaced Repetition",
   "@spacedRepetition": {
     "description": "Spaced repetition mode title"
@@ -458,6 +463,18 @@
   "topicSelectionComingSoon": "Topic selection coming soon!",
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
+  },
+  "createQuestionsFirst": "No questions yet. Create some first.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Topics studied",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
+  "noAnswersForWeakAreas": "Answer a few questions first, then your weak areas can be found.",
+  "@noAnswersForWeakAreas": {
+    "description": "Shown instead of weak areas while no question has been answered yet"
   },
   "noWeakAreasFound": "No weak areas found. Keep up the great work!",
   "@noWeakAreasFound": {
@@ -736,6 +753,38 @@
   "colorBlueGrey": "Blue Grey",
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
+  },
+  "colorBlack": "Black",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Red",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Brown",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Grey",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "colorDefaultInk": "Default ink",
+  "@colorDefaultInk": {
+    "description": "Color label for the default drawing ink (matches the canvas text colour)"
+  },
+  "strokeWidthThin": "Thin stroke",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Medium stroke",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Thick stroke",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
   },
   "profile": "Profile",
   "@profile": {
@@ -1080,6 +1129,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "Cannot retry this task — only failed tasks can be retried",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "Are you sure you want to sign out?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"
@@ -1135,6 +1188,32 @@
   "backupAndRestore": "Backup & Restore",
   "@backupAndRestore": {
     "description": "Section title for backup & restore in settings"
+  },
+  "storageRecoveryNeeded": "Some study records could not be read during the storage upgrade",
+  "@storageRecoveryNeeded": {
+    "description": "Title of the quarantine warning tile in settings"
+  },
+  "storageRecoveryDescription": "{count, plural, =1{1 record was preserved safely in encrypted quarantine.} other{{count} records were preserved safely in encrypted quarantine.}}",
+  "@storageRecoveryDescription": {
+    "description": "Subtitle of the quarantine warning tile, with the number of preserved records",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "storageRecoveryComplete": "All preserved records were recovered.",
+  "@storageRecoveryComplete": {
+    "description": "Snackbar when every quarantined record was moved back into its box"
+  },
+  "storageRecoveryPartial": "{count, plural, =0{The records could not be recovered yet and stay in quarantine.} =1{1 record was recovered; the rest stay in quarantine.} other{{count} records were recovered; the rest stay in quarantine.}}",
+  "@storageRecoveryPartial": {
+    "description": "Snackbar when only some quarantined records could be recovered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "backupAndRestoreTooltip": "Backup & Restore",
   "@backupAndRestoreTooltip": {
@@ -1205,6 +1284,15 @@
   "importNothingRestored": "Nothing was restored: every selected record was skipped.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importSkippedBoxes": "Left untouched because records were skipped: {boxes}",
+  "@importSkippedBoxes": {
+    "description": "Lists the backup boxes a restore did not overwrite because some of their records were skipped",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
   },
   "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
   "@importRestoredWithMigrationError": {
@@ -1782,6 +1870,14 @@
   "@quickGuideIsThinking": {
     "description": "Status indicator when AI is thinking"
   },
+  "assistantResponding": "Assistant is responding",
+  "@assistantResponding": {
+    "description": "Screen-reader status while an AI reply streams into the chat"
+  },
+  "assistantResponseComplete": "Response complete",
+  "@assistantResponseComplete": {
+    "description": "Screen-reader announcement once an AI reply has finished streaming"
+  },
   "suggestedPrompts": "Suggested prompts",
   "@suggestedPrompts": {
     "description": "Label for suggested prompt chips"
@@ -1810,10 +1906,6 @@
   "@addAnswerBeforeSubmitting": {
     "description": "Error message when answer is empty"
   },
-  "nextQuestion": "Next Question",
-  "@nextQuestion": {
-    "description": "Button label for next question"
-  },
   "type": "Type",
   "@type": {
     "description": "Label for type field"
@@ -1825,6 +1917,15 @@
   "syllabusLabel": "Syllabus",
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
+  },
+  "subjectSyllabus": "{subject} syllabus",
+  "@subjectSyllabus": {
+    "description": "Title of the syllabus progress card, combining the subject name with the syllabus label",
+    "placeholders": {
+      "subject": {
+        "type": "String"
+      }
+    }
   },
   "textbookLabel": "Textbook",
   "@textbookLabel": {
@@ -1862,10 +1963,6 @@
   "@typeYourAnswerHere": {
     "description": "Hint text for text answer input"
   },
-  "writeYourEssayAnswer": "Write your essay answer...",
-  "@writeYourEssayAnswer": {
-    "description": "Hint text for essay answer input"
-  },
   "questionTypeNotSupported": "This question type is not yet supported in this view.",
   "@questionTypeNotSupported": {
     "description": "Message for unsupported question types"
@@ -1893,10 +1990,6 @@
   "diagram": "Diagram",
   "@diagram": {
     "description": "Label for diagram question type"
-  },
-  "graphQuestion": "Graph",
-  "@graphQuestion": {
-    "description": "Label for graph question type"
   },
   "stepByStep": "Step-by-Step",
   "@stepByStep": {
@@ -2035,6 +2128,14 @@
   "apiKeyHint": "sk-or-v1-...",
   "@apiKeyHint": {
     "description": "Hint text for API key input"
+  },
+  "openAiApiKeyHint": "sk-...",
+  "@openAiApiKeyHint": {
+    "description": "API key field hint for the OpenAI provider"
+  },
+  "openCodeGoApiKeyHint": "oc_sk_...",
+  "@openCodeGoApiKeyHint": {
+    "description": "API key field hint for the OpenCode Go provider"
   },
   "apiBaseUrlHint": "https://openrouter.ai/api/v1",
   "@apiBaseUrlHint": {
@@ -2361,7 +2462,7 @@
       }
     }
   },
-  "weakAreasAccuracy": "Weak Areas (Accuracy < 60%)",
+  "weakAreasAccuracy": "Weak Areas (Accuracy < 70%)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },
@@ -2433,6 +2534,10 @@
         "type": "String"
       }
     }
+  },
+  "studentIdUnavailable": "Could not load your student profile. Please try again.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
   },
   "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
   "@selectedFilesCount": {
@@ -2638,7 +2743,7 @@
   },
   "dismiss": "Dismiss",
   "@dismiss": {
-    "description": "Button to dismiss a nudge"
+    "description": "Button to dismiss a nudge or a stale session"
   },
   "voiceInput": "Voice Input",
   "@voiceInput": {
@@ -2669,6 +2774,10 @@
         "type": "String"
       }
     }
+  },
+  "masteryChangesUnavailable": "Mastery changes unavailable for this session",
+  "@masteryChangesUnavailable": {
+    "description": "Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported"
   },
   "avgSession": "Avg Session",
   "@avgSession": {
@@ -2908,6 +3017,14 @@
   "@reviewMistakes": {
     "description": "Title for mistake review section"
   },
+  "reviewPendingMistakes": "Review Pending Mistakes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Re-practice mistakes from earlier sessions",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
+  },
   "reviewMistakesDescription": "Review {count} mistakes from this session",
   "@reviewMistakesDescription": {
     "description": "Description for mistake review",
@@ -3109,7 +3226,7 @@
   "@aboutApplicationName": {
     "description": "Application name for About dialog"
   },
-  "aboutVersion": "v1.0.0",
+  "aboutVersion": "Version unavailable",
   "@aboutVersion": {
     "description": "Application version for About dialog"
   },
@@ -3159,10 +3276,6 @@
       }
     }
   },
-  "questionTypeDefault": "Question",
-  "@questionTypeDefault": {
-    "description": "Default label for unknown question type"
-  },
   "durationSeparator": " ",
   "@durationSeparator": {
     "description": "Separator between duration parts"
@@ -3171,6 +3284,29 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Experimental Mode",
+  "experimentalModeDescription": "Try interface ideas that are still in progress. Your study data is not affected.",
+  "interfaceStyle": "Interface Style",
+  "interfaceStyleStandard": "Standard",
+  "interfaceStyleStandardDescription": "The regular StudyKing look",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Rain, film grain and a clock tower",
+  "interfaceStyle2077": "2077",
+  "interfaceStyle2077Description": "A city at the window, light on the desk",
+  "cityArrivalCaption": "Time is running forward",
+  "cityCoverDue": "{count, plural, =1{review is due} other{reviews are due}}",
+  "@cityCoverDue": {
+    "description": "Stands under a very large number, the reviews that are due",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cityCoverClear": "Nothing is due",
+  "cityCoverClearNote": "Practice something new, or go back to a topic you like.",
+  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the other styles.",
+  "interfaceStyleReplay": "Replay the opening",
+  "archiveRewindCaption": "The rain is going back up",
+  "archiveCoverTitle": "Before the rain stops",
   "highContrastMode": "High Contrast Mode",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -3327,6 +3463,24 @@
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
   },
+  "accuracyTrendSummary": "Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.",
+  "@accuracyTrendSummary": {
+    "description": "Screen-reader summary of the accuracy trend sparkline",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "correct": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
   "loadingSyllabusProgress": "Loading syllabus progress...",
   "@loadingSyllabusProgress": {
     "description": "Loading text shown while syllabus progress is being fetched"
@@ -3452,6 +3606,38 @@
         "type": "int"
       }
     }
+  },
+  "subjectDue": "Due",
+  "@subjectDue": {
+    "description": "Label of the number of questions due in a subject"
+  },
+  "subjectLastStudied": "Last studied",
+  "@subjectLastStudied": {
+    "description": "Label of the day a subject was studied last"
+  },
+  "mentorAskNext": "What should I study next?",
+  "@mentorAskNext": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskWeek": "Plan my week",
+  "@mentorAskWeek": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskProgress": "How am I doing?",
+  "@mentorAskProgress": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMove": "Move one of my lessons",
+  "@mentorAskMove": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskGoal": "Set a goal for this term",
+  "@mentorAskGoal": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMotivation": "Cheer me on",
+  "@mentorAskMotivation": {
+    "description": "Something a student may ask the mentor, in the student's words"
   },
   "mentorWelcomeBody": "I can help with:\n• Scheduling and rescheduling lessons\n• Reviewing your study progress\n• Planning long-term study goals\n• Motivation and encouragement\n• Deciding what to study next\n\nHow can I help you today?",
   "@mentorWelcomeBody": {
@@ -4015,6 +4201,10 @@
       }
     }
   },
+  "markschemeSteps": "Marking steps",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "All {count} steps identified correctly!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
@@ -4063,6 +4253,14 @@
   "refreshStats": "Refresh stats",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "Focus session storage is unavailable",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Your practice results can't be saved right now. Check the device storage and try again.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "errorStartingSession": "Error starting session: {error}",
   "@errorStartingSession": {
@@ -4505,6 +4703,10 @@
   "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
@@ -5203,6 +5405,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nothing to redistribute",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Study pace",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Study pace adjusted successfully",
@@ -5244,6 +5450,14 @@
   "calendar": "Calendar",
   "@calendar": {
     "description": "Tab label for calendar view"
+  },
+  "calendarRestDay": "Rest day",
+  "@calendarRestDay": {
+    "description": "Day-cell semantics suffix for a rest day in the planner calendar"
+  },
+  "calendarMilestoneDeadline": "Milestone deadline",
+  "@calendarMilestoneDeadline": {
+    "description": "Day-cell semantics suffix for a day with a roadmap milestone deadline"
   },
   "redistribute": "Redistribute",
   "@redistribute": {
@@ -5463,6 +5677,14 @@
   "localeEs": "Español",
   "@localeEs": {
     "description": "Label for Spanish language option"
+  },
+  "localeZh": "简体中文",
+  "@localeZh": {
+    "description": "Label for the Simplified Chinese language option, in Chinese in every language"
+  },
+  "localeDe": "Deutsch",
+  "@localeDe": {
+    "description": "Label for the German language option, in German in every language"
   },
   "welcomeToStudyKing": "Welcome to StudyKing",
   "@welcomeToStudyKing": {
@@ -5687,9 +5909,16 @@
       "days": { "type": "int" }
     }
   },
-  "welcomeBackDays": "Welcome back! You've been away for {days} days.",
+  "welcomeBackDays": "Welcome back! You've been away for {days, plural, =1{1 day} other{{days} days}}.",
   "@welcomeBackDays": {
     "description": "Welcome back message after absence",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
+  "welcomeBackExtendedDays": "Welcome back! It's been {days} days - let's start with one short, focused session.",
+  "@welcomeBackExtendedDays": {
+    "description": "Welcome back message after a longer (14+ days) absence",
     "placeholders": {
       "days": { "type": "int" }
     }
@@ -5698,14 +5927,14 @@
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
-  "absenceDetectedBody": "You haven't used StudyKing in {days} days. How would you like to proceed?",
+  "absenceDetectedBody": "You haven't used StudyKing in {days, plural, =1{1 day} other{{days} days}}. How would you like to proceed?",
   "@absenceDetectedBody": {
     "description": "Body for absence detection banner",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "extendPlan": "Extend study plan by {days} days",
+  "extendPlan": "Extend study plan by {days, plural, =1{1 day} other{{days} days}}",
   "@extendPlan": {
     "description": "Button to extend study plan",
     "placeholders": {
@@ -5728,7 +5957,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up bottom sheet"
   },
-  "catchUpDescription": "You were away for {days} days. Choose a catch-up strategy:",
+  "catchUpDescription": "You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:",
   "@catchUpDescription": {
     "description": "Description for catch-up bottom sheet",
     "placeholders": {
@@ -5739,14 +5968,14 @@
   "@catchUpRedistribute": {
     "description": "Redistribute workload option in catch-up sheet"
   },
-  "catchUpExtend": "Extend plan by {days} days",
+  "catchUpExtend": "Extend plan by {days, plural, =1{1 day} other{{days} days}}",
   "@catchUpExtend": {
     "description": "Extend plan option in catch-up sheet",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "planExtended": "Study plan extended by {days} days",
+  "planExtended": "Study plan extended by {days, plural, =1{1 day} other{{days} days}}",
   "@planExtended": {
     "description": "Success message after extending plan",
     "placeholders": {
@@ -5773,6 +6002,10 @@
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
   },
+  "dismissAllMissedConfirm": "Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.",
+  "@dismissAllMissedConfirm": {
+    "description": "Confirmation message before dismissing all missed lessons"
+  },
   "dismissSession": "Dismiss session",
   "@dismissSession": {
     "description": "Row action to dismiss a single stale session"
@@ -5780,10 +6013,6 @@
   "dismissStaleSessionConfirmation": "Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.",
   "@dismissStaleSessionConfirmation": {
     "description": "Confirmation body when dismissing a stale session"
-  },
-  "dismiss": "Dismiss",
-  "@dismiss": {
-    "description": "Affirmative button that dismisses the stale session"
   },
   "keepSession": "Keep session",
   "@keepSession": {
@@ -5899,10 +6128,6 @@
   "toolWellbeingReminderFail": "Failed to set wellbeing reminder. Please try again.",
   "@toolWellbeingReminderFail": {
     "description": "Failure message when setting a wellbeing reminder"
-  },
-  "toolGenerateBlocksFail": "Failed to generate lesson blocks",
-  "@toolGenerateBlocksFail": {
-    "description": "Result message when lesson block generation fails via tool"
   },
   "toolCreatePlanResult": "Plan created for {course} over {days} days",
   "@toolCreatePlanResult": {
@@ -6090,6 +6315,10 @@
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
   },
+  "recapUnavailable": "The recap couldn't be loaded.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
+  },
   "languageInstruction": "IMPORTANT: Respond in the same language as the student (locale: {localeName}). Do not use English unless the student does.",
   "@languageInstruction": {
     "description": "Instruction for LLM to respond in the student's language",
@@ -6266,6 +6495,10 @@
   "@defaultLessonGoal": {
     "description": "Default lesson goal text"
   },
+  "lessonPlanDefaultNotice": "We couldn't tailor this lesson plan, so a standard plan for the topic is being used.",
+  "@lessonPlanDefaultNotice": {
+    "description": "Notice shown when the LLM lesson plan was discarded and the generic default plan is used"
+  },
   "sectionIntroduction": "Introduction",
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
@@ -6410,6 +6643,15 @@
     "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
     "placeholders": {
       "records": {
+        "type": "String"
+      }
+    }
+  },
+  "backupCreatedShareFailed": "Backup saved, but it could not be shared. File: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
         "type": "String"
       }
     }
@@ -6570,6 +6812,47 @@
   "backupBoxDbVersion": "DB Version",
   "@backupBoxDbVersion": {
     "description": "Backup box display name for database version"
+  },
+  "backupBoxBulkIngestionJobs": "Bulk Ingestion",
+  "@backupBoxBulkIngestionJobs": {
+    "description": "Backup box display name for bulk ingestion jobs"
+  },
+  "backupBoxConceptMaps": "Concept Maps",
+  "@backupBoxConceptMaps": {
+    "description": "Backup box display name for concept maps"
+  },
+  "backupBoxFlashcards": "Flashcards",
+  "@backupBoxFlashcards": {
+    "description": "Backup box display name for flashcards"
+  },
+  "backupBoxIdleTasks": "Idle Tasks",
+  "@backupBoxIdleTasks": {
+    "description": "Backup box display name for idle background tasks"
+  },
+  "backupBoxLearningPreferences": "Learning Preferences",
+  "@backupBoxLearningPreferences": {
+    "description": "Backup box display name for learning preferences"
+  },
+  "backupBoxLessonFeedback": "Lesson Feedback",
+  "@backupBoxLessonFeedback": {
+    "description": "Backup box display name for lesson feedback"
+  },
+  "backupBoxLessonRecaps": "Lesson Recaps",
+  "@backupBoxLessonRecaps": {
+    "description": "Backup box display name for lesson recaps"
+  },
+  "backupBoxPlanAdvisorSuggestions": "Plan Advisor Suggestions",
+  "@backupBoxPlanAdvisorSuggestions": {
+    "description": "Backup box display name for plan advisor suggestions"
+  },
+  "backupBoxPlanContext": "Plan Context",
+  "@backupBoxPlanContext": {
+    "description": "Backup box display name for the active plan selection"
+  },
+  "backupBoxChunkEmbeddings": "Chunk Embeddings",
+  "backupBoxStudyGuides": "Study Guides",
+  "@backupBoxStudyGuides": {
+    "description": "Backup box display name for study guides"
   },
   "apiKeyPlaintextWarning": "Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.",
   "@apiKeyPlaintextWarning": {
@@ -6733,6 +7016,10 @@
     "description": "Button to proceed despite warning"
   },
   "focusFirstVisitHelp": "Focus Mode has two modes: Practice (study hub with inline and full practice sessions) and Timer (silent focus timer). Session types (Quick Practice, Spaced Repetition, Weak Areas, Free Focus) affect which questions appear in inline practice. Timer mode is for distraction-free focus without questions. Session stats appear below.",
+  "focusFirstVisitShort": "Study runs a timer, Practice asks questions",
+  "@focusFirstVisitShort": {
+    "description": "The help of focus mode in one short line, before it is opened. Keep it under 34 letters."
+  },
   "@focusFirstVisitHelp": {
     "description": "Help text shown on first visit to focus mode explaining the dual-mode design"
   },
@@ -6819,7 +7106,23 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Add subjects in Settings to track focus by subject.",
+  "wellbeingReminderNotificationTitle": "Wellbeing Reminder",
+  "@wellbeingReminderNotificationTitle": {
+    "description": "Title for wellbeing reminder notifications (bedtime, break, pacing)"
+  },
+  "wellbeingReminderBedtimeBody": "Time to wind down and rest. Tomorrow's study will be easier for it.",
+  "@wellbeingReminderBedtimeBody": {
+    "description": "Body for the bedtime wellbeing reminder notification"
+  },
+  "wellbeingReminderBreakBody": "Take a short break: stretch, hydrate, breathe.",
+  "@wellbeingReminderBreakBody": {
+    "description": "Body for the break wellbeing reminder notification"
+  },
+  "wellbeingReminderPacingBody": "Check your pace. Steady progress beats burnout.",
+  "@wellbeingReminderPacingBody": {
+    "description": "Body for the pacing wellbeing reminder notification"
+  },
+  "addSubjectsForFocusHint": "Add a subject to track focus by subject.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -6924,6 +7227,14 @@
   "allSessions": "All sessions",
   "@allSessions": {
     "description": "Filter label showing all sessions"
+  },
+  "sessionUsageTitle": "Session Usage",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "No metered usage recorded for this session yet.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
   },
   "allSources": "All sources",
   "@allSources": {
@@ -7073,6 +7384,10 @@
   "@reprocess": {
     "description": "Button label to reprocess a source"
   },
+  "sourceProcessingInterrupted": "Processing was interrupted by an app restart. Reprocess this source to continue.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
+  },
   "sourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
   "@sourcesCount": {
     "description": "Label showing number of sources with pluralization",
@@ -7209,10 +7524,6 @@
   "noExtractedText": "No extracted text available",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
-  },
-  "sourceContentSection": "Source Content",
-  "@sourceContentSection": {
-    "description": "Section header for structured source chunks/pages"
   },
   "sourceContentCount": "Source Content ({count})",
   "@sourceContentCount": {
@@ -7694,6 +8005,13 @@
   "@answerOptions": {
     "description": "Label for answer options section"
   },
+  "markOptionCorrect": "Mark option {number} as correct",
+  "@markOptionCorrect": {
+    "description": "Accessible label for an answer key control in the question editor",
+    "placeholders": {
+      "number": { "type": "int" }
+    }
+  },
   "addOption": "Add Option",
   "@addOption": {
     "description": "Button to add an option"
@@ -7722,6 +8040,10 @@
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
   },
+  "includeSensitiveData": "Include sensitive data",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
+  },
   "sensitiveDataWillBeExcluded": "Sensitive data will be excluded. You will need to re-enter your API key after restore.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
@@ -7741,6 +8063,10 @@
   "selectedBoxesWillBeOverwritten": "Selected sections will be completely overwritten.",
   "@selectedBoxesWillBeOverwritten": {
     "description": "Warning about selected sections being overwritten"
+  },
+  "restoreKeepsLocalApiEndpoint": "Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.",
+  "@restoreKeepsLocalApiEndpoint": {
+    "description": "Warning shown when restoring the settings section: the local AI provider/endpoints paired with the stored API key are kept instead of the backup's"
   },
   "autoBackup": "Automatic Backup",
   "@autoBackup": {
@@ -7846,6 +8172,13 @@
   "importFailedWithError": "Import failed: {error}",
   "@importFailedWithError": {
     "description": "Error message for import failure with error detail",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "legacyApiKeysNotPreserved": "The backup was restored, but its legacy API keys could not be saved: {error}",
+  "@legacyApiKeysNotPreserved": {
+    "description": "Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage",
     "placeholders": {
       "error": { "type": "String" }
     }
@@ -8061,7 +8394,7 @@
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
-  "topicCountTemplate": "{count} topics",
+  "topicCountTemplate": "{count, plural, =1{1 topic} other{{count} topics}}",
   "@topicCountTemplate": {
     "description": "Label showing number of topics",
     "placeholders": {
@@ -8120,10 +8453,6 @@
    "@inlinePracticeSubtitle": {
      "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
-    "fullPracticeSubtitle": "Navigate to full practice session screen",
-    "@fullPracticeSubtitle": {
-      "description": "Subtitle for full practice session option in focus mode"
-    },
     "timerOnlyDescription": "Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.",
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
@@ -8216,10 +8545,6 @@
     "fileAttached": "File attached",
     "@fileAttached": {
       "description": "Button label when a file is attached"
-    },
-    "recordAudio": "Record audio",
-    "@recordAudio": {
-      "description": "Semantics label for audio recording button"
     },
     "recordingComplete": "Recording complete",
     "@recordingComplete": {
@@ -8667,21 +8992,9 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "API Key Required",
-    "@apiKeyRequiredForUploadTitle": {
-      "description": "Dialog title when API key is needed for upload"
-    },
-    "apiKeyRequiredForUpload": "You'll need to configure an API key first to upload and process content. Would you like to configure it now?",
-    "@apiKeyRequiredForUpload": {
-      "description": "Dialog message when user tries to upload without API key"
-    },
     "configureApiKey": "Configure API Key",
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
-    },
-    "maybeLater": "Maybe Later",
-    "@maybeLater": {
-      "description": "Button label to postpone an action"
     },
     "recommended": "Recommended",
     "@recommended": {
@@ -8698,6 +9011,14 @@
     "openAiSetupGuide": "Visit platform.openai.com/api-keys → Create new key → Copy here",
     "@openAiSetupGuide": {
       "description": "Setup guide for OpenAI API key"
+    },
+    "openCodeGoSetupGuide": "Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here",
+    "@openCodeGoSetupGuide": {
+      "description": "Setup guide for OpenCode Go API key"
+    },
+    "openCodeGoApiKeyDescription": "Sent to OpenCode Go. Get your key from https://opencode.ai/console",
+    "@openCodeGoApiKeyDescription": {
+      "description": "Description for OpenCode Go API key field"
     },
     "firstPracticeBanner": "First time practicing? Quick Practice is a great place to start!",
     "@firstPracticeBanner": {
@@ -9056,6 +9377,10 @@
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
   },
+  "describeYourGraphAnswer": "Describe your graph answer...",
+  "@describeYourGraphAnswer": {
+    "description": "Hint text for the typed alternative when answering a graph drawing question"
+  },
   "interpretingImage": "Interpreting image…",
   "@interpretingImage": {
     "description": "Status label shown while a student-uploaded image is being interpreted by vision"
@@ -9308,6 +9633,10 @@
       }
     }
   },
+  "pipelineErrorUnexpected": "Something went wrong while processing this upload. Please try again.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
+  },
   "pipelineErrorCancelled": "Processing was cancelled.",
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
@@ -9430,6 +9759,22 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Over budget",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
+  },
   "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
   "@prepBudgetTotalShare": {
     "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
@@ -9547,13 +9892,9 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
-  "noBackgroundJobs": "No background jobs in progress",
-  "@noBackgroundJobs": {
-    "description": "Empty state for the background queue section"
-  },
-  "noFilesSelected": "No files selected",
-  "@noFilesSelected": {
-    "description": "Placeholder when the file list is empty"
+  "bulkQueuePersistenceWarning": "Background jobs can't be saved right now. Queued jobs will not survive a restart.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
   },
   "removeFile": "Remove",
   "@removeFile": {
@@ -9580,10 +9921,6 @@
   "@flashcardShowAnswer": {
     "description": "Button that reveals the back of a flashcard"
   },
-  "flashcardTapToReveal": "Tap the card to reveal the answer",
-  "@flashcardTapToReveal": {
-    "description": "Hint shown on the front of a flashcard before it is revealed"
-  },
   "flashcardAgain": "Again",
   "@flashcardAgain": {
     "description": "Recall grade meaning the student forgot the card"
@@ -9599,6 +9936,20 @@
   "flashcardEasy": "Easy",
   "@flashcardEasy": {
     "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "studyTimeSaved": "{time} saved",
+  "@studyTimeSaved": {
+    "description": "Message after a focus session was ended early; the time counts",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4m 25s"
+      }
+    }
+  },
+  "checkAgain": "Check again",
+  "@checkAgain": {
+    "description": "Button that looks again whether something is due"
   },
   "flashcardNoDue": "No flashcards due right now. Upload material with flashcard generation enabled to build your deck.",
   "@flashcardNoDue": {
@@ -9704,9 +10055,6 @@
     "description": "Hint for the model ID input"
   },
   "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
-  "confirmEndpoint": "Send a test request to this endpoint?",
-  "localHttpWarning": "HTTP sends your study data without encryption. Use only a trusted local network.",
-  "webSessionKeys": "In a browser, API keys are kept only for this session.",
   "acceptableAnswersLabel": "Acceptable answers (comma-separated, optional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
@@ -9860,5 +10208,13 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  },
+  "unknownLlmProvider": "Stored AI provider is not recognized",
+  "@unknownLlmProvider": {
+    "description": "Warning shown when the persisted LLM provider name cannot be decoded"
+  }
 }

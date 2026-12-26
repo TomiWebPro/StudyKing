@@ -943,5 +943,57 @@ void main() {
         )),
       );
     });
+
+    test('uses clockProvider for the today lookup across a DST boundary',
+        () async {
+      // Europe/Berlin spring-forward day (23h): the plan day lookup and
+      // the summary anchor must both come from the injected clock, not
+      // the wall clock.
+      final pinned = DateTime(2026, 3, 29, 12);
+      final service = _FakePlannerService();
+      service.setMetrics({'actualMinutesToday': 30, 'actualQuestionsToday': 5});
+      service.setAdherenceRecords([
+        PlanAdherenceModel(
+            id: 'a1', studentId: 'test-student',
+            date: pinned, adherenceScore: 0.6),
+      ]);
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: pinned,
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 3, 29), dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [], stretchGoalQuestionIds: [],
+            targetQuestions: 20, targetMinutes: 90, focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+            totalQuestions: 20, totalMinutes: 90, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+        recommendations: [],
+      ));
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(pinned)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final today =
+          await container.read(todayAdherenceProvider('test-student').future);
+      final summary =
+          await container.read(adherenceSummaryProvider('test-student').future);
+
+      // The pinned day's plan is resolved (the wall clock would find none).
+      expect(today.plannedMinutes, 90);
+      expect(today.plannedQuestions, 20);
+      expect(today.progress, closeTo(30 / 90, 0.0001));
+      // Both providers agree on the same 'today' anchor.
+      expect(summary.totalDays, 1);
+      expect(summary.currentStreak, 1);
+    });
   });
 }

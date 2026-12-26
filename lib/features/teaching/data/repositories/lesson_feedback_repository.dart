@@ -132,6 +132,9 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
     }, context: 'getByMessage');
   }
 
+  /// All reported feedback across every student. Unscoped by design for
+  /// an explicit global/admin view only (#2818); user-facing providers
+  /// must use [getReportedByStudent] for the active student instead.
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     if (!isOpen) {
       _logger.w('Lesson feedback box unavailable');

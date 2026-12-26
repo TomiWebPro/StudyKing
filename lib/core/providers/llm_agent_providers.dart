@@ -9,6 +9,8 @@ import 'package:studyking/core/providers/idle_executor_providers.dart'
 import 'package:studyking/core/constants/llm_defaults.dart'
     show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -52,7 +54,8 @@ import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.da
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
-    show LlmConfiguration, LlmProvider;
+    show LlmConfiguration;
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -62,18 +65,8 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 /// `baseUrl`. Custom providers have no safe default: an empty string forces
 /// downstream callers (e.g. model listing) to fail closed instead of reusing
 /// the previous endpoint or another provider's host.
-String defaultBaseUrlForProvider(LlmProvider provider) {
-  switch (provider) {
-    case LlmProvider.openRouter:
-      return ApiConfig.openRouterBaseUrlString;
-    case LlmProvider.openAI:
-      return ApiConfig.openAIDefaultUrl;
-    case LlmProvider.ollama:
-      return ApiConfig.ollamaDefaultUrl;
-    case LlmProvider.custom:
-      return '';
-  }
-}
+String defaultBaseUrlForProvider(LlmProvider provider) =>
+    provider.profile.defaultBaseUrl;
 
 /// The provider-scoped LLM configuration resolved by
 /// [ProviderSwitchController.switchProvider].
@@ -114,11 +107,7 @@ class ProviderSwitchController {
   static const _backupPrefix = 'llm_backup_';
 
   /// Endpoints that are provider defaults rather than a user's custom host.
-  static final knownDefaultUrls = [
-    ApiConfig.openRouterBaseUrlString,
-    ApiConfig.ollamaDefaultUrl,
-    ApiConfig.openAIDefaultUrl,
-  ];
+  static final knownDefaultUrls = LlmProviderProfile.knownDefaultUrls;
 
   /// The secure-storage service slot that holds [provider]'s key.
   static String serviceFor(LlmProvider provider, {required bool backup}) =>
@@ -255,7 +244,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final planOrchestrator = ref.watch(planOrchestratorProvider);
-  final studentIdService = StudentIdService.shared;
+  final studentIdService = ref.watch(studentIdServiceProvider);
   final lessonAgentService = ref.watch(lessonAgentServiceProvider);
   final lessonRepository = ref.watch(lessonRepositoryProvider);
   final tutorSessionRepository = ref.watch(tutorSessionRepositoryProvider);
@@ -384,6 +373,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     WellbeingAdjustScheduleTool(
       localeName: localeName,
+      confirmationGate: confirmationGate,
       onAdjust: ({
         required String reminderType,
         required String time,
@@ -439,6 +429,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       plannerService: plannerService,
       localeName: localeName,
       confirmationGate: confirmationGate,
+      // Plan writes made by the mentor must refresh plan-scoped UI
+      // providers (the planner progress card, #2122) just like notifier
+      // actions do.
+      onPlanChanged: () => ref.read(planRevisionProvider.notifier).state++,
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
@@ -473,8 +467,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     // Vision Next-Term §3.1: explicit syllabus focus so the mentor can honor a
     // "switch focus to Math" request from the student and scope subsequent tool
-    // calls. The callback writes to the shared SyllabusFocusService that
-    // MentorContextBuilder reads on the next context rebuild.
+    // calls. The callbacks write to the shared SyllabusFocusService that
+    // MentorContextBuilder reads on the next context rebuild. #2506: the tool
+    // validates subjectId against the student's real SyllabusGoal ids and can
+    // explicitly clear the focus instead of only replacing it.
     SwitchSyllabusFocusTool(
       onFocusChanged: ({
         required String subjectId,
@@ -505,6 +501,21 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
           days: days,
         );
         return Result.success(null);
+      },
+      onClearFocus: () async {
+        focusService.clearFocus();
+        return Result.success(null);
+      },
+      loadSyllabusGoals: () async {
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load the active study plan',
+          );
+        }
+        return Result.success(
+          planResult.data?.syllabusGoals ?? const <SyllabusGoal>[],
+        );
       },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
@@ -670,6 +681,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     GetWeakTopicsTool(
       masteryService: masteryService,
       studentIdService: studentIdService,
+      questionRepo: questionRepo,
     ),
     GetAdherenceTrendsTool(
       orchestrator: planOrchestrator,
@@ -769,6 +781,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final llmService = ref.watch(llmServiceProvider);
   final modelId = ref.watch(mentorModelIdProvider);
   final tools = ref.watch(llmAgentToolsProvider);
+  final confirmationGate = ref.watch(confirmationGateProvider);
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
@@ -781,6 +794,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);
+  final idleExecutor = ref.watch(idleExecutorProvider);
   
   // Vision §4.2: quiet-hours + per-subject opt-in — the shared off-period
   // prep queue (idleExecutorProvider) defers prep tasks when (a) the student
@@ -800,13 +814,21 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
-    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
-    // disposes the previous LlmService (closing its HTTP client) while this
-    // agent turn is still running. Resolve the live service from the container
-    // before every LLM call so the next loop iteration never uses the closed
-    // instance. The container is used instead of this ref because applying the
-    // switch invalidates this very provider mid-turn.
-    llmServiceResolver: () => ref.container.read(llmServiceProvider),
+    // #2168/#3762: a switch_provider tool call rebuilds llmServiceProvider
+    // and disposes the previous LlmService (closing its HTTP client) while
+    // this agent turn is still running. Resolve the live service AND its model
+    // id from the container together before every LLM call, so the next loop
+    // iteration never uses the closed instance nor sends the previous
+    // provider's model id to the rebuilt one. The container is used instead of
+    // this ref because applying the switch invalidates this very provider
+    // mid-turn.
+    llmRuntimeResolver: () {
+      final container = ref.container;
+      return (
+        service: container.read(llmServiceProvider),
+        modelId: container.read(mentorModelIdProvider),
+      );
+    },
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,
@@ -817,7 +839,21 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
         prepBudget.isPrepEnabledForSubject(subjectId),
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
-    idleExecutor: ref.watch(idleExecutorProvider),
+    idleExecutor: idleExecutor,
+    // Same gate instance the plan-mutation tools use: the loop marks each
+    // student turn so a token can never be consumed in the turn that minted
+    // it (#3708).
+    confirmationGate: confirmationGate,
+  );
+
+  // Issue #1827: prep tools the agent deferred are persisted with a payload
+  // naming the tool and its args. Keep a reconstructor registered on the
+  // shared queue so a restarted process can re-run them; unregister it when
+  // this provider rebuilds so repeated rebuilds never stack stale closures.
+  final prepToolReconstructor = agent.loop.prepToolReconstructor;
+  idleExecutor.addTaskReconstructor(prepToolReconstructor);
+  ref.onDispose(
+    () => idleExecutor.removeTaskReconstructor(prepToolReconstructor),
   );
 
   return agent;

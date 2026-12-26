@@ -4,8 +4,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
 void main() {
   group('defaultModelForProvider', () {
-    test('returns gemini-2.0-flash for OpenRouter', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+    test('returns a namespaced slug for OpenRouter', () {
+      expect(defaultModelForProvider(LlmProvider.openRouter), contains('/'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
     });
 
     test('returns llama3 for Ollama', () {
@@ -14,6 +16,11 @@ void main() {
 
     test('returns gpt-4o-mini for OpenAI', () {
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
+    });
+
+    test('returns kimi-k3 for OpenCode Go', () {
+      expect(defaultModelForProvider(LlmProvider.openCodeGo), equals('kimi-k3'));
+      expect(openCodeGoCuratedModels, contains('kimi-k3'));
     });
 
     test('each provider gets a non-empty model', () {

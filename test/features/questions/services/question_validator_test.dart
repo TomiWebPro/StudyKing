@@ -34,6 +34,29 @@ void main() {
     const validator = QuestionValidator();
 
     group('validateData (generation-time rules)', () {
+      test('rejects malformed generated options without throwing', () {
+        for (final options in [
+          [1, 2],
+          ['1', '2', null],
+          '1,2',
+        ]) {
+          expect(
+            validator.validateData({
+              'text': 't',
+              'type': 'singleChoice',
+              'options': options,
+              'correctAnswer': '1',
+              'explanation': 'e',
+            }),
+            contains('invalid options'),
+          );
+        }
+        expect(
+          validator.validateData({'correctAnswer': 1}),
+          contains('invalid correctAnswer'),
+        );
+      });
+
       test('valid single-choice data passes', () {
         expect(
           validator.validateData({
@@ -69,6 +92,17 @@ void main() {
         expect(reasons, contains('correct answer not in options'));
       });
 
+      test('key differing only by case/space matches an option', () {
+        final reasons = validator.validateData({
+          'text': 'Which organelle makes ATP?',
+          'type': 'singleChoice',
+          'correctAnswer': ' mitochondria ',
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'Because.',
+        });
+        expect(reasons, isNot(contains('correct answer not in options')));
+      });
+
       test('extra validator rejection is flagged', () {
         final reasons = validator.validateData({
           'text': 'What is 2 + 2?',
@@ -78,15 +112,77 @@ void main() {
         }, extraValidator: (_) => false);
         expect(reasons, contains('rejected by extra validator'));
       });
+
+      // #2156: mistyped LLM fields must be rejected by the rules, never
+      // thrown out of a cast (which used to discard the whole batch).
+      test('options delivered as a string are rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': 'A,B',
+          'explanation': 'Because.',
+        });
+        expect(reasons, contains('fewer than 2 options'));
+      });
+
+      test('options containing non-strings are rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': [1, 2],
+          'explanation': 'Because.',
+        });
+        expect(reasons, contains('fewer than 2 options'));
+      });
+
+      test('a numeric explanation is rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': ['3', '4'],
+          'explanation': 42,
+        });
+        expect(reasons, contains('empty explanation'));
+      });
+
+      test('acceptable answers containing non-strings are rejected, not thrown',
+          () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'typedAnswer',
+          'correctAnswer': '',
+          'acceptableAnswers': ['ok', 42],
+          'explanation': 'Because.',
+        });
+        // A list element that is not a String is not a usable answer; the
+        // remaining strings are kept, so 'ok' still satisfies the key rule.
+        expect(reasons, isEmpty);
+      });
+
+      test('a numeric type falls back to the default type, not a throw', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 7,
+          'correctAnswer': '4',
+          'options': ['3', '4'],
+          'explanation': 'Because.',
+        });
+        expect(reasons, isEmpty);
+      });
     });
 
     group('validateQuestion (persisted-question rules)', () {
-      test('valid persisted question passes and maps to approved', () {
+      test('valid persisted question passes and stays pending, never approved',
+          () {
         final reasons = validator.validateQuestion(_question());
         expect(reasons, isEmpty);
+        // #3309: structural validity says nothing about the answer key.
         expect(
           validator.statusForReasons(reasons),
-          ValidationStatus.approved,
+          ValidationStatus.pending,
         );
       });
 
@@ -104,6 +200,16 @@ void main() {
         final reasons =
             validator.validateQuestion(_question(correctAnswer: '5'));
         expect(reasons, contains('correct answer not in options'));
+      });
+
+      test('key differing only by case/space is not dangling', () {
+        final reasons = validator.validateQuestion(
+          _question(
+            options: const ['Mitochondria', 'Nucleus'],
+            correctAnswer: ' mitochondria ',
+          ),
+        );
+        expect(reasons, isNot(contains('correct answer not in options')));
       });
 
       test('multi-choice comma key resolving every option passes', () {

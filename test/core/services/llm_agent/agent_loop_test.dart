@@ -1,4 +1,5 @@
-// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -62,11 +63,15 @@ class _NonEncodableResultTool extends AgentTool {
 /// conversation history and current message seen on each call.
 class _FakeLlmService extends LlmService {
   final List<String> _scriptedResponses;
+  final String? failureMessage;
   final List<List<Map<String, String>>> historyCalls = [];
   final List<String> messageCalls = [];
   final List<bool> cacheableCalls = [];
 
-  _FakeLlmService(this._scriptedResponses)
+  /// Model id received on each [chat] call, in call order.
+  final List<String> modelCalls = [];
+
+  _FakeLlmService(this._scriptedResponses, {this.failureMessage})
       : super(
           config: const LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -88,8 +93,13 @@ class _FakeLlmService extends LlmService {
     bool cacheable = true,
   }) async {
     messageCalls.add(message);
+    modelCalls.add(modelId);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
     cacheableCalls.add(cacheable);
+    final failure = failureMessage;
+    if (failure != null) {
+      return Result.failure(failure);
+    }
     return Result.success(_scriptedResponses.removeAt(0));
   }
 }
@@ -201,6 +211,9 @@ class _StreamingFakeLlmService extends LlmService {
   final List<String> allChunks = [];
   final List<bool> cacheableCalls = [];
 
+  /// Model id received on each [chatStream] call, in call order.
+  final List<String> modelCalls = [];
+
   _StreamingFakeLlmService(this._scriptedResponses)
       : super(
           config: const LlmConfiguration(
@@ -224,6 +237,7 @@ class _StreamingFakeLlmService extends LlmService {
     bool cacheable = true,
   }) async* {
     messageCalls.add(message);
+    modelCalls.add(modelId);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
     cacheableCalls.add(cacheable);
 
@@ -234,6 +248,38 @@ class _StreamingFakeLlmService extends LlmService {
       final chunk = words[i] + (i < words.length - 1 ? ' ' : '');
       allChunks.add(chunk);
       yield chunk;
+    }
+  }
+}
+
+/// Streaming fake that keeps the stream open with a delay between chunks,
+/// so tests can cancel the subscription while the turn is still running.
+class _SlowStreamingFakeLlmService extends LlmService {
+  _SlowStreamingFakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      yield 'chunk $i ';
     }
   }
 }
@@ -271,8 +317,7 @@ class _FailingStreamingFakeLlmService extends LlmService {
 /// Hand-written fake that yields pre-scripted raw chunks verbatim (no
 /// word-splitting), so tests can script token-level splits of `TOOL_CALL:`
 /// across SSE deltas. One entry per LLM turn.
-class _RawChunkStreamingFakeLlmService extends LlmService {
-  final List<List<String>> _scriptedTurns;
+class _RawChunkStreamingFakeLlmService extends LlmService {  final List<List<String>> _scriptedTurns;
   var _turn = 0;
 
   _RawChunkStreamingFakeLlmService(this._scriptedTurns)
@@ -1009,7 +1054,7 @@ void main() {
 
       final loop = AgentLoop(
         llmService: oldService,
-        llmServiceResolver: () => liveService,
+        llmRuntimeResolver: () => (service: liveService, modelId: 'test-model'),
         modelId: 'test-model',
         toolRegistry: registry,
       );
@@ -1025,6 +1070,85 @@ void main() {
               'not the disposed one (would throw "Client is already closed")');
       expect(response.content, 'Switched to Ollama.');
       expect(newService.messageCalls, hasLength(1));
+    });
+
+    test(
+        'resolves the model id together with the service so the next call '
+        'after a mid-turn switch uses the new provider\'s model (#3762)',
+        () async {
+      final oldService = _DisposableFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _FakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      var liveModelId = 'openai/gpt-4o';
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          // What the rebuilt llmServiceProvider does mid-turn: dispose the old
+          // service and replace it. The model id is resolved from the rebuilt
+          // configuration at the same time.
+          oldService.dispose();
+          liveService = newService;
+          liveModelId = 'llama3.1:8b';
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmRuntimeResolver: () =>
+            (service: liveService, modelId: liveModelId),
+        modelId: 'openai/gpt-4o',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to Ollama',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNull);
+      expect(oldService.modelCalls, ['openai/gpt-4o']);
+      expect(newService.modelCalls, ['llama3.1:8b'],
+          reason: 'the model id must be resolved with the service; the old '
+              "provider's model must never reach the new provider");
+    });
+
+    test(
+        'runStream resolves the model id together with the service after a '
+        'mid-turn switch (#3762)', () async {
+      final oldService = _StreamingFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _StreamingFakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      var liveModelId = 'openai/gpt-4o';
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          liveService = newService;
+          liveModelId = 'llama3.1:8b';
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmRuntimeResolver: () =>
+            (service: liveService, modelId: liveModelId),
+        modelId: 'openai/gpt-4o',
+        toolRegistry: registry,
+      );
+
+      final chunks = await loop
+          .runStream(
+            userMessage: 'Switch to Ollama',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .toList();
+
+      expect(chunks.join(), contains('Switched to Ollama.'));
+      expect(oldService.modelCalls, ['openai/gpt-4o']);
+      expect(newService.modelCalls, ['llama3.1:8b']);
     });
   });
 
@@ -1139,14 +1263,65 @@ void main() {
       expect(agentTask.tokensUsed, greaterThan(0));
     });
 
-    test('agent task is created with taskType even on LLM failure', () async {
+    test('restored deferred prep task is reconstructed and run (#1827)',
+        () async {
+      await Hive.openBox(HiveBoxNames.idleTasks);
+      await Hive.box(HiveBoxNames.idleTasks).clear();
+      addTearDown(() => Hive.box(HiveBoxNames.idleTasks).clear());
+
+      final prepTool = _FakePrepTool();
+      final registry = ToolRegistry()..register(prepTool);
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": "math"}',
+      ]);
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: executor,
+      );
+
+      await loop.runStream(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+      expect(prepTool.executeCalled, isFalse);
+
+      // Persist the deferred task, then simulate a process restart.
+      await executor.persistenceComplete;
+      executor.dispose();
+      await executor.persistenceComplete;
+
+      final restored = IdleExecutor();
+      await restored.init();
+      addTearDown(() async {
+        restored.dispose();
+        await restored.persistenceComplete;
+      });
+      expect(restored.queue, hasLength(1));
+
+      // The owning agent re-registers its reconstructor after restart; the
+      // restored task must run the same tool with the same args instead of
+      // staying queued forever at the head of the shared queue.
+      restored.addTaskReconstructor(loop.prepToolReconstructor);
+      await restored.processNext();
+
+      expect(prepTool.executeCalled, isTrue);
+      expect(prepTool.receivedArgs?['subjectId'], 'math');
+      expect(restored.hasPendingTasks, isFalse);
+    });
+
+    test('agent task records taskType and completes on LLM success', () async {
       await Hive.openBox(HiveBoxNames.llmTasks);
       await Hive.box(HiveBoxNames.llmTasks).clear();
       final taskManager = LlmTaskManager();
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingFakeLlmService(
@@ -1163,15 +1338,55 @@ void main() {
         taskManager: taskManager,
       );
 
-      await loop.run(
+      final response = await loop.run(
         userMessage: 'Tell me about photosynthesis.',
         studentId: 's1',
         systemPrompt: 'You are a tutor.',
         feature: 'mentor',
       );
 
-      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(response.content, 'Here is a direct answer without tools.');
+      expect(response.error, isNull);
+
+      final agentTask =
+          taskManager.tasks.singleWhere((t) => t.isAggregatedParent);
       expect(agentTask.taskType, 'mentor');
+      expect(agentTask.status, LlmTaskStatus.done);
+    });
+
+    test('agent task is failed and the LLM error propagated on LLM failure',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _FakeLlmService(const [], failureMessage: 'boom');
+
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Tell me about photosynthesis.',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.error, 'boom');
+      final agentTask = taskManager.tasks.single;
+      expect(agentTask.taskType, 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.error, 'boom');
+      expect(agentTask.endTime, isNotNull);
     });
   });
 
@@ -1557,7 +1772,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingStreamingFakeLlmService(
@@ -1640,7 +1855,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingStreamingFakeLlmService(
@@ -1668,6 +1883,52 @@ void main() {
         (t) => t.endTime != null && t.taskType == 'mentor',
       );
       expect(agentTask.tokensUsed, greaterThan(0));
+    });
+
+    test('cancelling the stream subscription settles the agent task (#2135)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _SlowStreamingFakeLlmService();
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final chunks = <String>[];
+      final sub = loop
+          .runStream(
+            userMessage: 'Tell me about photosynthesis.',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .listen(chunks.add);
+
+      for (var i = 0; i < 200 && chunks.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(chunks, isNotEmpty);
+      expect(taskManager.activeTasks, hasLength(1));
+
+      // Partial consumption, then cancellation (widget dispose / break).
+      await sub.cancel();
+
+      final agentTask =
+          taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, isNot(LlmTaskStatus.running));
+      expect(agentTask.status, isNot(LlmTaskStatus.queued));
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.tokensUsed, 0);
     });
   });
 
@@ -1775,7 +2036,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _FakeLlmService(['', '']);
@@ -1798,6 +2059,92 @@ void main() {
       expect(agentTask.status, LlmTaskStatus.failed);
       expect(agentTask.status, isNot(LlmTaskStatus.done));
       expect(agentTask.error, contains('Empty LLM reply'));
+    });
+
+    test('runStream empty reply keeps the empty-reply error on the task (#3823)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2)); // initial + one retry
+      expect(chunks.join(), contains("didn't receive a response"));
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.error, 'Empty LLM reply',
+          reason: 'the finally block must not overwrite the real cause '
+              'with a cancel that never happened');
+      expect(agentTask.error, isNot(contains('cancelled')));
+    });
+
+    test(
+        'runStream cancelled at a yield still records the cancel reason',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        await Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['Hello there']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Pause synchronously on the first chunk so the generator stays
+      // suspended at that yield, then cancel for real: the consumer really
+      // did cancel, so the finally block must still record it. (An
+      // unpaused cancel can arrive after the generator already resumed
+      // past the yield, and at the empty-reply fallback the first failure
+      // is deliberately kept - #170 - so the cancel is only observable on
+      // a yield reached before any failure.)
+      late StreamSubscription<String> sub;
+      final firstChunk = Completer<String>();
+      sub = loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .listen((chunk) {
+        if (!firstChunk.isCompleted) {
+          firstChunk.complete(chunk);
+          sub.pause();
+        }
+      });
+      await firstChunk.future;
+      await sub.cancel();
+
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.endTime, isNotNull);
+      expect(agentTask.error, contains('cancelled'));
     });
   });
 
@@ -1845,6 +2192,13 @@ void main() {
       expect(idleExecutor.queue, isNotEmpty);
       expect(idleExecutor.queue.first.description, contains('fake_prep_tool'));
 
+      // The persisted payload describes the call so a restarted process can
+      // rebuild it from the tool registry (#1827).
+      final payload = AgentPrepToolPayload.tryParse(idleExecutor.queue.first.payload);
+      expect(payload, isNotNull);
+      expect(payload!.toolName, 'fake_prep_tool');
+      expect(payload.args['subjectId'], 'math');
+
       // The student receives a confirmation message.
       final output = chunks.join();
       expect(output, contains("I'll prepare this while you're away"));
@@ -1881,6 +2235,13 @@ void main() {
       // The IdleExecutor queue holds the deferred task.
       expect(idleExecutor.queue, isNotEmpty);
       expect(idleExecutor.queue.first.description, contains('fake_prep_tool'));
+
+      // The persisted payload describes the call so a restarted process can
+      // rebuild it from the tool registry (#1827).
+      final payload = AgentPrepToolPayload.tryParse(idleExecutor.queue.first.payload);
+      expect(payload, isNotNull);
+      expect(payload!.toolName, 'fake_prep_tool');
+      expect(payload.args['subjectId'], 'math');
 
       // The student receives a confirmation.
       expect(response.content, contains("I'll prepare this while you're away"));

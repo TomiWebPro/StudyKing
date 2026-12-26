@@ -82,14 +82,39 @@ class ApiConfig {
   });
 
   static const String openRouterBaseUrlString = 'https://openrouter.ai/api/v1';
+  static const String openCodeGoBaseUrlString = 'https://opencode.ai/inference/go/openai/v1';
+  static const String openCodeGoUserAgent = 'StudyKing/1.0';
+
+  /// Normalizes user-entered or stored OpenCode Go base URLs to the
+  /// OpenAI-compatible `/inference/go/openai/v1` base path.
+  static String normalizeOpenCodeGoBaseUrl(String rawUrl) {
+    var trimmed = rawUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (trimmed.isEmpty) return openCodeGoBaseUrlString;
+    if (trimmed.endsWith('/chat/completions')) {
+      trimmed = trimmed.substring(0, trimmed.length - '/chat/completions'.length);
+    }
+    if (trimmed == 'https://opencode.ai/inference/go' ||
+        trimmed == 'https://opencode.ai/inference/go/v1') {
+      return openCodeGoBaseUrlString;
+    }
+    return trimmed;
+  }
 
   static String get _ollamaUrlFromEnv => const String.fromEnvironment('OLLAMA_BASE_URL');
   static String get _openAIUrlFromEnv => const String.fromEnvironment('OPENAI_BASE_URL');
+  static String get _whisperModelFromEnv =>
+      const String.fromEnvironment('WHISPER_MODEL');
 
   static String get ollamaDefaultUrl =>
       _ollamaUrlFromEnv.isNotEmpty ? _ollamaUrlFromEnv : 'http://localhost:11434';
   static String get openAIDefaultUrl =>
       _openAIUrlFromEnv.isNotEmpty ? _openAIUrlFromEnv : 'https://api.openai.com/v1';
+
+  /// Model name for the ASR endpoint: `WHISPER_MODEL` when set (self-hosted
+  /// OpenAI-compatible servers often validate the model name), otherwise the
+  /// OpenAI default `whisper-1`.
+  static String get whisperModel =>
+      _whisperModelFromEnv.isNotEmpty ? _whisperModelFromEnv : 'whisper-1';
   static const String youtubetranscriptBaseUrl = 'https://youtubetranscript.com';
   static const String youtubetranscriptApiUrl = 'https://youtubetranscript.com/api/transcript';
   static const String userAgent = 'Mozilla/5.0 (compatible; StudyKing/1.0)';

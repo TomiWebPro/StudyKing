@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
@@ -32,7 +33,12 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
-  return FlashcardReviewService(flashcardRepository: flashcardRepo);
+  return FlashcardReviewService(
+    flashcardRepository: flashcardRepo,
+    dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
+  );
 });
 
 /// Number of flashcards due for spaced-repetition review right now.

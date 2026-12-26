@@ -20,6 +20,21 @@ class _SpyLogger extends Logger {
 }
 
 void main() {
+  testWidgets('inline and display formulas expose their LaTeX once', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: RichContentRenderer(
+            content: r'The equation is $x^2$' '\n' r'$$y+1$$',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('x^2'), findsOneWidget);
+    expect(find.bySemanticsLabel('y+1'), findsOneWidget);
+  });
+
   testWidgets('equations follow the platform text scale', (tester) async {
     Future<double> mathHeight(double scale) async {
       await tester.pumpWidget(

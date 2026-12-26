@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
@@ -73,8 +74,8 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
-      expect(router.resolve(LlmTaskType.background), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+      expect(router.resolve(LlmTaskType.background), equals('google/gemma-3-4b-it'));
     });
 
     test('transcription uses a multimodal default', () {
@@ -83,7 +84,7 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.0-flash-001'));
+      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.5-flash-lite'));
     });
 
     test('falls back to provider default when fallback model is empty', () {
@@ -114,9 +115,43 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      // The main model is text-only too, so it cannot take over (#390).
+      // Neither the configured model nor the global fallback is multimodal
+      // (#1894); the main model is text-only too, so it cannot take over
+      // (#390): resolve must return the provider's multimodal default,
+      // never the text-only fallback.
       expect(router.resolve(LlmTaskType.transcription),
-          equals('google/gemini-2.0-flash-001'));
+          equals('google/gemini-2.5-flash-lite'));
+    });
+
+    test('transcription never returns a text-only fallback model (#1894)', () {
+      const openAiRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'deepseek-chat'),
+        fallbackModelId: 'deepseek-chat',
+        provider: LlmProvider.openAI,
+      );
+      expect(
+        openAiRouter.resolve(LlmTaskType.transcription),
+        equals('gpt-4o-mini'),
+      );
+
+      const ollamaRouter = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'some-text-only-model',
+        provider: LlmProvider.ollama,
+      );
+      expect(ollamaRouter.resolve(LlmTaskType.transcription), equals('llava'));
+    });
+
+    test('transcription keeps a multimodal global fallback (#1894)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'openai/gpt-4o-mini',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('openai/gpt-4o-mini'),
+      );
     });
 
     test('transcription falls back to a multimodal selected model', () {
@@ -153,6 +188,19 @@ void main() {
         provider: LlmProvider.openRouter,
       );
       expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
+    });
+
+    test('transcription without a usable fallback uses the multimodal default',
+        () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: '',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('google/gemini-2.5-flash-lite'),
+      );
     });
 
     test('background uses the selected local model, not a literal (#2123)', () {
@@ -222,7 +270,7 @@ void main() {
       // text-only fallback are rejected in favour of the vision default.
       expect(
         router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
-        equals('google/gemini-2.0-flash-001'),
+        equals('google/gemini-2.5-flash-lite'),
       );
     });
   });
@@ -284,6 +332,10 @@ void main() {
 
   group('LlmTaskType.fromFeature', () {
     test('maps known feature strings', () {
+      expect(
+        LlmTaskType.fromFeature('conversation_intent'),
+        equals(LlmTaskType.classification),
+      );
       expect(LlmTaskType.fromFeature('mentor'), equals(LlmTaskType.mentor));
       expect(LlmTaskType.fromFeature('tutor'), equals(LlmTaskType.tutor));
       // Syllabus topic-extraction is a classification task (ContentPipeline
@@ -394,6 +446,56 @@ void main() {
 
     test('returns null for unrecognized features', () {
       expect(LlmTaskType.fromFeature('weather_lookup'), isNull);
+    });
+  });
+
+  group('ModelRouter OpenCode Go provider', () {
+    test('uses selected model for classification, background, and multimodal', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'kimi-k3',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.background), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.transcription), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('falls back to kimi-k3 when no model is selected', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: '',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.tutor), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('uses provider model metadata for vision instead of keyword guessing', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'glm-5.3'),
+        fallbackModelId: 'glm-5.3',
+        provider: LlmProvider.openCodeGo,
+        modelMetadata: {
+          'glm-5.3': AiModel(
+            id: 'glm-5.3',
+            name: 'GLM-5.3',
+            provider: 'OpenCode Go',
+            supportsVision: false,
+          ),
+          'hy4-flash': AiModel(
+            id: 'hy4-flash',
+            name: 'Hy4 flash',
+            provider: 'OpenCode Go',
+            supportsVision: true,
+          ),
+        },
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'glm-5.3'), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'hy4-flash'), equals('hy4-flash'));
     });
   });
 }

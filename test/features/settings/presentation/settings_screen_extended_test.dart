@@ -457,13 +457,13 @@ void main() {
     testWidgets('shows default SR min interval label', (tester) async {
       await pumpWithSettings(tester);
 
-      expect(find.text('1 Days'), findsOneWidget);
+      expect(find.text('1 day'), findsOneWidget);
     });
 
     testWidgets('shows default SR max interval label', (tester) async {
       await pumpWithSettings(tester);
 
-      expect(find.text('365 Days'), findsOneWidget);
+      expect(find.text('365 days'), findsOneWidget);
     });
 
     testWidgets('shows no limit for daily review by default', (tester) async {
@@ -752,6 +752,28 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Back up before signing out'), findsOneWidget);
+    });
+
+    testWidgets('clear on sign-out retires usage and task histories (#607)', (tester) async {
+      final meter = LlmUsageMeter();
+      final manager = LlmTaskManager();
+      final backup = _FailingSignOutBackup();
+      meter.recordUsage(id: 'old', feature: 'lesson', modelId: 'm',
+          inputTokens: 10, outputTokens: 5);
+      manager.createTask(feature: 'lesson', modelId: 'm');
+      await pumpWithSettings(tester, usageMeter: meter, taskManager: manager,
+          backupService: backup, secureApiKeyService: FakeSecureApiKeyService());
+      expect(meter.getTotalTokens(), 15);
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+      expect(backup.clearCalled, isTrue);
+      expect(meter.getTotalTokens(), 0);
+      expect(manager.tasks, isEmpty);
     });
 
     testWidgets('a failed key clear keeps study data (#3965)', (tester) async {

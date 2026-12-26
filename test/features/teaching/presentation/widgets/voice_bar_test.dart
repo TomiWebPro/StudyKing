@@ -116,7 +116,7 @@ void main() {
       expect(controller.isListening, isTrue);
     });
 
-    testWidgets('second press shows review overlay and auto-submits after delay', (tester) async {
+    testWidgets('second press shows review overlay and waits for Send', (tester) async {
       await tester.pumpWidget(wrapApp(
         VoiceBar(
           controller: controller,
@@ -137,18 +137,48 @@ void main() {
       // Review overlay shown, not yet submitted
       expect(submitted, isEmpty);
       expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
       expect(
         tester.getSemantics(find.byTooltip('Cancel')),
         isSemantics(label: '', tooltip: 'Cancel', isButton: true),
       );
       expect(find.semantics.byLabel('Cancel'), findsNothing);
 
-      // Advance past the review overlay duration
-      await tester.pump(const Duration(seconds: 2));
+      // The review persists: advancing 10 seconds must not submit
+      // (WCAG 2.2.1 timing adjustable).
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      expect(submitted, isEmpty);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.send));
       await tester.pump();
 
       expect(submitted, ['Hello world']);
       expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.byIcon(Icons.send), findsNothing);
+    });
+
+    testWidgets('Send submits the transcription exactly once', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      controller.addTranscription('Only once');
+      await tester.pump();
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(submitted, ['Only once']);
     });
 
     testWidgets('does not submit empty transcription on stop', (tester) async {
@@ -304,10 +334,16 @@ void main() {
       expect(announcements, ['Hello world!']);
       expect(liveRegionFinder, findsNothing);
 
-      // The pending review overlay must not announce the same transcript again.
+      // The pending review overlay must not announce the same transcript
+      // again, and it must not auto-submit: only Send or Cancel ends it
+      // (WCAG 2.2.1 timing adjustable).
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       expect(announcements, ['Hello world!']);
+      expect(submitted, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
       expect(submitted, ['Hello world!']);
     });
 
@@ -598,8 +634,8 @@ void main() {
       await tester.tap(find.byType(IconButton));
       await tester.pump();
 
-      // Wait for review overlay to auto-submit
-      await tester.pump(const Duration(seconds: 2));
+      // Send the review explicitly
+      await tester.tap(find.byIcon(Icons.send));
       await tester.pump();
 
       expect(submitted, ['Submit me']);
@@ -670,7 +706,7 @@ void main() {
       expect(submitted, isEmpty);
     });
 
-    testWidgets('restarting mic during review window cancels the pending submission', (tester) async {
+    testWidgets('restarting mic during review dismisses it without submitting', (tester) async {
       await tester.pumpWidget(wrapApp(
         VoiceBar(
           controller: controller,
@@ -684,13 +720,13 @@ void main() {
       controller.addTranscription('Hello world');
       await tester.pump();
 
-      // Stop: the review overlay arms a 2-second submit timer.
+      // Stop: the review overlay stays until an explicit action.
       await tester.tap(find.byType(IconButton));
       await tester.pump();
       expect(find.byIcon(Icons.close), findsOneWidget);
 
-      // Restart within the review window: the pending submit must be
-      // dropped and the live transcription kept (#2795).
+      // Restart while the review is pending: the review is dismissed and the
+      // live transcription kept (#2795).
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pump();
 
@@ -705,7 +741,7 @@ void main() {
       // The next take still submits its own transcription exactly once.
       await tester.tap(find.byType(IconButton));
       await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.byIcon(Icons.send));
       await tester.pump();
 
       expect(submitted, ['Hello world']);
@@ -770,7 +806,7 @@ void main() {
       unavailableController.dispose();
     });
 
-    testWidgets('reduceMotion skips review overlay and submits immediately', (tester) async {
+    testWidgets('reduceMotion still shows the review and waits for Send', (tester) async {
       await tester.pumpWidget(wrapApp(
         VoiceBar(
           controller: controller,
@@ -788,7 +824,17 @@ void main() {
       await tester.tap(find.byType(IconButton));
       await tester.pump();
 
-      expect(find.byIcon(Icons.close), findsNothing);
+      // Reduce motion changes only the animation, never the flow.
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
+      expect(submitted, isEmpty);
+
+      await tester.pump(const Duration(seconds: 10));
+      expect(submitted, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
       expect(submitted, ['Quick submit']);
     });
 

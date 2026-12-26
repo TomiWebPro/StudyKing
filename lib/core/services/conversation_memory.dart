@@ -162,7 +162,9 @@ class ConversationMemory {
         role: MessageRole.system,
         type: MessageType.system,
         content: '[Earlier conversation summary]\n$summary',
-        timestamp: DateTime.now(),
+        // Stamped at the last message it covers so a reload (sorted by
+        // timestamp) puts it before the kept messages, not at the end.
+        timestamp: toSummarise.last.timestamp,
       );
 
       messages.removeRange(0, countToSummarise);
@@ -207,7 +209,7 @@ class ConversationMemory {
         role: MessageRole.system,
         type: MessageType.system,
         content: '[Earlier conversation summary]\n$summary',
-        timestamp: DateTime.now(),
+        timestamp: toDrop.last.timestamp,
       );
       messages.removeRange(0, dropCount);
       messages.insert(0, summaryMsg);

@@ -13,6 +13,30 @@ class FakeClock implements Clock {
   void advance(Duration duration) => _now = _now.add(duration);
 }
 
+/// Hand-written in-memory focus store (no mockito/mocktail) — AGENTS.md.
+class FakeSyllabusFocusStore implements SyllabusFocusStore {
+  Map<String, dynamic>? saved;
+  bool failWrites = false;
+  int clears = 0;
+
+  @override
+  Map<String, dynamic>? read() => saved;
+
+  @override
+  Future<bool> write(Map<String, dynamic> value) async {
+    if (failWrites) return false;
+    saved = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear() async {
+    clears++;
+    saved = null;
+    return true;
+  }
+}
+
 void main() {
   test(
     'changing focus replaces the title and duration of the prior subject',
@@ -123,5 +147,81 @@ void main() {
     expect(service.hasFocus, isTrue);
     expect(service.subjectId, 'history');
     expect(service.expiresAt, isNull);
+  });
+
+  // #4054: a focus set "for the next 2 weeks" must survive a restart.
+  test('focus persists and hydrates into a new service instance', () async {
+    final store = FakeSyllabusFocusStore();
+    final start = DateTime(2026, 9, 1, 9);
+    SyllabusFocusService(clock: FakeClock(start), store: store)
+        .setFocus('math-hl', subjectTitle: 'Math AA HL', days: 14);
+    await pumpEventQueue();
+
+    expect(store.saved, isNotNull);
+    final restarted = SyllabusFocusService(
+      clock: FakeClock(start.add(const Duration(days: 1))),
+      store: store,
+    );
+    expect(restarted.subjectId, 'math-hl');
+    expect(restarted.subjectTitle, 'Math AA HL');
+    expect(restarted.days, 14);
+    expect(restarted.expiresAt, start.add(const Duration(days: 14)));
+    expect(restarted.hasFocus, isTrue);
+  });
+
+  test('an expired persisted focus still clears on read', () async {
+    final store = FakeSyllabusFocusStore()
+      ..saved = {
+        'subjectId': 'math',
+        'days': 2,
+        'expiresAt': DateTime(2026, 9, 3).toIso8601String(),
+      };
+    final service = SyllabusFocusService(
+      clock: FakeClock(DateTime(2026, 9, 10)),
+      store: store,
+    );
+
+    expect(service.hasFocus, isFalse);
+    expect(service.subjectId, isNull);
+    expect(service.expiresAt, isNull);
+    await pumpEventQueue();
+    expect(store.saved, isNull);
+  });
+
+  test('clearFocus clears the persisted record', () async {
+    final store = FakeSyllabusFocusStore();
+    final service = SyllabusFocusService(store: store);
+    service.setFocus('math', days: 7);
+    await pumpEventQueue();
+    expect(store.saved, isNotNull);
+
+    service.clearFocus();
+    await pumpEventQueue();
+    expect(store.saved, isNull);
+
+    final restarted = SyllabusFocusService(store: store);
+    expect(restarted.hasFocus, isFalse);
+  });
+
+  test('a malformed persisted record is ignored, not applied', () async {
+    final store = FakeSyllabusFocusStore()
+      ..saved = {'subjectId': 42, 'days': 'two weeks'};
+    final service = SyllabusFocusService(store: store);
+
+    expect(service.hasFocus, isFalse);
+    expect(service.subjectId, isNull);
+    expect(service.days, isNull);
+  });
+
+  test('a failed write keeps the in-memory focus for the session', () async {
+    final store = FakeSyllabusFocusStore()..failWrites = true;
+    final clock = FakeClock(DateTime(2026, 9, 1));
+    final service = SyllabusFocusService(clock: clock, store: store)
+      ..setFocus('math', days: 2);
+    await pumpEventQueue();
+
+    expect(store.saved, isNull);
+    expect(service.hasFocus, isTrue);
+    expect(service.expiresAt, DateTime(2026, 9, 3));
   });
 }

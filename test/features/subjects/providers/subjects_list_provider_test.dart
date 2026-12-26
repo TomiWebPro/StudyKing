@@ -4,7 +4,11 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -58,6 +62,18 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   void seed(Session session) => _storage[session.id] = session;
+}
+
+class _FakeReviews extends SpacedRepetitionService {
+  _FakeReviews(this.due)
+    : super(questionRepo: QuestionRepository(), attemptRepo: AttemptRepository());
+
+  /// Null when it cannot be read.
+  final Map<String, int>? due;
+
+  @override
+  Future<Result<int>> getSubjectDueCount(String subjectId) async =>
+      due == null ? Result.failure('box closed') : Result.success(due![subjectId]!);
 }
 
 class _TestNotifier extends SubjectsRepositoryNotifier {
@@ -187,6 +203,56 @@ void main() {
       addTearDown(container.dispose);
 
       expect(container.read(subjectListProvider).isLoading, isTrue);
+    });
+  });
+
+  group('subjectDigestProvider', () {
+    Future<ProviderContainer> open(
+      Map<String, int>? due, {
+      bool failOnRead = false,
+    }) async {
+      final subjects = _FakeSubjectRepository();
+      await subjects.put('s1', _subject(id: 's1', name: 'Math'));
+      await subjects.put('s2', _subject(id: 's2', name: 'Physics'));
+      final sessions = _FakeSessionRepository()..failOnRead = failOnRead;
+      for (final (id, day) in [('a', 3), ('b', 21), ('c', 9)]) {
+        sessions.seed(
+          Session(
+            id: id,
+            studentId: 'student-1',
+            subjectId: 's1',
+            startTime: DateTime(2026, 12, day),
+          ),
+        );
+      }
+      final container = ProviderContainer(overrides: [
+        subjectsRepositoryProvider.overrideWith(() => _TestNotifier(subjects)),
+        sessionRepositoryProvider.overrideWith((ref) => sessions),
+        spacedRepetitionServiceProvider.overrideWithValue(_FakeReviews(due)),
+      ]);
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test('tells what is due, and when it was studied last', () async {
+      final container = await open({'s1': 4, 's2': 0});
+      expect(await container.read(subjectDigestProvider.future), {
+        's1': (due: 4, last: DateTime(2026, 12, 21)),
+        's2': (due: 0, last: null),
+      });
+    });
+
+    test('is an error, and not nothing, when it cannot be read', () async {
+      for (final container in [
+        await open(null),
+        await open({'s1': 4, 's2': 0}, failOnRead: true),
+      ]) {
+        await expectLater(
+          container.read(subjectDigestProvider.future),
+          throwsA(isA<StateError>()),
+        );
+        expect(container.read(subjectDigestProvider).hasValue, isFalse);
+      }
     });
   });
 

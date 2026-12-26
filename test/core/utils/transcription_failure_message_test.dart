@@ -62,6 +62,25 @@ void main() {
       );
     });
 
+    test('LLM media format failures report the unsupported format', () {
+      expect(
+        message(
+          TranscriptionErrorCode.llmMediaFormatUnsupported,
+          params: const {'format': 'm4a'},
+          l10n: en,
+        ),
+        en.transcriptionUnsupportedFormat,
+      );
+      expect(
+        message(
+          TranscriptionErrorCode.llmMediaFormatUnsupported,
+          params: const {'format': 'm4a'},
+          l10n: es,
+        ),
+        es.transcriptionUnsupportedFormat,
+      );
+    });
+
     test('service failures share one message', () {
       for (final code in [
         TranscriptionErrorCode.asrHttpError,

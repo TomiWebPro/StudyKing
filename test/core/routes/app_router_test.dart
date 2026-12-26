@@ -1042,6 +1042,36 @@ void main() {
         expect(route!.settings.name, AppRoutes.questionBank);
       });
     });
+
+    group('wrong-typed string arguments (#2281)', () {
+      final wrongTypedArguments = <Object?>[
+        42,
+        true,
+        <String, dynamic>{'id': 'x'},
+        Object(),
+      ];
+      final stringRoutes = <String>[
+        AppRoutes.contentLibrary,
+        AppRoutes.sourceDetail,
+        AppRoutes.questionBank,
+        AppRoutes.flashcards,
+      ];
+
+      for (final routeName in stringRoutes) {
+        for (final argument in wrongTypedArguments) {
+          test(
+              '$routeName returns a route instead of throwing for '
+              '${argument.runtimeType}', () {
+            expect(
+              () => onGenerateRoute(
+                RouteSettings(name: routeName, arguments: argument),
+              ),
+              returnsNormally,
+            );
+          });
+        }
+      }
+    });
   });
 
   group('_materialPageRoute (tested indirectly via onGenerateRoute)', () {
@@ -1051,6 +1081,15 @@ void main() {
       ));
       final builder = route as PageRouteBuilder;
       expect(builder.transitionDuration, const Duration(milliseconds: 200));
+    });
+
+    test('uses the same duration for push and pop (#1629)', () {
+      final route = onGenerateRoute(const RouteSettings(
+        name: AppRoutes.settings,
+      ));
+      final builder = route as PageRouteBuilder;
+      expect(builder.transitionDuration, const Duration(milliseconds: 200));
+      expect(builder.reverseTransitionDuration, builder.transitionDuration);
     });
 
     test('preserves route settings name', () {
@@ -1092,6 +1131,14 @@ void main() {
       ));
       final builder = route as PageRouteBuilder;
       expect(builder.transitionDuration, const Duration(milliseconds: 200));
+    });
+
+    test('error route uses the same duration for push and pop (#1629)', () {
+      final route = onGenerateRoute(const RouteSettings(
+        name: AppRoutes.subjectDetail,
+      ));
+      final builder = route as PageRouteBuilder;
+      expect(builder.reverseTransitionDuration, builder.transitionDuration);
     });
 
     test('error route preserves settings name', () {

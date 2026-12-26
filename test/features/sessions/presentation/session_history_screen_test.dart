@@ -15,7 +15,9 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart'
@@ -226,8 +228,10 @@ Widget _buildTestApp(
   QuestionRepository? questionRepository,
   MasteryGraphService? masteryGraphService,
   SubjectRepository? subjectRepository,
+  ThemeData? theme,
 }) {
   return MaterialApp(
+    theme: theme,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
@@ -1285,6 +1289,43 @@ void main() {
       expect(find.byKey(const Key('s1')), findsOneWidget);
       expect(find.text('Not completed'), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets('the 1999 ledger dismisses and deletes on a phone', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      final finished = Session(
+        id: 's2', studentId: 'u1', subjectId: 'math',
+        startTime: DateTime.now().subtract(const Duration(days: 1)),
+        endTime: DateTime.now().subtract(const Duration(hours: 23)),
+        actualDurationMs: 3600000,
+        type: SessionType.manual,
+        completed: true,
+      );
+      final repo = _FakeSessionRepository(seed: [staleSession(), finished]);
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(R99LedgerRow), findsNWidgets(2));
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+      await tester.pumpAndSettle();
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.byTooltip('Delete Session'), findsNWidgets(2));
+
+      await tester.ensureVisible(find.byTooltip('Delete Session').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete Session').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(repo.sessions, hasLength(2));
     });
 
     testWidgets('successful save clears the stale banner', (tester) async {

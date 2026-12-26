@@ -6,10 +6,13 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
+
+import '../../../helpers/fakes.dart' show FakeSessionRepository;
 
 class _SeededAttemptRepo extends AttemptRepository {
   final List<StudentAttempt> _attempts;
@@ -102,6 +105,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(seededRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);

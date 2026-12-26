@@ -493,6 +493,19 @@ void main() {
         expect(parsed.corruptCount, 1);
       });
 
+      test('keeps valid chunks when one map has a malformed field (#1637)',
+          () {
+        final json = '[{"chunkIndex":0,"text":"valid"},'
+            '{"chunkIndex":"not-an-int","text":"bad"},'
+            '{"chunkIndex":2,"text":"also valid"}]';
+        final parsed = SourceChunk.parse(json);
+
+        // The bad map no longer discards its valid siblings.
+        expect(parsed.chunks.length, 2);
+        expect(parsed.chunks[0].text, 'valid');
+        expect(parsed.chunks[1].text, 'also valid');
+      });
+
       test('handles chunks with empty text', () {
         final json = '[{"chunkIndex":0,"text":""}]';
         final chunks = SourceChunk.parse(json).chunks;

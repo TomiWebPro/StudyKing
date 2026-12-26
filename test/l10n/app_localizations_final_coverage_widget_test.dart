@@ -361,7 +361,7 @@ void main() {
   });
 
   group('Locale Switching Edge Cases', () {
-    testWidgets('localization switches between en and es', (tester) async {
+    testWidgets('localization switches between the languages', (tester) async {
       for (final locale in AppLocalizations.supportedLocales) {
         await tester.pumpWidget(
           MaterialApp(
@@ -377,11 +377,13 @@ void main() {
           ),
         );
 
-        if (locale.languageCode == 'en') {
-          expect(find.text('Study'), findsOneWidget);
-        } else {
-          expect(find.text('Estudio'), findsOneWidget);
-        }
+        final word = switch (locale.languageCode) {
+          'es' => 'Estudio',
+          'zh' => '专注',
+          'de' => 'Fokus',
+          _ => 'Study',
+        };
+        expect(find.text(word), findsOneWidget);
       }
     });
 

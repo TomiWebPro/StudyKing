@@ -86,7 +86,8 @@ class _PerSubjectSessionRepo extends SessionRepository {
 
   @override
   Future<Result<bool>> hasSchedulingConflict(
-      {required DateTime startTime,
+      {required String studentId,
+      required DateTime startTime,
       required int durationMinutes,
       String? excludeSessionId}) async =>
       Result.success(false);

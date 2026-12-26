@@ -24,6 +24,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 
 import '../utils/csv_utils_test.dart' show parseCsvRow, parseFirstCsvRecord;
@@ -121,6 +122,9 @@ class _FakeAttemptRepository implements AttemptRepository {
 
   @override
   bool get isOpen => true;
+
+  @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
 
   @override
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
@@ -347,6 +351,9 @@ class _FailingAttemptRepository implements AttemptRepository {
   bool get isOpen => true;
 
   @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
+
+  @override
   Future<Result<List<StudentAttempt>>> getByStudentAndSubject(String studentId, String subjectId) async => Result.success([]);
 
   @override
@@ -457,6 +464,87 @@ Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
   return codepoints;
 }
 
+/// Every text run drawn into the PDF's content streams, in drawing order,
+/// paired with the fill colour in effect for it. The `pdf` package writes
+/// `r g b rg` before a run and splits a sentence into one run per word, so
+/// callers match runs by their drawn text.
+List<MapEntry<String, Color>> _extractPdfTextRuns(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final runs = <MapEntry<String, Color>>[];
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  final tokenRegex = RegExp(
+    r'([\d.]+) ([\d.]+) ([\d.]+) rg|\[((?:[^\[\]]|\\.)*)\]\s*TJ',
+  );
+  final literalRegex = RegExp(r'\(((?:[^()\\]|\\.)*)\)');
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Streams that are not zlib-deflated (metadata, font binaries)
+      // carry no drawn text.
+      debugPrint('Skipping non-deflate PDF stream: $e');
+      continue;
+    }
+    var ink = const Color(0xFF000000);
+    for (final token in tokenRegex.allMatches(content)) {
+      if (token.group(1) != null) {
+        ink = Color.fromARGB(
+          255,
+          (double.parse(token.group(1)!) * 255).round(),
+          (double.parse(token.group(2)!) * 255).round(),
+          (double.parse(token.group(3)!) * 255).round(),
+        );
+      } else {
+        // A TJ array may interleave kerning numbers with several
+        // literals; they form one drawn run.
+        final text = literalRegex
+            .allMatches(token.group(4)!)
+            .map((m) => m.group(1)!)
+            .join()
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\');
+        runs.add(MapEntry(text, ink));
+      }
+    }
+  }
+  return runs;
+}
+
+/// Asserts every drawn occurrence of [sentence] renders at >= [minContrast]
+/// against the white page, matching its words run by run.
+void _expectTextContrast(
+  List<MapEntry<String, Color>> runs,
+  String sentence, {
+  double minContrast = 4.5,
+}) {
+  final words = sentence.split(' ');
+  final starts = <int>[];
+  for (var i = 0; i + words.length <= runs.length; i++) {
+    var matches = true;
+    for (var j = 0; j < words.length && matches; j++) {
+      matches = runs[i + j].key == words[j];
+    }
+    if (matches) starts.add(i);
+  }
+  expect(starts, isNotEmpty, reason: '"$sentence" was not drawn');
+  for (final start in starts) {
+    for (var j = 0; j < words.length; j++) {
+      final ratio = ColorUtils.contrastRatio(
+        runs[start + j].value,
+        const Color(0xFFFFFFFF),
+      );
+      expect(
+        ratio,
+        greaterThanOrEqualTo(minContrast),
+        reason: '"${words[j]}" of "$sentence" is drawn at '
+            '${ratio.toStringAsFixed(2)}:1 on white',
+      );
+    }
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   group('ProgressExportService', () {
@@ -546,6 +634,48 @@ void main() {
         expect(csv.isSuccess, isTrue);
         expect(csv.data, contains('2026-W41'));
         expect(csv.data, isNot(contains('2026-W10')));
+      });
+
+      test('escapes ids with separators and doubles badge quotes (#590)',
+          () async {
+        mockTracker.overallStats = {};
+        mockMastery.states = [
+          MasteryState(
+            studentId: 'student1',
+            topicId: 'Forces, motion',
+            lastAttempt: DateTime(2026, 1, 1),
+            lastUpdated: DateTime(2026, 1, 1),
+            masteryLevel: MasteryLevel.novice,
+            accuracy: 0.4,
+          ),
+        ];
+        mockTracker.badges = [
+          {
+            'name': 'The "Ace"',
+            'description': 'Line one\nline two, with comma',
+            'unlockedAt': DateTime.utc(2026, 1, 1),
+          },
+        ];
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: 'q,imported',
+            subjectId: 'Physics "HL"',
+            timestamp: DateTime(2026, 1, 1),
+          ),
+        ];
+
+        final csv = await service.exportComprehensiveCSV('student1');
+
+        expect(csv.isSuccess, isTrue);
+        expect(csv.data, contains('"q,imported","Physics ""HL""",'));
+        expect(csv.data, contains('"Forces, motion",'));
+        expect(csv.data, isNot(contains(',Forces, motion,')));
+        expect(
+          csv.data,
+          contains('"The ""Ace""","Line one\nline two, with comma","2026-01-01T00:00:00.000Z"'),
+        );
       });
 
       test('mastery level column stays invariant English for es locale',
@@ -779,6 +909,24 @@ void main() {
         expect(bytes.data, isNotEmpty);
       });
 
+      // #4161: the empty-state sentences were drawn in grey500 (2.68:1 on
+      // white), below the WCAG 4.5:1 bar for body text, while neighbouring
+      // metadata in the same report already used grey600 (4.61:1).
+      test('empty-state sentences meet the 4.5:1 text contrast bar on white',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 0, 'correctAttempts': 0, 'accuracy': 0.0,
+          'avgTimePerQuestion': 0.0, 'totalStudyTimeHours': 0.0,
+          'weeklyActivity': 0, 'dailyActivity': 0, 'topicsStudied': 0,
+        };
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final runs = _extractPdfTextRuns(bytes.data!);
+        for (final sentence in [l10n.pdfNoMasteryData, l10n.pdfNoBadges]) {
+          _expectTextContrast(runs, sentence);
+        }
+      });
+
       // #2000: non-Latin topic and badge text must be drawn as text
       // instead of silently becoming placeholder boxes.
       test('renders non-Latin topic and badge text as text', () async {
@@ -864,17 +1012,16 @@ void main() {
         expect(bytes.data, isNotEmpty);
       });
 
-      test('overall statistics fall back to zeroed defaults on failure',
+      test('partial overall stats map renders zeroed PDF cells, never null',
           () async {
         // Regression: the PDF export used to fall back to an empty map
-        // when getOverallStats failed, rendering literal "null" (and
-        // "nulls" for avg time) cells in the Overall Statistics table
-        // instead of the zeroed defaults the JSON/CSV exports use.
-        final bytes = await ProgressExportService(
-          tracker: _FailingStudyProgressTracker(),
-          masteryService: _FailingMasteryGraphService(),
-          attemptRepo: _FailingAttemptRepository(),
-        ).exportComprehensivePDF('student1', l10n);
+        // when a read failed, rendering literal "null" (and "nulls" for
+        // avg time) cells in the Overall Statistics table instead of the
+        // zeroed defaults the JSON/CSV exports use. A successful read with
+        // a partial map (same idea as the CSV #2491 test) must render the
+        // same zeroed cells.
+        mockTracker.overallStats = {};
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
 
         expect(bytes.isSuccess, isTrue);
         final rendered = _extractPdfStrings(bytes.data!);
@@ -882,6 +1029,18 @@ void main() {
         expect(rendered, contains('Total'));
         expect(rendered, contains('Attempts'));
         expect(rendered, contains('0'));
+      });
+
+      test('all-failing PDF export returns a failure, not an empty report',
+          () async {
+        final bytes = await ProgressExportService(
+          tracker: _FailingStudyProgressTracker(),
+          masteryService: _FailingMasteryGraphService(),
+          attemptRepo: _FailingAttemptRepository(),
+        ).exportComprehensivePDF('student1', l10n);
+
+        expect(bytes.isFailure, isTrue);
+        expect(bytes.error, contains('Export incomplete'));
       });
     });
 
@@ -1222,61 +1381,97 @@ void main() {
       });
     });
 
-    group('swallowed Result failures', () {
+    group('masked Result failures', () {
       ProgressExportService failingService() => ProgressExportService(
             tracker: _FailingStudyProgressTracker(),
             masteryService: _FailingMasteryGraphService(),
             attemptRepo: _FailingAttemptRepository(),
           );
 
-      test('exportComprehensiveJSON logs warnings and degrades gracefully', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test('exportComprehensiveJSON fails naming every unreadable section',
+          () async {
+        final result =
+            await failingService().exportComprehensiveJSON('student1', l10n);
 
-        final result = await failingService().exportComprehensiveJSON("student1", l10n);
-
-        expect(result.isSuccess, isTrue);
-        final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getOverallStats')), isTrue);
-        expect(warnings.any((l) => l.contains('getBadges')), isTrue);
-        expect(warnings.any((l) => l.contains('getAllTopicMastery')), isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(result.error, contains('overall statistics'));
+        expect(result.error, contains('topic mastery'));
+        expect(result.error, contains('attempts'));
+        expect(result.error, contains('badges'));
+        // Raw error context is kept for diagnosis.
+        expect(result.error, contains('stats unavailable'));
+        expect(result.error, contains('badges unavailable'));
       });
 
-      test('exportComprehensiveCSV logs warnings and degrades gracefully', () async {
+      test('exportComprehensiveCSV also names the weekly trend', () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
 
-        final result = await failingService().exportComprehensiveCSV("student1", l10n: l10n);
+        final result = await failingService()
+            .exportComprehensiveCSV('student1', l10n: l10n);
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('weekly trend'));
+        expect(result.error, contains('trend unavailable'));
+        // One collected warning for the whole export, not one per source.
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getWeeklyTrend')), isTrue);
+        expect(warnings, hasLength(1));
+        expect(warnings.single, contains('Export incomplete'));
       });
 
-      test('exportComprehensivePDF logs warnings and degrades gracefully', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test('exportComprehensivePDF fails instead of rendering empty sections',
+          () async {
+        final result =
+            await failingService().exportComprehensivePDF('student1', l10n);
 
-        final result = await failingService().exportComprehensivePDF("student1", l10n);
-
-        expect(result.isSuccess, isTrue);
-        final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getOverallStats')), isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(result.error, contains('overall statistics'));
       });
 
-      test('shareComprehensiveJSON logs warnings and degrades gracefully', () async {
+      test('shareComprehensiveJSON propagates the export failure', () async {
+        final result = await failingService()
+            .shareComprehensiveJSON('student1', 'file', l10n);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(sharePlatform.calls, isEmpty);
+      });
+
+      test('one unreadable source aborts and names only that section',
+          () async {
+        final result = await ProgressExportService(
+          tracker: mockTracker,
+          masteryService: _FailingMasteryGraphService(),
+          attemptRepo: mockAttemptRepo,
+        ).exportComprehensiveJSON('student1', l10n);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic mastery'));
+        expect(result.error, isNot(contains('badges')));
+        expect(result.error, isNot(contains('overall statistics')));
+      });
+
+      test('shareComprehensiveJSON hands a successful export to the share sheet',
+          () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
 
-        final result = await failingService().shareComprehensiveJSON("student1", "file", l10n);
+        final result =
+            await service.shareComprehensiveJSON('student1', 'file', l10n);
 
-        expect(result.isSuccess || result.isFailure, isTrue);
+        expect(result.isSuccess, isTrue);
+        // SharePlus binds to SharePlatform.instance on first use, so the
+        // capturing platform installed in setUpAll is the one that receives
+        // the payload (a freshly assigned instance would never be consulted).
+        expect(sharePlatform.calls, hasLength(1),
+            reason: 'the JSON must reach the share sheet, not abort early');
+        expect(sharePlatform.calls.single.files, hasLength(1));
+        expect(sharePlatform.calls.single.files!.single.mimeType,
+            'application/json');
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getBadges')), isTrue);
+        expect(warnings, isEmpty);
       });
     });
   });

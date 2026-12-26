@@ -73,4 +73,62 @@ void main() {
       );
     }
   });
+
+  testWidgets('shared row icons follow one clamped text-scale rule', (
+    tester,
+  ) async {
+    Future<void> pumpAt(double scale) => tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: Scaffold(
+            body: Column(
+              children: [
+                RowLeading.icon(Icons.book),
+                DirectionalChevron(),
+                RowLeading.navChevron(enabled: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // base 24dp, growing with text and clamped at 1.5x.
+    for (final (scale, expected) in [
+      (1.0, 24.0),
+      (1.5, 36.0),
+      (2.0, 36.0),
+      (3.0, 36.0),
+    ]) {
+      await pumpAt(scale);
+      expect(
+        tester.getSize(find.byIcon(Icons.book)),
+        Size.square(expected),
+        reason: 'RowLeading.icon at ${scale}x',
+      );
+      expect(
+        tester.getSize(find.byIcon(Icons.chevron_right).first).width,
+        expected,
+        reason: 'DirectionalChevron at ${scale}x',
+      );
+      expect(
+        tester.getSize(find.byIcon(Icons.chevron_right).last).width,
+        expected,
+        reason: 'RowLeading.navChevron at ${scale}x',
+      );
+    }
+  });
+
+  testWidgets('a dense chevron keeps its explicit fixed size', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: const Scaffold(body: DirectionalChevron(size: 16)),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byIcon(Icons.chevron_right)).width, 16);
+  });
 }

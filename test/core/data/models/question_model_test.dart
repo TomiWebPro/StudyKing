@@ -1035,6 +1035,91 @@ void main() {
       });
     });
 
+    group('answer verification (#3309)', () {
+      final now = DateTime(2026, 5, 12);
+      Question build({
+        AnswerVerification verification = AnswerVerification.unverified,
+        VerificationSource source = VerificationSource.none,
+      }) =>
+          Question(
+            id: 'q-1',
+            text: 'Text',
+            type: QuestionType.singleChoice,
+            subjectId: 's1',
+            topicId: 't1',
+            createdAt: now,
+            updatedAt: now,
+            answerVerification: verification,
+            verificationSource: source,
+          );
+
+      test('defaults to unverified/none', () {
+        final question = build();
+        expect(question.answerVerification, AnswerVerification.unverified);
+        expect(question.verificationSource, VerificationSource.none);
+      });
+
+      test('toJson writes enum indices', () {
+        final json = build(
+          verification: AnswerVerification.verified,
+          source: VerificationSource.humanReview,
+        ).toJson();
+        expect(json['answerVerification'], AnswerVerification.verified.index);
+        expect(json['verificationSource'], VerificationSource.humanReview.index);
+      });
+
+      test('fromJson parses both fields', () {
+        final json = build(
+          verification: AnswerVerification.inconclusive,
+          source: VerificationSource.automatedCheck,
+        ).toJson();
+        final restored = Question.fromJson(json);
+        expect(restored.answerVerification, AnswerVerification.inconclusive);
+        expect(restored.verificationSource, VerificationSource.automatedCheck);
+      });
+
+      test('fromJson defaults when missing', () {
+        final json = build().toJson()
+          ..remove('answerVerification')
+          ..remove('verificationSource');
+        final restored = Question.fromJson(json);
+        expect(restored.answerVerification, AnswerVerification.unverified);
+        expect(restored.verificationSource, VerificationSource.none);
+      });
+
+      test('fromJson defaults for out-of-range indices', () {
+        final json = build().toJson()
+          ..['answerVerification'] = 99
+          ..['verificationSource'] = -1;
+        final restored = Question.fromJson(json);
+        expect(restored.answerVerification, AnswerVerification.unverified);
+        expect(restored.verificationSource, VerificationSource.none);
+      });
+
+      test('copyWith updates and preserves verification', () {
+        final question = build();
+        final verified = question.copyWith(
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
+        );
+        expect(verified.answerVerification, AnswerVerification.verified);
+        expect(verified.verificationSource, VerificationSource.humanReview);
+        expect(question.answerVerification, AnswerVerification.unverified);
+        expect(verified.copyWith(text: 'New').answerVerification,
+            AnswerVerification.verified);
+      });
+
+      test('serialization roundtrip preserves verification', () {
+        final original = build(
+          verification: AnswerVerification.verified,
+          source: VerificationSource.automatedCheck,
+        );
+        final restored = Question.fromJson(original.toJson());
+        expect(restored.answerVerification, AnswerVerification.verified);
+        expect(restored.verificationSource, VerificationSource.automatedCheck);
+      });
+    });
+
     group('Hive type annotation', () {
       test('class name matches HiveType', () {
         const question = Question;

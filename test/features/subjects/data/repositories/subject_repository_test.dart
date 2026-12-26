@@ -739,7 +739,9 @@ void main() {
 
         final result = await repository.getByCode('IB-PHYS');
 
-        expect(result.data, isNotNull);
+        expect(result.data!.id, '1');
+        expect(result.data!.name, 'Physics HL',
+            reason: 'firstOrNull must keep the first subject with the code');
       });
 
       test('handles null code in subjects', () async {

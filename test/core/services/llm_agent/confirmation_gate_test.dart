@@ -11,6 +11,17 @@ class _MutableClock implements Clock {
   DateTime now() => current;
 }
 
+/// Models the student replying in the chat: a token is only confirmable in a
+/// later student turn than the one that minted it (#3708).
+bool _confirmAfterStudentTurn(
+  ConfirmationGate gate,
+  String token,
+  Map<String, dynamic> args,
+) {
+  gate.beginStudentTurn();
+  return gate.consume(token, args);
+}
+
 void main() {
   group('ConfirmationGate', () {
     test('a proposed token is consumed exactly once for the same arguments',
@@ -19,10 +30,10 @@ void main() {
 
       final token = gate.propose({'action': 'extend', 'extendDays': 30});
 
-      expect(gate.consume(token, {'action': 'extend', 'extendDays': 30}),
+      expect(_confirmAfterStudentTurn(gate, token, {'action': 'extend', 'extendDays': 30}),
           isTrue);
       // Single use: the second attempt with the same token must be refused.
-      expect(gate.consume(token, {'action': 'extend', 'extendDays': 30}),
+      expect(_confirmAfterStudentTurn(gate, token, {'action': 'extend', 'extendDays': 30}),
           isFalse);
     });
 
@@ -31,7 +42,7 @@ void main() {
 
       final token = gate.propose({'action': 'extend', 'extendDays': 30});
 
-      expect(gate.consume(token, {'action': 'extend', 'extendDays': 60}),
+      expect(_confirmAfterStudentTurn(gate, token, {'action': 'extend', 'extendDays': 60}),
           isFalse);
     });
 
@@ -46,7 +57,7 @@ void main() {
       });
 
       expect(
-        gate.consume(token, {
+        _confirmAfterStudentTurn(gate, token, {
           'planId': 'plan-1',
           'newTargetMinutesPerDay': 40.0,
           'action': ' adjust_pace ',
@@ -61,7 +72,7 @@ void main() {
       final token = gate.propose({'action': 'extend', 'extendDays': 90});
 
       expect(
-        gate.consume(token, {'action': 'extend', 'extendDays': '90'}),
+        _confirmAfterStudentTurn(gate, token, {'action': 'extend', 'extendDays': '90'}),
         isTrue,
       );
     });
@@ -71,7 +82,7 @@ void main() {
 
       final token = gate.propose({'minutes': 40.5});
 
-      expect(gate.consume(token, {'minutes': ' 40.5 '}), isTrue);
+      expect(_confirmAfterStudentTurn(gate, token, {'minutes': ' 40.5 '}), isTrue);
     });
 
     test('still refuses a genuinely different numeric string', () {
@@ -79,17 +90,17 @@ void main() {
 
       final token = gate.propose({'extendDays': 90});
 
-      expect(gate.consume(token, {'extendDays': '91'}), isFalse);
+      expect(_confirmAfterStudentTurn(gate, token, {'extendDays': '91'}), isFalse);
     });
 
     test('does not collapse distinct spellings of the same value (#2218)', () {
       final gate = ConfirmationGate();
 
       final decimalToken = gate.propose({'planId': '1.10'});
-      expect(gate.consume(decimalToken, {'planId': '1.1'}), isFalse);
+      expect(_confirmAfterStudentTurn(gate, decimalToken, {'planId': '1.1'}), isFalse);
 
       final paddedToken = gate.propose({'planId': '007'});
-      expect(gate.consume(paddedToken, {'planId': '7'}), isFalse);
+      expect(_confirmAfterStudentTurn(gate, paddedToken, {'planId': '7'}), isFalse);
 
       expect(
         ConfirmationGate.fingerprint({'x': '1e3'}),
@@ -102,7 +113,7 @@ void main() {
 
       late String token;
       expect(() => token = gate.propose({'x': 'NaN'}), returnsNormally);
-      expect(gate.consume(token, {'x': 'NaN'}), isTrue);
+      expect(_confirmAfterStudentTurn(gate, token, {'x': 'NaN'}), isTrue);
     });
 
     test('proposing non-finite numbers does not throw (#2218)', () {
@@ -120,7 +131,7 @@ void main() {
       final token = gate.propose({'action': 'extend', 'extendDays': 3});
 
       expect(
-        gate.consume(token, {
+        _confirmAfterStudentTurn(gate, token, {
           'action': 'extend',
           'extendDays': 3,
           'confirmationToken': token,
@@ -139,13 +150,13 @@ void main() {
       final token = gate.propose({'action': 'extend', 'extendDays': 3});
       clock.current = DateTime(2026, 1, 1, 12, 16);
 
-      expect(gate.consume(token, {'action': 'extend', 'extendDays': 3}),
+      expect(_confirmAfterStudentTurn(gate, token, {'action': 'extend', 'extendDays': 3}),
           isFalse);
     });
 
     test('refuses an unknown token', () {
       final gate = ConfirmationGate();
-      expect(gate.consume('made-up', {'action': 'extend'}), isFalse);
+      expect(_confirmAfterStudentTurn(gate, 'made-up', {'action': 'extend'}), isFalse);
     });
 
     test('bounds pending proposals by evicting the oldest', () {
@@ -155,8 +166,31 @@ void main() {
       gate.propose({'action': 'extend', 'extendDays': 2});
       gate.propose({'action': 'extend', 'extendDays': 3});
 
-      expect(gate.consume(first, {'action': 'extend', 'extendDays': 1}),
+      expect(_confirmAfterStudentTurn(gate, first, {'action': 'extend', 'extendDays': 1}),
           isFalse);
+    });
+
+    test(
+        'refuses a token minted in the current student turn and keeps it '
+        'for the next one (#3708)', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'action': 'extend', 'extendDays': 30});
+
+      // The model got this token from the tool result and tries to confirm
+      // its own proposal in the same turn: refused, nothing is applied.
+      expect(
+        gate.consume(token, {'action': 'extend', 'extendDays': 30}),
+        isFalse,
+      );
+
+      // The student replies (a new turn starts): the proposal is still
+      // pending and can now be confirmed.
+      gate.beginStudentTurn();
+      expect(
+        gate.consume(token, {'action': 'extend', 'extendDays': 30}),
+        isTrue,
+      );
     });
   });
 }

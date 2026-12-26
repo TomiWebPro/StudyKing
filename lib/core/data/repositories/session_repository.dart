@@ -177,6 +177,11 @@ class SessionRepository extends Repository<Session> {
   /// window-credit rules so there is exactly one.
   static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
+  /// Lesson identity is independent of whether the session has started.
+  /// A non-tutoring session can still carry explicit lesson links (#1518).
+  static bool isLessonSession(Session s) =>
+      s.type == SessionType.tutoring || s.lessonIds.isNotEmpty;
+
   /// Returns per-subject study time (in milliseconds) for today, keyed by
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
@@ -205,6 +210,7 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<bool>> hasSchedulingConflict({
+    required String studentId,
     required DateTime startTime,
     required int durationMinutes,
     String? excludeSessionId,
@@ -213,6 +219,7 @@ class SessionRepository extends Repository<Session> {
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       final all = box.values.toList();
       for (final s in all) {
+        if (s.studentId != studentId) continue;
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
         final sEnd = s.endTime ??
             (s.plannedDurationMinutes != null

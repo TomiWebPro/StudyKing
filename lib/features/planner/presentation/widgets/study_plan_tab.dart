@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -37,7 +42,9 @@ class StudyPlanTab extends ConsumerStatefulWidget {
   ConsumerState<StudyPlanTab> createState() => _StudyPlanTabState();
 }
 
-class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
+class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
+    with AutomaticKeepAliveClientMixin {
+  static final Logger _logger = const Logger('StudyPlanTab');
   String? _selectedSubjectId;
   final TextEditingController _daysController = TextEditingController();
   final TextEditingController _hoursController = TextEditingController();
@@ -45,6 +52,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   final List<SyllableEntry> _syllabusEntries = [];
   bool _useMultiSyllabus = false;
   bool _showValidation = false;
+  bool _isSubmittingPlan = false;
 
   @override
   void dispose() {
@@ -83,6 +91,19 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   }
 
   Future<void> _generatePlan() async {
+    // #3454: the first awaits (topic reads) run before the notifier sets
+    // `isGenerating`, so a double tap re-entered this method and persisted
+    // two plans. Guard synchronously for the whole run.
+    if (_isSubmittingPlan) return;
+    setState(() => _isSubmittingPlan = true);
+    try {
+      await _generatePlanOnce();
+    } finally {
+      if (mounted) setState(() => _isSubmittingPlan = false);
+    }
+  }
+
+  Future<void> _generatePlanOnce() async {
     final l10nGen = AppLocalizations.of(context)!;
     // Capture the notifier before any await: this tab is disposed when
     // switched offscreen, and `ref` must not be used after disposal.
@@ -115,6 +136,25 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         final topicsResult = await topicRepo.getBySubject(
           entry.selectedSubjectId!,
         );
+        if (topicsResult.isFailure) {
+          // A failed read is not an empty subject: never tell the student to
+          // create topics that may already exist (#2130).
+          _logger.w(
+            'Failed to load topics for ${entry.selectedSubjectId}',
+            topicsResult.error,
+          );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10nGen.failedToLoadTopics),
+              action: SnackBarAction(
+                label: l10nGen.retry,
+                onPressed: () => _generatePlan(),
+              ),
+            ),
+          );
+          return;
+        }
         final topics = topicsResult.data ?? [];
         if (topics.isEmpty) {
           final subjectName =
@@ -188,19 +228,42 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue == null ||
         hoursValue == null ||
         daysValue <= 0 ||
+        daysValue > PlanGenerationConfig.maxPlanDurationDays ||
         hoursValue <= 0 ||
         hoursValue > 24) {
+      // The fields say themselves what is wrong with them. Without a subject
+      // there are no fields to say it.
       setState(() => _showValidation = true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
+      if (subjects.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.addSubjectFirst)));
+      }
       return;
     }
 
     final topicRepo = ref.read(topicRepositoryProvider);
     await topicRepo.init();
     final topicsResult = await topicRepo.getBySubject(selectedSubject.id);
+    if (topicsResult.isFailure) {
+      // A failed read is not an empty subject: never offer "Add Topic" for a
+      // subject whose topics merely could not be read (#2130).
+      _logger.w(
+        'Failed to load topics for ${selectedSubject.id}',
+        topicsResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10nGen.failedToLoadTopics),
+          action: SnackBarAction(
+            label: l10nGen.retry,
+            onPressed: () => _generatePlan(),
+          ),
+        ),
+      );
+      return;
+    }
     final hasTopics = (topicsResult.data ?? []).isNotEmpty;
     if (!hasTopics) {
       if (!mounted) return;
@@ -236,8 +299,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     );
   }
 
+  /// The Create Plan form (text controllers, picked subject, syllabus
+  /// entries) lives in this State; without keep-alive the offscreen
+  /// TabBarView page is disposed and switching tabs silently wipes it.
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
 
@@ -251,7 +321,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       ResponsiveUtils.formMaxWidth,
     );
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
-      return Center(
+      // Beside the figure every page begins at the same height.
+      return Align(
+        alignment: hasRoomBehind(context)
+            ? Alignment.topCenter
+            : Alignment.center,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
@@ -459,7 +533,12 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             isDense: true,
             style: Theme.of(context).textTheme.bodyLarge,
             initialValue: subjectDropdown.value,
-            decoration: InputDecoration(labelText: l10n.courseSubject),
+            decoration: InputDecoration(
+              labelText: l10n.courseSubject,
+              errorText: _showValidation && effectiveSubjectId == null
+                  ? l10n.requiredField
+                  : null,
+            ),
             hint: Text(l10n.courseHint),
             isExpanded: true,
             items: subjectDropdown.items,
@@ -474,8 +553,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                 required bool days,
               }) {
                 final number = int.tryParse(controller.text);
-                final invalid =
-                    number == null || number < 1 || (!days && number > 24);
+                final daysOverLimit = days &&
+                    number != null &&
+                    number > PlanGenerationConfig.maxPlanDurationDays;
+                final invalid = number == null ||
+                    number < 1 ||
+                    daysOverLimit ||
+                    (!days && number > 24);
                 return TextField(
                   controller: controller,
                   keyboardType: TextInputType.number,
@@ -488,7 +572,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                     helperMaxLines: 4,
                     errorMaxLines: 4,
                     errorText: _showValidation && invalid
-                        ? (days ? l10n.positiveDays : l10n.validHours)
+                        ? (days
+                            ? (daysOverLimit
+                                ? l10n.maxDays(
+                                    PlanGenerationConfig.maxPlanDurationDays,
+                                  )
+                                : l10n.positiveDays)
+                            : l10n.validHours)
                         : null,
                   ),
                 );
@@ -520,18 +610,28 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             hintText: l10n.newStudyPlan,
           ),
         ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          height: hasRoomBehind(context)
+              ? 20
+              : ResponsiveUtils.verticalSpacing(context),
+        ),
         SizedBox(
           width: ResponsiveUtils.breakpointOf(context).isXs
               ? double.infinity
-              : null,
+              : N77Style.maybeOf(context) == null
+              ? null
+              : N77Key.width,
           child: FilledButton.icon(
-            onPressed: state.isGenerating ? null : _generatePlan,
-            icon: state.isGenerating
+            onPressed: state.isGenerating || _isSubmittingPlan
+                ? null
+                : _generatePlan,
+            icon: state.isGenerating || _isSubmittingPlan
                 ? ResponsiveUtils.loaderInTouchTarget(size: AppIconSize.inline)
                 : const Icon(Icons.auto_awesome),
             label: Text(
-              state.isGenerating ? l10n.generating : l10n.generatePlan,
+              state.isGenerating || _isSubmittingPlan
+                  ? l10n.generating
+                  : l10n.generatePlan,
             ),
           ),
         ),
@@ -541,7 +641,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: AppRadius.circularSm,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -18,14 +18,14 @@ class _RecordingBackupService extends FakeDataBackupService {
   }
 }
 
-/// Opens the export flow for a full backup: tile, sensitive-data warning,
-/// then the sensitive-data confirmation. Leaves the partial-backup warning
-/// (or the encryption dialog when the snapshot is complete) on screen.
+/// Opens the export flow for a full backup: tile, then the explicit
+/// include-sensitive action, then its confirmation. Leaves the partial-backup
+/// warning (or the encryption dialog when the snapshot is complete) on screen.
 Future<void> _startFullExport(WidgetTester tester) async {
   await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
   await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+  await tester.tap(find.widgetWithText(TextButton, 'Include sensitive data'));
   await tester.pumpAndSettle();
   await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
   await tester.pumpAndSettle();

@@ -473,6 +473,285 @@ void main() {
       expect(processor.failedChunkCount, 9);
     });
 
+    test('keeps each chunk\'s own topic alongside the winning topic '
+        '(#2232)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'first bio chunk':
+              topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+          'chem chunk': topicChoiceAnswer(['Biology', 'Chemistry'], 'Chemistry'),
+          'second bio chunk':
+              topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'first bio chunk'),
+        SourceChunk(chunkIndex: 1, text: 'chem chunk'),
+        SourceChunk(chunkIndex: 2, text: 'second bio chunk'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(result.topicId, 'Biology');
+      // Per-chunk answers survive instead of collapsing to the winner, so
+      // the pipeline can tag each question with its chunk's topic.
+      expect(result.chunkTopics, ['Biology', 'Chemistry', 'Biology']);
+    });
+
+    test('per-chunk topics stay aligned with study chunks when boilerplate '
+        'is filtered (#2232)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({}),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final state = jsonDecode(request.body)['state'] as String;
+            final isBoilerplate = state == 'page footer';
+            final index = switch (state) {
+              'page footer' => 1,
+              'plant note' => 2,
+              _ => 0,
+            };
+            return http.Response(
+              jsonEncode({
+                'answers': {
+                  'topic': {
+                    'type': 'choice',
+                    'choice': 't$index',
+                    'confidence': .97,
+                    'probabilities': {
+                      't0': index == 0 ? .97 : .01,
+                      't1': index == 1 ? .97 : .01,
+                      't2': index == 2 ? .97 : .01,
+                      'unsure': .01,
+                    },
+                  },
+                  'material': {
+                    'type': 'choice',
+                    'choice': isBoilerplate ? 'boilerplate' : 'study',
+                    'confidence': 1,
+                    'probabilities': {
+                      'study': isBoilerplate ? 0 : 1,
+                      'boilerplate': isBoilerplate ? 1 : 0,
+                      'unsure': 0,
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'cell note'),
+        SourceChunk(chunkIndex: 1, text: 'page footer'),
+        SourceChunk(chunkIndex: 2, text: 'plant note'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Physics', 'Chemistry'],
+        modelId: 'm',
+        subjectId: 'science',
+      );
+
+      expect(result.studyChunks, [chunks[0], chunks[2]]);
+      // Positional over the retained chunks: chunk 0 is Biology, chunk 2 is
+      // Chemistry - the filtered boilerplate chunk never shifts their
+      // answers onto a neighbour.
+      expect(result.chunkTopics, ['Biology', 'Chemistry']);
+    });
+
+    test(
+      'boilerplate chunks neither vote nor dilute confidence (#3799)',
+      () async {
+        // Jev marks two of three chunks as boilerplate while answering them
+        // "Biology"; the remaining study chunk answers "Chemistry". Only the
+        // study chunk may vote, so the source persists Chemistry at 1.0 - not
+        // Biology at 2/3 from chunks that are excluded from study content.
+        final processor = ChunkedContentProcessor(
+          llmService: FakeLlmService('unused'),
+          localeName: 'en',
+          jev: JevDocumentService(
+            key: const ApiCredential('key'),
+            client: MockClient((request) async {
+              final text = jsonDecode(request.body)['state'];
+              final boilerplate = text != 'study chunk';
+              return http.Response(
+                jsonEncode({
+                  'answers': {
+                    'topic': {
+                      'type': 'choice',
+                      'choice': boilerplate ? 't0' : 't1',
+                      'confidence': .99,
+                      'probabilities': boilerplate
+                          ? {'t0': .99, 't1': 0, 'unsure': .01}
+                          : {'t0': 0, 't1': .99, 'unsure': .01},
+                    },
+                    'material': {
+                      'type': 'choice',
+                      'choice': boilerplate ? 'boilerplate' : 'study',
+                      'confidence': 1,
+                      'probabilities': boilerplate
+                          ? {'study': 0, 'boilerplate': 1, 'unsure': 0}
+                          : {'study': 1, 'boilerplate': 0, 'unsure': 0},
+                    },
+                  },
+                }),
+                200,
+              );
+            }),
+          ),
+        );
+        final result = await processor.classifyChunks(
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'credits'),
+            SourceChunk(chunkIndex: 1, text: 'footer'),
+            SourceChunk(chunkIndex: 2, text: 'study chunk'),
+          ],
+          possibleTopics: ['Biology', 'Chemistry'],
+          modelId: 'fallback',
+          subjectId: 'science',
+        );
+        expect(result.topicId, 'Chemistry');
+        expect(result.confidence, 1.0);
+        expect(result.classifierTallies['jev'], (votes: 1, attempted: 1));
+        expect(result.studyChunks, hasLength(1));
+        expect(result.studyChunks!.single.text, 'study chunk');
+      },
+    );
+
+    test('failed study chunks still count against confidence when '
+        'boilerplate is excluded (#3799)', () async {
+      // 2 boilerplate chunks answering Biology plus 2 study chunks where one
+      // answers Chemistry and one fails: confidence is 1 of 2 voting chunks -
+      // boilerplate is excluded but failures among the study content still
+      // count (#2337 semantics preserved).
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'good study': topicChoiceAnswer([
+            'Biology',
+            'Chemistry',
+          ], 'Chemistry'),
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final text = jsonDecode(request.body)['state'];
+            final boilerplate = text == 'credits' || text == 'footer';
+            return http.Response(
+              jsonEncode({
+                'answers': {
+                  'topic': {
+                    'type': 'choice',
+                    'choice': boilerplate ? 't0' : 'unsure',
+                    'confidence': .99,
+                    'probabilities': boilerplate
+                        ? {'t0': .99, 't1': 0, 'unsure': .01}
+                        : {'t0': 0, 't1': 0, 'unsure': .99},
+                  },
+                  'material': {
+                    'type': 'choice',
+                    'choice': boilerplate ? 'boilerplate' : 'study',
+                    'confidence': 1,
+                    'probabilities': boilerplate
+                        ? {'study': 0, 'boilerplate': 1, 'unsure': 0}
+                        : {'study': 1, 'boilerplate': 0, 'unsure': 0},
+                  },
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'credits'),
+          SourceChunk(chunkIndex: 1, text: 'footer'),
+          SourceChunk(chunkIndex: 2, text: 'good study'),
+          SourceChunk(chunkIndex: 3, text: 'bad study'),
+        ],
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'fallback',
+        subjectId: 'science',
+      );
+      expect(result.topicId, 'Chemistry');
+      expect(result.confidence, closeTo(0.5, 1e-9));
+      // Boilerplate chunks contribute no attempts either, so the Jev tally
+      // disappears while the LLM keeps its failed study chunk.
+      expect(result.classifierTallies['jev'], isNull);
+      expect(result.classifierTallies['llm'], (votes: 1, attempted: 2));
+    });
+
+    test(
+      'all-boilerplate content keeps every chunk but casts no votes',
+      () async {
+        // Never filter away an entire document: the chunks stay available for
+        // citations, but a document made only of boilerplate has no study
+        // topic - it must not persist one at full confidence (#3799).
+        final processor = ChunkedContentProcessor(
+          llmService: FakeLlmService('unused'),
+          localeName: 'en',
+          jev: JevDocumentService(
+            key: const ApiCredential('key'),
+            client: MockClient(
+              (request) async => http.Response(
+                jsonEncode({
+                  'answers': {
+                    'topic': {
+                      'type': 'choice',
+                      'choice': 't0',
+                      'confidence': .99,
+                      'probabilities': {'t0': .99, 't1': 0, 'unsure': .01},
+                    },
+                    'material': {
+                      'type': 'choice',
+                      'choice': 'boilerplate',
+                      'confidence': 1,
+                      'probabilities': {
+                        'study': 0,
+                        'boilerplate': 1,
+                        'unsure': 0,
+                      },
+                    },
+                  },
+                }),
+                200,
+              ),
+            ),
+          ),
+        );
+        final result = await processor.classifyChunks(
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'credits'),
+            SourceChunk(chunkIndex: 1, text: 'footer'),
+          ],
+          possibleTopics: ['Biology', 'Chemistry'],
+          modelId: 'fallback',
+          subjectId: 'science',
+        );
+        expect(result.topicId, isEmpty);
+        expect(result.confidence, 0);
+        expect(result.studyChunks, hasLength(2));
+      },
+    );
+
     test('vote ties resolve deterministically by topic name (#2337)', () async {
       final processor = ChunkedContentProcessor(
         llmService: _ContentBasedLlmService({
@@ -696,6 +975,35 @@ void main() {
       final result = parser.parse('not json at all');
       expect(result, isEmpty);
     });
+
+    test('keeps valid questions when one array item is malformed (#1637)', () {
+      final result =
+          parser.parse('[{"text":"q1"}, 42, {"text":"q2"}]');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('keeps valid questions in the wrapper form with a malformed item (#1637)',
+        () {
+      final result =
+          parser.parse('{"questions":[{"text":"q1"}, 42, {"text":"q2"}]}');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('surfaces the dropped item error instead of hiding it (#1637)', () {
+      final outcome =
+          parser.parseWithOutcome('[{"text":"q1"}, 42, {"text":"q2"}]');
+
+      // Both valid items survive AND the dropped item is reported.
+      expect(outcome.items, hasLength(2));
+      expect(outcome.hasErrors, isTrue);
+      expect(outcome.errors.single.index, 1);
+      expect(outcome.errors.single.value, 42);
+      expect(outcome.errors.single.error, isA<FormatException>());
+    });
   });
 
   group('ChunkedContentProcessor.generateQuestionsFromChunks caps', () {
@@ -811,6 +1119,47 @@ void main() {
       );
 
       expect(result.length, 5);
+    });
+  });
+
+  group('ChunkedContentProcessor.isStructurallyValidQuestion', () {
+    Map<String, dynamic> singleChoice({required String key}) => {
+          'text': 'Which organelle makes ATP?',
+          'type': 'singleChoice',
+          'correctAnswer': key,
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'Mitochondria are the powerhouse.',
+        };
+
+    test('accepts a single-choice key differing only by case/space', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion(
+          singleChoice(key: ' mitochondria '),
+        ),
+        isTrue,
+      );
+    });
+
+    test('still rejects a genuinely missing single-choice key', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion(
+          singleChoice(key: 'Ribosome'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('keeps exact multi-choice membership valid', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion({
+          'text': 'Select the organelles.',
+          'type': 'multiChoice',
+          'correctAnswer': 'Mitochondria',
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'One of them.',
+        }),
+        isTrue,
+      );
     });
   });
 }

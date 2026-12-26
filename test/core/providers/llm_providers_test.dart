@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
@@ -14,11 +15,28 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Hand-written fake for the InitGate contract (#1156): a box-backed service
+/// whose init can fail without opening a real Hive box.
+class _FakeGate with InitGate {
+  _FakeGate(this.initLabel);
+
+  @override
+  final String initLabel;
+
+  @override
+  final Logger initLogger = const Logger('_FakeGate');
+}
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -161,10 +179,19 @@ void main() {
       expect(container.read(llmUsageRevisionProvider), 0);
     });
 
-    test('apiKeyProvider mirrors apiKeyProvider default', () {
+    test('apiKeyProvider defaults to empty and stores updates', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider).reveal(), equals(container.read(apiKeyProvider).reveal()));
+      expect(container.read(apiKeyProvider).reveal(), isEmpty);
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-test-key');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-test-key');
+    });
+
+    test('availableModelsProvider starts empty until a catalog is fetched', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(availableModelsProvider), isEmpty);
     });
   });
 
@@ -383,7 +410,8 @@ void main() {
 
   group('defaultModelForProvider', () {
     test('returns correct defaults per provider', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
@@ -489,7 +517,35 @@ void main() {
       );
       addTearDown(() => container.dispose());
       final router = container.read(modelRouterProvider);
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+    });
+
+    test('passes availableModelsProvider metadata to ModelRouter', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openCodeGo),
+          selectedModelProvider.overrideWith((ref) => 'glm-5.3'),
+          availableModelsProvider.overrideWith(
+            (ref) => const [
+              AiModel(
+                id: 'glm-5.3',
+                name: 'GLM-5.3',
+                provider: 'OpenCode Go',
+                supportsVision: false,
+              ),
+              AiModel(
+                id: 'hy4-flash',
+                name: 'Hy4 flash',
+                provider: 'OpenCode Go',
+                supportsVision: true,
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      final router = container.read(modelRouterProvider);
+      expect(router.resolveMultimodal(), equals('hy4-flash'));
     });
   });
 
@@ -601,7 +657,106 @@ void main() {
     });
   });
 
+  group('llmAnswerEvaluatorProvider messages (#3573)', () {
+    test('falls back to English before the app locale is resolved', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      expect(container.read(l10nProvider), isNull);
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateGraphDrawing('', null);
+
+      expect(
+        result.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
+    });
+
+    test('uses the Spanish ARB verdicts once l10nProvider holds es', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      container.read(l10nProvider.notifier).state = es;
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final drawing = await evaluator.evaluateGraphDrawing('', null);
+      final upload = await evaluator.evaluateFileUpload('', null);
+
+      expect(drawing.data!.feedback, es.noDrawingDetected);
+      expect(upload.data!.feedback, es.addAnswerBeforeSubmitting);
+      expect(
+        drawing.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+      );
+    });
+
+    test('rebuilds the evaluator when the locale changes', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      final before = container.read(llmAnswerEvaluatorProvider);
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('es'));
+      final after = container.read(llmAnswerEvaluatorProvider);
+
+      expect(identical(before, after), isFalse);
+      final result = await after.evaluateGraphDrawing('', null);
+      expect(
+        result.data!.feedback,
+        lookupAppLocalizations(const Locale('es')).noDrawingDetected,
+      );
+      final beforeResult = await before.evaluateGraphDrawing('', null);
+      expect(
+        beforeResult.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
+    });
+  });
   // ------------------------------------------------------------------
+  // #1156: the startup boundary awaits the box-backed LLM services'
+  // init and surfaces a failure instead of dropping the future.
+  // ------------------------------------------------------------------
+  group('llmCoreServicesReadyProvider (#1156)', () {
+    test('completes after the box-backed services initialize', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final manager = container.read(llmTaskManagerProvider);
+      await container.read(llmCoreServicesReadyProvider.future);
+
+      // Behavioural assertion: awaiting the boundary also settled the
+      // service's own init - they share the idempotent InitGate future.
+      expect(manager.initStarted, isTrue);
+      expect(manager.initFailed, isFalse);
+    });
+
+    test('llmCoreInitFailureMessage is null when every service is healthy',
+        () async {
+      final gate = _FakeGate('LlmUsageMeter');
+      await gate.initOnce(() async {});
+
+      expect(llmCoreInitFailureMessage([gate]), isNull);
+    });
+
+    test('llmCoreInitFailureMessage names each failed service', () async {
+      final failing = _FakeGate('LlmTaskManager');
+      await failing.initOnce(() async => throw StateError('box exploded'));
+      final alsoFailing = _FakeGate('LlmResponseCache');
+      await alsoFailing.initOnce(() async => throw StateError('no cache'));
+      final healthy = _FakeGate('LlmUsageMeter');
+      await healthy.initOnce(() async {});
+
+      final message =
+          llmCoreInitFailureMessage([healthy, failing, alsoFailing]);
+
+      expect(message, isNotNull);
+      expect(message, contains('LlmTaskManager'));
+      expect(message, contains('LlmResponseCache'));
+      expect(message, isNot(contains('LlmUsageMeter')));
+      expect(message, contains('restart'));
+    });
+  });
+
   // #829: the Whisper endpoint is OpenAI-compatible, so the ASR engine
   // reuses the credential/base URL configured for the active provider
   // instead of the never-populated build-time secrets.

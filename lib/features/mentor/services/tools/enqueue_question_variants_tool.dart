@@ -175,7 +175,10 @@ class EnqueueQuestionVariantsTool extends PrepTool {
     // Vision §4.2: respect the preparation budget before spending tokens.
     // Atomic check-and-reserve (issue #1933): the estimate is held while the
     // task runs so a concurrent prep task cannot pass the same cap check.
-    final budgetReservation = budget?.tryReserve(prepCategory, estimate.total);
+    // #3442: reuse the enclosing idle-executor lease when this tool runs as an
+    // executor task - only a direct (chat) invocation reserves here.
+    final budgetReservation =
+        reservePrepBudget(budget, prepCategory, estimate.total);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'Question variant generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',

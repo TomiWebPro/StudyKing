@@ -3,6 +3,30 @@ import 'package:studyking/core/utils/difficulty_controller.dart';
 
 void main() {
   group('DifficultyController', () {
+    test('practice stays within the question scale across long streaks', () {
+      final controller = DifficultyController.practice();
+      for (final correct in [true, false]) {
+        for (var i = 0; i < 15; i++) {
+          controller.recordResult(correct);
+          expect(controller.suggestNextDifficulty(), inInclusiveRange(1, 3));
+        }
+        expect(controller.currentDifficulty, correct ? 3 : 1);
+      }
+    });
+
+    test('practice prefers the closest remaining level (#3551)', () {
+      final controller = DifficultyController.practice();
+      List<int> order(int target, List<int> levels) {
+        controller.reset(initialDifficulty: target);
+        return levels..sort(controller.compareDifficulty);
+      }
+
+      expect(order(3, [1, 2, 1]), [2, 1, 1]);
+      expect(order(1, [3, 2]), [2, 3]);
+      expect(order(2, [1, 3, 2]), [2, 3, 1]);
+      expect(controller.compareDifficulty(2, 2), 0);
+    });
+
     test('starts at default difficulty 1', () {
       final adapter = DifficultyController();
       expect(adapter.currentDifficulty, 1);

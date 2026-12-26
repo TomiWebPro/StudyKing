@@ -71,47 +71,54 @@ class ConfidenceSelector extends StatelessWidget {
             children: List.generate(5, (index) {
               final rating = index + 1;
               final isSelected = value == rating;
+              final circleSize = (MediaQuery.sizeOf(context).width / 6).clamp(
+                32.0,
+                ResponsiveUtils.minTouchTarget,
+              );
               return Semantics(
                 button: true,
                 selected: isSelected,
+                label: '$rating - ${getConfidenceLabel(l10n, rating)}',
+                onTap: () => onChanged(rating),
+                excludeSemantics: true,
                 child: InkWell(
                   onTap: () => onChanged(rating),
-                  borderRadius: BorderRadius.circular(AppRadius.xl),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: (MediaQuery.sizeOf(context).width / 6).clamp(
-                      32.0,
-                      ResponsiveUtils.minTouchTarget,
-                    ),
-                    height: (MediaQuery.sizeOf(context).width / 6).clamp(
-                      32.0,
-                      ResponsiveUtils.minTouchTarget,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? getConfidenceColor(
-                              rating,
-                              cs,
-                            ).withValues(alpha: 0.2)
-                          : cs.surfaceContainerHighest,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isSelected
-                            ? getConfidenceColor(rating, cs)
-                            : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
+                  borderRadius: AppRadius.circularXl,
+                  child: SizedBox(
+                    width: ResponsiveUtils.minTouchTarget,
+                    height: ResponsiveUtils.minTouchTarget,
                     child: Center(
-                      child: Text(
-                        '$rating',
-                        style: TextStyle(
-                          fontWeight: isSelected
-                              ? AppWeight.emphasis
-                              : AppWeight.regular,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: circleSize,
+                        height: circleSize,
+                        decoration: BoxDecoration(
                           color: isSelected
-                              ? getConfidenceColor(rating, cs)
-                              : cs.onSurface,
+                              ? getConfidenceColor(
+                                  rating,
+                                  cs,
+                                ).withValues(alpha: 0.2)
+                              : cs.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isSelected
+                                ? getConfidenceColor(rating, cs)
+                                : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$rating',
+                            style: TextStyle(
+                              fontWeight: isSelected
+                                  ? AppWeight.emphasis
+                                  : AppWeight.regular,
+                              color: isSelected
+                                  ? getConfidenceColor(rating, cs)
+                                  : cs.onSurface,
+                            ),
+                          ),
                         ),
                       ),
                     ),

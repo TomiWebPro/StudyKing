@@ -1,15 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget child, {Locale? locale, double textScale = 1}) {
+Widget _buildTestApp(
+  Widget child, {
+  Locale? locale,
+  double textScale = 1,
+  ThemeData? theme,
+}) {
   return MaterialApp(
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+    theme: theme ?? ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(
         textScaler: TextScaler.linear(textScale),
@@ -21,6 +27,26 @@ Widget _buildTestApp(Widget child, {Locale? locale, double textScale = 1}) {
 }
 
 void main() {
+  testWidgets('in 2077 the card that comes first has a key', (tester) async {
+    var taps = 0;
+    PracticeModeCard card(String? action) => PracticeModeCard(
+      icon: Icons.flash_on,
+      title: 'Quick Practice',
+      subtitle: '10 random questions',
+      color: Colors.blue,
+      action: action,
+      onTap: () => taps++,
+    );
+    final theme = AppTheme.city2077Theme(brightness: Brightness.dark);
+    await tester.pumpWidget(_buildTestApp(card('Start'), theme: theme));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+    expect(taps, 1);
+    await tester.pumpWidget(_buildTestApp(card(null), theme: theme));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilledButton), findsNothing);
+  });
+
   group('PracticeModeCard', () {
     testWidgets('renders icon, title, and subtitle', (tester) async {
       await tester.pumpWidget(_buildTestApp(

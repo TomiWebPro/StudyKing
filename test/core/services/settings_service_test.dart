@@ -322,6 +322,46 @@ void main() {
       });
     });
 
+    group('lesson reminder gate (#314)', () {
+      test('reads the persisted settings record', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {
+          'studyRemindersEnabled': true,
+          'lessonNotificationsEnabled': false,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse);
+
+        await box.put('settings', {
+          'studyRemindersEnabled': false,
+          'lessonNotificationsEnabled': true,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse,
+            reason: 'the master switch also gates the lesson channel');
+
+        await box.put('settings', {
+          'studyRemindersEnabled': true,
+          'lessonNotificationsEnabled': true,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isTrue);
+        await box.deleteFromDisk();
+      });
+
+      test('legacy top-level keys are honoured before migration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{});
+        await box.put('lessonNotificationsEnabled', false);
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse);
+        await box.deleteFromDisk();
+      });
+
+      test('unreadable values default to enabled', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'lessonNotificationsEnabled': 'nope'});
+        expect(SettingsService.getLessonRemindersEnabled(), isTrue);
+        await box.deleteFromDisk();
+      });
+    });
+
     group('dailyCapMinutes parsing (#1758)', () {
       test('double 60.0 parses to 60 instead of disabling the cap', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
@@ -390,6 +430,44 @@ void main() {
         expect(
           _capturedLogs
               .any((l) => l.contains('[W]') && l.contains('mentor_last_checkin')),
+          isTrue,
+        );
+
+        await box.deleteFromDisk();
+      });
+    });
+
+    group('syllabus focus (#4054)', () {
+      test('persists, reads back and clears the focus record', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete(SettingsService.syllabusFocusKey);
+        final record = <String, dynamic>{
+          'subjectId': 'math-hl',
+          'subjectTitle': 'Math AA HL',
+          'days': 14,
+          'expiresAt': DateTime(2026, 9, 15).toIso8601String(),
+        };
+
+        expect(SettingsService.getSyllabusFocus(), isNull);
+        expect(await SettingsService.setSyllabusFocus(record), isTrue);
+        expect(SettingsService.getSyllabusFocus(), record);
+        expect(await SettingsService.clearSyllabusFocus(), isTrue);
+        expect(SettingsService.getSyllabusFocus(), isNull);
+
+        await box.deleteFromDisk();
+      });
+
+      test('a malformed stored focus reads as null and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put(SettingsService.syllabusFocusKey, 'not-a-map');
+
+        expect(SettingsService.getSyllabusFocus(), isNull);
+        expect(
+          _capturedLogs.any(
+            (l) => l.contains('[W]') && l.contains('getSyllabusFocus'),
+          ),
           isTrue,
         );
 

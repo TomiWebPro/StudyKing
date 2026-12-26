@@ -449,6 +449,8 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     return SM2Result(
       nextReview: DateTime.now(),
@@ -459,22 +461,31 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 
 class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
+  final List<Source> _sources;
   bool used = false;
 
-  _FakeSourceRepo({bool throwOnGetByStudent = false})
-      : _throwOnGetByStudent = throwOnGetByStudent;
+  _FakeSourceRepo({
+    bool throwOnGetByStudent = false,
+    List<Source> sources = const [],
+  }) : _throwOnGetByStudent = throwOnGetByStudent,
+       _sources = sources;
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
-    return Result.success([]);
+    return Result.success([..._sources]);
   }
 }
 
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async => Future.value();
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _FailingInitNudgeRepo extends EngagementNudgeRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('nudge box failed');
 }
 
 class _FakeFocusSessionRepo extends FocusSessionRepository {
@@ -854,6 +865,32 @@ void main() {
       final provider = dashboardAdherenceDataProvider('s1');
       await expectLater(container.read(provider.future), throwsStateError);
       expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('degrades gracefully when the nudge repository init fails', () async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+
+      final container = _createContainer(
+        nudgeRepo: _FailingInitNudgeRepo(),
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+
+      await container.read(dashboardInitProvider.future);
+
+      expect(container.read(dashboardInitProvider).hasError, isFalse);
+      expect(
+        logs.any((l) =>
+            l.contains('Dashboard init step failed') &&
+            l.contains('nudge box failed')),
+        isTrue,
+        reason: 'the failed init must be logged, not silently discarded',
+      );
     });
   });
 
@@ -1606,6 +1643,9 @@ void main() {
       final science = result.firstWhere((b) => b.subjectId == 'subj2');
       expect(science.totalTopics, 1);
       expect(science.studyHours, closeTo(1.0, 0.001));
+
+      final other = await container.read(dashboardSyllabusBreakdownProvider('s2').future);
+      expect(other.map((b) => b.studyHours), [0, 0]);
     });
   });
 
@@ -1624,6 +1664,35 @@ void main() {
       final result = await container.read(dashboardChecklistProgressProvider('s1').future);
       expect(result, isA<ChecklistProgress>());
       expect(result.isEmpty, isTrue);
+    });
+
+    test('tells material without questions from material with some', () async {
+      final now = DateTime(2026, 12, 23);
+      for (final questions in [
+        <Question>[],
+        [
+          Question(
+            id: 'q1', text: 'Q1', type: QuestionType.singleChoice,
+            subjectId: 'subj1', topicId: 't1',
+            createdAt: now, updatedAt: now,
+          ),
+        ],
+      ]) {
+        final container = _createContainer(
+          subjectRepo: _FakeSubjectRepo(),
+          sourceRepo: _FakeSourceRepo(sources: [
+            Source(id: 'src', title: 'Notes', type: SourceType.values.first),
+          ]),
+          sessionRepo: _FakeSessionRepo(),
+          questionRepo: _FakeQuestionRepository(questions: questions),
+        );
+        addTearDown(container.dispose);
+
+        final result = await container
+            .read(dashboardChecklistProgressProvider('s1').future);
+        expect(result.hasSources, isTrue);
+        expect(result.hasQuestions, questions.isNotEmpty);
+      }
     });
   });
 
@@ -1673,6 +1742,9 @@ void main() {
       final result = await container.read(dashboardChecklistProgressProvider('s1').future);
       expect(result.hasSubjects, isTrue);
       expect(result.hasPracticeSessions, isTrue);
+      final other = await container.read(dashboardChecklistProgressProvider('s2').future);
+      expect(other.hasSubjects, isTrue);
+      expect(other.hasPracticeSessions, isFalse);
       expect(fakeSourceRepo.used, isTrue);
       expect(fakeSubjectRepo.used, isTrue);
       expect(fakeSessionRepo.used, isTrue);

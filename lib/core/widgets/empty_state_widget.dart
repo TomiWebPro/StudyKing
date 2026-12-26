@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
 
 class EmptyStateWidget extends StatelessWidget {
   final IconData icon;
@@ -24,6 +28,8 @@ class EmptyStateWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
@@ -33,18 +39,24 @@ class EmptyStateWidget extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ExcludeSemantics(
-                child: Icon(
-                  icon,
-                  size: ResponsiveUtils.emptyStateIconSize(context),
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                child: archive != null
+                    ? R99StarMark(color: archive.star, size: 44)
+                    : city != null
+                    ? N77Tile(style: city, icon: icon, size: 72)
+                    : Icon(
+                        icon,
+                        size: ResponsiveUtils.emptyStateIconSize(context),
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
               ),
               const SizedBox(height: 16),
               Semantics(
                 headingLevel: 1,
                 child: Text(
                   title,
-                  style: theme.textTheme.titleMedium,
+                  style: archive != null || city != null
+                      ? theme.textTheme.headlineMedium
+                      : theme.textTheme.titleMedium,
                   textAlign: TextAlign.center,
                 ),
               ),

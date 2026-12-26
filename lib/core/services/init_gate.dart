@@ -48,6 +48,18 @@ mixin InitGate {
   Future<void> initOnce(Future<void> Function() doInit) =>
       _initFuture ??= _runInit(doInit);
 
+  /// Clears a failed attempt so the next [initOnce] runs again.
+  ///
+  /// The gate itself never retries implicitly; a service whose init can
+  /// recover once an external dependency becomes available (e.g. Hive being
+  /// opened later) calls this from its own init entry point before retrying
+  /// (issue #2400). No-op semantics: after this, [initStarted] is false and
+  /// [initFailed] reports the outcome of the next attempt only.
+  void resetInitForRetry() {
+    _initFuture = null;
+    _initFailed = false;
+  }
+
   Future<void> _runInit(Future<void> Function() doInit) async {
     try {
       await doInit();

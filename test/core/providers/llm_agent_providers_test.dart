@@ -17,6 +17,8 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -63,6 +65,9 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -358,6 +363,14 @@ ProviderContainer _createContainer({
         (ref) => plannerService ?? _buildPlannerService(mastery),
       ),
       questionRepositoryProvider.overrideWith((ref) => questions),
+      // The production sourceRepositoryProvider watches
+      // semanticChunkIndexProvider, whose eager unawaited init() opens the
+      // encrypted chunk_embeddings Hive box through HiveInitializer. That
+      // background open races this file's plaintext Hive.close() teardown
+      // (sk_cipher_v1.lock PathNotFoundException in CI). None of these tests
+      // exercise source search, so inject a bare repository and keep the
+      // provider tests on the intentional plaintext idle-tasks/memory boxes.
+      sourceRepositoryProvider.overrideWithValue(SourceRepository()),
       mentorProgressTrackerProvider.overrideWith(
         (ref) => _buildProgressTracker(mastery),
       ),
@@ -411,6 +424,10 @@ ProviderContainer _createContainer({
         llmService: ref.watch(llmServiceProvider),
         modelId: ref.watch(mentorModelIdProvider),
       )),
+      // #588: the agent tools read the persisted student id through the
+      // provider; keep these unit tests Hive-free with a ready identity.
+      studentIdServiceProvider
+          .overrideWithValue(shared_fakes.FakeStudentIdService()),
     ],
   );
 }
@@ -480,6 +497,9 @@ void main() {
       expect(identical(gateBefore, gateAfter), isTrue,
           reason: 'the gate lives in a provider that ignores LLM config, so '
               'a proposal made before the rebuild can still be confirmed');
+      // The student replies before confirming (#3708): a token is never
+      // consumable in the turn that minted it.
+      gateAfter.beginStudentTurn();
       expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
     });
 
@@ -970,6 +990,8 @@ void main() {
           ApiConfig.openAIDefaultUrl);
       expect(defaultBaseUrlForProvider(LlmProvider.ollama),
           ApiConfig.ollamaDefaultUrl);
+      expect(defaultBaseUrlForProvider(LlmProvider.openCodeGo),
+          ApiConfig.openCodeGoBaseUrlString);
       // Custom has no safe default: empty forces downstream callers to fail
       // closed instead of reusing another endpoint.
       expect(defaultBaseUrlForProvider(LlmProvider.custom), isEmpty);
@@ -1569,6 +1591,9 @@ void main() {
       final proposal = await tool.execute({'subjectId': 'biology'});
       expect(proposal['requiresConfirmation'], isTrue);
 
+      // The student replies before confirming (#3708): a token is never
+      // consumable in the turn that minted it.
+      container.read(confirmationGateProvider).beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'biology',
         'confirmationToken': proposal['confirmationToken'],

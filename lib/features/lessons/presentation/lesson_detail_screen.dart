@@ -1,8 +1,14 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'dart:ui' show AppExitResponse;
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart'
@@ -36,13 +42,25 @@ class LessonDetailScreen extends ConsumerStatefulWidget {
       _LessonDetailScreenState();
 }
 
-class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
+class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen>
+    with WidgetsBindingObserver {
   static final Logger _logger = const Logger('LessonDetailScreen');
   Lesson? _lesson;
   LessonRecapModel? _recap;
   Duration _elapsed = Duration.zero;
   Timer? _timer;
   bool _loadError = false;
+  bool _recapError = false;
+
+  /// Stable id of this visit's session row: the lifecycle checkpoint and the
+  /// final record share it so a paused-then-killed visit is replaced, never
+  /// duplicated, when the student leaves (#3569).
+  final String _studySessionId = const Uuid().v4();
+
+  /// Answer state per block id, owned here so submitted quiz/exercise
+  /// answers survive a block card being disposed while scrolled out of
+  /// the ListView and rebuilt when it scrolls back (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
 
   /// Shared recorder captured up front: [dispose] cannot safely touch `ref`.
   LessonStudyRecorder? _studyRecorder;
@@ -54,9 +72,38 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _studyRecorder = ref.read(lessonStudyRecorderProvider);
     _studentId = ref.read(studentIdValueProvider);
     _loadLesson();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The OS can kill a backgrounded app without dispose(): checkpoint the
+    // visit first so its study time and answered blocks survive (#3569).
+    // `hidden` is synthesized before `paused` on mobile and is the desktop
+    // minimize state; `detached` is the desktop window close; `inactive`
+    // precedes both on desktop. `paused` stays for platforms that do not
+    // synthesize `hidden`. Same states the practice/exam screens persist on
+    // (#3437/#3482).
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        unawaited(_checkpointLessonStudy());
+      case AppLifecycleState.resumed:
+        break;
+    }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    // Desktop window close asks before exiting, so the final checkpoint can
+    // be awaited instead of racing the process teardown (#3569).
+    await _checkpointLessonStudy();
+    return AppExitResponse.exit;
   }
 
   /// Collects one answered block for the session record written on leave.
@@ -65,6 +112,37 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   void _onBlockAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
+    unawaited(_checkpointLessonStudy());
+  }
+
+  /// Persists the in-flight visit as one running session row, keyed by
+  /// [_studySessionId]. Best-effort: a checkpoint failure is logged and the
+  /// final record still lands on leave.
+  Future<void> _checkpointLessonStudy() async {
+    final lesson = _lesson;
+    final recorder = _studyRecorder;
+    if (lesson == null || recorder == null) return;
+    final argsSubjectId = widget.args.subjectId;
+    final subjectId =
+        argsSubjectId != null && argsSubjectId.isNotEmpty ? argsSubjectId : null;
+    try {
+      final result = await recorder.checkpointStudy(
+        sessionId: _studySessionId,
+        studentId: _studentId,
+        lesson: lesson,
+        subjectId: subjectId,
+        elapsed: _elapsed,
+        outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to checkpoint lesson study for ${lesson.id}',
+          result.error,
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to checkpoint lesson study for ${lesson.id}', e);
+    }
   }
 
   /// Persists the studied lesson (minutes, answered/correct counts, mastery)
@@ -86,6 +164,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       subjectId: subjectId,
       elapsed: _elapsed,
       outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      checkpointSessionId: _studySessionId,
     );
     unawaited(recordFuture.then((result) {
       if (result.isFailure) {
@@ -115,15 +194,29 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     try {
       final service = ref.read(lessonRecapServiceProvider);
       final result = await service.getRecapForLesson(lessonId);
-      if (mounted && result.isSuccess && result.data != null) {
-        setState(() => _recap = result.data);
+      if (!mounted) return;
+      if (result.isFailure) {
+        // A failed recap read must not look like "no recap exists".
+        _logger.w('Failed to load lesson recap for $lessonId', result.error);
+        setState(() => _recapError = true);
+        return;
       }
+      setState(() {
+        _recap = result.data;
+        _recapError = false;
+      });
     } catch (e) {
       _logger.w('Failed to load lesson recap', e);
+      if (mounted) setState(() => _recapError = true);
     }
   }
 
   Future<void> _loadLesson() async {
+    // A previous lesson/timer must not leak into this load: the leave
+    // confirmation is driven by _elapsed, so it restarts from zero and the
+    // timer only runs while a lesson with blocks is actually shown.
+    _timer?.cancel();
+    _elapsed = Duration.zero;
     try {
       final repo = ref.read(lessonRepositoryProvider);
       final lessonResult = await repo.get(widget.args.lessonId);
@@ -138,17 +231,22 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
         setState(() {
           _lesson = null;
           _recap = null;
+          _recapError = false;
           _loadError = true;
         });
         return;
       }
+      final lesson = lessonResult.data;
       setState(() {
-        _lesson = lessonResult.data;
+        _lesson = lesson;
         _recap = null;
+        _recapError = false;
         _loadError = false;
       });
-      _loadRecap(lessonResult.data?.id);
-      _startTimer();
+      _loadRecap(lesson?.id);
+      if (lesson != null && lesson.blocks.isNotEmpty) {
+        _startTimer();
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _loadError = true);
@@ -200,6 +298,55 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   /// Trust surface for AI-generated lessons: marks the lesson as unreviewed and
   /// offers the only path to approve it (vision_next_term.md §4.3).
+  /// The text of a lesson is there to be read, and is larger than that of a
+  /// list.
+  Widget _reading(N77Style? city, Widget block) {
+    if (city == null) return block;
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.copyWith(
+          bodyLarge: theme.textTheme.bodyLarge?.copyWith(
+            fontSize: ResponsiveUtils.breakpointOf(context).isXs ? 20 : 22,
+            height: 1.6,
+          ),
+        ),
+      ),
+      child: block,
+    );
+  }
+
+  /// The two ways to go on: with the tutor in writing, or by voice.
+  Widget _buildAsking(AppLocalizations l10n) {
+    final phone = ResponsiveUtils.breakpointOf(context).isXs;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Flex(
+        direction: phone ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment: phone
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.center,
+        mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
+        spacing: 12,
+        children: [
+          SizedBox(
+            width: phone ? null : N77Key.width,
+            child: FilledButton.icon(
+              onPressed: _openTutorMode,
+              icon: const Icon(Icons.smart_toy, size: AppIconSize.inline),
+              label: Text(l10n.aiTutor),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openTutorMode(byCall: true),
+            icon: const Icon(Icons.call_outlined, size: AppIconSize.inline),
+            label: Text(l10n.lessonByCall),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildReviewBanner(BuildContext context, AppLocalizations l10n) {
     final theme = Theme.of(context);
     return Container(
@@ -208,7 +355,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.tertiaryContainer,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
       ),
       child: Row(
         children: [
@@ -237,6 +384,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _recordLessonStudy();
     super.dispose();
@@ -303,7 +451,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     final l10n = AppLocalizations.of(context)!;
     if (_loadError) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.args.topicTitle)),
+        appBar: AppBar(title: N77Head(widget.args.topicTitle)),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -348,13 +496,14 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     }
     if (_lesson == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.args.topicTitle)),
+        appBar: AppBar(title: N77Head(widget.args.topicTitle)),
         body: SingleChildScrollView(padding: ResponsiveUtils.screenPadding(context), child: const CardListSkeleton()),
       );
     }
     final lesson = _lesson!;
     // Ordered slide deck for the full-screen viewer (#950): only slide
     // blocks participate, in lesson order.
+    final city = N77Style.maybeOf(context);
     final slideBlocks = lesson.blocks
         .where((b) => b.type == LessonBlockType.slide)
         .toList();
@@ -363,7 +512,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
     if (lesson.blocks.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(lesson.title)),
+        appBar: AppBar(title: N77Head(lesson.title)),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -420,9 +569,22 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(lesson.title),
+        title: N77Head(
+          lesson.title,
+          fact: widget.args.topicTitle == lesson.title
+              ? null
+              : widget.args.topicTitle,
+        ),
         actions: [
-          IconButton(
+          if (city != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: Text(
+                formatTimer(_elapsed, l10n: l10n),
+                style: N77Type.style(size: 17, color: city.textSoft),
+              ),
+            )
+          else ...[IconButton(
             tooltip: l10n.lessonByCall,
             icon: const Icon(Icons.call_outlined),
             onPressed: () => _openTutorMode(byCall: true),
@@ -436,6 +598,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
               onPressed: _openTutorMode,
             ),
           ),
+          ],
         ],
       ),
       body: FocusTraversalGroup(
@@ -444,23 +607,49 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             if (needsReview) _buildReviewBanner(context, l10n),
             Expanded(
               child: ListView.builder(
-                padding: ResponsiveUtils.listPadding(context),
-                itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
+                padding: ResponsiveUtils.centeredPadding(
+                  context,
+                  ResponsiveUtils.listPadding(context),
+                  ResponsiveUtils.flowMaxWidth,
+                ),
+                itemCount:
+                    lesson.blocks.length +
+                    ((_recap != null || _recapError) ? 1 : 0) +
+                    (city != null ? 1 : 0),
                 itemBuilder: (context, i) {
+                  final hasRecapRow = _recap != null || _recapError;
+                  // Whoever has read it all asks, and does not have to look
+                  // for how at the foot of the page.
+                  if (city != null &&
+                      i == lesson.blocks.length + (hasRecapRow ? 1 : 0)) {
+                    return _buildAsking(l10n);
+                  }
                   if (i < lesson.blocks.length) {
                     final block = lesson.blocks[i];
                     final slideIndex = block.type == LessonBlockType.slide
                         ? slideBlocks.indexWhere((b) => b.id == block.id)
                         : -1;
-                    return Semantics(
-                      label: block.content,
-                      child: LessonBlockCard(
-                        block: block,
-                        allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
-                        blockIndex: slideIndex >= 0 ? slideIndex : null,
-                        onStartTutor: _openTutorMode,
-                        onAnswered: _onBlockAnswered,
+                    // No outer Semantics label here: wrapping the card in
+                    // Semantics(label: block.content) announced the raw
+                    // content, including a quiz's hidden declared answer.
+                    // The card's own (already sanitized) semantics are the
+                    // single source of truth.
+                    return _reading(city, LessonBlockCard(
+                      key: ValueKey(block.id),
+                      block: block,
+                      answerState: _answerStates.putIfAbsent(
+                        block.id,
+                        LessonBlockAnswerState.new,
                       ),
+                      allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
+                      blockIndex: slideIndex >= 0 ? slideIndex : null,
+                      onStartTutor: _openTutorMode,
+                      onAnswered: _onBlockAnswered,
+                    ));
+                  }
+                  if (_recapError) {
+                    return _LessonRecapUnavailableCard(
+                      onRetry: () => _loadRecap(lesson.id),
                     );
                   }
                   return _LessonRecapCard(
@@ -473,10 +662,14 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: BottomAppBar(
+      bottomNavigationBar: city != null ? null : BottomAppBar(
         child: FocusTraversalGroup(
           child: Padding(
-            padding: ResponsiveUtils.screenPadding(context),
+            // The bar has its own space above and below: more of it would
+            // squash the button.
+            padding: EdgeInsets.symmetric(
+              horizontal: ResponsiveUtils.screenPadding(context).left,
+            ),
             child: Row(
               children: [
                 Text(
@@ -586,12 +779,50 @@ class _LessonRecapCard extends StatelessWidget {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.tonalIcon(
+                  style: AppTheme.tonalButtonStyle(context),
                   onPressed: onPractice,
                   icon: const Icon(Icons.quiz_outlined, size: AppIconSize.inline),
                   label: Text(l10n.recapPracticeCta),
                 ),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Explicit state for a failed recap read: unlike "no recap exists" this is
+/// retryable, so the student can tell a transient failure from an empty recap.
+class _LessonRecapUnavailableCard extends StatelessWidget {
+  final VoidCallback? onRetry;
+
+  const _LessonRecapUnavailableCard({this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(
+              Icons.summarize_outlined,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.recapUnavailable,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            if (onRetry != null)
+              TextButton(onPressed: onRetry, child: Text(l10n.retry)),
           ],
         ),
       ),
@@ -612,7 +843,7 @@ class _RecapMetric extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

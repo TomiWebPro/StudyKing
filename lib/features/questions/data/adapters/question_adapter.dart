@@ -58,13 +58,25 @@ class QuestionAdapter extends TypeAdapter<Question> {
         fallback: ValidationStatus.pending,
         context: 'Question.validationStatus',
       ),
+      answerVerification: AdapterDecodeUtils.enumByIndex(
+        AnswerVerification.values,
+        fields[22],
+        fallback: AnswerVerification.unverified,
+        context: 'Question.answerVerification',
+      ),
+      verificationSource: AdapterDecodeUtils.enumByIndex(
+        VerificationSource.values,
+        fields[23],
+        fallback: VerificationSource.none,
+        context: 'Question.verificationSource',
+      ),
     );
   }
 
   @override
   void write(BinaryWriter writer, Question obj) {
     writer
-      ..writeByte(22)
+      ..writeByte(24)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -108,7 +120,11 @@ class QuestionAdapter extends TypeAdapter<Question> {
       ..writeByte(20)
       ..write(obj.srDataJson)
       ..writeByte(21)
-      ..write(obj.validationStatus.index);
+      ..write(obj.validationStatus.index)
+      ..writeByte(22)
+      ..write(obj.answerVerification.index)
+      ..writeByte(23)
+      ..write(obj.verificationSource.index);
   }
 
   @override

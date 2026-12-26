@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -10,11 +11,26 @@ class FlashcardReviewService {
   final FlashcardRepository _flashcardRepository;
   final SpacedRepetitionEngine _srEngine;
 
+  /// SR configuration injected from the typed settings state (see
+  /// [SpacedRepetitionService] for the rationale).
+  final int Function() _dailyReviewLimit;
+  final int Function() _minIntervalDays;
+  final int Function() _maxIntervalDays;
+
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
     SpacedRepetitionEngine? srEngine,
+    int Function()? dailyReviewLimit,
+    int Function()? minIntervalDays,
+    int Function()? maxIntervalDays,
   }) : _flashcardRepository = flashcardRepository,
-       _srEngine = srEngine ?? SpacedRepetitionEngine();
+       _srEngine = srEngine ?? SpacedRepetitionEngine(),
+       _dailyReviewLimit =
+           dailyReviewLimit ?? (() => SrConfig.defaultDailyReviewLimit),
+       _minIntervalDays =
+           minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
+       _maxIntervalDays =
+           maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays);
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
@@ -46,6 +62,14 @@ class FlashcardReviewService {
         ),
       );
 
+      // The SR settings tile caps how many due cards surface per day
+      // (0 = unlimited). The list is already sorted most-overdue first,
+      // so the cap keeps the most urgent cards.
+      final limit = _dailyReviewLimit();
+      if (limit > 0 && due.length > limit) {
+        return Result.success(due.sublist(0, limit));
+      }
+
       return Result.success(due);
     } catch (e) {
       _logger.w('Failed to get due flashcards', e);
@@ -76,6 +100,8 @@ class FlashcardReviewService {
         questionId: flashcardId,
         grade: grade,
         currentData: srData,
+        minInterval: Duration(days: _minIntervalDays()),
+        maxInterval: Duration(days: _maxIntervalDays()),
       );
 
       final updated = flashcard.copyWith(

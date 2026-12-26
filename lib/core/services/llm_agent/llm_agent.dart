@@ -4,6 +4,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
@@ -87,7 +88,9 @@ class LlmAgent {
     );
   }
 
-  Future<void> enqueueBackgroundTask(String description, Future<void> Function() task) {
+  /// Enqueues a background task. The returned [Result] reports whether the
+  /// task was persisted to the off-period queue (issue #1643).
+  Future<Result<void>> enqueueBackgroundTask(String description, Future<void> Function() task) {
     // Post-lesson adherence, weak-topic reanalysis and next-topic prep are
     // off-period, LLM-heat prep: mark them heavy so the SystemMonitorService
     // can defer them under CPU/battery pressure (Vision Next-Term §4.3).
@@ -104,7 +107,7 @@ class LlmAgent {
   /// (and optionally an `error` string), matching the prep-tool contract
   /// ([PrepTool.execute] / [IdleExecutor.enqueuePrepTool]) so the executor
   /// can record success/failure against the correct prep category.
-  Future<void> enqueuePrepTask(
+  Future<Result<void>> enqueuePrepTask(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -189,7 +192,7 @@ class LlmAgent {
 class AgentFactory {
   static LlmAgent create({
     required LlmService llmService,
-    LlmService Function()? llmServiceResolver,
+    LlmRuntime Function()? llmRuntimeResolver,
     required String modelId,
     required String studentId,
     LlmTaskManager? taskManager,
@@ -200,6 +203,7 @@ class AgentFactory {
     LlmUsageMeter? usageMeter,
     PrepBudgetService? prepBudgetService,
     IdleExecutor? idleExecutor,
+    ConfirmationGate? confirmationGate,
   }) {
     final toolRegistry = ToolRegistry();
     if (tools != null) {
@@ -237,11 +241,12 @@ class AgentFactory {
 
     final loop = AgentLoop(
       llmService: llmService,
-      llmServiceResolver: llmServiceResolver,
+      llmRuntimeResolver: llmRuntimeResolver,
       modelId: modelId,
       toolRegistry: toolRegistry,
       taskManager: taskManager,
       idleExecutor: executor,
+      confirmationGate: confirmationGate,
     );
 
     final agent = LlmAgent(

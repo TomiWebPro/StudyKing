@@ -1,5 +1,6 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -191,6 +192,11 @@ class ReconstructChartTool extends AgentTool {
       modelId: _modelId,
       localeName: 'en',
       feature: 'chart_reconstruction',
+      // Explicit task type (issue #899): this is a mentor tool, so its spend
+      // must attribute to 'mentor' rather than the 'unknown' bucket. Declared
+      // here instead of adding another substring branch to
+      // LlmTaskType.fromFeature (architect marker keyword-routing-model-router).
+      taskType: LlmTaskType.mentor.name,
     );
 
     if (llmResult.isFailure) {

@@ -10,12 +10,18 @@ void main() {
       expect(AppLocale.en.displayName, equals('English'));
       expect(AppLocale.es.locale, equals(const Locale('es')));
       expect(AppLocale.es.displayName, equals('Español'));
+      expect(AppLocale.zh.locale, equals(const Locale('zh')));
+      expect(AppLocale.zh.displayName, equals('简体中文'));
+      expect(AppLocale.de.locale, equals(const Locale('de')));
+      expect(AppLocale.de.displayName, equals('Deutsch'));
     });
 
     test('supportedLocales returns all locales', () {
       final locales = AppLocale.supportedLocales;
       expect(locales, contains(const Locale('en')));
       expect(locales, contains(const Locale('es')));
+      expect(locales, contains(const Locale('zh')));
+      expect(locales, contains(const Locale('de')));
     });
 
     test('fromLocale returns correct enum for en', () {
@@ -31,7 +37,20 @@ void main() {
     });
 
     test('fromLocale returns en for locale with unsupported language', () {
-      expect(AppLocale.fromLocale(const Locale('de')), equals(AppLocale.en));
+      expect(AppLocale.fromLocale(const Locale('it')), equals(AppLocale.en));
+    });
+
+    test('fromLocale looks at the language, not at the script or region', () {
+      expect(
+        AppLocale.fromLocale(
+          const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        ),
+        equals(AppLocale.zh),
+      );
+      expect(
+        AppLocale.fromLocale(const Locale('de', 'CH')),
+        equals(AppLocale.de),
+      );
     });
 
     test('resolveLocale returns first supported locale when input is null', () {
@@ -65,6 +84,8 @@ void main() {
       test('resolves region variants to their base language', () {
         expect(AppLocale.resolveSupportedLocale('es-MX'), const Locale('es'));
         expect(AppLocale.resolveSupportedLocale('en_US'), const Locale('en'));
+        expect(AppLocale.resolveSupportedLocale('zh-CN'), const Locale('zh'));
+        expect(AppLocale.resolveSupportedLocale('de_AT'), const Locale('de'));
       });
 
       test('falls back to English for unsupported languages', () {
@@ -78,7 +99,7 @@ void main() {
       });
 
       test('every result is a generated AppLocalizations locale', () {
-        for (final raw in ['en', 'es', 'fr', 'es-MX', 'zz', '', 'xx-YY']) {
+        for (final raw in ['en', 'es', 'zh', 'de', 'fr', 'es-MX', 'zz', '', 'xx-YY']) {
           final resolved = AppLocale.resolveSupportedLocale(raw);
           expect(
             AppLocalizations.supportedLocales,

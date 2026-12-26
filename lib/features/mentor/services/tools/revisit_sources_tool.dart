@@ -86,15 +86,14 @@ class RevisitSourcesTool extends AgentTool {
     );
     final subjectId = (args['subjectId'] as String?)?.normalized ?? '';
 
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) {
-      return {
-        'success': false,
-        'error': 'Unable to resolve studentId',
-      };
-    }
+    // A failed/empty student id is an error, never a query id.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
 
-    final result = await _sourceRepo.getByStudent(studentId);
+    final result = await _sourceRepo.getByStudent(studentId!);
     if (result.isFailure) {
       _logger.w(
         'Failed to load sources for student $studentId',

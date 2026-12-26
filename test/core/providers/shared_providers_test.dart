@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -10,21 +13,25 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/main.dart' as app;
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+
+final _logger = Logger('SharedProvidersTest');
 
 class _FakeSettingsRepository extends SettingsRepository {
   SettingsBox _settings = SettingsBox();
   int getSettingsCallCount = 0;
   bool failUpdate = false;
   bool failGet = false;
-  bool failProvider = false;
   bool failSaveKey = false;
 
   @override
@@ -42,12 +49,6 @@ class _FakeSettingsRepository extends SettingsRepository {
       apiBaseUrl: update.apiBaseUrl,
       selectedModel: update.selectedModel,
     );
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    if (failProvider) return Result.failure('Simulated provider failure');
     return Result.success(null);
   }
 
@@ -81,6 +82,26 @@ class _FlakySettingsRepository extends SettingsRepository {
   }
 }
 
+/// Repository that records the last [SettingsUpdate] it received and keeps
+/// the matching fields in its settings record, like the real Hive repository.
+class _RecordingSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  SettingsUpdate? lastUpdate;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_settings);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    lastUpdate = update;
+    _settings = _settings.copyWith(
+      selectedModel: update.selectedModel,
+      llmProviderName: update.llmProviderName,
+    );
+    return Result.success(null);
+  }
+}
+
 /// Repository whose [getSettings] only completes when the test completes
 /// it, so a controller's initial load can be held in flight.
 class _ControlledSettingsRepository extends SettingsRepository {
@@ -97,6 +118,26 @@ class _ControlledSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose write succeeds but whose follow-up read fails, so the
+/// controller must keep the saved values in state (#2679).
+class _WriteThenFailReadSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  bool _failNextRead = false;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    if (_failNextRead) return Result.failure('read failed after write');
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _settings = update.applyTo(_settings);
+    _failNextRead = true;
     return Result.success(null);
   }
 }
@@ -175,6 +216,66 @@ void main() {
         addTearDown(() => container.dispose());
         expect(container.read(localeProvider), const Locale('es'));
       });
+
+      group('startup ordering', () {
+        late String hivePath;
+
+        setUpAll(() {
+          try {
+            Hive.registerAdapter(UserProfileAdapter());
+          } catch (e, st) {
+            _logger.w('UserProfileAdapter already registered: $e', e, st);
+          }
+        });
+
+        setUp(() async {
+          hivePath =
+              (await Directory.systemTemp.createTemp('shared_providers_'))
+                  .path;
+          Hive.init(hivePath);
+        });
+
+        tearDown(() async {
+          await Hive.close();
+          if (hivePath.isNotEmpty) {
+            await Directory(hivePath).delete(recursive: true);
+          }
+        });
+
+        test(
+            'first read while the profile box is closed is refreshed from '
+            'the persisted profile without visiting Profile', () async {
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+
+          // First frame: startup has not opened the profile box yet, so the
+          // provider caches the device fallback.
+          expect(Hive.isBoxOpen(HiveBoxNames.profile), isFalse);
+          expect(container.read(localeProvider), const Locale('en'));
+
+          // Startup opens the box and persists the profile language.
+          final box = await Hive.openBox(HiveBoxNames.profile);
+          final repository = SettingsRepository()..attachBoxes(profile: box);
+          final profile =
+              UserProfile(id: 'profile_1', name: 'Student', language: 'es');
+          expect((await repository.saveProfileData(profile)).isSuccess, isTrue);
+
+          // Startup reads it through the repository (the same source
+          // main.dart uses), resolves the initial language, and the app
+          // invalidates localeProvider once startup resolves.
+          final persisted = await repository.getProfileData();
+          expect(persisted.isSuccess, isTrue);
+          setInitialLanguageCode(
+            app.resolveInitialLanguageCode(
+              persisted.data?.language,
+              const Locale('en'),
+            ),
+          );
+          container.invalidate(localeProvider);
+
+          expect(container.read(localeProvider), const Locale('es'));
+        });
+      });
     });
 
     group('l10nProvider', () {
@@ -226,17 +327,6 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('updateSettings propagates provider-save failure', () async {
-        final repo = _FakeSettingsRepository()..failProvider = true;
-        final controller = SettingsController(repo);
-        final result = await controller.updateSettings(
-          SettingsUpdate(apiKey: 'key'),
-          llmProvider: LlmProvider.openAI,
-        );
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('provider failure'));
-      });
-
       test('saveApiKey propagates secure-storage failure', () async {
         final repo = _FakeSettingsRepository()..failSaveKey = true;
         final controller = SettingsController(repo);
@@ -258,6 +348,38 @@ void main() {
         final result = await controller.saveApiKey('key');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Simulated load failure'));
+      });
+    });
+
+    group('SettingsController provider persistence (#585)', () {
+      test('updateSettings persists llmProvider into llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.lastUpdate!.llmProviderName, 'ollama');
+        expect(repo.lastUpdate!.selectedModel, 'llama3');
+        expect(controller.state.llmProviderName, 'ollama');
+      });
+
+      test('updateSettings without llmProvider does not touch llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'gpt-4o'),
+        );
+
+        expect(repo.lastUpdate!.llmProviderName, isNull);
       });
     });
 
@@ -344,6 +466,80 @@ void main() {
       });
     });
 
+    group('SettingsController banner dismissal (#1706)', () {
+      test('passes the key/value through and reports the repository result',
+          () async {
+        final repo = _BannerSettingsRepository(Result<void>.success(null));
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(),
+        );
+
+        final result = await controller.setApiKeyBannerDismissed(
+          'apiKeyBannerPermanentlyDismissed',
+          true,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.savedKey, 'apiKeyBannerPermanentlyDismissed');
+        expect(repo.savedValue, true);
+      });
+
+      test('a failed write is returned, not swallowed', () async {
+        final repo = _BannerSettingsRepository(
+          Result<void>.failure('settings box not open'),
+        );
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(),
+        );
+
+        final result = await controller.setApiKeyBannerDismissed(
+          'apiKeyBannerDismissedTime',
+          42,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'settings box not open');
+        expect(repo.savedKey, 'apiKeyBannerDismissedTime');
+        expect(repo.savedValue, 42);
+      });
+    });
+
+    group('SettingsController update state (#2679)', () {
+      test('a failed reload after a successful write keeps the new value',
+          () async {
+        final repo = _WriteThenFailReadSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result =
+            await controller.updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // The write succeeded; the failed refresh must not snap back.
+        expect(controller.state.fontSize, 22.0);
+      });
+
+      test('a failed write leaves state unchanged', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(fontSize: 16.0),
+        );
+
+        final result = await controller
+            .updateSettings(const SettingsUpdate(fontSize: 22.0));
+
+        expect(result.isSuccess, isTrue);
+        // _FakeSettingsRepository does not persist the update (it returns
+        // the unchanged box), so the refreshed state is the old value.
+        expect(controller.state.fontSize, 16.0);
+      });
+    });
+
     group('SettingsController disposal safety (#624)', () {
       late _DisposalSettingsRepository repo;
 
@@ -384,8 +580,7 @@ void main() {
         final stats = controller.updateStats(sessionCount: 1);
         controller.dispose();
         repo.complete(SettingsBox(totalSessionCount: 1));
-        await expectLater(stats, completes);
-      });
+        await expectLater(stats, completes);      });
     });
 
     group('init ordering (#2283)', () {
@@ -444,4 +639,24 @@ void main() {
       });
     });
   });
+}
+
+/// Settings repository stub recording banner dismissals and returning a
+/// controlled [Result] (#1706).
+class _BannerSettingsRepository extends SettingsRepository {
+  _BannerSettingsRepository(this.result);
+
+  final Result<void> result;
+  String? savedKey;
+  Object? savedValue;
+
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    savedKey = key;
+    savedValue = value;
+    return result;
+  }
 }

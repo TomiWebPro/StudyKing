@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -15,6 +17,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -57,14 +60,22 @@ class ExportSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
+        // One filled button on the page with the cover, and it is up there.
+        if (hasRoomBehind(context))
+          OutlinedButton.icon(
             onPressed: () => _exportPDF(context, exportService, studentId),
             icon: const Icon(Icons.picture_as_pdf),
             label: Text(l10n.exportPdf),
+          )
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _exportPDF(context, exportService, studentId),
+              icon: const Icon(Icons.picture_as_pdf),
+              label: Text(l10n.exportPdf),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -121,7 +132,8 @@ class ExportSection extends ConsumerWidget {
                     fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
-            TextButton.icon(
+            // The browser version has no backup, as Settings says.
+            if (!kIsWeb) TextButton.icon(
               onPressed: () =>
                   _exportBackupDirect(context, ref),
               icon: Icon(Icons.backup, size: AppIconSize.small,
@@ -135,13 +147,15 @@ class ExportSection extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          l10n.backupRestoreHint,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (!kIsWeb) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.backupRestoreHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -169,7 +183,7 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 details,
@@ -429,7 +443,7 @@ class ExportSection extends ConsumerWidget {
                           .colorScheme
                           .errorContainer
                           .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -491,9 +505,12 @@ class ExportSection extends ConsumerWidget {
       final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if the user chose so: strip only credential
-      // material, keeping the rest of the settings preferences (#2077).
+      // material, keeping the rest of the settings preferences (#2077), and
+      // drop the profile PII box entirely (name, student id, learning goal -
+      // #2262).
       if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
         DataBackupService.stripSensitiveSettings(boxData);
+        boxData.remove(HiveBoxNames.profile);
       }
 
       // Warn before sharing an incomplete backup instead of proceeding
@@ -638,15 +655,22 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final data = result.data!;
-      final jsonString = formatInstrumentation(data, l10n);
+      // formatInstrumentation builds a localized plain-text report, so it is
+      // shared as .txt / text/plain; naming it .json made JSON tools reject
+      // it (#591).
+      final report = formatInstrumentation(data, l10n);
+      final name = 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.txt';
       if (!context.mounted) return;
       await _shareExport(
         context,
         l10n,
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(jsonString)), name: 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
+            XFile.fromData(Uint8List.fromList(utf8.encode(report)),
+                name: name, mimeType: 'text/plain'),
           ],
+          // Native XFile.fromData ignores name when materializing the file.
+          fileNameOverrides: [name],
           text: l10n.shareInstrumentationData,
         ),
       );

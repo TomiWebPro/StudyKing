@@ -20,6 +20,13 @@ class AutoBackupSettings {
   /// is coerced so auto-backup keeps running with that interval; anything
   /// non-numeric counts as off.
   static int intervalDays(Box box) {
+    // The typed settings record is the single source of truth; the raw key
+    // is only a fallback for boxes written by older builds.
+    final stored = box.get('settings');
+    if (stored is Map) {
+      final typed = stored['autoBackupIntervalDays'];
+      if (typed is num) return typed.toInt();
+    }
     final raw = box.get(intervalDaysKey);
     if (raw is int) return raw;
     if (raw is num) return raw.toInt();

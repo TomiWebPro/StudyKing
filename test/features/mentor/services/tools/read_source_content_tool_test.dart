@@ -95,6 +95,35 @@ void main() {
       studentIdService = FakeStudentIdService('student-1');
     });
 
+    test('list mode returns an error when the student id read fails', () async {
+      final tool = ReadSourceContentTool(
+        sourceRepo: sourceRepo,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('sources'), isFalse);
+    });
+
+    test('read mode returns an error when the student id read fails', () async {
+      sourceRepo.add(_source('s1', 'Math Notes'));
+      final tool = ReadSourceContentTool(
+        sourceRepo: sourceRepo,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({'sourceId': 's1'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('chunks'), isFalse);
+    });
+
     group('tool metadata', () {
       test('name returns read_source_content', () {
         final tool = ReadSourceContentTool(
@@ -498,14 +527,20 @@ void main() {
         expect(result, {'error': 'Source not found: legacy-1'});
       });
 
-      test('denies any source when no student can be resolved', () async {
+      test('reports the id read failure instead of a missing source',
+          () async {
+        // An unresolvable student id is a read error, not evidence that the
+        // source is missing: the model must retry or report the failure
+        // rather than tell the student their material is gone (#3967).
         final tool = ReadSourceContentTool(
           sourceRepo: sourceRepo,
           studentIdService: FakeStudentIdService(''),
         );
         final result = await tool.execute({'sourceId': 's1'});
 
-        expect(result, {'error': 'Source not found: s1'});
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('student id'));
+        expect('${result['error']}', isNot(contains('Source not found')));
       });
 
       test('parses pageCount from extractionMeta', () async {

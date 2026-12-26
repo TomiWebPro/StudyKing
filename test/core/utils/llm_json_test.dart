@@ -50,6 +50,49 @@ void main() {
       expect(result.data, equals([1, 2, 3]));
     });
 
+    test('decodes a valid array followed by prose containing another [...]',
+        () {
+      final result = LlmJson.decode(
+        'Here are the variants: [{"text": "Q1"}, {"text": "Q2"}] '
+        'Note: option [B] is the distractor.',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(2));
+      expect(result.data, equals([
+        {'text': 'Q1'},
+        {'text': 'Q2'},
+      ]));
+    });
+
+    test('decodes a nested object wrapped in prose', () {
+      final result = LlmJson.decode(
+        'Result: {"plan": {"days": [1, 2]}, "ok": true} - done.',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals({
+        'plan': {
+          'days': [1, 2],
+        },
+        'ok': true,
+      }));
+    });
+
+    test('ignores brackets inside JSON strings', () {
+      final result = LlmJson.decode(
+        'Here: [{"text": "use [x] and {y} here"}] done',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals([
+        {'text': 'use [x] and {y} here'},
+      ]));
+    });
+
     test('unwraps one level of stringified JSON', () {
       final result = LlmJson.decode(
         '"[{\\"front\\": \\"Q\\", \\"back\\": \\"A\\"}]"',
@@ -132,6 +175,44 @@ void main() {
       final object = LlmJson.decodeObject(raw, context: 'test');
       expect(object.isSuccess, isTrue);
       expect(object.data, equals({'a': 1}));
+    });
+  });
+
+  group('LlmJson.decodeList', () {
+    test('returns the array', () {
+      final result = LlmJson.decodeList('[1, 2]', context: 'test');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals([1, 2]));
+    });
+
+    test('returns failure for an object', () {
+      final result = LlmJson.decodeList('{"a": 1}', context: 'test');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('expected a JSON array'));
+    });
+
+    test('keeps scanning past an earlier decodable non-list', () {
+      const raw = 'Metadata {"count": 2} variants [{"text": "a"}]';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.data, isA<Map<String, dynamic>>());
+
+      final list = LlmJson.decodeList(raw, context: 'test');
+      expect(list.isSuccess, isTrue);
+      expect(
+        list.data,
+        equals([
+          {'text': 'a'},
+        ]),
+      );
+    });
+
+    test('returns failure for prose without JSON', () {
+      final result = LlmJson.decodeList('no json here', context: 'test');
+
+      expect(result.isFailure, isTrue);
     });
   });
 
@@ -229,6 +310,86 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('unexpected response structure'));
+    });
+  });
+
+  group('LlmJson typed fields', () {
+    test('stringField returns a String and null for absent fields', () {
+      final errors = <String>[];
+      final json = <String, dynamic>{'text': 'What is 2 + 2?'};
+
+      expect(
+        LlmJson.stringField(json, 'text', context: 'test', errors: errors),
+        'What is 2 + 2?',
+      );
+      expect(
+        LlmJson.stringField(json, 'explanation', context: 'test', errors: errors),
+        isNull,
+      );
+      expect(errors, isEmpty);
+    });
+
+    test('stringField records a mistyped field instead of casting', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringField(
+          <String, dynamic>{'explanation': 42},
+          'explanation',
+          context: 'test',
+          errors: errors,
+        ),
+        isNull,
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected String'));
+    });
+
+    test('stringListField keeps strings and records non-string elements', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{'options': ['a', 2, 'b']},
+          'options',
+          context: 'test',
+          errors: errors,
+        ),
+        equals(['a', 'b']),
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected String'));
+    });
+
+    test('stringListField records a non-list field and returns empty', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{'options': 'A,B'},
+          'options',
+          context: 'test',
+          errors: errors,
+        ),
+        isEmpty,
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected List'));
+    });
+
+    test('stringListField treats an absent field as empty', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{},
+          'acceptableAnswers',
+          context: 'test',
+          errors: errors,
+        ),
+        isEmpty,
+      );
+      expect(errors, isEmpty);
     });
   });
 

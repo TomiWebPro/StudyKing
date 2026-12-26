@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -128,6 +129,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
                     Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
                     const SizedBox(height: 12),
                     FilledButton.tonalIcon(
+                      style: AppTheme.tonalButtonStyle(context),
                       onPressed: _retry,
                       icon: const Icon(Icons.refresh),
                       label: Text(l10n.retry),
@@ -173,11 +175,17 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
           itemCount: subjectSessions.length,
           itemBuilder: (context, index) {
             final session = subjectSessions[index];
-            final score = session.questionsAnswered > 0
+            // A session without answered questions (focus, manual, ...) has
+            // no accuracy - it must not read as a failed 0% quiz (#4093).
+            final hasAnswers = session.questionsAnswered > 0;
+            final score = hasAnswers
                 ? (session.correctAnswers / session.questionsAnswered) * 100
                 : 0.0;
             final icon = _sessionIcon(session.type);
             final color = _sessionColor(session.type, context);
+            final cs = Theme.of(context).colorScheme;
+            final scoreColor =
+                hasAnswers ? _scoreColor(context, score) : cs.onSurfaceVariant;
 
             return Card(
               margin: EdgeInsets.only(
@@ -185,10 +193,9 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
               ),
               child: ListTile(
                 leading: CircleAvatar(
-                  backgroundColor: _scoreColor(
-                    context,
-                    score,
-                  ).withValues(alpha: 0.2),
+                  backgroundColor: hasAnswers
+                      ? scoreColor.withValues(alpha: 0.2)
+                      : cs.onSurfaceVariant.withValues(alpha: 0.12),
                   child: Icon(icon, color: color),
                 ),
                 title: Row(
@@ -206,18 +213,20 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      formatPercent(
-                        score,
-                        l10n.localeName,
-                        minFractionDigits: 0,
-                        maxFractionDigits: 0,
-                      ),
+                      hasAnswers
+                          ? formatPercent(
+                              score,
+                              l10n.localeName,
+                              minFractionDigits: 0,
+                              maxFractionDigits: 0,
+                            )
+                          : '\u2014',
                       style: TextStyle(
                         fontWeight: AppWeight.emphasis,
-                        color: _scoreColor(context, score),
+                        color: scoreColor,
                       ),
                     ),
-                    if (session.questionsAnswered > 0)
+                    if (hasAnswers)
                       Text(
                         '${formatDecimal(session.correctAnswers.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(session.questionsAnswered.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
                         style: Theme.of(context).textTheme.bodySmall,

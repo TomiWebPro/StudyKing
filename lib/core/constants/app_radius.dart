@@ -11,11 +11,21 @@ class AppRadius {
   static const double lg = 16;
   static const double xl = 24;
 
-  static BorderRadius get circularXs => BorderRadius.circular(xs);
-  static BorderRadius get circularSm => BorderRadius.circular(sm);
-  static BorderRadius get circularMd => BorderRadius.circular(md);
-  static BorderRadius get circularLg => BorderRadius.circular(lg);
-  static BorderRadius get circularXl => BorderRadius.circular(xl);
+  /// Draws every token radius as a square corner.
+  ///
+  /// Set by the app root while the experimental 1999 interface is active.
+  /// The token values stay constant, so layout maths that reads them is not
+  /// affected; only the shapes below change.
+  static bool squareCorners = false;
+
+  /// [radius], or zero while [squareCorners] is on.
+  static double resolve(double radius) => squareCorners ? 0 : radius;
+
+  static BorderRadius get circularXs => BorderRadius.circular(resolve(xs));
+  static BorderRadius get circularSm => BorderRadius.circular(resolve(sm));
+  static BorderRadius get circularMd => BorderRadius.circular(resolve(md));
+  static BorderRadius get circularLg => BorderRadius.circular(resolve(lg));
+  static BorderRadius get circularXl => BorderRadius.circular(resolve(xl));
 
   static RoundedRectangleBorder get roundedSm => RoundedRectangleBorder(
     borderRadius: circularSm,

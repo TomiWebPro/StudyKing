@@ -1,9 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/config/locale_config.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -186,26 +184,29 @@ class SettingsController extends StateNotifier<SettingsBox> {
     SettingsUpdate update, {
     LlmProvider? llmProvider,
   }) async {
-    final updateResult = await _repository.updateSettings(update);
+    // Persist the provider in the same settings record that startup reads
+    // (SettingsBox.llmProviderName in main.dart), not in a second raw Hive
+    // key that nothing reads (#585).
+    final effectiveUpdate = llmProvider == null
+        ? update
+        : update.copyWith(llmProviderName: llmProvider.name);
+    final updateResult = await _repository.updateSettings(effectiveUpdate);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
-    if (llmProvider != null) {
-      final providerResult = await _repository.saveProvider(llmProvider);
-      if (providerResult.isFailure) {
-        _logger.w('Error saving provider: ${providerResult.error}');
-        return Result.failure(providerResult.error ?? 'Failed to save provider');
-      }
-    }
+    // #2679: the write succeeded, so reflect it in state before the
+    // best-effort reload. A failed reload must not snap the UI back to the
+    // pre-update value for a change that is already persisted.
+    if (mounted) state = effectiveUpdate.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       if (mounted) state = settingsResult.data!;
       return Result.success(null);
     } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
-      return Result.failure(settingsResult.error);
+      _logger.w('Error loading settings after update (kept the saved values): ${settingsResult.error}');
     }
+    return Result.success(null);
   }
 
   Future<Result<void>> saveApiKey(String key) async {
@@ -223,6 +224,20 @@ class SettingsController extends StateNotifier<SettingsBox> {
     return Result.failure(
       settingsResult.error ?? 'Failed to load settings after saving API key',
     );
+  }
+
+  /// Persists an API-key banner dismissal through the repository (#1706)
+  /// and returns its [Result], so the caller can keep the banner visible
+  /// when the write fails instead of dismissing it in memory only.
+  Future<Result<void>> setApiKeyBannerDismissed(
+    String key,
+    Object value,
+  ) async {
+    final result = await _repository.saveApiKeyBannerDismissal(key, value);
+    if (result.isFailure) {
+      _logger.w('Error saving API-key banner dismissal: ${result.error}');
+    }
+    return result;
   }
 
   Future<void> updateStats({
@@ -252,11 +267,21 @@ final settingsProvider = StateNotifierProvider<SettingsController, SettingsBox>(
 
 final llmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
 
+/// Set when a persisted LLM provider name cannot be decoded (#3152).
+///
+/// The provider states keep their current value instead of being silently
+/// switched to a guess; Settings renders this message so the corrupt value
+/// is visible and can be re-selected by the user.
+final llmProviderNameErrorProvider = StateProvider<String?>((ref) => null);
+
 String? _initialLanguageCode;
 
 void setInitialLanguageCode(String code) {
   _initialLanguageCode = code;
 }
+
+/// The language the startup resolved, or null while it has not.
+String? get initialLanguageCode => _initialLanguageCode;
 
 final _localeLogger = const Logger('localeProvider');
 
@@ -275,26 +300,23 @@ Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
   return resolved;
 }
 
+/// The single reactive locale source.
+///
+/// Startup resolves the persisted profile language through
+/// [SettingsRepository.getProfileData] (never by reading a Hive box here)
+/// and seeds it with [setInitialLanguageCode]; the app invalidates this
+/// provider once startup resolves, so a locale read on the first frame is
+/// refreshed to the persisted one without visiting the Profile screen.
 final localeProvider = StateProvider<Locale>((ref) {
   try {
-    if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
-    }
-    if (Hive.isBoxOpen(HiveBoxNames.profile)) {
-      final box = Hive.box(HiveBoxNames.profile);
-      final lang = box.get('language', defaultValue: '') as String;
-      if (lang.isNotEmpty) {
-        return _resolveSupportedLocale(lang, 'saved profile');
-      }
+    final initialCode = _initialLanguageCode;
+    if (initialCode != null && initialCode.isNotEmpty) {
+      return _resolveSupportedLocale(initialCode, 'initial language');
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    for (final supported in AppLocalizations.supportedLocales) {
-      if (supported.languageCode == deviceLocale.languageCode) {
-        return supported;
-      }
-    }
+    return AppLocale.fromLocale(deviceLocale).locale;
   } catch (e) {
-    _localeLogger.w('Failed to get device locale', e);
+    _localeLogger.w('Failed to resolve locale', e);
   }
   _localeLogger.w('Falling back to en locale');
   return const Locale('en');

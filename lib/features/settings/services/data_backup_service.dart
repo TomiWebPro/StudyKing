@@ -1,6 +1,8 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException, gzip;
+import 'dart:io'
+    show Directory, File, FileSystemException, Platform, Process, ProcessException, gzip;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -25,10 +27,14 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
     show StudentAttempt;
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/core/services/llm/model_pricing_store.dart'
+    show ModelPricingStore;
 import 'package:studyking/core/services/settings_service.dart'
     show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
-    show BadgeModel;
+    show BadgeIdCodec, BadgeModel;
+import 'package:studyking/features/settings/data/models/settings_box.dart'
+    show SettingsBox;
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
@@ -55,8 +61,8 @@ import 'package:studyking/features/planner/data/models/student_availability_mode
     show StudentAvailabilityModel;
 import 'package:studyking/features/planner/data/models/task_model.dart'
     show TaskModel;
-import 'package:studyking/features/settings/data/models/settings_box.dart'
-    show SettingsBox;
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart'
+    show PlanContextRepository;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/settings/data/models/user_profile_model.dart'
@@ -80,7 +86,8 @@ import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
-import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
+import '../../../core/services/llm_usage_meter.dart'
+    show LlmUsageMeter, LlmUsageRecord;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
@@ -137,6 +144,7 @@ class DataBackupService {
   static const decryptionFailed = 'Decryption_failed';
   static const newerSchema = 'Backup_from_newer_schema';
   static const backupTooLarge = 'Backup_too_large';
+  static const invalidBackupFormat = 'Invalid_backup_format';
 
   /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
   /// [File.length] before any bytes are read into memory.
@@ -149,10 +157,20 @@ class DataBackupService {
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
 
+  /// Test seam: invoked with the staging file after the owner-only mode is
+  /// applied but before it is renamed into the shared directory, so a test
+  /// can assert the archive is never published with a permissive mode
+  /// (#2379). Null in production.
+  @visibleForTesting
+  Future<void> Function(File stagingFile)? onStagingFileReady;
+
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
-  }) : assert(
+    PlanContextRepository? planContextRepository,
+  }) : _planContextRepository =
+           planContextRepository ?? PlanContextRepository(),
+       assert(
          maxCompressedBackupBytes > 0,
          'Compressed backup size limit must be positive',
        ),
@@ -160,6 +178,10 @@ class DataBackupService {
          maxDecompressedBackupBytes > 0,
          'Decompressed backup size limit must be positive',
        );
+
+  /// Owner of the `plan_context` box writes; used to reconcile restored
+  /// active-plan pointers (#3341).
+  final PlanContextRepository _planContextRepository;
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -180,9 +202,6 @@ class DataBackupService {
   /// Tag value for records holding a [MasteryImprovementMetric] payload.
   static const masteryMetricRecordType = 'MasteryImprovementMetric';
 
-  /// Keys always emitted by `SettingsBox.toJson`. Used to recognise untagged
-  /// legacy backups, where the settings payload has no [backupRecordTypeKey].
-  static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
 
   /// Number of generations kept for the default backup slot by
   /// [exportAllData]: the newest `studyking_backup.skbak` plus
@@ -193,6 +212,14 @@ class DataBackupService {
   /// database cannot destroy the last known-good copy (#1487).
   static const int backupRetentionCount = 3;
 
+  /// Matches the files [exportAllData] writes for the default backup slot:
+  /// `studyking_backup.skbak` plus the `studyking_backup.1.skbak` /
+  /// `studyking_backup.2.skbak` generations (and the `.json` form written
+  /// when compression is off).
+  static final RegExp _backupFilePattern = RegExp(
+    r'^studyking_backup(\.\d+)?\.(skbak|json)$',
+  );
+
   /// Boxes whose String records are JSON documents embedding the owning
   /// student id. A cross-student restore must rewrite the id inside the
   /// value too, not just the storage key (#1600).
@@ -201,11 +228,35 @@ class DataBackupService {
     HiveBoxNames.sessions,
   };
 
+  /// Boxes that older backup files still contain but that are no longer part
+  /// of [HiveBoxNames.allBackupBoxes] since the identity split: restoring
+  /// them could overwrite the device student id or the schema version.
+  /// [applyRestore] skips them as no-ops so a pre-split backup restores
+  /// instead of aborting (#2358).
+  static const Set<String> legacyBackupBoxes = {
+    HiveBoxNames.studentId,
+    HiveBoxNames.dbVersion,
+  };
+
+  /// True while an [applyRestore] is running. Two overlapping restores
+  /// snapshot and delete each other's records, so the second call is
+  /// rejected instead (#2391).
+  bool _restoreInProgress = false;
+
   /// Collects data from all open Hive boxes.
   ///
   /// Boxes that are not open are reported in [BackupSnapshot.skippedBoxes]
   /// instead of being dropped silently, so callers can warn before sharing an
   /// incomplete backup (#2210).
+  ///
+  /// With [excludeSensitive] the archive carries no personal data (#2262):
+  /// the boxes listed in [HiveBoxNames.piiBackupBoxes] (the profile box:
+  /// name, student id, learning goal, ...) are skipped entirely, up front and
+  /// not reported as skipped, and the settings box keeps the user's
+  /// preferences while every credential entry is removed by
+  /// [stripSensitiveSettings] (#2077). Dropping the whole settings box
+  /// instead reset theme, font, accessibility and prep-budget preferences on
+  /// restore.
   ///
   /// Individual records that cannot be read or converted no longer abort the
   /// whole collection: they are reported per box in
@@ -213,12 +264,16 @@ class DataBackupService {
   /// (#3326). A box whose keys cannot be enumerated joins [skippedBoxes], and
   /// a box that cannot be opened at all still fails the collection with a
   /// [Result] failure naming it.
-  Result<BackupSnapshot> collectAllBoxData() {
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
     final unreadable = <String, List<String>>{};
+    final excluded = excludeSensitive
+        ? HiveBoxNames.piiBackupBoxes
+        : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
+      if (excluded.contains(boxName)) continue;
       if (!Hive.isBoxOpen(boxName)) {
         _logger.w('Backup skipped unavailable box $boxName');
         skipped.add(boxName);
@@ -267,7 +322,14 @@ class DataBackupService {
           (unreadable[boxName] ??= []).add('$key');
         }
       }
-      if (records.isNotEmpty) data[boxName] = records;
+      // An explicitly empty box clears stale records on replace. Missing
+      // boxes remain distinct for partial and older backups (#558).
+      data[boxName] = records;
+    }
+    if (excludeSensitive) {
+      // Keep the restorable preferences, drop only credential material
+      // (#2077, #2262).
+      stripSensitiveSettings(data);
     }
     return Result.success(
       BackupSnapshot(
@@ -330,13 +392,16 @@ class DataBackupService {
   /// config, prep budget, ...), and excluding it meant a disaster restore
   /// silently reset all of them (#1568). Credential material
   /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
-  /// are stripped.
+  /// are stripped, and the profile box is left out entirely: auto backups are
+  /// plaintext files and the profile box carries the student's name, student
+  /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
     final boxData = snapshot.boxData;
     stripSensitiveSettings(boxData);
+    boxData.remove(HiveBoxNames.profile);
     final settingsRecords = boxData[HiveBoxNames.settings];
     settingsRecords?.removeWhere((record) {
       final key = record['_backupKey'];
@@ -379,6 +444,13 @@ class DataBackupService {
   /// box also have their embedded `studentId` rewritten, since for those the
   /// id lives inside the value instead of the key.
   ///
+  /// Badge records (`<definition>_<studentId>` ids, stored under the same
+  /// key) are rewritten to the current student id under the remap, so
+  /// `BadgeService` dedupe finds them instead of re-awarding duplicates
+  /// (#831). Restored settings records keep the local values of the
+  /// credential-bound fields in [SettingsBox.credentialBoundJsonFields] so a
+  /// stored API key is never re-paired with a backup's endpoint (#828).
+  ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
   /// rolled back to their snapshots before the failure is returned.
@@ -386,8 +458,34 @@ class DataBackupService {
   /// The returned [RestoreOutcome] reports what was actually applied: in
   /// merge mode records whose key already exists are counted as skipped
   /// instead of being silently dropped, and records without a restorable key
-  /// are skipped (and counted) in both modes.
+  /// are skipped (and counted) in both modes. A box whose records were all
+  /// skipped is left completely untouched, and overwrite mode never deletes
+  /// the current keys of a box that had skipped records, so a restore cannot
+  /// destroy data it could not restore (#4053).
   Future<Result<RestoreOutcome>> applyRestore(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required bool merge,
+    required Object? Function(String, Map<String, dynamic>) deserialize,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) async {
+    if (_restoreInProgress) {
+      _logger.w('Rejected overlapping restore: another one is still running');
+      return Result.failure('Restore already in progress');
+    }
+    _restoreInProgress = true;
+    try {
+      return await _applyRestoreUnlocked(
+        data,
+        merge: merge,
+        deserialize: deserialize,
+        studentIdRemap: studentIdRemap,
+      );
+    } finally {
+      _restoreInProgress = false;
+    }
+  }
+
+  Future<Result<RestoreOutcome>> _applyRestoreUnlocked(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
     required Object? Function(String, Map<String, dynamic>) deserialize,
@@ -395,17 +493,44 @@ class DataBackupService {
   }) async {
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
+    final skippedBoxes = <String>[];
     try {
       for (final entry in data.entries) {
+        if (legacyBackupBoxes.contains(entry.key)) {
+          // Pre-identity-split backups still carry these boxes. Restoring
+          // them could overwrite the device identity or schema version, so
+          // they are skipped as no-ops instead of aborting the whole restore
+          // (#2358).
+          _logger.i(
+            'Skipping legacy backup box ${entry.key}: '
+            'the device identity and schema version stay authoritative',
+          );
+          skippedRecords += entry.value.length;
+          continue;
+        }
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
           return Result.failure('Unsupported backup box: ${entry.key}');
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
+        var boxSkipped = 0;
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
           final storedKey = record.remove('_backupKey');
+          if (entry.key == HiveBoxNames.badges && studentIdRemap != null) {
+            _reconcileBadgeRecord(record, studentIdRemap);
+          }
+          if (entry.key == HiveBoxNames.settings &&
+              !_reconcileSettingsRecord(
+                record,
+                target,
+                storedKey: storedKey,
+              )) {
+            // Credential material, or an endpoint that would be re-paired
+            // with the preserved local key (#828): never restore it.
+            continue;
+          }
           Object? key = switch ((
             entry.key,
             record['studentId'],
@@ -444,6 +569,7 @@ class DataBackupService {
               '${entry.key}',
             );
             skippedRecords++;
+            boxSkipped++;
             continue;
           }
           // Hive stores a String key's length as one byte of its UTF-8
@@ -462,6 +588,7 @@ class DataBackupService {
           }
           if (merge && target.containsKey(key)) {
             skippedRecords++;
+            boxSkipped++;
             continue;
           }
           if (records.containsKey(key)) {
@@ -469,9 +596,23 @@ class DataBackupService {
             // counted as skipped rather than failing everything (#563).
             if (storedKey == null && entry.key == HiveBoxNames.settings) {
               skippedRecords++;
+              boxSkipped++;
               continue;
             }
             return Result.failure('Duplicate backup key in ${entry.key}');
+          }
+          if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
+            // Bookkeeping aggregates are stored as plain maps beside the
+            // box's records: keep them verbatim so a restore neither aborts
+            // on them (replace) nor loses them (merge).
+            final value = Map<String, dynamic>.from(record);
+            if (!target.accepts(key, value)) {
+              return Result.failure(
+                'Invalid backup record in ${entry.key} ($key)',
+              );
+            }
+            records[key] = value;
+            continue;
           }
           Object? value;
           try {
@@ -490,6 +631,7 @@ class DataBackupService {
                 stackTrace,
               );
               skippedRecords++;
+              boxSkipped++;
               continue;
             }
             _logger.w(
@@ -506,9 +648,29 @@ class DataBackupService {
           }
           records[key] = value;
         }
-        writes.add(_RestoreWrite(entry.key, target, records));
+        if (boxSkipped > 0) skippedBoxes.add(entry.key);
+        if (records.isEmpty && boxSkipped > 0) {
+          // Every record of this box was skipped. Queueing an empty write
+          // would let overwrite mode delete all current keys of the box
+          // (stale-key deletion is derived from the queued writes) while the
+          // outcome reports "nothing restored" (#4053).
+          continue;
+        }
+        writes.add(
+          _RestoreWrite(
+            entry.key,
+            target,
+            records,
+            // A skipped record could have replaced any current key of this
+            // box, so overwrite mode must not delete the ones it did not
+            // restore (#4053).
+            preserveExisting: boxSkipped > 0,
+          ),
+        );
       }
+      final previousPlanContext = _planContextSnapshot();
       await _applyRestoreWrites(writes, merge: merge);
+      await _reconcilePlanContext(previousPlanContext);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
         RestoreOutcome(
@@ -519,6 +681,7 @@ class DataBackupService {
             (int total, write) => total + write.records.length,
           ),
           skippedRecords: skippedRecords,
+          skippedBoxes: skippedBoxes,
           // The restore itself is applied; report the migration failure as a
           // partial success so the caller can still refresh its state.
           migrationError: migrated.isFailure ? migrated.error : null,
@@ -663,6 +826,12 @@ class DataBackupService {
       case HiveBoxNames.studentAvailability:
       case HiveBoxNames.learningPreferences:
         return storedKey == previousId ? currentId : storedKey;
+      case HiveBoxNames.badges:
+        return BadgeIdCodec.remapStudent(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
       case HiveBoxNames.masteryStates:
       case HiveBoxNames.questionMasteryStates:
         final prefix = '${previousId}_';
@@ -671,6 +840,127 @@ class DataBackupService {
         }
     }
     return storedKey;
+  }
+
+  /// Rewrites a restored badge's `studentId` and composite `id`
+  /// (`<definition>_<studentId>`, the shape `BadgeService` dedupes on) from
+  /// the previous student id to the current one (#831).
+  static void _reconcileBadgeRecord(
+    Map<String, dynamic> record,
+    ({String previousId, String currentId}) remap,
+  ) {
+    final (:previousId, :currentId) = remap;
+    if (previousId.isEmpty || previousId == currentId) return;
+    if (record['studentId'] == previousId) {
+      record['studentId'] = currentId;
+    }
+    final id = record['id'];
+    if (id is String) {
+      record['id'] = BadgeIdCodec.remapStudent(
+        id,
+        previousId: previousId,
+        currentId: currentId,
+      );
+    }
+  }
+
+  /// Keeps the local credential-bound settings fields (endpoint, provider
+  /// and model for the primary and backup configurations) when a settings
+  /// record is restored, so the API key in secure storage stays paired
+  /// with the endpoint it was entered for (#828). Any credential material
+  /// a record might carry is dropped: keys only ever live in secure
+  /// storage, never in a backup.
+  ///
+  /// Returns false when the record must not be restored at all: a credential
+  /// field the local configuration does not carry (a backup endpoint must
+  /// never be mixed into the kept local configuration). Legacy per-key
+  /// credential records stay subject to the settings-box contract
+  /// ([_acceptsSettingsValue]): String values restore, non-String values are
+  /// rejected so the next startup migration cannot trip on them (#4107).
+  ///
+  /// [SettingsBox] payloads and legacy per-key records are reconciled field
+  /// by field when a local configuration exists: local values are kept and
+  /// fields the local record does not carry are removed so a restored
+  /// payload cannot combine a backup value with the local key. Without a
+  /// local configuration the backup's values are restored unchanged (an
+  /// imported legacy key then wins together with its endpoint). Other raw
+  /// records (`prepBudgetCaps`, quiet hours) are left untouched so they do
+  /// not start looking like a settings payload.
+  static bool _reconcileSettingsRecord(
+    Map<String, dynamic> record,
+    RestoreTarget target, {
+    Object? storedKey,
+  }) {
+    record.remove('apiKey');
+    record.remove('backupApiKey');
+    final local = _localSettingsFields(target);
+    if (storedKey is String && record.containsKey('_backupValue')) {
+      if (SettingsBox.credentialBoundJsonFields.contains(storedKey)) {
+        if (local != null && !local.containsKey(storedKey)) return false;
+        if (local != null) record['_backupValue'] = local[storedKey];
+      }
+      return true;
+    }
+    final tag = record[backupRecordTypeKey];
+    final isSettingsPayload = tag == settingsBoxRecordType ||
+        (tag == null && _isSettingsBoxPayload(record));
+    if (!isSettingsPayload) return true;
+    if (local != null) {
+      for (final field in SettingsBox.credentialBoundJsonFields) {
+        if (local.containsKey(field)) {
+          record[field] = local[field];
+        } else {
+          record.remove(field);
+        }
+      }
+    }
+    return true;
+  }
+
+  /// Whether a settings restore would keep the local credential-bound
+  /// configuration ([SettingsBox.credentialBoundJsonFields]) instead of the
+  /// backup's. The restore dialog promises this (#828), so a caller that
+  /// would import plaintext legacy keys from the backup must check it first:
+  /// an imported key would not belong to the kept endpoint. Capture the
+  /// answer before `applyRestore`: afterwards the box holds the restored
+  /// record, so it no longer reflects the pre-restore local configuration.
+  bool preservesLocalCredentialSettings() {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+      return _localSettingsFields(
+            _HiveRestoreTarget(_openBackupBox(HiveBoxNames.settings)),
+          ) !=
+          null;
+    } catch (e, stackTrace) {
+      _logger.w('Could not read local settings before restore', e, stackTrace);
+      return false;
+    }
+  }
+
+  /// Reads the credential-bound fields of the settings record currently in
+  /// [target] (the pre-restore state), or null when there is no local
+  /// settings record to preserve (e.g. a fresh install with nothing stored,
+  /// where no key can be re-paired). Legacy boxes that stored individual
+  /// keys instead of a single `settings` record are honoured too.
+  static Map<String, dynamic>? _localSettingsFields(RestoreTarget target) {
+    final all = target.readAll();
+    final stored = all['settings'];
+    final Map<String, dynamic> local;
+    if (stored is SettingsBox) {
+      local = stored.toJson();
+    } else if (stored is Map) {
+      local = Map<String, dynamic>.from(stored);
+    } else {
+      local = {
+        for (final field in SettingsBox.credentialBoundJsonFields)
+          if (all[field] is String) field: all[field],
+      };
+    }
+    final fields = {
+      for (final field in SettingsBox.credentialBoundJsonFields)
+        if (local[field] is String) field: local[field],
+    };
+    return fields.isEmpty ? null : fields;
   }
 
   /// Rewrites the student-id segment of an agent-memory storage key.
@@ -740,6 +1030,7 @@ class DataBackupService {
       'firstFocusVisit',
       'dailyReminderEnabled',
       'weeklyDigestEnabled',
+      'experimentalModeEnabled',
     ])
       key: _isBool,
     for (final key in <String>[
@@ -749,6 +1040,7 @@ class DataBackupService {
       'apiBaseUrl',
       'selectedModel',
       'ocrMode',
+      'uiStyle',
       'lastLlmError',
       SettingsService.mentorLastCheckinKey,
       // ISO timestamps persisted by EngagementScheduler.
@@ -762,6 +1054,14 @@ class DataBackupService {
       'engagement_marker_student',
     ])
       key: _isString,
+    // Written by EngagementScheduler as the List<String> of lesson reminder
+    // dedupe keys already shown (#1579); read back filtered to String.
+    'notified_lesson_reminder_keys': _isStringList,
+    // Written by SettingsService.setSyllabusFocus as
+    // {subjectId, subjectTitle, days, expiresAt (ISO string)} and read back
+    // field by field with per-field fallbacks (settings_service.dart
+    // getSyllabusFocus; SyllabusFocusService parses it, #4054).
+    SettingsService.syllabusFocusKey: _isMap,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,
@@ -774,6 +1074,9 @@ class DataBackupService {
     // Written by PrepBudgetRepository.save as List<String> and read back as
     // a List filtered to Strings (prep_budget_repository.dart).
     'prepBudgetDisabledSubjects': _isStringList,
+    // JSON-encoded {modelId: {input, output, cache}} map persisted by
+    // ModelPricingStore (#393) and decoded back into a Map on restore.
+    ModelPricingStore.storageKey: _isString,
   };
 
   static bool _isInt(Object? _, Object? value) => value is int;
@@ -796,6 +1099,21 @@ class DataBackupService {
       value is bool ||
       value is DateTime ||
       value is Map;
+
+  /// Fixed storage keys under which a box keeps bookkeeping entries beside
+  /// its records. They are aggregates, not records, so restore writes the
+  /// persisted map back verbatim instead of decoding it as a record.
+  ///
+  /// [LlmUsageMeter] persists lifetime and rolling-window totals under these
+  /// keys so prep-budget caps survive raw-record eviction (#394); decoding
+  /// them as [LlmUsageRecord] would abort a replace restore and silently
+  /// drop them in merge mode.
+  static const Map<String, Set<String>> _opaqueEntryKeys = {
+    HiveBoxNames.llmUsageRecords: {
+      LlmUsageMeter.lifetimeAggregatesKey,
+      LlmUsageMeter.windowAggregatesKey,
+    },
+  };
 
   /// The single source of truth for what a box opened as `Box<dynamic>` may
   /// contain. Hive carries no element type for those boxes, so without this
@@ -866,6 +1184,12 @@ class DataBackupService {
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
     if (key is! String) return false;
+    // Credential records are migrated out of this box as Strings
+    // (`box.get(name) as String?` in SettingsRepository._migrateCredentials),
+    // so anything else would brick the next startup. Prefix keys
+    // (`apiKey_<service>`) can never be table entries, so this branch is the
+    // only complete place to enforce their shape (#4107).
+    if (_isSensitiveSettingsKey(key)) return value is String;
     final contract = _settingsKeyContracts[key];
     if (contract != null) return contract(key, value);
     return _isUncontractedSettingsValue(value);
@@ -1054,6 +1378,13 @@ class DataBackupService {
   /// mode. The whole batch is atomic: every touched box is snapshotted
   /// before the first write and all touched boxes are restored from their
   /// snapshots if any step throws.
+  ///
+  /// The settings box is exempt from stale-record deletion: it also holds
+  /// device-local preferences that older backups do not contain
+  /// (`autoBackupIntervalDays`, `onboarding_completed`, `prepBudgetCaps`,
+  /// `lastAutoBackupDate`, ...), and restore is defined to merge onto the
+  /// current settings (see [decodeSettingsRecord]) instead of resetting them
+  /// (#3485).
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
@@ -1064,15 +1395,85 @@ class DataBackupService {
             write.target.writeAll(write.records)),
       if (!merge)
         for (final write in writes)
-          AtomicBoxStep(write.boxName, write.target, () async {
-            final current = write.target.readAll();
-            final stale = current.keys
-                .where((key) => !write.records.containsKey(key))
-                .toList();
-            if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-          }),
+          // The settings box merges onto current device-local preferences
+          // (#3485); boxes with skipped records keep their current keys
+          // because deleting them could destroy data the restore could not
+          // replace (#4053).
+          if (write.boxName != HiveBoxNames.settings &&
+              !write.preserveExisting)
+            AtomicBoxStep(write.boxName, write.target, () async {
+              final current = write.target.readAll();
+              final stale = current.keys
+                  .where((key) => !write.records.containsKey(key))
+                  .toList();
+              if (stale.isNotEmpty) await write.target.deleteKeys(stale);
+            }),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
+  }
+
+  /// Captures the active-plan pointers that exist before a restore writes.
+  ///
+  /// Used by [_reconcilePlanContext] so a restore that leaves a dangling
+  /// pointer can fall back to the pointer that resolved before it. Returns
+  /// null when the box is not open (nothing to reconcile against).
+  Map<String, String>? _planContextSnapshot() {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext)) return null;
+    try {
+      return Map<String, String>.from(
+        Hive.box<String>(HiveBoxNames.planContext).toMap(),
+      );
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not snapshot plan context before restore',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  /// Keeps a restored active-plan pointer only when it resolves to a plan
+  /// that exists after the restore (#3341).
+  ///
+  /// `plan_context` maps student id -> active plan id. A restore that brings
+  /// back the pointer without the pointed plan (selective restore, skipped
+  /// record, overwrite of a newer plan set) leaves it dangling: every plan
+  /// read then reports "no plan" while plans exist, and the plan switcher
+  /// asserts on a value absent from its items. A pointer that no longer
+  /// resolves is reverted to the pre-restore pointer when that one still
+  /// resolves, otherwise it is dropped, so the legacy student-id key can
+  /// resolve instead. Best-effort: a failure is logged and never turns an
+  /// already-applied restore into a reported failure.
+  Future<void> _reconcilePlanContext(Map<String, String>? previous) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext) ||
+        !Hive.isBoxOpen(HiveBoxNames.learningPlans)) {
+      return;
+    }
+    final initResult = await _planContextRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Could not reconcile restored plan context',
+        initResult.error,
+      );
+      return;
+    }
+    try {
+      final planIds =
+          Hive.box<PersonalLearningPlan>(HiveBoxNames.learningPlans)
+              .keys
+              .map((key) => key.toString())
+              .toSet();
+      final result = await _planContextRepository.reconcileActivePlanIds(
+        existingPlanIds: planIds,
+        previous: previous,
+      );
+      if (result.isFailure) {
+        _logger.w('Could not reconcile restored plan context', result.error);
+      }
+    } catch (e, stackTrace) {
+      _logger.w('Could not reconcile restored plan context', e, stackTrace);
+    }
   }
 
   /// Clears every open study-data box as one atomic batch.
@@ -1109,6 +1510,33 @@ class DataBackupService {
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
+  }
+
+  /// Deletes the auto-backup files and stale export staging directories from
+  /// the application documents directory.
+  ///
+  /// Account deletion calls this before [clearStorageKey]: automatic backups
+  /// are gzipped but unencrypted by default, so leaving them on disk would
+  /// keep the study data readable after the user asked to permanently delete
+  /// it (#3715).
+  Future<Result<void>> purgeBackupFiles() async {
+    // Auto-backup is not supported on web (see [exportAllData]), so there is
+    // nothing on disk to purge there.
+    if (kIsWeb) return Result.success(null);
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            _backupFilePattern.hasMatch(path.basename(entity.path))) {
+          await entity.delete();
+        }
+      }
+      await _sweepStaleStagingDirs(dir);
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not purge backup files', e, stackTrace);
+      return Result.failure('Could not purge backup files: $e');
+    }
   }
 
   /// Deletes the Hive data key and encrypted box files after the study data
@@ -1177,6 +1605,7 @@ class DataBackupService {
         ),
         HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
         HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
+        HiveBoxNames.webScraperCache ||
         HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
         HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
         HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),
@@ -1198,6 +1627,27 @@ class DataBackupService {
       if (typed != null) return typed;
       _logger.w('Could not open backup box $name', e);
       rethrow;
+    }
+  }
+
+  // Automatic and manual backups can use different service instances.
+  // Serialize the entire sweep, staging, rotation and cleanup per destination.
+  static final _exportTails = <String, Completer<void>>{};
+
+  static Future<T> _withExportLock<T>(
+    Directory directory,
+    Future<T> Function() export,
+  ) async {
+    final key = path.normalize(directory.absolute.path);
+    final previous = _exportTails[key];
+    final done = Completer<void>();
+    _exportTails[key] = done;
+    try {
+      if (previous != null) await previous.future;
+      return await export();
+    } finally {
+      if (identical(_exportTails[key], done)) _exportTails.remove(key);
+      done.complete();
     }
   }
 
@@ -1240,51 +1690,81 @@ class DataBackupService {
           await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
       };
-      // A killed export can leave a plaintext staging directory behind; sweep
-      // stale ones before creating the new one (#1610).
-      await _sweepStaleStagingDirs(dir);
-      final ext = compress ? '.skbak' : '.json';
-      final file = File(
-        path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
-      );
+      return await _withExportLock(dir, () async {
+        // A killed export can leave a plaintext staging directory behind; sweep
+        // stale ones before creating the new one (#1610).
+        await _sweepStaleStagingDirs(dir);
+        final ext = compress ? '.skbak' : '.json';
+        final file = File(
+          path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
+        );
 
-      // The completed file replaces the previous backup only after the new
-      // payload has been encoded and written.
-      final stagingDir = await dir.createTemp('.studyking-backup-');
-      final stagingFile = File(path.join(stagingDir.path, 'backup'));
-      try {
-        if (compress) {
-          var data = Uint8List.fromList(
-            GZipEncoder().encode(utf8.encode(json))!,
-          );
-          if (encrypted) {
-            data = await compute(_encryptData, (data, password));
+        // The completed file replaces the previous backup only after the new
+        // payload has been encoded and written.
+        final stagingDir = await dir.createTemp('.studyking-backup-');
+        final stagingFile = File(path.join(stagingDir.path, 'backup'));
+        try {
+          if (compress) {
+            var data = Uint8List.fromList(
+              GZipEncoder().encode(utf8.encode(json))!,
+            );
+            if (encrypted) {
+              data = await compute(_encryptData, (data, password));
+            }
+            await stagingFile.writeAsBytes(data, flush: true);
+          } else {
+            await stagingFile.writeAsString(json, flush: true);
           }
-          await stagingFile.writeAsBytes(data, flush: true);
-        } else {
-          await stagingFile.writeAsString(json, flush: true);
+          // The default slot is shared by every automatic backup: shift the
+          // existing file into a generation slot first so the new payload only
+          // ever replaces a copy that is still restorable alongside it (#1487).
+          if (filename == null) await _rotateBackupGenerations(file);
+          // Restrict before publishing: rename(2) keeps the inode mode, so with
+          // the chmod after the rename the archive appeared in the shared temp
+          // directory as 0664 for a readable window (#2379).
+          await _restrictToOwnerOnly(stagingFile);
+          await onStagingFileReady?.call(stagingFile);
+          await stagingFile.rename(file.path);
+        } finally {
+          try {
+            if (await stagingFile.exists()) await stagingFile.delete();
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging file', e);
+          }
+          try {
+            await stagingDir.delete(recursive: true);
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging directory', e);
+          }
         }
-        // The default slot is shared by every automatic backup: shift the
-        // existing file into a generation slot first so the new payload only
-        // ever replaces a copy that is still restorable alongside it (#1487).
-        if (filename == null) await _rotateBackupGenerations(file);
-        await stagingFile.rename(file.path);
-      } finally {
-        try {
-          if (await stagingFile.exists()) await stagingFile.delete();
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging file', e);
-        }
-        try {
-          await stagingDir.delete(recursive: true);
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging directory', e);
-        }
-      }
-      return Result.success(file.path);
+        return Result.success(file.path);
+      });
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Restricts the finished archive to owner-only access (0600) on POSIX.
+  ///
+  /// The archive holds every backed-up box (settings with API keys, profile
+  /// PII, study history) and lives in a shared temp directory, so the default
+  /// `0644` is world-readable on multi-user desktops (#2379). Windows has no
+  /// POSIX mode, and platforms without a `chmod` binary are logged and
+  /// tolerated: the backup is already written, and deleting it over a
+  /// permission failure would be worse than a permissive mode.
+  Future<void> _restrictToOwnerOnly(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      final chmod = await Process.run('chmod', ['600', file.path]);
+      if (chmod.exitCode != 0) {
+        _logger.w(
+          'Could not restrict backup permissions (chmod exit '
+          '${chmod.exitCode}): ${chmod.stderr}',
+        );
+      }
+    } on ProcessException catch (e) {
+      _logger.w('Could not restrict backup permissions', e);
     }
   }
 
@@ -1646,7 +2126,12 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          data = jsonDecode(utf8.decode(decoded)) as Map<String, dynamic>;
+          final decodedJson = _decodeBackupJson(
+            utf8.decode(decoded),
+            'Encrypted backup payload',
+          );
+          if (decodedJson == null) return Result.failure(invalidBackupFormat);
+          data = decodedJson;
         } else {
           // No declared magic: either a plain gzip backup or a legacy CBC
           // ciphertext. The legacy IV is random, so its first bytes can
@@ -1663,10 +2148,15 @@ class DataBackupService {
               );
               return Result.failure(backupTooLarge);
             }
-            final decoded = jsonDecode(utf8.decode(plainBytes));
-            if (decoded is Map<String, dynamic>) plain = decoded;
+            plain = _decodeBackupJson(
+              utf8.decode(plainBytes),
+              'Backup payload',
+            );
           } catch (e) {
-            _logger.w('Backup payload is not gzip-compressed JSON', e);
+            _logger.w(
+              'Backup payload is not gzip-compressed JSON '
+              '(${_safeErrorSummary(e)})',
+            );
           }
           if (plain != null && _isBackupEnvelope(plain)) {
             data = plain;
@@ -1694,10 +2184,15 @@ class DataBackupService {
                 );
                 return Result.failure(backupTooLarge);
               }
-              final json = jsonDecode(utf8.decode(decoded));
-              if (json is Map<String, dynamic>) legacy = json;
+              legacy = _decodeBackupJson(
+                utf8.decode(decoded),
+                'Legacy backup payload',
+              );
             } catch (e) {
-              _logger.w('Failed to decode legacy backup payload', e);
+              _logger.w(
+                'Failed to decode legacy backup payload '
+                '(${_safeErrorSummary(e)})',
+              );
             }
             if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
               return Result.failure(decryptionFailed);
@@ -1706,12 +2201,17 @@ class DataBackupService {
           }
         }
       } else {
-        final json = await file.readAsString();
-        data = jsonDecode(json) as Map<String, dynamic>;
+        // Decode explicitly so an undecodable file surfaces as a
+        // [FormatException] (mapped to the stable sentinel below) instead of
+        // a raw [FileSystemException] carrying decoder text to the UI.
+        final json = utf8.decode(await file.readAsBytes());
+        final decodedJson = _decodeBackupJson(json, 'Backup file');
+        if (decodedJson == null) return Result.failure(invalidBackupFormat);
+        data = decodedJson;
       }
 
       if (!_isBackupEnvelope(data)) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
 
       // Migration state is device-local, so an older backup may still carry
@@ -1720,7 +2220,7 @@ class DataBackupService {
       // understood by this app version and is refused before any write.
       final schemaVersion = data['schemaVersion'];
       if (schemaVersion != null && schemaVersion is! int) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
       if (schemaVersion is int &&
           schemaVersion > DatabaseMigration.currentVersionNum) {
@@ -1744,9 +2244,42 @@ class DataBackupService {
       );
       return Result.success(result);
     } catch (e) {
+      if (e is FormatException) {
+        _logger.w('Failed to restore backup (${_safeErrorSummary(e)})');
+        return Result.failure(invalidBackupFormat);
+      }
       _logger.w('Failed to restore backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes [text] as a backup JSON object without letting the decoder's
+  /// [FormatException] text escape into logs or [Result] errors: its
+  /// `toString()` embeds the offending source line, which can contain API
+  /// keys from the backup (#4078).
+  Map<String, dynamic>? _decodeBackupJson(String text, String what) {
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map<String, dynamic>) return decoded;
+      _logger.w('$what is not a JSON object');
+      return null;
+    } on FormatException catch (e) {
+      _logger.w('$what is not valid JSON (${_safeErrorSummary(e)})');
+      return null;
+    }
+  }
+
+  /// Type-only summary of [error] for logging: the raw exception text can
+  /// embed backup contents, so only the type and a [FormatException] offset
+  /// are kept (#4078).
+  static String _safeErrorSummary(Object error) {
+    if (error is FormatException) {
+      final offset = error.offset;
+      return offset == null
+          ? 'FormatException'
+          : 'FormatException at character $offset';
+    }
+    return error.runtimeType.toString();
   }
 
   /// Gunzips [input] chunk by chunk, aborting as soon as the decompressed
@@ -1932,7 +2465,7 @@ class DataBackupService {
   }
 
   static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>
-      _settingsBoxSentinels.any(record.containsKey);
+      SettingsBox.identityJsonFields.any(record.containsKey);
 }
 
 class _BackupBox<T> {
@@ -1994,11 +2527,21 @@ class _HiveRestoreTarget implements RestoreTarget {
 }
 
 class _RestoreWrite {
-  const _RestoreWrite(this.boxName, this.target, this.records);
+  const _RestoreWrite(
+    this.boxName,
+    this.target,
+    this.records, {
+    this.preserveExisting = false,
+  });
 
   final String boxName;
   final RestoreTarget target;
   final Map<dynamic, dynamic> records;
+
+  /// When true, overwrite mode writes [records] but does not delete the
+  /// current keys missing from it: at least one record of this box was
+  /// skipped and could have replaced one of them (#4053).
+  final bool preserveExisting;
 }
 
 /// What [DataBackupService.collectAllBoxData] read from Hive.
@@ -2048,6 +2591,7 @@ class RestoreOutcome {
     required this.appliedBoxes,
     required this.appliedRecords,
     required this.skippedRecords,
+    this.skippedBoxes = const [],
     this.migrationError,
   });
 
@@ -2057,9 +2601,15 @@ class RestoreOutcome {
   /// Records actually written to storage.
   final int appliedRecords;
 
-  /// Records left untouched: merge mode already had their key, or the
-  /// record carried no restorable key (any mode).
+  /// Records left untouched: merge mode already had their key, the record
+  /// carried no restorable key (any mode), or it belonged to a legacy
+  /// identity box (#2358).
   final int skippedRecords;
+
+  /// Boxes with at least one skipped record. In overwrite mode those boxes
+  /// keep their existing records, so a caller can explain what was left
+  /// untouched instead of reporting a clean overwrite (#4053).
+  final List<String> skippedBoxes;
 
   /// Set when the restore writes succeeded but the follow-up legacy session
   /// migration failed. The data is in place, so this is not a failed restore:

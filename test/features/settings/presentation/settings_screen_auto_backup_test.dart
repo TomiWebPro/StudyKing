@@ -123,8 +123,8 @@ void main() {
 
   testWidgets('a failing interval write keeps the sheet open and reports it',
       (tester) async {
-    fakeRepo.failAuxiliaryWrite = true;
-    addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+    fakeRepo.failUpdateSettings = true;
+    addTearDown(() => fakeRepo.failUpdateSettings = false);
 
     await openAutoBackupSheet(tester);
 

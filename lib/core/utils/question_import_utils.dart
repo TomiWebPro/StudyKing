@@ -41,7 +41,7 @@ class QuestionImportUtils {
         return Result.failure('File_not_found: $filePath');
       }
       final jsonStr = await file.readAsString();
-      final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
+      final jsonList = _decodeQuestionList(jsonStr);
       final questions = <Question>[];
       var skipped = 0;
       for (final json in jsonList) {
@@ -169,6 +169,29 @@ class QuestionImportUtils {
       }
     }
 
+    // Column 19 (optional, trailing) carries the SM-2 state. A row without it
+    // (legacy 18-column export) or with an empty cell keeps `nextReview` only.
+    // A non-empty cell that is not a JSON object is dropped together with
+    // `nextReview`, so an imported question is never scheduled while its
+    // engine state restarts from zero (#3426).
+    String? srDataJson;
+    if (values.length > 18 && values[18].trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(values[18]);
+        if (decoded is Map<String, dynamic>) {
+          srDataJson = values[18];
+        } else {
+          _logger.w(
+            'Invalid srDataJson in CSV (not a JSON object); dropping it and nextReview',
+          );
+          nextReview = null;
+        }
+      } catch (e) {
+        _logger.w('Failed to parse srDataJson from CSV (v18): $e');
+        nextReview = null;
+      }
+    }
+
     return Question(
       id: values[0].isNotEmpty ? values[0] : IdGenerator.generate('question'),
       text: values[1],
@@ -186,6 +209,7 @@ class QuestionImportUtils {
       model: values[13].isNotEmpty ? values[13] : null,
       difficultyText: values[14].isNotEmpty ? values[14] : null,
       nextReview: nextReview,
+      srDataJson: srDataJson,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );
@@ -344,12 +368,17 @@ class QuestionImportUtils {
       case 'singlechoice':
       case 'single_choice':
       case 'sc':
-        type = QuestionType.singleChoice;
-        break;
       case 'multichoice':
       case 'multi_choice':
       case 'mc':
-        type = QuestionType.multiChoice;
+        // The text format has no options segment, and a choice question with
+        // zero options is permanently unanswerable (#2453). Keep the answer as
+        // a typed answer instead of creating an empty choice card.
+        _logger.i(
+          'Text import: choice token "$typeStr" has no options; '
+          'importing as typedAnswer',
+        );
+        type = QuestionType.typedAnswer;
         break;
       case 'typed':
       case 'typedanswer':
@@ -379,13 +408,24 @@ class QuestionImportUtils {
     );
   }
 
+  /// Decodes an exported JSON backup into a question list.
+  ///
+  /// The export writes a JSON array, but a single question object is also a
+  /// valid backup payload (and what a student pastes when they copy one
+  /// entry), so a non-list value is treated as a one-question list.
+  static List<dynamic> _decodeQuestionList(String jsonStr) {
+    final dynamic decoded = jsonDecode(jsonStr);
+    if (decoded is List<dynamic>) return decoded;
+    return <dynamic>[decoded];
+  }
+
   static Future<Result<List<Question>>> importFromJsonString(
     String jsonStr, {
     Set<String> existingIds = const {},
     ConflictStrategy strategy = ConflictStrategy.skipExisting,
   }) async {
     try {
-      final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
+      final jsonList = _decodeQuestionList(jsonStr);
       final questions = <Question>[];
       var skipped = 0;
       for (final json in jsonList) {

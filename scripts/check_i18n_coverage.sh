@@ -13,8 +13,16 @@ if [ ! -f "$TEMPLATE" ]; then
   exit 1
 fi
 
-# Extract all key names from the template (excluding @@locale and @metadata keys)
-TEMPLATE_KEYS=$(grep -oP '^\s{2}"\K[^"]+' "$TEMPLATE" | grep -v '^@\|^@@' || true)
+if ! command -v jq >/dev/null 2>&1; then
+  echo "ERROR: jq is required to parse ARB files. Install it first (e.g. apt install jq)."
+  exit 1
+fi
+
+# Extract all key names from the template by parsing the ARB as JSON
+# (excluding @@locale and @metadata keys). Parsing instead of matching
+# indentation means keys are seen regardless of how the file is formatted
+# (#2663: 159 keys were indented with 3-4 spaces and silently skipped).
+TEMPLATE_KEYS=$(jq -r 'keys[] | select(startswith("@") | not)' "$TEMPLATE")
 
 HAD_ERROR=false
 
@@ -26,7 +34,7 @@ for locale_file in "$ARB_DIR"/app_*.arb; do
   fi
 
   BASENAME=$(basename "$locale_file")
-  LOCALE_KEYS=$(grep -oP '^\s{2}"\K[^"]+' "$locale_file" | grep -v '^@\|^@@' || true)
+  LOCALE_KEYS=$(jq -r 'keys[] | select(startswith("@") | not)' "$locale_file")
 
   MISSING=0
   while IFS= read -r key; do
@@ -70,7 +78,7 @@ while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   # Skip lines using l10n or AppLocalizations
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — ${2:-hardcoded string}: $content"
   HARDCODED=true
@@ -79,7 +87,7 @@ done < <(grep -rnP 'Text\([^)]*["'"'"']' lib/features/ lib/core/ 2>/dev/null || 
 while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — hardcoded string in Semantics(label:): $content"
   HARDCODED=true
@@ -88,7 +96,7 @@ done < <(grep -rnP 'Semantics\([^)]*label:\s*["'"'"']' lib/features/ lib/core/ 2
 while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — hardcoded string in tooltip:: $content"
   HARDCODED=true
@@ -133,27 +141,15 @@ fi
 
 # ──────────────────────────────────────────────
 # Section 4: Detect dead ARB keys (unreferenced in .dart)
+# Enforced by scripts/check_i18n_dead_keys.sh (#907): a receiver-agnostic
+# reference scan diffed against scripts/i18n_dead_keys_baseline.json.
 # ──────────────────────────────────────────────
 echo ""
 echo "Checking for unused ARB keys (dead translations)..."
-DEAD_KEYS=false
-while IFS= read -r key; do
-  [ -z "$key" ] && continue
-  # Skip metadata keys starting with @
-  case "$key" in
-    @*) continue ;;
-  esac
-  # Count references in .dart files (l10n.keyName or l10n[keyName] or "keyName" in ARB context)
-  ref_count=$(grep -r "l10n\.$key\b" lib/ 2>/dev/null | wc -l || true)
-  if [ "$ref_count" -eq 0 ]; then
-    echo "  UNUSED: $key (no l10n.$key reference in lib/)"
-    DEAD_KEYS=true
-  fi
-done <<< "$TEMPLATE_KEYS"
-
-if [ "$DEAD_KEYS" = true ]; then
+if ! bash "$(dirname "$0")/check_i18n_dead_keys.sh"; then
   echo ""
-  echo "WARNING: Some ARB keys have no corresponding l10n.* usage in Dart code (may be dead translations)."
+  echo "ERROR: dead ARB key check failed (new dead key or stale baseline entry)."
+  exit 1
 fi
 
 echo ""
