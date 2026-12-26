@@ -33,6 +33,7 @@ bool? debugGoldenCiOverride;
 bool get _isCi => debugGoldenCiOverride ?? Platform.environment['CI'] == 'true';
 
 const phone = Size(375, 800);
+const narrow = Size(320, 640);
 const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];

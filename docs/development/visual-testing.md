@@ -43,7 +43,7 @@ accepted criteria.
 | `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| 22 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale (+ RTL for direction-sensitive screens) |
+| 22 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
 | 35 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
 
 The registry matrix covers every top-level screen that previously had no
@@ -74,6 +74,12 @@ Entries that hit a pre-existing layout overflow at large text scales set
 `tolerateLayoutOverflow: true` with a documented reason: the overflow is
 printed and captured in the golden (yellow/black stripes) but does not fail
 the test. Every other exception still fails.
+
+Every entry is also rendered at the narrow 320×640 phone width, at 1.0x only
+(en/es × light/dark). 320dp is the narrowest supported phone width (`xs` is
+< 600dp); the text-scale sweep stays at 375/1200 because 320dp at 1.5x/2.0x
+overflows broadly and would only grow the tolerance list. Each narrow render verifies its pixel dimensions, and 1.0x narrow overflows
+fail even for entries that tolerate large-text overflows.
 
 ### Shared-widget registry
 
