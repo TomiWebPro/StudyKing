@@ -140,6 +140,28 @@ void main() {
     });
   });
 
+  group('Pie slice palette', () {
+    testWidgets('pie legend swatches carry the slice pattern',
+        (tester) async {
+      await tester.pumpWidget(buildApp(MermaidDiagram(
+        spec: 'pie title Pets\n"Dogs" : 50\n"Cats" : 30\n"Fish" : 20',
+      )));
+
+      expect(find.text('Dogs (50%)'), findsOneWidget);
+      expect(find.text('Cats (30%)'), findsOneWidget);
+      expect(find.text('Fish (20%)'), findsOneWidget);
+      // One pattern swatch per legend entry (Material adds its own painters
+      // elsewhere, so scope the count to the legend Wrap).
+      expect(
+        find.descendant(
+          of: find.byType(Wrap),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNWidgets(3),
+      );
+    });
+  });
+
   group('text-scale overflow (#4167)', () {
     void usePhoneViewportAt2x(WidgetTester tester) {
       tester.view.physicalSize = const Size(375, 800);
@@ -177,6 +199,7 @@ void main() {
 
       expect(find.text('$label (50%)'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
     });
   });
 }
