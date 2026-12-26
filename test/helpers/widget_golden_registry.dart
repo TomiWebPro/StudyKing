@@ -42,6 +42,7 @@ import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/core/widgets/practice_performance_card.dart';
 import 'package:studyking/core/widgets/result_state_view.dart';
+import 'package:studyking/core/widgets/restart_required_screen.dart';
 import 'package:studyking/core/widgets/responsive_dialog_shell.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -106,6 +107,13 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
       ],
       child: const SettingsLoadErrorBanner(),
     ),
+  ),
+  WidgetGoldenEntry(
+    name: 'restart_required_screen',
+    files: ['restart_required_screen.dart'],
+    height: 800,
+    inset: false,
+    build: (context, l10n) => RestartRequiredScreen(onExit: () {}),
   ),
   WidgetGoldenEntry(
     name: 'mermaid_pie',

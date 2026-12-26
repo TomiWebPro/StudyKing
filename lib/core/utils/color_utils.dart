@@ -35,6 +35,44 @@ class ColorUtils {
     return (lighter + 0.05) / (darker + 0.05);
   }
 
+  /// Black or white, whichever keeps the higher *minimum* contrast against
+  /// every background in [backgrounds] - for text drawn over a gradient
+  /// where no single stop is the whole story.
+  static Color contrastingTextColorFor(Iterable<Color> backgrounds) {
+    Color best = Colors.black;
+    var bestMin = -1.0;
+    for (final ink in const [Colors.black, Colors.white]) {
+      var minContrast = double.infinity;
+      for (final background in backgrounds) {
+        final ratio = contrastRatio(ink, background);
+        if (ratio < minContrast) minContrast = ratio;
+      }
+      if (minContrast > bestMin) {
+        bestMin = minContrast;
+        best = ink;
+      }
+    }
+    return best;
+  }
+
+  /// The effective colours painted behind the subject-detail hero content:
+  /// the subject tint over [surface] at the two gradient stops, or the solid
+  /// subject colour when [highContrast] is on. Mirrors the hero decoration in
+  /// `subject_detail_screen.dart` so foreground inks can be picked - and
+  /// tested - against what is actually drawn.
+  static List<Color> subjectHeroBackgrounds(
+    Color subjectColor,
+    Color surface, {
+    bool highContrast = false,
+  }) {
+    if (highContrast) return [subjectColor];
+    final base = Color.alphaBlend(subjectColor.withValues(alpha: 0.1), surface);
+    return [
+      Color.alphaBlend(subjectColor.withValues(alpha: 0.8), base),
+      Color.alphaBlend(subjectColor.withValues(alpha: 0.6), base),
+    ];
+  }
+
   /// [candidates] that stay visible (>= [minContrast]) on [background],
   /// in their original order.
   static List<Color> contrastingPalette(

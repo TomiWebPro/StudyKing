@@ -19,6 +19,7 @@ import 'package:studyking/features/settings/providers/settings_providers.dart' s
 import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
+import 'package:studyking/core/widgets/restart_required_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
@@ -188,6 +189,11 @@ class _FakeDataBackupService extends DataBackupService {
   /// the backup purge precedes the storage-key deletion (#3715).
   final purgeOrder = <String>[];
 
+  /// Set when [clearStorageKey] runs: the real purge closes Hive and
+  /// deletes its key, so every box-backed read afterwards would throw
+  /// (#3340).
+  bool boxesClosed = false;
+
   @override
   Future<Result<void>> clearStudyData() async {
     clearStudyDataCalled = true;
@@ -210,7 +216,9 @@ class _FakeDataBackupService extends DataBackupService {
   @override
   Future<Result<void>> clearStorageKey() async {
     clearStorageKeyCalled = true;
+    boxesClosed = true;
     purgeOrder.add('storage key');
+
     return Result.success(null);
   }
 }
@@ -1004,8 +1012,39 @@ void main() {
         final profileResult = await fakeRepo.getProfileData();
         expect(profileResult.data!.id, equals('default_profile'),
             reason: 'profile was cleared (fake falls back to the default profile)');
-        expect(find.text('Profile deleted successfully'), findsOneWidget);
         await tester.pumpAndSettle();
+        expect(find.byType(RestartRequiredScreen), findsOneWidget,
+            reason: 'the shell is replaced once the storage key is gone (#3340)');
+      });
+
+      testWidgets('delete-account never returns to the shell on closed storage (#3340)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'restart-test',
+          name: 'Restart Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(_fakeBackupService.boxesClosed, isTrue,
+            reason: 'the fake closes storage exactly like HiveInitializer.clearStorageKey');
+        expect(find.byType(RestartRequiredScreen), findsOneWidget);
+        expect(find.byType(ProfileScreen), findsNothing,
+            reason: 'the shell must not keep running on closed Hive boxes');
+        expect(find.text('dashboard'), findsNothing,
+            reason: 'no box-backed screen is pushed after the purge');
+        expect(tester.takeException(), isNull,
+            reason: 'no unhandled HiveError surfaces to the user');
       });
 
       testWidgets('successful delete resets in-memory credential and settings providers (#2639)', (tester) async {
@@ -2093,8 +2132,8 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
-      testWidgets('successful delete leaves Settings for the dashboard (#2639)',
-          (tester) async {
+      testWidgets('successful delete replaces the stack with the restart-required screen (#3340)', (tester) async {
+
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
         addTearDown(tester.view.reset);
@@ -2142,10 +2181,10 @@ void main() {
         await tester.tap(confirmDelete);
         await tester.pumpAndSettle();
 
-        // No profile or settings remain, so the deleted account must not be
-        // dropped back into Settings: the stack is replaced by the dashboard.
-        expect(find.text('dashboard'), findsOneWidget);
-        expect(find.byType(ProfileScreen), findsNothing);
+        // After delete the storage key is gone: the shell must be replaced by
+        // the restart-required surface instead of popping back to home (#3340).
+        expect(find.byType(RestartRequiredScreen), findsOneWidget);
+
         expect(find.text('home'), findsNothing);
       });
     });

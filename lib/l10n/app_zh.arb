@@ -1846,6 +1846,9 @@
   "difficultyRandomDistribution": "题目会按难度随机分布",
   "questionsRemainingCount": "剩余：{count}",
   "profileDeleted": "个人资料已删除",
+  "restartRequiredTitle": "需要重新启动",
+  "restartRequiredBody": "您的账户数据已删除。请关闭并重新打开 StudyKing 以继续。",
+  "closeApp": "关闭应用",
   "restoreBackupPassword": "备份密码",
   "backupEncryptionPassword": "加密密码（可选）",
   "backupEncryptionPasswordHint": "留空则不加密",
@@ -2144,5 +2147,6 @@
   "unknownLlmProvider": "无法识别已保存的 AI 提供商",
   "masteryChangesUnavailable": "本次会话无法获取掌握度变化",
   "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。",
-  "settingsLoadFailedUsingDefaults": "无法加载您的设置。正在使用默认设置。"
+  "settingsLoadFailedUsingDefaults": "无法加载您的设置。正在使用默认设置。",
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count} 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。"
 }
