@@ -46,7 +46,8 @@ class _NudgeMentorService extends MentorService {
   // Presentation-level stubs: this test is about what the screen renders
   // from nudges, not about repository wiring or LLM streaming.
   @override
-  Future<Result<void>> initialize() async => Result.success(null);
+  Future<Result<MentorInitStatus>> initialize() async =>
+      Result.success(const MentorInitStatus());
 
   @override
   Stream<String> chat(String message) => Stream.value('Mentor response');

@@ -517,9 +517,13 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   Result<List<EngagementNudgeModel>>? _recentResult;
   Result<List<EngagementNudgeModel>>? _unactedResult;
   Result<void>? _markResult;
+  bool _throwOnInit = false;
+  bool _failTodayCount = false;
 
   void setRecentResult(Result<List<EngagementNudgeModel>> result) =>
       _recentResult = result;
+  void setThrowOnInit() => _throwOnInit = true;
+  void setFailTodayCount() => _failTodayCount = true;
 
   void setUnactedResult(Result<List<EngagementNudgeModel>> result) =>
       _unactedResult = result;
@@ -527,7 +531,10 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    if (_throwOnInit) return Result.failure('Simulated nudge box open failure');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
@@ -566,6 +573,7 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
 
   @override
   Future<Result<int>> getTodayCount(String studentId) async {
+    if (_failTodayCount) return Result.failure('Nudge storage unavailable');
     final today = DateTime.now();
     final startOfDay = DateTime(today.year, today.month, today.day);
     return Result.success(_nudges.where((n) =>
@@ -574,14 +582,29 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
 }
 
 class _FakeSessionRepo extends SessionRepository {
+  List<Session> _todaySessions = [];
+
+  void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
+
   @override
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
+      Result.success(_todaySessions);
 
   @override
   Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
+}
+
+/// Conversation repository whose read throws, to exercise the required
+/// conversation-memory failure path of [MentorService.initialize].
+class _ThrowingConversationRepo extends ConversationRepository {
+  @override
+  Future<Result<List<ConversationMessage>>> getSessionMessages(
+      String sessionId) async {
+    throw Exception('Simulated conversation storage failure');
+  }
 }
 
 class _FakeFailingLTM extends LongTermMemory {
@@ -726,8 +749,8 @@ void main() {
         final repo = _InMemoryConversationRepository();
         final first = createMentorService(conversationRepo: repo);
         await first.initialize();
-        await first.memory.addUserMessage('Plan my week please');
-        await first.memory.addAssistantMessage('Here is a plan');
+        expect((await first.memory.addUserMessage('Plan my week please')).isSuccess, isTrue);
+        expect((await first.memory.addAssistantMessage('Here is a plan')).isSuccess, isTrue);
 
         final second = createMentorService(conversationRepo: repo);
         final init = await second.initialize();
@@ -1550,13 +1573,52 @@ void main() {
             reason: 'initMemory must be awaited in production, not left to tests');
       });
 
-      test('returns failure when the nudge repository init fails', () async {
+      test('a returned nudge init failure degrades without blocking chat', () async {
         final service = createMentorService(nudgeRepo: _FailingInitNudgeRepo());
+        final result = await service.initialize();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.nudgesAvailable, isFalse);
+      });
+
+      test('reports healthy status when every subsystem initializes', () async {
+        final service = createMentorService();
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue);
+        final status = result.data!;
+        expect(status.nudgesAvailable, isTrue);
+        expect(status.longTermMemoryAvailable, isTrue);
+        expect(status.isDegraded, isFalse);
+        expect(status.unavailableSubsystems, isEmpty);
+      });
+
+      test('nudge repository init failure degrades instead of failing init',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo()..setThrowOnInit();
+        final service = createMentorService(nudgeRepo: nudgeRepo);
 
         final result = await service.initialize();
 
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('nudge box failed'));
+        expect(result.isSuccess, isTrue,
+            reason: 'nudges are auxiliary: their failure must not disable '
+                'mentor initialization (#2560)');
+        final status = result.data!;
+        expect(status.nudgesAvailable, isFalse);
+        expect(status.isDegraded, isTrue);
+        expect(status.unavailableSubsystems, contains('nudges'));
+      });
+
+      test('chat remains usable after nudge repository init failure', () async {
+        final llm = FakeLlmService();
+        final service = createMentorService(
+          llmService: llm,
+          nudgeRepo: _FakeNudgeRepo()..setThrowOnInit(),
+        );
+        await service.initialize();
+
+        final chunks = await service.chat('Hello mentor').toList();
+
+        expect(chunks, isNotEmpty);
       });
 
       test('keeps initializing when LongTermMemory init fails (#1832)',
@@ -1568,6 +1630,30 @@ void main() {
 
         expect(result.isSuccess, isTrue,
             reason: 'an LTM box-open failure is logged, not fatal to startup');
+      });
+
+      test('long-term memory init failure degrades instead of failing init',
+          () async {
+        final service = createMentorService(
+          longTermMemory: _FakeFailingLTM(failInit: true),
+        );
+
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.longTermMemoryAvailable, isFalse);
+        expect(result.data!.isDegraded, isTrue);
+      });
+
+      test('conversation memory failure still fails initialization', () async {
+        final service = createMentorService(
+          conversationRepo: _ThrowingConversationRepo(),
+        );
+
+        final result = await service.initialize();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
       });
     });
 
@@ -2154,7 +2240,7 @@ void main() {
         final service = createMentorService(nudgeRepo: nudgeRepo);
         // One memory entry matching the first nudge record: that
         // record must not render a second time (#2801).
-        await service.memory.addAssistantMessage('Time to revise!');
+        expect((await service.memory.addAssistantMessage('Time to revise!')).isSuccess, isTrue);
 
         final result = await service.getRecentNudges();
 
