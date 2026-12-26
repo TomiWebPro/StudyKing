@@ -1,3 +1,6 @@
+// ignore_for_file: unused_result
+// Test setup: memory writes are seeded fixtures; their Result is asserted
+// where the test cares about it, not on every seeding call.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
