@@ -6832,6 +6832,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get profileDeleted => '个人资料已删除';
 
   @override
+  String get restartRequiredTitle => '需要重新启动';
+
+  @override
+  String get restartRequiredBody => '您的账户数据已删除。请关闭并重新打开 StudyKing 以继续。';
+
+  @override
+  String get closeApp => '关闭应用';
+
+  @override
   String get restoreBackupPassword => '备份密码';
 
   @override

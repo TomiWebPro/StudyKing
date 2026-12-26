@@ -775,27 +775,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               // Drop the cached id so every reader sees the freshly minted one.
               ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
-              final navigator = Navigator.of(context);
-              // The purge only cleared storage: in-memory providers still hold
-              // the deleted account's key/model/settings (LlmService would keep
-              // using the removed key). One shared account reset drops the
-              // credentials (#1375) and rebuilds the data-backed providers
-              // (#2639) instead of a hand-maintained list per screen.
+              // Clear cached credentials and account-scoped providers after the purge.
               resetAccountScopedState(
                 ref,
-                currentStudentId:
-                    ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+                currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
               );
-              showAppSnackBar(
-                context,
-                l10n.profileDeleted,
-                kind: AppSnackBarKind.success,
-              );
-              navigator.pop();
-              // No profile/settings left to show: leave Settings behind and
-              // return to the dashboard (onboarding gate handles a fresh start).
-              navigator.pushNamedAndRemoveUntil(
-                '/dashboard',
+              // The purge just closed Hive and deleted its data key, so no
+              // box-backed screen can work anymore. Replace the whole stack
+              // (dialog included) with the restart-required surface instead
+              // of returning to the Dashboard (#3340).
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute<void>(
+                  builder: (_) => const RestartRequiredScreen(),
+                ),
+
                 (route) => false,
               );
             },

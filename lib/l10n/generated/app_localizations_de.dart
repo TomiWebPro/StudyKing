@@ -7174,6 +7174,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get profileDeleted => 'Profil gelöscht';
 
   @override
+  String get restartRequiredTitle => 'Neustart erforderlich';
+
+  @override
+  String get restartRequiredBody =>
+      'Ihre Kontodaten wurden gelöscht. Schließen und öffnen Sie StudyKing erneut, um fortzufahren.';
+
+  @override
+  String get closeApp => 'App schließen';
+
+  @override
   String get restoreBackupPassword => 'Passwort der Sicherung';
 
   @override
