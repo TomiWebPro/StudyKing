@@ -621,6 +621,22 @@
   "@examAutoSubmitted": {
     "description": "Message shown when exam is auto-submitted due to time"
   },
+  "examTimeFiveMinutesRemaining": "Quedan 5 minutos",
+  "@examTimeFiveMinutesRemaining": {
+    "description": "Live-region announcement when an exam has 5 minutes left"
+  },
+  "examTimeOneMinuteRemaining": "Queda 1 minuto",
+  "@examTimeOneMinuteRemaining": {
+    "description": "Live-region announcement when an exam has 1 minute left"
+  },
+  "examTimeUpSubmitting": "Se agotó el tiempo. Enviando su examen.",
+  "@examTimeUpSubmitting": {
+    "description": "Live-region announcement when the exam timer expires and the exam is auto-submitted"
+  },
+  "examTimeCritical": "Tiempo crítico",
+  "@examTimeCritical": {
+    "description": "Semantic label for the warning icon shown when less than 5 minutes remain in an exam"
+  },
   "topicBreakdown": "Desglose por tema",
   "@topicBreakdown": {
     "description": "Heading for topic breakdown section in results"
@@ -8938,6 +8954,18 @@
     "@profileDeleted": {
       "description": "Snackbar message after profile deletion"
     },
+    "restartRequiredTitle": "Reinicio necesario",
+    "@restartRequiredTitle": {
+      "description": "Title of the non-dismissible screen shown after the account purge closed local storage"
+    },
+    "restartRequiredBody": "Los datos de su cuenta se eliminaron. Cierre y vuelva a abrir StudyKing para continuar.",
+    "@restartRequiredBody": {
+      "description": "Explains why the app must restart after the account purge closed Hive"
+    },
+    "closeApp": "Cerrar la aplicación",
+    "@closeApp": {
+      "description": "Button that leaves the app from the restart-required screen"
+    },
     "restoreBackupPassword": "Contraseña de la copia de seguridad",
     "backupEncryptionPassword": "Contraseña de cifrado (opcional)",
     "@backupEncryptionPassword": {
@@ -9500,6 +9528,15 @@
   "pipelineErrorTopicSuggestionFailed": "No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.",
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
+  "@pipelineErrorQuestionGenerationWithoutTopic": {
+    "description": "Content pipeline error: generated questions were persisted without topic attribution",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "cancelling": "Cancelando...",
   "@cancelling": {

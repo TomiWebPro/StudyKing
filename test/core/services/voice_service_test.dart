@@ -65,7 +65,7 @@ void main() {
     });
 
     test('startListening returns a failure Result when uninitialized', () async {
-      final service = VoiceService(platform: TargetPlatform.linux);
+      final service = createVoiceService(platform: TargetPlatform.linux);
       final result = await service.startListening();
       expect(result.isFailure, isTrue);
       expect(service.isListening, isFalse);

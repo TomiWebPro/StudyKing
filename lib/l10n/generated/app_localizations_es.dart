@@ -596,6 +596,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'El examen se envió automáticamente cuando se agotó el tiempo.';
 
   @override
+  String get examTimeFiveMinutesRemaining => 'Quedan 5 minutos';
+
+  @override
+  String get examTimeOneMinuteRemaining => 'Queda 1 minuto';
+
+  @override
+  String get examTimeUpSubmitting => 'Se agotó el tiempo. Enviando su examen.';
+
+  @override
+  String get examTimeCritical => 'Tiempo crítico';
+
+  @override
   String get topicBreakdown => 'Desglose por tema';
 
   @override
@@ -7216,6 +7228,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get profileDeleted => 'Perfil eliminado exitosamente';
 
   @override
+  String get restartRequiredTitle => 'Reinicio necesario';
+
+  @override
+  String get restartRequiredBody =>
+      'Los datos de su cuenta se eliminaron. Cierre y vuelva a abrir StudyKing para continuar.';
+
+  @override
+  String get closeApp => 'Cerrar la aplicación';
+
+  @override
   String get restoreBackupPassword => 'Contraseña de la copia de seguridad';
 
   @override
@@ -7679,6 +7701,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count preguntas generadas se guardaron sin tema',
+      one: '1 pregunta generada se guardó sin tema',
+    );
+    return '$_temp0; no actualizarán el dominio por tema.';
+  }
 
   @override
   String get cancelling => 'Cancelando...';

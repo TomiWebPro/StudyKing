@@ -309,6 +309,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     try {
       final planResult = await _service.loadExistingPlan();
       if (planResult.isFailure) {
+        // A failed read is an error, not the first-run "no plan" state
+        // (#526): surface it so the screen shows a retry instead of an
+        // empty planner.
         _logger.w('Failed to load existing plan', planResult.error);
         state = state.copyWith(error: 'failedToLoadPlan');
         return;
@@ -414,6 +417,24 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to dismiss all missed lessons', e);
       await loadMissedLessons();
+      state = state.copyWith(error: l10n.failedToDismissMissed);
+    }
+  }
+
+  Future<void> dismissMissed(String sessionId, AppLocalizations l10n) async {
+    try {
+      // #368: a refused or failed dismiss must not be announced as success
+      // (the same bug #367/#2842 report for the dismiss-all path).
+      final result = await _service.dismissMissed(sessionId);
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss missed lesson', result.error);
+        state = state.copyWith(error: l10n.failedToDismissMissed);
+        return;
+      }
+      state = state.copyWith(successMessage: l10n.missedDismissed);
+      await loadMissedLessons();
+    } catch (e) {
+      _logger.w('Failed to dismiss missed lesson', e);
       state = state.copyWith(error: l10n.failedToDismissMissed);
     }
   }

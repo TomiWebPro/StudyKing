@@ -588,6 +588,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get examAutoSubmitted => 'Exam was auto-submitted when time ran out.';
 
   @override
+  String get examTimeFiveMinutesRemaining => '5 minutes remaining';
+
+  @override
+  String get examTimeOneMinuteRemaining => '1 minute remaining';
+
+  @override
+  String get examTimeUpSubmitting => 'Time is up. Submitting your exam.';
+
+  @override
+  String get examTimeCritical => 'Time critical';
+
+  @override
   String get topicBreakdown => 'Topic Breakdown';
 
   @override
@@ -7134,6 +7146,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileDeleted => 'Profile deleted successfully';
 
   @override
+  String get restartRequiredTitle => 'Restart required';
+
+  @override
+  String get restartRequiredBody =>
+      'Your account data was deleted. Close and reopen StudyKing to continue.';
+
+  @override
+  String get closeApp => 'Close app';
+
+  @override
   String get restoreBackupPassword => 'Backup password';
 
   @override
@@ -7589,6 +7611,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generated questions were saved without a topic',
+      one: '1 generated question was saved without a topic',
+    );
+    return '$_temp0; they will not update topic mastery.';
+  }
 
   @override
   String get cancelling => 'Cancelling...';
