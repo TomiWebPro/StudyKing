@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -132,7 +131,7 @@ class ScheduleRestDayTool extends AgentTool {
     // between proposal and confirmation changes the fingerprint and the old
     // token can no longer confirm it.
     final bookedResult = await _plannerService.bookedLessonsOn(restDay);
-    if (bookedResult.isFailure) {
+    if (bookedResult.isFailure || bookedResult.data == null) {
       // An unreadable schedule is not an empty day: never propose or apply a
       // rest day whose booked lessons could not be checked.
       return {
@@ -140,7 +139,7 @@ class ScheduleRestDayTool extends AgentTool {
         'message': l10n.toolScheduleRestDayLessonsUnreadable,
       };
     }
-    final booked = bookedResult.data ?? const <Session>[];
+    final booked = bookedResult.data!;
 
     final proposal = <String, dynamic>{
       'date': restDay.toIso8601String(),

@@ -3101,17 +3101,21 @@ class PlannerService {
   /// decision the student must confirm.
   Future<Result<List<Session>>> bookedLessonsOn(DateTime date) async {
     try {
-      await sessionRepo.init();
+      final initResult = await sessionRepo.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize sessions for booked lessons', initResult.error);
+        return Result.failure(initResult.error);
+      }
       final result = await sessionRepo.getByDate(studentId, date.dateOnly);
-      if (result.isFailure) {
+      if (result.isFailure || result.data == null) {
         _logger.w(
           'Failed to load booked lessons for ${date.dateOnly} '
           '(read failure, not an empty day)',
           result.error,
         );
-        return Result.failure(result.error);
+        return Result.failure(result.error ?? 'Booked lessons unavailable');
       }
-      final booked = (result.data ?? const <Session>[])
+      final booked = result.data!
           .where((s) =>
               _isLesson(s) &&
               !_isInactiveLesson(s) &&
