@@ -23,7 +23,10 @@ several focused files (`<base>_<topic>_test.dart`) instead of one mirror
 file, any of them counts. Aggregator test files that re-register the same
 tests were dropped (#1018), so splitting is the supported shape; the exact
 mirror file is still preferred. `scripts/check_test_conventions.sh` enforces
-this and reports split coverage as `SPLIT:`.
+this and reports split coverage as `SPLIT:`. Generated `.g.dart`,
+`.freezed.dart`, `.grpc.dart` and `.mocks.dart` files and Dart `part of`
+files are excluded; their owning libraries are tested instead. The reviewed
+marker-only `LegacyType30` interface is also exempt until it gains behavior.
 
 ## Unit vs Widget Tests
 
