@@ -75,7 +75,7 @@ void main() {
       expect(find.text(enL10n.writeHere), findsOneWidget);
     });
 
-    testWidgets('recognition confidence label is localized in es', (tester) async {
+    testWidgets('handwriting does not show invented confidence in es', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: esLocale,
@@ -86,13 +86,11 @@ void main() {
 
       await drawDiagonalStroke(tester);
 
-      // A straight diagonal stroke is heuristically recognized as '=' with
-      // 0.5 confidence, so the badge must read "50% Confianza".
-      expect(find.text('50% ${esL10n.confidence}'), findsOneWidget);
+      expect(find.textContaining(esL10n.confidence), findsNothing);
       expect(find.text('50% confidence'), findsNothing);
     });
 
-    testWidgets('recognition confidence label is localized in en', (tester) async {
+    testWidgets('handwriting does not show invented confidence in en', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: enLocale,
@@ -103,7 +101,7 @@ void main() {
 
       await drawDiagonalStroke(tester);
 
-      expect(find.text('50% ${enL10n.confidence}'), findsOneWidget);
+      expect(find.textContaining(enL10n.confidence), findsNothing);
     });
 
     testWidgets('submit text button label is localized in es', (tester) async {
