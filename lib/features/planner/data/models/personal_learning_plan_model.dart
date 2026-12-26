@@ -1,8 +1,10 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 @HiveType(typeId: 19)
 class PersonalLearningPlan extends HiveObject {
+  static final Logger _logger = const Logger('PersonalLearningPlan');
   @HiveField(0)
   final String studentId;
 
@@ -96,17 +98,27 @@ class PersonalLearningPlan extends HiveObject {
 
   List<SyllabusGoal> get syllabusGoals {
     if (metadata == null || !metadata!.containsKey('syllabus_goals')) return [];
-    return AdapterDecodeUtils.filterTypedList<dynamic>(
+    final goals = <SyllabusGoal>[];
+    for (final entry in AdapterDecodeUtils.filterTypedList<dynamic>(
       metadata!['syllabus_goals'],
       context: 'PersonalLearningPlan.syllabus_goals',
-    )
-        .map((e) => AdapterDecodeUtils.safeStringMap(
-              e,
-              context: 'SyllabusGoal.fromJson',
-            ))
-        .whereType<Map<String, dynamic>>()
-        .map(SyllabusGoal.fromJson)
-        .toList();
+    )) {
+      final json = AdapterDecodeUtils.safeStringMap(
+        entry,
+        context: 'SyllabusGoal.fromJson',
+      );
+      if (json == null) continue;
+      try {
+        goals.add(SyllabusGoal.fromJson(json));
+      } catch (error) {
+        // fromJson still parses free-form fields: one bad goal must never
+        // crash the planner UI during build.
+        _logger.w(
+          'PersonalLearningPlan.syllabusGoals: skipping undecodable entry: $error',
+        );
+      }
+    }
+    return goals;
   }
 
   Map<String, List<DailyPlan>> get subjectPlans {
@@ -115,20 +127,32 @@ class PersonalLearningPlan extends HiveObject {
       context: 'PersonalLearningPlan.subject_plans',
     );
     if (raw == null) return {};
-    return raw.map((key, value) => MapEntry(
-      key,
-      AdapterDecodeUtils.filterTypedList<dynamic>(
-        value,
-        context: 'subject_plans.$key',
-      )
-          .map((e) => AdapterDecodeUtils.safeStringMap(
-                e,
-                context: 'DailyPlan.fromJson (subject_plans.$key)',
-              ))
-          .whereType<Map<String, dynamic>>()
-          .map(DailyPlan.fromJson)
-          .toList(),
-    ));
+    final plans = <String, List<DailyPlan>>{};
+    for (final entry in raw.entries) {
+      final subjectPlans = <DailyPlan>[];
+      for (final planEntry in AdapterDecodeUtils.filterTypedList<dynamic>(
+        entry.value,
+        context: 'subject_plans.${entry.key}',
+      )) {
+        final json = AdapterDecodeUtils.safeStringMap(
+          planEntry,
+          context: 'DailyPlan.fromJson (subject_plans.${entry.key})',
+        );
+        if (json == null) continue;
+        try {
+          subjectPlans.add(DailyPlan.fromJson(json));
+        } catch (error) {
+          // DailyPlan.fromJson parses dates and casts scalar fields: skip
+          // the undecodable day instead of failing the whole getter.
+          _logger.w(
+            'PersonalLearningPlan.subjectPlans: skipping undecodable '
+            'entry for "${entry.key}": $error',
+          );
+        }
+      }
+      plans[entry.key] = subjectPlans;
+    }
+    return plans;
   }
 
   Map<String, dynamic> toJson() => {
@@ -213,11 +237,21 @@ class SyllabusGoal {
   };
 
   factory SyllabusGoal.fromJson(Map<String, dynamic> json) => SyllabusGoal(
-    subjectId: json['subjectId'] as String,
-    subjectTitle: json['subjectTitle'] as String? ?? '',
-    syllabusCode: json['syllabusCode'] as String? ?? '',
-    targetDays: json['targetDays'] as int? ?? 30,
-    targetHoursPerDay: json['targetHoursPerDay'] as int? ?? 1,
+    subjectId: json['subjectId'] is String
+        ? json['subjectId'] as String
+        : (json['subjectId']?.toString() ?? ''),
+    subjectTitle: json['subjectTitle'] is String
+        ? json['subjectTitle'] as String
+        : '',
+    syllabusCode: json['syllabusCode'] is String
+        ? json['syllabusCode'] as String
+        : '',
+    targetDays: json['targetDays'] is num
+        ? (json['targetDays'] as num).toInt()
+        : 30,
+    targetHoursPerDay: json['targetHoursPerDay'] is num
+        ? (json['targetHoursPerDay'] as num).toInt()
+        : 1,
   );
 }
 

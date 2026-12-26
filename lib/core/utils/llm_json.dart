@@ -65,6 +65,32 @@ class LlmJson {
     return Result.failure('$context: expected a JSON object');
   }
 
+  /// Decodes [raw] and requires the payload to be a JSON array.
+  ///
+  /// A decodable non-array (e.g. a metadata object printed before the array)
+  /// never wins over a later array candidate, so callers that own an array
+  /// contract do not have to re-scan the raw text themselves.
+  static Result<List<dynamic>> decodeList(
+    String raw, {
+    required String context,
+  }) {
+    final found = _firstDecodable(raw, accept: (value) => value is List);
+    if (found != null) {
+      return Result.success(found.value as List<dynamic>);
+    }
+
+    final any = _firstDecodable(raw);
+    if (any == null) {
+      return Result.failure(_noJsonError(raw, context: context));
+    }
+
+    _logger.w(
+      '$context: expected a JSON array, got ${any.value.runtimeType}: '
+      '${_preview(raw)}',
+    );
+    return Result.failure('$context: expected a JSON array');
+  }
+
   /// Decodes [raw] and extracts an item list that is either a bare JSON array
   /// or an object whose [itemsKey] holds the array.
   ///
@@ -139,6 +165,58 @@ class LlmJson {
       return Result.failure('$context: all ${items.length} item(s) were malformed');
     }
     return Result.success(parsed);
+  }
+
+  /// Reads [key] from an untrusted LLM JSON object as a String.
+  ///
+  /// Absent/null yields null. A value of the wrong type is logged, recorded
+  /// in [errors] (when given) and treated as absent, so a caller can reject
+  /// the item instead of crashing on a cast.
+  static String? stringField(
+    Map<String, dynamic> json,
+    String key, {
+    required String context,
+    List<String>? errors,
+  }) {
+    final value = json[key];
+    if (value == null || value is String) return value as String?;
+    final problem = 'field "$key" was ${value.runtimeType}, expected String';
+    _logger.w('$context: $problem');
+    errors?.add(problem);
+    return null;
+  }
+
+  /// Reads [key] from an untrusted LLM JSON object as a list of strings.
+  ///
+  /// Absent/null yields an empty list. A non-list value, or a list element
+  /// that is not a String, is logged and recorded in [errors] (when given);
+  /// the string elements are kept so the caller sees the whole problem list.
+  static List<String> stringListField(
+    Map<String, dynamic> json,
+    String key, {
+    required String context,
+    List<String>? errors,
+  }) {
+    final value = json[key];
+    if (value == null) return const [];
+    if (value is! List) {
+      final problem = 'field "$key" was ${value.runtimeType}, expected List';
+      _logger.w('$context: $problem');
+      errors?.add(problem);
+      return const [];
+    }
+    final strings = <String>[];
+    for (final element in value) {
+      if (element is String) {
+        strings.add(element);
+      } else {
+        final problem =
+            'field "$key" contained ${element.runtimeType}, expected String';
+        _logger.w('$context: $problem');
+        errors?.add(problem);
+      }
+    }
+    return strings;
   }
 
   static Result<List<dynamic>> _itemsFromMap(

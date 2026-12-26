@@ -204,7 +204,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)');
+      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)');
       expect(l10n.instrumentationDataExported, 'Instrumentation data exported');
     });
   });
@@ -606,7 +606,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)');
+      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)');
       expect(l10n.instrumentationDataExported, 'Datos de instrumentación exportados');
     });
   });
@@ -795,7 +795,7 @@ void main() {
     test('delegate.isSupported for invalid locales', () {
       final delegate = AppLocalizations.delegate;
       expect(delegate.isSupported(const Locale('fr')), isFalse);
-      expect(delegate.isSupported(const Locale('de')), isFalse);
+      expect(delegate.isSupported(const Locale('it')), isFalse);
       expect(delegate.isSupported(const Locale('en', 'US')), isTrue);
     });
 

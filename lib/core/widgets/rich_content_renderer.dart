@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../utils/logger.dart';
@@ -217,7 +218,12 @@ class RichContentRenderer extends StatelessWidget {
     );
     final scrolling = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: math,
+      child: Semantics(
+        container: true,
+        label: latex.trim(),
+        excludeSemantics: true,
+        child: math,
+      ),
     );
     if (!display) return scrolling;
     return Container(
@@ -225,7 +231,7 @@ class RichContentRenderer extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppRadius.circularMd,
       ),
       child: scrolling,
     );

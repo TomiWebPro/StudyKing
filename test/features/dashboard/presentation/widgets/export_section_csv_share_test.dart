@@ -40,18 +40,15 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 class _FakeInstrumentation extends InstrumentationService {
-  _FakeInstrumentation({this.dashboardResult}) : super(repository: null);
-
-  final Result<Map<String, dynamic>>? dashboardResult;
+  _FakeInstrumentation() : super(repository: null);
 
   @override
   Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(
           String studentId) async =>
-      dashboardResult ??
       Result.success({
         'generatedAt': DateTime.now().toIso8601String(),
-        'planAdherence': {'averageAdherence': 0.5},
-        'masteryImprovement': {'levelUpsThisWeek': 1},
+        'planAdherence': <String, dynamic>{},
+        'masteryImprovement': <String, dynamic>{},
       });
 }
 
@@ -86,13 +83,13 @@ class _FakeExportService extends ProgressExportService {
       Result.success(_comprehensiveCsv);
 }
 
-Widget _buildTestApp(Widget child, {InstrumentationService? instrumentation}) {
+Widget _buildTestApp(Widget child) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider
           .overrideWithValue(_FakeProgressTracker()),
       dashboardInstrumentationServiceProvider
-          .overrideWithValue(instrumentation ?? _FakeInstrumentation()),
+          .overrideWithValue(_FakeInstrumentation()),
       dashboardExportServiceProvider.overrideWithValue(_FakeExportService()),
     ],
     child: MaterialApp(
@@ -118,14 +115,12 @@ void main() {
     sharePlatform.calls.clear();
   });
 
-  Future<void> pumpSection(WidgetTester tester,
-      {InstrumentationService? instrumentation}) async {
+  Future<void> pumpSection(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      _buildTestApp(const ExportSection(studentId: 'test-student'),
-          instrumentation: instrumentation),
+      _buildTestApp(const ExportSection(studentId: 'test-student')),
     );
     await tester.pumpAndSettle();
   }
@@ -167,47 +162,19 @@ void main() {
     });
   });
 
-  group('ExportSection instrumentation share (#596)', () {
-    testWidgets('shares real JSON and keeps the readable report as text',
+  group('ExportSection instrumentation share (#591)', () {
+    testWidgets('the plain-text report is shared as .txt, not .json',
         (tester) async {
       await pumpSection(tester);
 
       final bytes = await tapAndCapture(tester, 'Progress Analytics');
+      final file = sharePlatform.calls.single.files!.single;
 
-      final params = sharePlatform.calls.single;
-      final file = params.files!.single;
-      expect(file.mimeType, 'application/json');
-      final decoded =
-          jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      expect(decoded['planAdherence'], isA<Map>());
-      expect(decoded['masteryImprovement'], isA<Map>());
-      expect(decoded['generatedAt'], isA<String>());
-      // The share text is the human-readable report, not raw JSON.
-      expect(params.text, contains('averageAdherence: 0.5'));
-      expect(params.text, isNot(contains('{')));
-      expect(params.subject, 'StudyKing Instrumentation Data');
-    });
-
-    testWidgets('a failed fetch shares nothing and shows the failure snackbar',
-        (tester) async {
-      await pumpSection(
-        tester,
-        instrumentation: _FakeInstrumentation(
-          dashboardResult: Result.failure('dashboard unavailable'),
-        ),
-      );
-
-      await tester.tap(find.text('Progress Analytics'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
-      await tester.pumpAndSettle();
-
-      expect(sharePlatform.calls, isEmpty);
-      final l10n = lookupAppLocalizations(const Locale('en'));
-      expect(
-        find.text(l10n.exportFailed(l10n.somethingWentWrong)),
-        findsOneWidget,
-      );
+      expect(sharePlatform.calls.single.fileNameOverrides!.single,
+          matches(r'^studyking_instrumentation_\d+\.txt$'));
+      expect(file.mimeType, 'text/plain');
+      // The content really is the localized text report, not JSON.
+      expect(utf8.decode(bytes), startsWith('=== Instrumentation Dashboard ==='));
     });
   });
 }

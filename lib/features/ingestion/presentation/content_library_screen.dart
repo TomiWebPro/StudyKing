@@ -1,7 +1,12 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -269,9 +274,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(
+              style: R99Press.on(ctx, ElevatedButton.styleFrom(
                 backgroundColor: Theme.of(ctx).colorScheme.error,
-              ),
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              )),
               child: Text(l10n.delete),
             ),
           ],
@@ -555,7 +561,12 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.contentLibrary),
+        title: N77Head(
+          l10n.contentLibrary,
+          fact: _isLoading || _loadFailed
+              ? null
+              : l10n.sourcesCount(filteredSources.length),
+        ),
         actions: [
           IconButton(
             icon: Icon(_sortAscending ? Icons.arrow_upward : Icons.arrow_downward),
@@ -616,8 +627,12 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   }
 
   Widget _buildFilterBar(AppLocalizations l10n) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
+    final city = N77Style.maybeOf(context) != null;
+    final margin = city ? ResponsiveUtils.screenPadding(context).left : 16.0;
+    return Container(
+      padding: EdgeInsetsDirectional.only(start: margin, top: 8, end: margin, bottom: 8),
+      // Under the title, as everything on such a page.
+      alignment: city ? AlignmentDirectional.centerStart : null,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -880,10 +895,13 @@ class _SourceListTile extends StatelessWidget {
         child: Card(
           margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
           child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: theme.colorScheme.primaryContainer,
-              child: Icon(typeIcon, color: theme.colorScheme.primary, size: 20),
-            ),
+            leading: switch (N77Style.maybeOf(context)) {
+              final city? => N77Tile(style: city, icon: typeIcon),
+              null => CircleAvatar(
+                backgroundColor: theme.colorScheme.primaryContainer,
+                child: Icon(typeIcon, color: theme.colorScheme.primary, size: 20),
+              ),
+            },
             title: Text(source.title, maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -897,7 +915,7 @@ class _SourceListTile extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: statusColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: AppRadius.circularXs,
                       ),
                       child: Text(
                         statusLabel,
@@ -928,6 +946,17 @@ class _SourceListTile extends StatelessWidget {
                     tooltip: l10n.reprocess,
                     onPressed: onReprocess,
                   ),
+                // Same confirm-and-delete flow as the swipe, exposed as a
+                // focusable button so keyboard and screen-reader users can
+                // delete a source without performing a gesture (#3904).
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: l10n.deleteSourceTitle,
+                  onPressed: () async {
+                    final deleted = await onConfirmDismiss();
+                    if (deleted) onDismissed();
+                  },
+                ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),
               ],

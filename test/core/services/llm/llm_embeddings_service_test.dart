@@ -48,6 +48,42 @@ void main() {
     });
 
     group('embed', () {
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      test('a provider redirect is surfaced, not followed (#3692)', () async {
+        final client = _FakeHttpClient();
+        final attempted = <http.Request>[];
+        client.handler = (request) async {
+          attempted.add(request);
+          if (request.followRedirects) {
+            // Emulate package:http/IOClient following the 302.
+            attempted.add(
+              http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+            );
+          }
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'http://127.0.0.1:8080/admin'},
+          );
+        };
+        final service = EmbeddingService(
+          apiKey: 'k',
+          baseUrl: 'https://api.example.com',
+          httpClient: client,
+        );
+
+        final result = await service.embed(text: 'hello', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(
+          attempted,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(attempted.single.url.host, isNot('127.0.0.1'));
+      });
+
       test('returns embedding on successful response', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {
@@ -646,6 +682,45 @@ void main() {
 
         expect(result.isFailure, isTrue);
         expect(meter.getRecords(), isEmpty);
+      });
+    });
+
+    group('OpenCode Go provider', () {
+      test('posts embeddings to opencode go openai/v1/embeddings with headers', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.method, 'POST');
+          expect(
+            request.url.toString(),
+            'https://opencode.ai/inference/go/openai/v1/embeddings',
+          );
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'embedding': [0.1, 0.2, 0.3],
+                },
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: 'oc_sk_test',
+          provider: LlmProvider.openCodeGo,
+          httpClient: client,
+        );
+        final result = await service.embed(
+          text: 'Hello Go',
+          modelId: 'text-embedding-3-small',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, [0.1, 0.2, 0.3]);
       });
     });
   });

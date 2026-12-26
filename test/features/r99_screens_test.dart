@@ -1,0 +1,155 @@
+// Every screen of the golden registry, and the main tabs, in the
+// experimental 1999 interface: nothing may overflow, and text and tap targets
+// must meet the same guidelines as in the regular one.
+//
+// With STUDYKING_SCREENSHOT_OUTPUT set, each cell is also written there as a
+// PNG, plates and fonts included.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
+import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
+
+import '../helpers/room_screens.dart';
+import '../helpers/visual_goldens.dart';
+
+ThemeData _archive(ThemeMode mode, {bool largeTouchTargets = false}) =>
+    AppTheme.archive1999Theme(
+      brightness: mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+      largeTouchTargets: largeTouchTargets,
+    );
+
+final RoomLook _look = (
+  theme: _archive,
+  sheet: (child) => R99Paper(child: child),
+);
+
+final Map<String, ScreenBuild> _screens = roomScreens(_look);
+
+void main() {
+  setUpAll(loadAppFonts);
+  setUp(() {
+    goldenTheme = _archive;
+    AppRadius.squareCorners = true;
+  });
+  tearDown(() {
+    goldenTheme = regularGoldenTheme;
+    AppRadius.squareCorners = false;
+  });
+
+  for (final MapEntry(key: name, value: build) in _screens.entries) {
+    for (final size in [phone, const Size(1440, 900)]) {
+      testWidgets('$name ${size.width.toInt()}', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+          final key = GlobalKey();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: key,
+              child: build(const Locale('en'), mode, 1),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await hangPictures(tester);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: '$name ${mode.name}');
+          if (exportingScreenshots) {
+            await exportScreen(
+              tester,
+              key,
+              'goldens/r99_${name}_${size.width.toInt()}_${mode.name}.png',
+            );
+            continue;
+          }
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        }
+      });
+    }
+  }
+
+  testWidgets('a confirmation and a message are paper too', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final key = GlobalKey();
+    bool? answer;
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: roomApp(
+          _look,
+          ThemeMode.dark,
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  showSuccessSnackBar(context, 'Saved to your plan');
+                  answer = await showConfirmationDialog(
+                    context,
+                    title: 'Delete this session?',
+                    message: 'Its answers stay in your history.',
+                    destructive: true,
+                  );
+                },
+                child: const Text('ask'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ask'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.getSize(find.byType(R99Paper)).width, 1440);
+    if (exportingScreenshots) {
+      await exportScreen(tester, key, 'goldens/r99_notice_1440_dark.png');
+    }
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(answer, isTrue);
+    expect(find.byType(R99Paper), findsNothing);
+  });
+
+  testWidgets('the shell shows a figure only where there is room', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final subjects = _screens['subject_list_screen']!;
+    for (final (size, aside) in [
+      (phone, false),
+      (const Size(1440, 900), true),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(subjects(const Locale('en'), ThemeMode.dark, 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(R99Plate.subjects.caption),
+        aside ? findsOneWidget : findsNothing,
+      );
+      final page = tester.getRect(find.byType(SubjectListScreen));
+      expect(page.left, aside ? greaterThan(400) : 0);
+      expect(page.right, size.width);
+    }
+  });
+}

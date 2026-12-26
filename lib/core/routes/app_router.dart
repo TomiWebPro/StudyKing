@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/routes/app_page_route.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/dashboard/presentation/screens/topic_detail_screen.dart';
@@ -32,6 +33,8 @@ import 'package:studyking/features/flashcards/presentation/flashcard_review_scre
 
 class AppRoutes {
   AppRoutes._();
+
+  static final Logger _logger = const Logger('AppRouter');
 
   static const String settings = '/settings';
   static const String profile = '/profile';
@@ -82,10 +85,7 @@ class ExamSessionArgs {
   final String subjectId;
   final String subjectName;
 
-  const ExamSessionArgs({
-    required this.subjectId,
-    required this.subjectName,
-  });
+  const ExamSessionArgs({required this.subjectId, required this.subjectName});
 }
 
 class LessonDetailArgs {
@@ -186,14 +186,18 @@ class FocusTimerScreenArgs {
   });
 }
 
-Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? studentIdService]) {
+Route<dynamic>? onGenerateRoute(
+  RouteSettings routeSettings, [
+  StudentIdService? studentIdService,
+]) {
   final service = studentIdService ?? StudentIdService.shared;
   switch (routeSettings.name) {
     case AppRoutes.settings:
       final settingsArgs = routeSettings.arguments;
       return _materialPageRoute(
         SettingsScreen(
-          openBackupImport: settingsArgs is SettingsScreenArgs &&
+          openBackupImport:
+              settingsArgs is SettingsScreenArgs &&
               settingsArgs.openBackupImport,
         ),
         routeSettings,
@@ -209,11 +213,17 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
     case AppRoutes.upload:
       final argument = routeSettings.arguments;
       final preselectedSubjectId =
-          argument is String && argument.trim().isNotEmpty ? argument : null;
+          argument is String && argument.trim().isNotEmpty
+              ? argument.trim()
+              : null;
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
         UploadScreen(
           preselectedSubjectId: preselectedSubjectId,
-          fixedStudentId: service.getStudentId().data ?? '',
+          fixedStudentId: studentId,
         ),
         routeSettings,
       );
@@ -239,10 +249,12 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           routeSettings,
         );
       }
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
-        DashboardScreen(
-          studentId: service.getStudentId().data ?? '',
-        ),
+        DashboardScreen(studentId: studentId),
         routeSettings,
       );
     case AppRoutes.subjectDetail:
@@ -266,10 +278,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
     case AppRoutes.lessonList:
       final args = routeSettings.arguments;
       if (args is LessonListArgs) {
-        return _materialPageRoute(
-          LessonListScreen(args: args),
-          routeSettings,
-        );
+        return _materialPageRoute(LessonListScreen(args: args), routeSettings);
       }
       return _errorRoute(routeSettings);
     case AppRoutes.lessonDetail:
@@ -301,10 +310,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       }
       return _errorRoute(routeSettings);
     case AppRoutes.llmTasks:
-      return _materialPageRoute(
-        const LlmTaskManagerScreen(),
-        routeSettings,
-      );
+      return _materialPageRoute(const LlmTaskManagerScreen(), routeSettings);
     case AppRoutes.examSession:
       final args = routeSettings.arguments;
       if (args is ExamSessionArgs) {
@@ -330,10 +336,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           routeSettings,
         );
       }
-      return _materialPageRoute(
-        const FocusTimerScreen(),
-        routeSettings,
-      );
+      return _materialPageRoute(const FocusTimerScreen(), routeSettings);
     case AppRoutes.contentLibrary:
       final subjectId = routeSettings.arguments;
       if (subjectId is! String?) return _errorRoute(routeSettings);
@@ -368,10 +371,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       final args = routeSettings.arguments;
       if (args is TopicDetailArgs) {
         return _materialPageRoute(
-          TopicDetailScreen(
-            topicId: args.topicId,
-            studentId: args.studentId,
-          ),
+          TopicDetailScreen(topicId: args.topicId, studentId: args.studentId),
           routeSettings,
         );
       }
@@ -381,32 +381,27 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
   }
 }
 
-PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings) {
-  return PageRouteBuilder(
-    settings: settings,
-    pageBuilder: (context, animation, secondaryAnimation) => page,
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      if (MediaQuery.disableAnimationsOf(context)) return child;
-      return FadeTransition(
-        opacity: animation,
-        child: child,
-      );
-    },
-    transitionDuration: Timeouts.routeTransition,
-  );
+/// Resolves the current student id for a route, or `null` when the read fails.
+///
+/// A failed [Result] must never be coerced into `''`: an empty non-null id is
+/// indistinguishable from a real one, disables the screens' provider fallback
+/// and lets the content pipeline save data without an owner (#1626). The
+/// failure is logged and the caller routes to the error page instead.
+String? _resolveStudentId(StudentIdService service, RouteSettings settings) {
+  final result = service.getStudentId();
+  if (result.isFailure) {
+    AppRoutes._logger.w(
+      'Failed to read student id for ${settings.name}: ${result.error}',
+    );
+    return null;
+  }
+  return result.data;
 }
 
-PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) {
-  return PageRouteBuilder(
-    settings: routeSettings,
-    pageBuilder: (context, animation, secondaryAnimation) => const NotFoundScreen(),
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      if (MediaQuery.disableAnimationsOf(context)) return child;
-      return FadeTransition(
-        opacity: animation,
-        child: child,
-      );
-    },
-    transitionDuration: Timeouts.routeTransition,
-  );
-}
+PageRouteBuilder<dynamic> _materialPageRoute(
+  Widget page,
+  RouteSettings settings,
+) => AppPageRoute(page: page, settings: settings);
+
+PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) =>
+    AppPageRoute(page: const NotFoundScreen(), settings: routeSettings);

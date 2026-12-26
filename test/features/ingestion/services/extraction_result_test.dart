@@ -44,6 +44,12 @@ void main() {
     });
 
     group('toMetaJson', () {
+      test('records missing pages only when present (#359)', () {
+        expect(ExtractionResult(text: 'ok').toMetaJson(), isNot(contains('pagesWithoutText')));
+        final partial = ExtractionResult(text: 'ok', pageCount: 2, pagesWithoutText: [2]);
+        expect(partial.toMetaJson()['pagesWithoutText'], [2]);
+      });
+
       test('includes only extractionMethod when no optional fields set', () {
         final result = ExtractionResult(text: 'test');
         final meta = result.toMetaJson();
@@ -95,6 +101,23 @@ void main() {
         expect(meta.containsKey('ocrConfidence'), isFalse);
         expect(meta.containsKey('durationSeconds'), isFalse);
         expect(meta.containsKey('mimeType'), isFalse);
+      });
+
+      test('persists warnings when present (#2147)', () {
+        final result = ExtractionResult(
+          text: 'partial transcript',
+          extractionMethod: 'chunked_asr_partial',
+          warnings: const ['1 of 3 chunk(s) failed ASR transcription: 429'],
+        );
+        final meta = result.toMetaJson();
+
+        expect(meta['warnings'],
+            ['1 of 3 chunk(s) failed ASR transcription: 429']);
+      });
+
+      test('omits warnings when empty', () {
+        final result = ExtractionResult(text: 'test');
+        expect(result.toMetaJson().containsKey('warnings'), isFalse);
       });
     });
 
@@ -252,6 +275,28 @@ void main() {
         final meta = result.toMetaJson();
         expect(meta['truncated'], isTrue);
         expect(meta.containsKey('truncationNote'), isFalse);
+      });
+    });
+
+    group('warnings', () {
+      test('defaults to empty when not provided', () {
+        final result = ExtractionResult(text: 'test');
+        expect(result.warnings, isEmpty);
+      });
+
+      test('toMetaJson includes warnings when present', () {
+        final result = ExtractionResult(
+          text: 'test',
+          warnings: const ['Some PDF text could not be decoded.'],
+        );
+        final meta = result.toMetaJson();
+        expect(meta['warnings'], ['Some PDF text could not be decoded.']);
+      });
+
+      test('toMetaJson omits warnings when empty', () {
+        final result = ExtractionResult(text: 'test');
+        final meta = result.toMetaJson();
+        expect(meta.containsKey('warnings'), isFalse);
       });
     });
 

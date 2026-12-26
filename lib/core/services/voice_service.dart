@@ -80,11 +80,12 @@ class VoiceService {
 
   Future<void> _checkAvailability() async {
     try {
-      if (_speech == null) {
+      final speech = _speech;
+      if (speech == null) {
         _isAvailable = false;
         return;
       }
-      final available = await _speech!.initialize(
+      final available = await speech.initialize(
         onError: _handleSpeechError,
         onStatus: _handleSpeechStatus,
       );
@@ -108,9 +109,29 @@ class VoiceService {
   /// must pass these along or recognition status updates are
   /// silently dropped.
   void _handleSpeechError(SpeechRecognitionError error) {
-    _isAvailable = false;
+    final message = error.errorMsg;
+    _isListening = false;
     _emitListeningState(false);
+    if (_isPermissionError(message)) {
+      _isAvailable = false;
+      _logger.w('Speech recognition permission error: $message');
+      _emitError('Microphone permission is required. Please grant access.');
+      return;
+    }
+    // Transient errors (no-match, speech timeout, network, busy, audio)
+    // must not disable the engine for the rest of the session (#3964):
+    // the mobile implementations mark every error permanent, so the
+    // message - not [SpeechRecognitionError.permanent] - decides.
+    _logger.w('Speech recognition error (retryable): $message');
     _emitError('Speech recognition error');
+  }
+
+  /// Whether [message] reports a missing/revoked microphone permission
+  /// rather than a transient recognition failure.
+  static bool _isPermissionError(String message) {
+    final normalized = message.toLowerCase();
+    return normalized.contains('permission') ||
+        normalized.contains('insufficient');
   }
 
   void _handleSpeechStatus(String status) {
@@ -139,7 +160,8 @@ class VoiceService {
   }
 
   Future<bool> requestPermission() async {
-    if (_speech == null) {
+    final speech = _speech;
+    if (speech == null) {
       _emitError('Speech engine not available');
       return false;
     }
@@ -149,7 +171,7 @@ class VoiceService {
       // would wipe the listeners registered in [_checkAvailability]
       // and silently drop every recognition status update (including
       // the "notListening" event that resets the listening state).
-      final hasPermission = await _speech!.initialize(
+      final hasPermission = await speech.initialize(
         onError: _handleSpeechError,
         onStatus: _handleSpeechStatus,
       );
@@ -167,7 +189,8 @@ class VoiceService {
   }
 
   Future<Result<void>> startListening({String? localeName}) async {
-    if (_speech == null) {
+    final speech = _speech;
+    if (speech == null) {
       _emitError('Speech engine not available');
       return Result.failure('Speech engine not available');
     }
@@ -182,7 +205,7 @@ class VoiceService {
     }
 
     try {
-      await _speech!.listen(
+      await speech.listen(
         onResult: (result) {
           if (result.recognizedWords.isNotEmpty) {
             _emitTranscription(result.recognizedWords);
@@ -243,9 +266,10 @@ class VoiceService {
   }
 
   Future<void> stopListening() async {
-    if (_speech == null || !_isListening) return;
+    final speech = _speech;
+    if (speech == null || !_isListening) return;
     try {
-      await _speech!.stop();
+      await speech.stop();
     } catch (e) {
       _logger.w('Failed to stop listening', e);
     }
@@ -254,7 +278,8 @@ class VoiceService {
   }
 
   Future<void> speak(String text, {String? localeName}) async {
-    if (_tts == null) return;
+    final tts = _tts;
+    if (tts == null) return;
     if (text.isEmpty) return;
 
     if (_isListening) {
@@ -269,17 +294,17 @@ class VoiceService {
 
     _isSpeaking = true;
     try {
-      await _tts!.setLanguage(_localeForTts(localeName));
-      await _tts!.setSpeechRate(0.5);
-      await _tts!.setVolume(1.0);
-      await _tts!.setPitch(1.0);
-      _tts!.setCompletionHandler(() {
+      await tts.setLanguage(_localeForTts(localeName));
+      await tts.setSpeechRate(0.5);
+      await tts.setVolume(1.0);
+      await tts.setPitch(1.0);
+      tts.setCompletionHandler(() {
         _isSpeaking = false;
       });
-      _tts!.setErrorHandler((_) {
+      tts.setErrorHandler((_) {
         _isSpeaking = false;
       });
-      await _tts!.speak(spokenText);
+      await tts.speak(spokenText);
     } catch (e) {
       _logger.w('Failed to speak text', e);
       _isSpeaking = false;
@@ -287,9 +312,10 @@ class VoiceService {
   }
 
   Future<void> stopSpeaking() async {
-    if (_tts == null) return;
+    final tts = _tts;
+    if (tts == null) return;
     try {
-      await _tts!.stop();
+      await tts.stop();
     } catch (e) {
       _logger.w('Failed to stop speaking', e);
     }

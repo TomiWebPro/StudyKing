@@ -322,6 +322,40 @@ void main() {
     });
   });
 
+  group('calendar day window (#349)', () {
+    test('spans the local day containing now', () {
+      final window = calendarDayWindow(DateTime(2026, 12, 19, 13, 45, 30));
+      expect(window.start, DateTime(2026, 12, 19));
+      expect(window.end, DateTime(2026, 12, 20));
+    });
+
+    test('normalises across month and year ends', () {
+      final window = calendarDayWindow(DateTime(2026, 12, 31, 23, 59));
+      expect(window.start, DateTime(2026, 12, 31));
+      expect(window.end, DateTime(2027, 1, 1));
+    });
+
+    test('is half-open: midnight belongs to its day, next midnight does not',
+        () {
+      final now = DateTime(2026, 12, 19, 12);
+      expect(isInCalendarDay(DateTime(2026, 12, 19), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 12, 19, 23, 59, 59), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 12, 20), now), isFalse);
+      expect(isInCalendarDay(DateTime(2026, 12, 18, 23, 59, 59), now),
+          isFalse);
+    });
+
+    test('a DST-transition day still contains exactly one midnight', () {
+      // 2026-03-29 is the EU spring-forward Sunday (23h local day).
+      final now = DateTime(2026, 3, 29, 12);
+      final window = calendarDayWindow(now);
+      expect(window.start, DateTime(2026, 3, 29));
+      expect(window.end, DateTime(2026, 3, 30));
+      expect(isInCalendarDay(DateTime(2026, 3, 29), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 3, 30), now), isFalse);
+    });
+  });
+
   group('DateTimeX.isSameDay', () {
     test('returns true for same day', () {
       final date1 = DateTime(2026, 1, 15, 10, 30);
@@ -369,6 +403,49 @@ void main() {
       final date1 = DateTime.utc(2026, 12, 25, 0, 0, 0);
       final date2 = DateTime.utc(2026, 12, 25, 23, 59, 59);
       expect(date1.isSameDay(date2), isTrue);
+    });
+  });
+
+  group('DateTimeX.localCalendarDay', () {
+    test('is the local date-only value of the instant', () {
+      final instant = DateTime.utc(2026, 3, 10, 23, 30);
+      final local = instant.toLocal();
+      expect(
+        instant.localCalendarDay,
+        DateTime(local.year, local.month, local.day),
+      );
+      expect(instant.localCalendarDay.hour, 0);
+    });
+
+    test('one instant written as UTC and as local is one local day', () {
+      final localLate = DateTime(2026, 6, 15, 23, 30);
+      final utcForm = localLate.toUtc();
+      expect(localLate.isSameLocalCalendarDay(utcForm), isTrue);
+      expect(utcForm.localCalendarDay, localLate.localCalendarDay);
+    });
+
+    test('a UTC blackout matches the same local calendar day', () {
+      final blackout = DateTime.utc(2026, 1, 15);
+      final local = blackout.toLocal();
+      expect(
+        blackout.isSameLocalCalendarDay(DateTime(local.year, local.month, local.day, 8)),
+        isTrue,
+      );
+    });
+
+    test('25 hours apart is never the same local day', () {
+      final start = DateTime(2026, 5, 1, 9);
+      expect(
+        start.isSameLocalCalendarDay(start.add(const Duration(hours: 25))),
+        isFalse,
+      );
+    });
+
+    test('different local days do not match', () {
+      expect(
+        DateTime(2026, 5, 1).isSameLocalCalendarDay(DateTime(2026, 5, 2)),
+        isFalse,
+      );
     });
   });
 

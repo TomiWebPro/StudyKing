@@ -89,7 +89,8 @@ String formatDurationFromContext(BuildContext context, Duration duration, {bool 
 
 String formatTimer(Duration duration, {AppLocalizations? l10n}) {
   if (duration.isNegative) return formatTimer(-duration, l10n: l10n);
-  final sep = _getDurationSeparator(l10n);
+  // A clock, not a list of parts like [formatDuration].
+  const sep = ':';
   final localeName = l10n?.localeName ?? 'en';
   final h = duration.inHours;
   final m = duration.inMinutes.remainder(60);
@@ -174,11 +175,43 @@ bool isInSameWeek(DateTime moment, DateTime now) {
   return !moment.isBefore(start) && moment.isBefore(startOfNextWeek(now));
 }
 
+/// Half-open local calendar-day window `[start, end)` containing [now].
+///
+/// Both bounds are local midnights, so the window is DST-safe (a calendar
+/// day can be 23, 24 or 25 hours long) and every instant belongs to exactly
+/// one day: an event stamped exactly at midnight is inside its own day, one
+/// stamped at the next midnight is not.
+({DateTime start, DateTime end}) calendarDayWindow(DateTime now) {
+  final start = DateTime(now.year, now.month, now.day);
+  return (start: start, end: DateTime(now.year, now.month, now.day + 1));
+}
+
+/// Whether [moment] falls inside the calendar-day window of [now]
+/// (see [calendarDayWindow]): `[start, end)`.
+bool isInCalendarDay(DateTime moment, DateTime now) {
+  final window = calendarDayWindow(now);
+  return !moment.isBefore(window.start) && moment.isBefore(window.end);
+}
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;
 
   DateTime get dateOnly => DateTime(year, month, day);
+
+  /// This instant's local calendar day as a date-only [DateTime].
+  ///
+  /// Persisted instants can be UTC (ISO-Z strings from restore/import, Hive
+  /// round-trips) while the student experiences local days. Day-boundary
+  /// decisions must normalize here instead of comparing raw
+  /// year/month/day fields of possibly-UTC values (#807).
+  DateTime get localCalendarDay => toLocal().dateOnly;
+
+  /// Whether [other] falls on the same local calendar day as this instant.
+  ///
+  /// Prefer this over [isSameDay] whenever either value may be UTC.
+  bool isSameLocalCalendarDay(DateTime other) =>
+      localCalendarDay == other.localCalendarDay;
 }
 /// ISO 8601 week-year and week number (1-53) of the week containing
 /// [date].

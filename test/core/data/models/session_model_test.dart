@@ -1009,6 +1009,46 @@ void main() {
       });
     });
 
+    group('restore keeps local time (#3350)', () {
+      test('fromJson of a UTC export returns local times', () {
+        // 00:30 local: with a UTC+2 offset this is 22:30 the previous UTC
+        // day, which is exactly the day-skew the restore must not keep.
+        final localStart = DateTime(2026, 1, 15, 0, 30);
+        final original = Session(
+          id: 's1',
+          studentId: 'stu',
+          startTime: localStart,
+          endTime: localStart.add(const Duration(minutes: 45)),
+          createdAt: localStart,
+        );
+
+        final restored = Session.fromJson(original.toJson());
+
+        expect(restored.startTime.isUtc, isFalse);
+        expect(restored.endTime!.isUtc, isFalse);
+        expect(restored.createdAt.isUtc, isFalse);
+        // Identical wall-clock time and calendar day as before the export.
+        expect(restored.startTime, localStart);
+        expect(
+          [restored.startTime.year, restored.startTime.month,
+              restored.startTime.day, restored.startTime.hour,
+              restored.startTime.minute],
+          [2026, 1, 15, 0, 30],
+        );
+      });
+
+      test('fromJson normalizes DateTime values to local', () {
+        final utc = DateTime.utc(2026, 1, 15, 0, 30);
+        final restored = Session.fromJson({
+          'id': 's1',
+          'studentId': 'stu',
+          'startTime': utc,
+        });
+        expect(restored.startTime.isUtc, isFalse);
+        expect(restored.startTime, utc.toLocal());
+      });
+    });
+
     group('copyWith', () {
       test('returns identical copy with no args', () {
         final session = Session(

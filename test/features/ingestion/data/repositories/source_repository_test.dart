@@ -8,6 +8,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
 class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
@@ -93,6 +94,21 @@ class FailingSaveSourceRepository extends SourceRepository {
   @override
   Future<Result<void>> save(String key, Source item) async =>
       Result.failure('simulated write failure');
+}
+
+class ThrowingOpenSourceRepository extends SourceRepository {
+  final List<String> savedKeys = [];
+
+  @override
+  Future<void> openBox(String boxName) async {
+    throw HiveError('simulated open failure for $boxName');
+  }
+
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    savedKeys.add(key);
+    return Result.success(null);
+  }
 }
 
 Source createTestSource({
@@ -464,7 +480,7 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        final matches = result.data!;
+        final matches = result.data!.matches;
         expect(matches.length, 1);
         expect(matches[0].sourceId, 's1');
         expect(matches[0].sourceTitle, 'Organic Chemistry');
@@ -492,8 +508,8 @@ void main() {
 
         final result = await repo.searchChunks('ALDOL CONDENSATION', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's1');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
       });
 
       test('filters by subjectId when provided', () async {
@@ -519,8 +535,8 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', subjectId: 'bio');
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's2');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's2');
       });
 
       test('returns empty list for non-matching query', () async {
@@ -536,7 +552,7 @@ void main() {
 
         final result = await repo.searchChunks('quantum mechanics', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('bounds the excerpt length to 300 chars + ellipsis', () async {
@@ -552,9 +568,92 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1');
-        final excerpt = result.data![0].excerpt;
+        final excerpt = result.data!.matches[0].excerpt;
         expect(excerpt.length, lessThanOrEqualTo(301));
         expect(excerpt, contains('…'));
+      });
+
+      test('windows the excerpt around the match instead of the chunk start',
+          () async {
+        // The match sits past offset 500: the old leading-window excerpt
+        // could never contain it.
+        final leading = 'BEGIN-MARKER ${'filler sentence. ' * 35}';
+        expect(leading.length, greaterThan(500));
+        final text = '${leading}The aldol condensation forms a carbon-carbon '
+            'bond.${' trailing sentence.' * 30}';
+        await repo.create(Source(
+          id: 'deep-match',
+          title: 'Deep Match',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol condensation', 'stu1');
+        expect(result.isSuccess, isTrue);
+        final excerpt = result.data!.matches.single.excerpt;
+        expect(excerpt, contains('aldol condensation'));
+        // Context before the match is kept, but not the chunk's start.
+        expect(excerpt, startsWith('…'));
+        expect(excerpt, isNot(contains('BEGIN-MARKER')));
+        expect(excerpt.length, lessThanOrEqualTo(302));
+      });
+
+      test('cuts the excerpt on grapheme boundaries', () async {
+        // 120 teacher emoji (each a ZWJ sequence of several code units) put
+        // the match past the window; a raw code-unit cut would slice one.
+        final text = '${'👩🏽‍🏫' * 120} aldol condensation explained.';
+        await repo.create(Source(
+          id: 'emoji-1',
+          title: 'Emoji Text',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data!.matches.single.excerpt;
+        expect(excerpt, contains('aldol condensation'));
+        final window = excerpt.replaceAll('…', '');
+        expect(text.contains(window), isTrue);
+        // No lone surrogate left at either window edge.
+        expect(window.codeUnits.first, isNot(inInclusiveRange(0xDC00, 0xDFFF)));
+        expect(window.codeUnits.last, isNot(inInclusiveRange(0xD800, 0xDBFF)));
+      });
+
+      test('excerpt never ends with an unpaired surrogate (#2824)', () async {
+        // 'aldol ' (6 units) + 293 units puts the emoji's surrogate pair
+        // astride the 300-unit excerpt limit: units 299,300.
+        final text = 'aldol ${'a' * 293}😀${'b' * 50}';
+        expect(text.codeUnitAt(299), inInclusiveRange(0xD800, 0xDBFF));
+        await repo.create(Source(
+          id: 'astral-1',
+          title: 'Astral',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'pageStart': 1, 'pageEnd': 1, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data!.matches[0].excerpt;
+        expect(excerpt, endsWith('…'));
+        final units = excerpt.codeUnits;
+        for (var i = 0; i < units.length; i++) {
+          final unit = units[i];
+          if (unit >= 0xD800 && unit <= 0xDBFF) {
+            expect(i + 1, lessThan(units.length));
+            expect(units[i + 1], inInclusiveRange(0xDC00, 0xDFFF));
+          } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            expect(i, greaterThan(0));
+            expect(units[i - 1], inInclusiveRange(0xD800, 0xDBFF));
+          }
+        }
       });
 
       test('respects the limit parameter', () async {
@@ -574,7 +673,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', limit: 2);
-        expect(result.data!.length, 2);
+        expect(result.data!.matches.length, 2);
       });
 
       test('returns success with empty list for empty query', () async {
@@ -588,7 +687,7 @@ void main() {
 
         final result = await repo.searchChunks('   ', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('skips sources with malformed chunks JSON', () async {
@@ -611,8 +710,8 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 'good');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 'good');
       });
 
       test('finds source with empty chunks via extractedText fallback (#827)',
@@ -629,10 +728,10 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's1');
-        expect(result.data![0].chunkIndex, 0);
-        expect(result.data![0].excerpt, contains('aldol condensation'));
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
+        expect(result.data!.matches[0].chunkIndex, 0);
+        expect(result.data!.matches[0].excerpt, contains('aldol condensation'));
       });
 
       test('empty chunks with no extractedText still miss (#827)', () async {
@@ -647,13 +746,13 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('returns success for student with no sources', () async {
         final result = await repo.searchChunks('aldol', 'nobody');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
     });
   });
@@ -661,7 +760,7 @@ void main() {
   group('SourceChunkIndex', () {
     String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
 
-    test('reuses parsed chunks across several queries', () {
+    test('reuses parsed chunks across several queries', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -678,12 +777,12 @@ void main() {
 
       // The same parsed source serves every query instead of being re-read and
       // re-parsed per query (#2309).
-      expect(index.search('aldol').single.chunkIndex, 0);
-      expect(index.search('sn2').single.chunkIndex, 1);
-      expect(index.search('missing'), isEmpty);
+      expect((await index.search('aldol')).matches.single.chunkIndex, 0);
+      expect((await index.search('sn2')).matches.single.chunkIndex, 1);
+      expect((await index.search('missing')).matches, isEmpty);
     });
 
-    test('honours subjectId and limit like searchChunks', () {
+    test('honours subjectId and limit like searchChunks', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -708,11 +807,14 @@ void main() {
         ),
       ]);
 
-      expect(index.search('aldol', subjectId: 'bio').single.sourceId, 's2');
-      expect(index.search('aldol', limit: 1).length, 1);
+      expect(
+        (await index.search('aldol', subjectId: 'bio')).matches.single.sourceId,
+        's2',
+      );
+      expect((await index.search('aldol', limit: 1)).matches.length, 1);
     });
 
-    test('keeps the extractedText fallback for legacy sources (#827)', () {
+    test('keeps the extractedText fallback for legacy sources (#827)', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -724,7 +826,10 @@ void main() {
         ),
       ]);
 
-      expect(index.search('aldol').single.excerpt, contains('aldol condensation'));
+      expect(
+        (await index.search('aldol')).matches.single.excerpt,
+        contains('aldol condensation'),
+      );
     });
   });
 
@@ -785,6 +890,20 @@ void main() {
       expect(all.data?.length, 1);
     });
 
+    test('watchChanges emits after a source is written', () async {
+      final repo = SourceRepository();
+      await repo.init();
+      final events = <void>[];
+      final subscription = repo.watchChanges().listen(events.add);
+      // Let the async* wrapper attach to the box's broadcast stream before
+      // the write: Hive drops events emitted with no listener.
+      await Future<void>.delayed(Duration.zero);
+      await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isNotEmpty);
+      await subscription.cancel();
+    });
+
     test('init returns Result.failure when box open fails', () async {
       final repo = _FailingOpenBoxSourceRepository();
       final result = await repo.init();
@@ -827,6 +946,25 @@ void main() {
         await repo.delete('s1');
         final result = await repo.get('s1');
         expect(result.data, isNull);
+      });
+
+      test('delete also removes the source chunk embeddings', () async {
+        final index = SemanticChunkIndex();
+        await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+        await index.putEmbedding('s1', 1, const [0.0, 1.0]);
+        await index.putEmbedding('s2', 0, const [0.5, 0.5]);
+        final repo = SourceRepository(semanticIndex: index);
+        await repo.init();
+        await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+        await repo.create(Source(id: 's2', title: 'Other', type: SourceType.pdf));
+
+        final result = await repo.delete('s1');
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('s1')).data, isNull);
+        // Deleted material must not keep vectors on disk (or in backups).
+        expect(index.embeddingFor('s1', 0), isNull);
+        expect(index.embeddingFor('s1', 1), isNull);
+        expect(index.embeddingFor('s2', 0), [0.5, 0.5]);
       });
 
       test('get returns null for non-existent', () async {
@@ -924,6 +1062,162 @@ void main() {
         expect(results.isSuccess, isTrue);
         expect(results.data?.length, 1);
         expect(results.data!.first.id, 's1');
+      });
+    });
+
+    group('reconcileInterruptedSources (#3739)', () {
+      test(
+        'marks a source left extracting by a killed process as failed',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'stuck',
+              title: 'Stuck',
+              type: SourceType.pdf,
+              processingStatus: 'extracting',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources(
+            reason: 'Interrupted',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 1);
+          final stored = (await repo.get('stuck')).data!;
+          expect(stored.statusEnum, ProcessingStatus.failed);
+          expect(stored.errorMessage, 'Interrupted');
+        },
+      );
+
+      test(
+        'reconciles every non-terminal status, keeps terminal ones',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          for (final status in ProcessingStatus.values) {
+            await repo.create(
+              createTestSource(
+                id: 'src-${status.name}',
+                processingStatus: status.name,
+              ),
+            );
+          }
+
+          final result = await repo.reconcileInterruptedSources();
+
+          final nonTerminal = ProcessingStatus.values.where(
+            (s) =>
+                s != ProcessingStatus.completed && s != ProcessingStatus.failed,
+          );
+          expect(result.data, nonTerminal.length);
+          for (final status in ProcessingStatus.values) {
+            final stored = (await repo.get('src-${status.name}')).data!;
+            if (status == ProcessingStatus.completed ||
+                status == ProcessingStatus.failed) {
+              expect(
+                stored.statusEnum,
+                status,
+                reason: 'terminal ${status.name} must be untouched',
+              );
+            } else {
+              expect(
+                stored.statusEnum,
+                ProcessingStatus.failed,
+                reason: '${status.name} was stranded by the restart',
+              );
+            }
+          }
+        },
+      );
+
+      test('keeps sources referenced by queued work', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'kept',
+            title: 'Kept',
+            type: SourceType.pdf,
+            processingStatus: 'pending',
+          ),
+        );
+        await repo.create(
+          Source(
+            id: 'stuck',
+            title: 'Stuck',
+            type: SourceType.pdf,
+            processingStatus: 'summarizing',
+          ),
+        );
+
+        final result = await repo.reconcileInterruptedSources(
+          keepSourceIds: {'kept'},
+          reason: 'Interrupted',
+        );
+
+        expect(result.data, 1);
+        expect(
+          (await repo.get('kept')).data!.statusEnum,
+          ProcessingStatus.pending,
+        );
+        expect(
+          (await repo.get('stuck')).data!.statusEnum,
+          ProcessingStatus.failed,
+        );
+      });
+
+      test(
+        'returns 0 and writes nothing when everything is terminal',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'done',
+              title: 'Done',
+              type: SourceType.pdf,
+              processingStatus: 'completed',
+            ),
+          );
+          await repo.create(
+            Source(
+              id: 'bad',
+              title: 'Bad',
+              type: SourceType.pdf,
+              processingStatus: 'failed',
+              errorMessage: 'earlier failure',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources();
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 0);
+          expect((await repo.get('bad')).data!.errorMessage, 'earlier failure');
+        },
+      );
+
+      test('appends the reason to an earlier error note', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'partial',
+            title: 'Partial',
+            type: SourceType.pdf,
+            processingStatus: 'validating',
+            errorMessage: 'Partial text kept.',
+          ),
+        );
+
+        await repo.reconcileInterruptedSources(reason: 'Interrupted');
+
+        final stored = (await repo.get('partial')).data!;
+        expect(stored.statusEnum, ProcessingStatus.failed);
+        expect(stored.errorMessage, 'Partial text kept. Interrupted');
       });
     });
 
@@ -1113,6 +1407,46 @@ void main() {
       });
     });
   });
+
+  group('SourceRepository ensureOpen boundary', () {
+    late String hivePath;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('hive_source_ensure_test_');
+      hivePath = dir.path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('create returns failure and never saves when the box cannot be opened', () async {
+      final repo = ThrowingOpenSourceRepository();
+      final result = await repo.create(
+        Source(id: 's1', title: 'Test', type: SourceType.pdf),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated open failure'));
+      expect(repo.savedKeys, isEmpty);
+      expect(repo.isOpen, isFalse);
+    });
+
+    test('create still persists when the box opens', () async {
+      if (!Hive.isAdapterRegistered(26)) {
+        Hive.registerAdapter(_TestSourceAdapter());
+      }
+      final repo = SourceRepository();
+      final result = await repo.create(
+        Source(id: 'ok', title: 'Test', type: SourceType.pdf),
+      );
+      expect(result.isSuccess, isTrue);
+      expect((await repo.get('ok')).data?.id, 'ok');
+    });
+  });
 }
 
 class _TestSourceAdapter extends TypeAdapter<Source> {
@@ -1146,13 +1480,14 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
       chunks: fields[15] as String? ?? '',
       extractionMeta: fields[16] as String? ?? '',
       createdAt: fields[17] as DateTime?,
+      errorMessage: fields[18] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(19);
+    writer.writeByte(20);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -1189,6 +1524,8 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.extractionMeta);
     writer.writeByte(17);
     writer.write(obj.createdAt);
+    writer.writeByte(18);
+    writer.write(obj.errorMessage);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
   }

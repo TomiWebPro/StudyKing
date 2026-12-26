@@ -1,6 +1,11 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/color_utils.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -10,6 +15,30 @@ Widget _buildTestApp(Widget child) {
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(body: child),
   );
+}
+
+Widget _buildFormFields({
+  GlobalKey<FormState>? formKey,
+  TextEditingController? nameController,
+  TextEditingController? syllabusController,
+}) {
+  return SubjectFormFields(
+    formKey: formKey ?? GlobalKey<FormState>(),
+    nameController: nameController ?? TextEditingController(),
+    codeController: TextEditingController(),
+    teacherController: TextEditingController(),
+    syllabusController: syllabusController ?? TextEditingController(),
+    descriptionController: TextEditingController(),
+  );
+}
+
+/// The suggestions both autocomplete fields show for the query `IB`, in the
+/// same order the widgets build them (the name field caps the list at 10).
+List<String> _ibSuggestions({int limit = 10}) {
+  return syllabusAutocompleteSuggestions
+      .where((s) => s.searchFold.contains('ib'))
+      .take(limit)
+      .toList();
 }
 
 void main() {
@@ -65,16 +94,35 @@ void main() {
       expect(selectedColor, '#4CAF50');
     });
 
-    testWidgets('highlights selected color with bold text', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        SubjectColorSelector(
-          selectedColor: ColorUtils.defaultColorHex,
-          onColorSelected: (color) {},
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Subject Color'), findsOneWidget);
+    testWidgets('swatches have readable labels, large targets and one selection',
+        (tester) async {
+      for (final selected in ColorUtils.availableColors) {
+        await tester.pumpWidget(_buildTestApp(
+          SubjectColorSelector(
+            selectedColor: selected,
+            onColorSelected: (_) {},
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final selector = tester.element(find.byType(SubjectColorSelector));
+        final l10n = AppLocalizations.of(selector)!;
+        for (final color in ColorUtils.availableColors) {
+          final label = find.text(ColorUtils.getColorLabel(color, l10n: l10n));
+          final target = find.ancestor(of: label, matching: find.byType(InkWell));
+          expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+          final flags = tester.getSemantics(target).getSemanticsData().flagsCollection;
+          expect(flags.isSelected, color == selected ? Tristate.isTrue : Tristate.isFalse);
+          final box = tester.widget<InkWell>(target).child! as Container;
+          final background = Color.alphaBlend(
+            (box.decoration! as BoxDecoration).color!,
+            Theme.of(selector).scaffoldBackgroundColor,
+          );
+          final foreground = tester.widget<Text>(label).style!.color!;
+          final ratio = (foreground.computeLuminance() + 0.05) /
+              (background.computeLuminance() + 0.05);
+          expect(ratio < 1 ? 1 / ratio : ratio, greaterThanOrEqualTo(4.5));
+        }
+      }
     });
 
     testWidgets('displays all available color labels', (tester) async {
@@ -434,6 +482,72 @@ void main() {
 
       final isValid = formKey.currentState!.validate();
       expect(isValid, isFalse);
+    });
+
+    testWidgets('keyboard selects the highlighted name suggestion (#4164)',
+        (tester) async {
+      final nameCtrl = TextEditingController();
+      await tester.pumpWidget(
+        _buildTestApp(_buildFormFields(nameController: nameCtrl)),
+      );
+      await tester.pumpAndSettle();
+
+      final expected = _ibSuggestions();
+      expect(expected.length, greaterThanOrEqualTo(3));
+
+      await tester.enterText(find.byType(TextFormField).first, 'IB');
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      // Enter on a single-line field is delivered as the done action.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(nameCtrl.text, expected[2]);
+    });
+
+    testWidgets('highlighted name suggestion is exposed to semantics (#4164)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(_buildFormFields()));
+      await tester.pumpAndSettle();
+
+      final expected = _ibSuggestions();
+      await tester.enterText(find.byType(TextFormField).first, 'IB');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(find.text(expected[0])),
+        isSemantics(isSelected: false, isButton: true),
+      );
+      expect(
+        tester.getSemantics(find.text(expected[1])),
+        isSemantics(isSelected: true, isButton: true),
+      );
+      handle.dispose();
+    });
+
+    testWidgets('syllabus autocomplete submits the highlighted option (#4164)',
+        (tester) async {
+      final syllabusCtrl = TextEditingController();
+      await tester.pumpWidget(
+        _buildTestApp(_buildFormFields(syllabusController: syllabusCtrl)),
+      );
+      await tester.pumpAndSettle();
+
+      final expected = _ibSuggestions(limit: 100);
+      await tester.enterText(find.byType(TextFormField).at(3), 'IB');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(syllabusCtrl.text, expected[1]);
     });
   });
 }
