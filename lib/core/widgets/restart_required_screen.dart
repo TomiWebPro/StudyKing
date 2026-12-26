@@ -48,6 +48,11 @@ class RestartRequiredScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
+                    l10n.profileDeleted,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
                     l10n.restartRequiredBody,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
