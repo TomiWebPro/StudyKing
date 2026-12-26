@@ -185,6 +185,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settings => 'Settings';
 
   @override
+  String get settingsLoadFailedUsingDefaults =>
+      'Could not load your settings. Using defaults.';
+
+  @override
   String get studyPlannerShort => 'Study Planner';
 
   @override

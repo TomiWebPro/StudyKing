@@ -181,6 +181,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings => '设置';
 
   @override
+  String get settingsLoadFailedUsingDefaults => '无法加载您的设置。正在使用默认设置。';
+
+  @override
   String get studyPlannerShort => '学习计划';
 
   @override

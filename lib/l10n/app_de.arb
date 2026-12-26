@@ -2143,5 +2143,6 @@
   "subjectSyllabus": "{subject}-Lehrplan",
   "unknownLlmProvider": "Der gespeicherte KI-Anbieter wird nicht erkannt",
   "masteryChangesUnavailable": "Für diese Einheit sind keine Beherrschungsänderungen verfügbar",
-  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt."
+  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.",
+  "settingsLoadFailedUsingDefaults": "Ihre Einstellungen konnten nicht geladen werden. Die Standardwerte werden verwendet."
 }
