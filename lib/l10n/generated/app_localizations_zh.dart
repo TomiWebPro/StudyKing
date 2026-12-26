@@ -566,6 +566,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get examAutoSubmitted => '时间到，考试已自动提交。';
 
   @override
+  String get examTimeFiveMinutesRemaining => '还剩5分钟';
+
+  @override
+  String get examTimeOneMinuteRemaining => '还剩1分钟';
+
+  @override
+  String get examTimeUpSubmitting => '时间到，正在提交考试。';
+
+  @override
+  String get examTimeCritical => '时间紧迫';
+
+  @override
   String get topicBreakdown => '主题明细';
 
   @override

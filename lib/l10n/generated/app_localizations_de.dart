@@ -592,6 +592,19 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die Prüfung wurde nach Ablauf der Zeit automatisch abgegeben.';
 
   @override
+  String get examTimeFiveMinutesRemaining => 'Noch 5 Minuten';
+
+  @override
+  String get examTimeOneMinuteRemaining => 'Noch 1 Minute';
+
+  @override
+  String get examTimeUpSubmitting =>
+      'Die Zeit ist abgelaufen. Die Prüfung wird abgegeben.';
+
+  @override
+  String get examTimeCritical => 'Zeit wird knapp';
+
+  @override
   String get topicBreakdown => 'Nach Themen';
 
   @override
