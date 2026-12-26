@@ -7658,6 +7658,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get restoreBackup => '恢复备份';
 
   @override
+  String get noLocalBackupsFound => '此设备上没有找到自动备份。';
+
+  @override
+  String get latestBackupLabel => '最新';
+
+  @override
+  String get browseFiles => '浏览文件';
+
+  @override
   String get reorderTopic => '调整主题顺序';
 
   @override
