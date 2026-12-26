@@ -64,7 +64,7 @@ void main() {
   }
 
   testWidgets(
-    'two recognised strokes keep the dialog open, then submit pops with both',
+    'handwriting stays open until submit and returns the drawing',
     (tester) async {
       CanvasSubmitResult? result;
       await pumpDialogHost(tester, onResult: (r) => result = r);
@@ -91,13 +91,17 @@ void main() {
 
       await tester.ensureVisible(find.text(l10n.submitText));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(l10n.submitText));
+      await tester.runAsync(() async {
+        await tester.tap(find.text(l10n.submitText));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
       await tester.pumpAndSettle();
 
       expect(find.byType(DrawingCanvasDialog), findsNothing);
       expect(result, isNotNull);
-      expect(result!.isText, isTrue);
-      expect(result!.text, '--');
+      expect(result!.isText, isFalse);
+      expect(result!.imageData, isNotEmpty);
     },
   );
 
