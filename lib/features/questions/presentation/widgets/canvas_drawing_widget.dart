@@ -9,7 +9,6 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
-import 'package:studyking/core/services/handwriting_recognition_service.dart';
 import '../drawing_history_controller.dart';
 import 'drawing_capture.dart';
 
@@ -17,12 +16,10 @@ class CanvasDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
 
-  /// Intermediate recognition updates (after every stroke). Consumers should
-  /// update their answer preview, not treat this as a submission.
+  /// Called when the student submits an explicitly typed answer.
   final ValueChanged<String>? onTextRecognized;
 
-  /// Explicit submission of the recognized text (the Submit button in a
-  /// handwriting mode). Falls back to [onTextRecognized] when not provided.
+  /// Optional callback for explicit text submission.
   final ValueChanged<String>? onTextSubmitted;
 
   final CanvasInputMode? inputMode;
@@ -75,8 +72,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   bool _isDrawing = false;
   bool _isSaving = false;
   bool? _saveSucceeded;
-  String _recognizedText = '';
-  double _recognitionConfidence = 0.0;
 
   /// Raster answer restored from [CanvasDrawingWidget.initialDrawing] when it
   /// holds a base64 PNG rather than stroke JSON. Shown read-only because a
@@ -88,8 +83,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   bool _userPickedColor = false;
   double _currentStrokeWidth = 3.0;
   CanvasInputMode _currentInputMode = CanvasInputMode.draw;
-
-  HandwritingRecognitionService? _recognitionService;
 
   static const List<Color> _presetColors = [
     Colors.red,
@@ -114,19 +107,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   void initState() {
     super.initState();
     _loadInitialDrawing();
-    _initRecognitionService();
-  }
-
-  void _initRecognitionService() {
-    _recognitionService = HandwritingRecognitionService();
-    _recognitionService!.recognizedText.listen((result) {
-      if (mounted) {
-        setState(() {
-          _recognizedText = result.recognizedText;
-          _recognitionConfidence = result.confidence;
-        });
-      }
-    });
   }
 
   @override
@@ -142,7 +122,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
 
   @override
   void dispose() {
-    _recognitionService?.dispose();
     _textController.dispose();
     _textFocusNode.dispose();
     super.dispose();
@@ -217,58 +196,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                       ),
                     ),
                   ),
-                  if (_effectiveInputMode != CanvasInputMode.draw && _recognizedText.isNotEmpty)
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
-                          borderRadius: AppRadius.circularXs,
-                          border: Border.all(color: Theme.of(context).colorScheme.outline),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _effectiveInputMode == CanvasInputMode.handwriteMath
-                                  ? 'LaTeX: $_recognizedText'
-                                  : _recognizedText,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Theme.of(context).colorScheme.onSurface,
-                                fontFamily: _effectiveInputMode == CanvasInputMode.handwriteMath ? 'monospace' : null,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(
-                                  _recognitionConfidence > 0.6
-                                      ? Icons.check_circle
-                                      : Icons.help_outline,
-                                  size: 12,
-                                  color: _recognitionConfidence > 0.6
-                                      ? Colors.green
-                                      : Colors.orange,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${(_recognitionConfidence * 100).round()}% ${l10n.confidence}',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   if (isEmpty && !_isDrawing)
                     Semantics(
                       label: l10n.canvasIsEmpty,
@@ -399,8 +326,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             final mode = selected.first;
             setState(() {
               _currentInputMode = mode;
-              _recognizedText = '';
-              _recognitionConfidence = 0.0;
             });
             widget.onInputModeChanged?.call(mode);
           }
@@ -658,29 +583,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         }
       }
     });
-    final recognizedText = _triggerRecognition();
-    if (recognizedText != null) {
-      widget.onTextRecognized?.call(recognizedText);
-    }
-  }
-
-  String? _triggerRecognition() {
-    if (_effectiveInputMode == CanvasInputMode.draw) return null;
-    if (_strokes.isEmpty) return null;
-
-    final mode = _effectiveInputMode == CanvasInputMode.handwriteMath
-        ? RecognitionMode.math
-        : RecognitionMode.text;
-
-    final result = _recognitionService?.recognizeStrokes(_strokes, mode);
-    if (result == null || result.recognizedText.isEmpty) return null;
-    if (mounted) {
-      setState(() {
-        _recognizedText = result.recognizedText;
-        _recognitionConfidence = result.confidence;
-      });
-    }
-    return result.recognizedText;
   }
 
   void _saveToUndo() => _history.pushUndoSnapshot();
@@ -708,22 +610,13 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       _saveSucceeded = null;
     });
     try {
-      if (typedAnswer.isNotEmpty && widget.onTextRecognized != null) {
+      if (typedAnswer.isNotEmpty &&
+          (widget.onTextSubmitted != null || widget.onTextRecognized != null)) {
         // Keyboard-only path: the answer was typed instead of drawn, so no
         // strokes or repaint capture are involved.
-        widget.onTextRecognized!(typedAnswer);
-      } else if (_effectiveInputMode == CanvasInputMode.draw) {
-        if (!await _emitDrawingData()) return;
+        (widget.onTextSubmitted ?? widget.onTextRecognized)!(typedAnswer);
       } else {
-        // #646: use the fresh recognition result exactly once instead of the
-        // possibly-stale _recognizedText field.
-        final recognizedText = _triggerRecognition();
-        if (recognizedText != null) {
-          (widget.onTextSubmitted ?? widget.onTextRecognized)
-              ?.call(recognizedText);
-        } else if (!await _emitDrawingData()) {
-          return;
-        }
+        if (!await _emitDrawingData()) return;
       }
       _history.trimStacks();
       if (mounted) {

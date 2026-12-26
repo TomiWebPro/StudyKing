@@ -1044,47 +1044,27 @@ void main() {
         await drawHorizontalStroke(tester, 100);
         await drawHorizontalStroke(tester, 140);
 
-        expect(recognized, isNotEmpty);
-        expect(recognized.last, '--');
+        expect(recognized, isEmpty);
         expect(submitted, isEmpty);
       });
 
-      testWidgets('submit in handwriting mode submits the cumulative text',
+      testWidgets('handwritten strokes submit the image, never guessed text',
           (tester) async {
         final submitted = <String>[];
+        Uint8List? drawing;
+        final bytes = Uint8List.fromList([1, 2, 3]);
         await tester.pumpWidget(buildWidget(
           inputMode: CanvasInputMode.handwriteText,
           onTextSubmitted: submitted.add,
+          onDrawingComplete: (data) => drawing = data,
+          captureOverride: () async => bytes,
         ));
-        await tester.pump();
-
         await drawHorizontalStroke(tester, 100);
         await drawHorizontalStroke(tester, 140);
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
+        await tester.pumpAndSettle();
         expect(submitted, isEmpty);
-
-        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
-        await tester.pumpAndSettle();
-
-        expect(submitted, ['--']);
-      });
-
-      testWidgets('submit falls back to onTextRecognized without a submit callback',
-          (tester) async {
-        final recognized = <String>[];
-        await tester.pumpWidget(buildWidget(
-          inputMode: CanvasInputMode.handwriteText,
-          onTextRecognized: recognized.add,
-        ));
-        await tester.pump();
-
-        await drawHorizontalStroke(tester, 100);
-        final beforeSubmit = recognized.length;
-
-        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
-        await tester.pumpAndSettle();
-
-        expect(recognized.length, greaterThan(beforeSubmit));
-        expect(recognized.last, '-');
+        expect(drawing, bytes);
       });
     });
 
@@ -1259,36 +1239,31 @@ void main() {
     });
 
     group('fresh recognition on save (#646)', () {
-      testWidgets('save emits exactly one answer with the freshly recognized text', (tester) async {
-        final recognized = <String>[];
-        var drawingSaves = 0;
+      testWidgets('handwritten four is saved as drawing without guessed text (#3963)', (tester) async {
+        final textAnswers = <String>[];
+        Uint8List? drawing;
+        final bytes = Uint8List.fromList([1, 2, 3]);
         await tester.pumpWidget(buildWidget(
           inputMode: CanvasInputMode.handwriteText,
-          onTextRecognized: recognized.add,
-          onDrawingComplete: (_) => drawingSaves++,
+          onTextRecognized: textAnswers.add,
+          onTextSubmitted: textAnswers.add,
+          onDrawingComplete: (data) => drawing = data,
+          captureOverride: () async => bytes,
         ));
-
         final rect = _canvasRect(tester);
-        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
-        await gesture.moveBy(const Offset(20, 0));
-        await gesture.moveBy(const Offset(20, 0));
-        await gesture.moveBy(const Offset(20, 0));
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(40, 20));
+        await gesture.moveBy(const Offset(-15, 30));
+        await gesture.moveBy(const Offset(30, 0));
         await gesture.up();
+        final vertical = await tester.startGesture(rect.topLeft + const Offset(45, 20));
+        await vertical.moveBy(const Offset(0, 60));
+        await vertical.up();
         await tester.pump();
-
-        expect(recognized, isNotEmpty);
-        final callsBeforeSave = recognized.length;
-
+        expect(textAnswers, isEmpty);
         await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
-        await tester.pump();
-
-        expect(
-          recognized.length - callsBeforeSave,
-          1,
-          reason: 'one save must emit exactly one recognized answer',
-        );
-        expect(recognized.last, isNotEmpty);
-        expect(drawingSaves, 0);
+        await tester.pumpAndSettle();
+        expect(textAnswers, isEmpty);
+        expect(drawing, bytes);
       });
 
       testWidgets('save emits the drawing when recognition yields no text', (tester) async {
