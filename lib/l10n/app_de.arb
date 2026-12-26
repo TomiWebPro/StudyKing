@@ -2143,5 +2143,7 @@
   "subjectSyllabus": "{subject}-Lehrplan",
   "unknownLlmProvider": "Der gespeicherte KI-Anbieter wird nicht erkannt",
   "masteryChangesUnavailable": "Für diese Einheit sind keine Beherrschungsänderungen verfügbar",
-  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt."
+  "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.",
+  "toolScheduleRestDayResultWithLessons": "Ruhetag für {date} geplant; {count, plural, one{1 Unterrichtseinheit abgesagt} other{{count} Unterrichtseinheiten abgesagt}}.",
+  "toolScheduleRestDayLessonsUnreadable": "Die gebuchten Unterrichtseinheiten konnten nicht geprüft werden. Es wurde nichts geändert."
 }

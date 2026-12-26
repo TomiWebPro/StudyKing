@@ -452,6 +452,19 @@ class FakePlannerService extends PlannerService {
   bool markRestDayNoMatch = false;
   bool markRestDayFailure = false;
 
+  // bookedLessonsOn: the lessons markRestDay would have to cancel.
+  List<Session> bookedLessons = [];
+  bool bookedLessonsFailure = false;
+  List<String>? lastConfirmedLessonIds;
+
+  @override
+  Future<Result<List<Session>>> bookedLessonsOn(DateTime date) async {
+    if (bookedLessonsFailure) {
+      return Result.failure('booked lessons read failure');
+    }
+    return Result.success(List.of(bookedLessons));
+  }
+
   FakePlannerService([this.plan])
       : super(
           localeName: 'en',
@@ -555,9 +568,14 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
-  Future<Result<bool>> markRestDay(DateTime date, {required AppLocalizations l10n}) async {
+  Future<Result<bool>> markRestDay(
+    DateTime date, {
+    required AppLocalizations l10n,
+    List<String>? confirmedLessonIds,
+  }) async {
     markRestDayCallCount++;
     lastMarkRestDayDate = date;
+    lastConfirmedLessonIds = confirmedLessonIds;
     if (markRestDayFailure) return Result.failure('save plan failure');
     if (markRestDayNoMatch) return Result.success(false);
     return Result.success(markRestDayResult);
