@@ -1846,6 +1846,9 @@
   "difficultyRandomDistribution": "Die Schwierigkeit der Fragen wird zufällig gemischt",
   "questionsRemainingCount": "Übrig: {count}",
   "profileDeleted": "Profil gelöscht",
+  "restartRequiredTitle": "Neustart erforderlich",
+  "restartRequiredBody": "Ihre Kontodaten wurden gelöscht. Schließen und öffnen Sie StudyKing erneut, um fortzufahren.",
+  "closeApp": "App schließen",
   "restoreBackupPassword": "Passwort der Sicherung",
   "backupEncryptionPassword": "Passwort zum Verschlüsseln (optional)",
   "backupEncryptionPasswordHint": "Leer lassen für keine Verschlüsselung",
@@ -2145,5 +2148,6 @@
   "masteryChangesUnavailable": "Für diese Einheit sind keine Beherrschungsänderungen verfügbar",
   "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.",
   "toolScheduleRestDayResultWithLessons": "Ruhetag für {date} geplant; {count, plural, one{1 Unterrichtseinheit abgesagt} other{{count} Unterrichtseinheiten abgesagt}}.",
-  "toolScheduleRestDayLessonsUnreadable": "Die gebuchten Unterrichtseinheiten konnten nicht geprüft werden. Es wurde nichts geändert."
+  "toolScheduleRestDayLessonsUnreadable": "Die gebuchten Unterrichtseinheiten konnten nicht geprüft werden. Es wurde nichts geändert.",
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generierte Frage wurde ohne Thema gespeichert} other{{count} generierte Fragen wurden ohne Thema gespeichert}}; sie aktualisieren den Themenfortschritt nicht."
 }
