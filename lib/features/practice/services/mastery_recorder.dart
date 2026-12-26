@@ -332,20 +332,30 @@ class MasteryRecorder {
       // session instead of the app launch instant.
       await (_studentIdService ?? StudentIdService.shared).updateLastActivity();
 
-      final masteryResult = await _masteryGraphService.recordAttempt(
-        studentId: studentId,
-        topicId: topicId,
-        questionId: questionId,
-        isCorrect: isCorrect,
-        confidence: confidence,
-        timeSpentMs: timeSpentMs,
-        subjectId: subjectId,
-        sm2NextReview: srResult.nextReview,
-        now: now,
-      );
+      final masteryResult = topicId.isEmpty
+          ? await _masteryGraphService.recordQuestionAttempt(
+              studentId: studentId,
+              questionId: questionId,
+              isCorrect: isCorrect,
+              confidence: confidence,
+              timeSpentMs: timeSpentMs,
+              sm2NextReview: srResult.nextReview,
+              now: now,
+            )
+          : await _masteryGraphService.recordAttempt(
+              studentId: studentId,
+              topicId: topicId,
+              questionId: questionId,
+              isCorrect: isCorrect,
+              confidence: confidence,
+              timeSpentMs: timeSpentMs,
+              subjectId: subjectId,
+              sm2NextReview: srResult.nextReview,
+              now: now,
+            );
       if (masteryResult.isFailure) {
         _logger.w(
-          'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
+          'Mastery write failed: ${masteryResult.error}',
         );
         return Result.failure(
           masteryResult.error ?? 'Mastery write failed: unknown error',

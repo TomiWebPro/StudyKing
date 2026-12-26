@@ -7648,6 +7648,17 @@ class AppLocalizationsDe extends AppLocalizations {
       'Für dieses Fach gibt es keine Themen, und aus dem Inhalt ließen sich keine vorschlagen; Fragen haben vielleicht kein Thema.';
 
   @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generierte Fragen wurden ohne Thema gespeichert',
+      one: '1 generierte Frage wurde ohne Thema gespeichert',
+    );
+    return '$_temp0; sie aktualisieren den Themenfortschritt nicht.';
+  }
+
+  @override
   String get cancelling => 'Wird abgebrochen …';
 
   @override

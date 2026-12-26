@@ -7693,6 +7693,17 @@ class AppLocalizationsEs extends AppLocalizations {
       'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
 
   @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count preguntas generadas se guardaron sin tema',
+      one: '1 pregunta generada se guardó sin tema',
+    );
+    return '$_temp0; no actualizarán el dominio por tema.';
+  }
+
+  @override
   String get cancelling => 'Cancelando...';
 
   @override
