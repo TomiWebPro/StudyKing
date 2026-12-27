@@ -4841,6 +4841,25 @@ class AppLocalizationsDe extends AppLocalizations {
       'Ungültiges Datum. Gib ein Datum nach ISO 8601 an (z. B. 2025-01-31).';
 
   @override
+  String toolScheduleRestDayResultWithLessons(String date, int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countString Unterrichtseinheiten abgesagt',
+      one: '1 Unterrichtseinheit abgesagt',
+    );
+    return 'Ruhetag für $date geplant; $_temp0.';
+  }
+
+  @override
+  String get toolScheduleRestDayLessonsUnreadable =>
+      'Die gebuchten Unterrichtseinheiten konnten nicht geprüft werden. Es wurde nichts geändert.';
+
+  @override
   String get toolWellbeingReminderInvalidType =>
       'Ungültige Art der Erinnerung. Möglich sind: bedtime, break, pacing.';
 
