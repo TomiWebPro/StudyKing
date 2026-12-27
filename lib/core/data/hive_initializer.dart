@@ -308,6 +308,10 @@ class HiveInitializer {
     return result.future;
   }
 
+  /// Overrides the phase-2 manifest flush in migration ordering tests.
+  @visibleForTesting
+  static Future<void> Function(Box<int> manifest)? migrationPhaseTwoFlushForTest;
+
   static const _manifestName = 'sk_cipher_v1';
   static const _keyName = 'studyking_data_key_v1';
 
@@ -815,7 +819,12 @@ class HiveInitializer {
       await target.putAll(data);
       await target.flush();
       await manifest.put(name, _phaseEncrypted);
-      await manifest.flush();
+      final flush = migrationPhaseTwoFlushForTest;
+      if (flush == null) {
+        await manifest.flush();
+      } else {
+        await flush(manifest);
+      }
     } finally {
       await target.close();
     }
