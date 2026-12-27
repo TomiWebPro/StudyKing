@@ -4614,6 +4614,18 @@ class AppLocalizationsZh extends AppLocalizations {
       '日期无效。请提供 ISO 8601 日期字符串（例如 2025-01-31）。';
 
   @override
+  String toolScheduleRestDayResultWithLessons(String date, int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '已将 $date 设为休息日；已取消 $countString 节课程。';
+  }
+
+  @override
+  String get toolScheduleRestDayLessonsUnreadable => '无法检查当天预订的课程，因此未进行任何更改。';
+
+  @override
   String get toolWellbeingReminderInvalidType =>
       '提醒类型无效。请使用以下之一：bedtime、break、pacing。';
 

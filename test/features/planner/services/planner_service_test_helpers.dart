@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
@@ -196,6 +197,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
 class FakeSessionRepository extends SessionRepository {
   final Map<String, Session> _sessions = {};
+  bool failOnInit = false;
   bool throwOnGet = false;
   bool returnFailureOnGet = false;
   bool throwOnSave = false;
@@ -206,7 +208,9 @@ class FakeSessionRepository extends SessionRepository {
   int _saveCallCount = 0;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async => failOnInit
+      ? Result.failure('session init failure')
+      : Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Session session) async {
@@ -232,6 +236,20 @@ class FakeSessionRepository extends SessionRepository {
     if (returnFailureOnGetAll) return Result.failure('get all failure');
     if (throwOnGetAll) throw Exception('get all sessions error');
     return Result.success(_sessions.values.toList());
+  }
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+    if (returnFailureOnGetAll) return Result.failure('get by date failure');
+    if (throwOnGetAll) throw Exception('get by date error');
+    final start = date.dateOnly;
+    final end = DateTime(start.year, start.month, start.day + 1);
+    return Result.success(_sessions.values
+        .where((s) =>
+            s.studentId == studentId &&
+            !s.startTime.isBefore(start) &&
+            s.startTime.isBefore(end))
+        .toList());
   }
 }
 
