@@ -8,6 +8,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -385,7 +386,7 @@ class MentorContextBuilder {
           final nearest = roadmap.milestones.where((m) => !m.isCompleted).firstOrNull;
           buffer.writeln('  $bullet${l10n.mentorContextRoadmapProgress(roadmap.goal, completedMilestones, roadmap.milestones.length)}');
           if (nearest != null) {
-            buffer.writeln('    ${l10n.mentorContextNextMilestone(nearest.title, localizedDateTime(nearest.deadline, _localeName))}');
+            buffer.writeln('    ${l10n.mentorContextNextMilestone(PlanText.resolve(nearest.title, l10n), localizedDateTime(nearest.deadline, _localeName))}');
           }
         }
       }

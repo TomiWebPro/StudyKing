@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/milestone_timeline.dart';
 import 'package:studyking/features/planner/presentation/widgets/roadmap_card.dart';
@@ -339,6 +340,39 @@ void main() {
         expect(tileHeight, greaterThan(textBlockHeight(tester)));
         expect(tileHeight, lessThan(120),
             reason: 'no dead vertical space on a wide surface');
+      });
+    });
+
+    group('milestone title locale (#3930)', () {
+      testWidgets('a persisted title descriptor renders in the active locale',
+          (tester) async {
+        await tester.pumpWidget(buildApp(
+          RoadmapCard(
+            roadmap: roadmap(
+              milestones: [
+                milestone(order: 1, title: PlanText.weekNumber(1)),
+              ],
+            ),
+            onToggleMilestone: (_, __, ___) {},
+          ),
+          locale: const Locale('es'),
+        ));
+
+        expect(find.text('Semana 1'), findsWidgets);
+        expect(find.textContaining(PlanText.marker), findsNothing);
+      });
+
+      testWidgets('a legacy stored title still renders as stored',
+          (tester) async {
+        await tester.pumpWidget(buildApp(
+          RoadmapCard(
+            roadmap: roadmap(milestones: [milestone(title: 'Week 1')]),
+            onToggleMilestone: (_, __, ___) {},
+          ),
+          locale: const Locale('es'),
+        ));
+
+        expect(find.text('Week 1'), findsWidgets);
       });
     });
   });
