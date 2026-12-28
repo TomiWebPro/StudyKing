@@ -36,6 +36,40 @@ TopicWorkload _topicWorkload({
 }
 
 void main() {
+  testWidgets('long workload range scales and wraps within the card', (tester) async {
+    await tester.pumpWidget(_buildTestApp(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: SizedBox(
+          width: 320,
+          child: SingleChildScrollView(
+            child: WorkloadCard(
+              workload: SubjectWorkload(
+                subjectId: 's1',
+                subjectTitle: 'Math',
+                totalQuestions: 1000,
+                masteredQuestions: 0,
+                atRiskQuestions: 0,
+                unattemptedQuestions: 1000,
+                overallMasteryLevel: 0,
+                estimatedLessonsRemaining: 230,
+                estimatedLessonsMin: 120,
+                estimatedLessonsMax: 340,
+                topicWorkloads: [],
+              ),
+              resolveTopicName: (id) => id,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final range = find.text('~120-340 lessons', findRichText: true);
+    expect(tester.getSize(range).width, lessThan(320));
+    expect(tester.getSize(range).height, greaterThan(60));
+    expect(tester.takeException(), isNull);
+  });
+
   group('WorkloadCard', () {
     testWidgets('shows empty state when workload is null', (tester) async {
       await tester.pumpWidget(_buildTestApp(

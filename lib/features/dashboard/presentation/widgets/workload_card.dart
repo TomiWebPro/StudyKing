@@ -65,22 +65,12 @@ class WorkloadCard extends StatelessWidget {
         children: [
           SectionHeader(icon: Icons.trending_up, title: l10n.remainingWorkload),
           const Divider(),
-          Row(
-            children: [
-              RichText(
-                text: TextSpan(
-                  style: AppTheme.kpiStyle(context),
-                  children: [
-                    TextSpan(
-                      text: hasRange
-                          ? l10n.lessonsRange(workload!.estimatedLessonsMin,
-                              workload!.estimatedLessonsMax)
-                          : l10n.lessonsCount(singleLessons),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          Text(
+            hasRange
+                ? l10n.lessonsRange(
+                    workload!.estimatedLessonsMin, workload!.estimatedLessonsMax)
+                : l10n.lessonsCount(singleLessons),
+            style: AppTheme.kpiStyle(context),
           ),
           const SizedBox(height: 4),
           Text(
