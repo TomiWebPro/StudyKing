@@ -68,8 +68,12 @@ class MissedLessonsSection extends ConsumerWidget {
               Icon(Icons.warning_amber_rounded,
                   size: AppIconSize.inline, color: Theme.of(context).colorScheme.error),
               const SizedBox(width: 8),
-              Text(l10n.missedLessonsCount(missedLessons.length),
-                  style: Theme.of(context).textTheme.titleMedium),
+              Flexible(
+                child: Text(
+                  l10n.missedLessonsCount(missedLessons.length),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),

@@ -53,6 +53,11 @@ import '../../../helpers/fakes.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 import '../../../helpers/model_grader.dart';
 
+class _ThrottledLlmService extends _FakeLlmService {
+  @override
+  bool get wasThrottleActive => true;
+}
+
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
       : super(
@@ -1703,6 +1708,29 @@ void main() {
       expect(find.text('Capture Image'), findsOneWidget);
       expect(find.text('Camera'), findsOneWidget);
       expect(find.text('Gallery'), findsOneWidget);
+    });
+
+    testWidgets('throttling exposes one live region without spinner labels',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _ThrottledLlmService()),
+        ),
+      ));
+      final wait = find.bySemanticsLabel('Please wait…');
+      for (var i = 0; i < 20 && wait.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(wait, findsOneWidget);
+      final node = tester.getSemantics(wait);
+      expect(node, isSemantics(isLiveRegion: true));
+      expect(node.hasChildren, isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(wait, findsNothing);
     });
 
     testWidgets('sending a message adds user and tutor messages to chat', (tester) async {

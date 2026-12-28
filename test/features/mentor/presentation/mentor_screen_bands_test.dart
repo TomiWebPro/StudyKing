@@ -135,6 +135,12 @@ void main() {
       await _sendMessage(tester);
       await _pumpUntilFound(tester, find.byKey(_throttleBand));
 
+      final wait = find.bySemanticsLabel('Please wait…');
+      expect(wait, findsOneWidget);
+      final node = tester.getSemantics(wait);
+      expect(node, isSemantics(isLiveRegion: true));
+      expect(node.hasChildren, isFalse);
+
       final band = find.byKey(_throttleBand);
       expect(band, findsOneWidget);
 

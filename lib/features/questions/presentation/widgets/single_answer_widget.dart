@@ -136,12 +136,15 @@ class SingleAnswerWidget extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: RichContentRenderer(
-                          content: option,
-                          textStyle: theme.textTheme.bodyMedium?.copyWith(
-                            color: isIncorrect
-                                ? theme.colorScheme.onErrorContainer
-                                : null,
+                        child: ExcludeSemantics(
+                          child: RichContentRenderer(
+                            content: option,
+                            textStyle: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: AppWeight.title,
+                              color: isIncorrect
+                                  ? theme.colorScheme.onErrorContainer
+                                  : null,
+                            ),
                           ),
                         ),
                       ),
