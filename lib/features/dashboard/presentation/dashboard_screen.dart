@@ -275,10 +275,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     final syllabusBreakdown = syllabusBreakdownAsync.valueOrNull ?? [];
     final selectedSyllabus = ref.watch(dashboardSelectedSyllabusProvider);
-    final selectedSyllabusTopicIds = selectedSyllabus == null
+    // A selection whose subject is no longer in the breakdown (plan
+    // regenerated/switched, subject deleted, or a failed breakdown read) must
+    // not keep filtering the dashboard: WeakAreasCard would silently fall
+    // back to all topics while MasteryProgressCard renders an empty syllabus,
+    // and the switcher that could clear it may not even be built (#2055).
+    final hasSelectedSyllabus =
+        selectedSyllabus != null &&
+        syllabusBreakdown.any((b) => b.subjectId == selectedSyllabus);
+    final effectiveSelectedSyllabus =
+        hasSelectedSyllabus ? selectedSyllabus : null;
+    if (selectedSyllabus != null &&
+        !hasSelectedSyllabus &&
+        !syllabusBreakdownAsync.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ref.read(dashboardSelectedSyllabusProvider) == selectedSyllabus) {
+          ref.read(dashboardSelectedSyllabusProvider.notifier).state = null;
+        }
+      });
+    }
+    final selectedSyllabusTopicIds = effectiveSelectedSyllabus == null
         ? null
         : syllabusBreakdown
-              .where((b) => b.subjectId == selectedSyllabus)
+              .where((b) => b.subjectId == effectiveSelectedSyllabus)
               .firstOrNull
               ?.topicIds
               .toSet();
@@ -451,7 +471,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           loadingSkeleton: _cardSkeleton(175),
           body: MasteryProgressCard(
             snapshot: snapshotData,
-            syllabusMastery: selectedSyllabus == null
+            syllabusMastery: effectiveSelectedSyllabus == null
                 ? null
                 : allMasteryData
                       .where(
@@ -460,16 +480,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                             false,
                       )
                       .toList(),
-            syllabusTotalTopics: selectedSyllabus == null
+            syllabusTotalTopics: effectiveSelectedSyllabus == null
                 ? null
                 : syllabusBreakdown
-                      .where((b) => b.subjectId == selectedSyllabus)
+                      .where((b) => b.subjectId == effectiveSelectedSyllabus)
                       .firstOrNull
                       ?.totalTopics,
-            subjectTitle: selectedSyllabus == null
+            subjectTitle: effectiveSelectedSyllabus == null
                 ? null
                 : syllabusBreakdown
-                      .where((b) => b.subjectId == selectedSyllabus)
+                      .where((b) => b.subjectId == effectiveSelectedSyllabus)
                       .firstOrNull
                       ?.subjectTitle,
           ),
@@ -498,7 +518,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           ),
         ],
         if (syllabusBreakdownAsync.isLoading ||
-            syllabusBreakdown.isNotEmpty) ...[
+            syllabusBreakdown.isNotEmpty ||
+            selectedSyllabus != null) ...[
           SizedBox(height: vs),
           DashboardCard(
             key: const ValueKey('dashboard-syllabus-breakdown'),
@@ -511,7 +532,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 const SizedBox(height: 12),
                 SyllabusBreakdownCard(
                   breakdowns: syllabusBreakdown,
-                  selectedSubjectId: selectedSyllabus,
+                  selectedSubjectId: effectiveSelectedSyllabus,
                 ),
               ],
             ),

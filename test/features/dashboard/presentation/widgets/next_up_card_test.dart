@@ -41,6 +41,11 @@ class _FakeMasteryService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    return Result.success(weakTopics);
+  }
+
+  @override
   Future<Result<List<MasteryState>>> getWeakTopics(
     String studentId, {
     String? subjectId,
@@ -80,6 +85,7 @@ MasteryState _weakTopic({
     topicId: topicId,
     subjectId: subjectId,
     accuracy: accuracy,
+    totalAttempts: 5,
     lastAttempt: DateTime.now(),
     lastUpdated: DateTime.now(),
   );
@@ -127,7 +133,8 @@ Widget _buildTestApp({
       ),
       subjectListProvider.overrideWith((ref) async => subjects),
       topicTitlesProvider.overrideWith((ref) async => topicTitles),
-      masteryGraphServiceProvider.overrideWithValue(
+      dashboardInitProvider.overrideWith((ref) => Future.value()),
+        masteryGraphServiceProvider.overrideWithValue(
         _FakeMasteryService(weakTopics: weakTopics),
       ),
       plannerServiceProvider.overrideWith(
@@ -235,6 +242,7 @@ void main() {
               studentId: 'test',
               topicId: 't1',
               accuracy: 0.4,
+              totalAttempts: 5,
               lastAttempt: DateTime.now(),
               lastUpdated: DateTime.now(),
               reviewUrgency: 0.8,
@@ -270,7 +278,8 @@ void main() {
               topicTitlesProvider.overrideWith(
                 (ref) async => const <String, String>{},
               ),
-              masteryGraphServiceProvider.overrideWithValue(
+              dashboardInitProvider.overrideWith((ref) => Future.value()),
+        masteryGraphServiceProvider.overrideWithValue(
                 _FakeMasteryService(),
               ),
               plannerServiceProvider.overrideWith(
