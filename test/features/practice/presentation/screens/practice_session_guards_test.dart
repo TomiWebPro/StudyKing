@@ -57,6 +57,7 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     if (shouldFail) return Result.failure('mastery write failed');
@@ -110,6 +111,7 @@ class _GatedMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     await gate.future;

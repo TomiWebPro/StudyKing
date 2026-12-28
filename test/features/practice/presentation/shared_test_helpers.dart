@@ -229,6 +229,7 @@ class FakeMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     return Result.success(null);
   }
