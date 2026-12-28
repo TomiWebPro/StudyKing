@@ -129,10 +129,23 @@ void main() {
         ),
       );
       expect(acceptButton.onPressed, isNull);
+      final dismissButton = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.cancel_outlined));
+      expect(dismissButton.onPressed, isNull,
+          reason: 'dismiss must be disabled while accept is in flight '
+              '(#2302)');
 
       completer.complete();
       await tester.pumpAndSettle();
       expect(service.acceptCalls, 1);
+      expect(
+        tester
+            .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.cancel_outlined))
+            .onPressed,
+        isNotNull,
+        reason: 'dismiss is available again once accept settles',
+      );
       expect(tester.takeException(), isNull);
     });
   });
