@@ -301,6 +301,35 @@ void main() {
       expect(result.classifierTallies['jev'], (votes: 2, attempted: 2));
       expect(result.classifierTallies['llm'], (votes: 0, attempted: 1));
       expect(processor.failedChunkCount, 0);
+      // The per-chunk answers are exposed for per-artefact attribution
+      // (#3502, positional over the study chunks per #2232): Jev answered
+      // chunk 0 and 2, the LLM answered chunk 1.
+      expect(result.chunkTopics, ['Biology', 'Physics', 'Biology']);
+    });
+
+    test('chunkTopics leaves an empty slot for a chunk without a valid '
+        'structured answer (#3502)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'cells chunk': topicChoiceAnswer(['Biology', 'Physics'], 'Biology'),
+          'motion chunk': topicChoiceAnswer(['Biology', 'Physics'], 'Physics'),
+          'prose chunk': 'I am not sure, maybe Biology?',
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'cells chunk'),
+          SourceChunk(chunkIndex: 1, text: 'motion chunk'),
+          SourceChunk(chunkIndex: 2, text: 'prose chunk'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'm',
+        subjectId: '',
+      );
+      expect(result.chunkTopics, ['Biology', 'Physics', '']);
     });
 
     test('case and punctuation variants resolve by candidate key, not '
