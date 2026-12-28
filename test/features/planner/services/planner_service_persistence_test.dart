@@ -3,7 +3,6 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
-import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
 
 PersonalLearningPlan _planWithDay({String planId = 'test-student'}) {
@@ -110,7 +109,6 @@ void main() {
 
       final result = await failingService.markRestDay(
         DateTime(2026, 1, 10),
-        l10n: AppLocalizationsEn(),
       );
       expect(result.isFailure, isTrue);
       expect(result.error, 'simulated save failure');

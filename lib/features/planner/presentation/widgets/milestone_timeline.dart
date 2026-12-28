@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -78,7 +79,7 @@ class MilestoneTimeline extends StatelessWidget {
             child: Semantics(
               label: _semanticLabel(
                 l10n,
-                milestone.title,
+                PlanText.resolve(milestone.title, l10n),
                 milestone.deadline,
                 _status(l10n, completed: isCompleted, past: isPast).$1,
               ),
@@ -188,7 +189,8 @@ class MilestoneTimeline extends StatelessWidget {
                     ? Theme.of(context).colorScheme.onErrorContainer
                     : Theme.of(context).colorScheme.tertiary;
             return Semantics(
-              label: _semanticLabel(l10n, ms.title, ms.deadline, status),
+              label: _semanticLabel(
+                  l10n, PlanText.resolve(ms.title, l10n), ms.deadline, status),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -207,7 +209,7 @@ class MilestoneTimeline extends StatelessWidget {
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        '${ms.title}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
+                        '${PlanText.resolve(ms.title, l10n)}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
                         style: Theme.of(context)
                             .textTheme
                             .labelSmall
