@@ -252,24 +252,56 @@ class AudioChunker {
             container = AudioContainer.unknown;
             break;
           }
-          final tagSize = _id3v2Size(backing, off) ?? 0;
-          final start = 10 + tagSize;
+          // Length includes the optional ID3v2 footer (flag 0x10) (#2152).
+          final start = _id3v2TagLength(backing, off);
           if (len >= start + 4) {
             if (_parseMp3FrameHeader(backing, off + start) != null) {
               container = AudioContainer.mp3;
               mp3Skip = start;
-            } else {
-              container = AudioContainer.unknown;
+              break;
             }
+            // No frame exactly at the tag end: fall through to the forward
+            // scan below, mirroring [detectContainer] (#2152).
+          } else {
+            if (await fill()) continue;
+            container = AudioContainer.unknown;
             break;
           }
-          if (await fill()) continue;
-          container = AudioContainer.unknown;
-          break;
-        }
-        if (len >= 4 && _parseMp3FrameHeader(backing, off) != null) {
+        } else if (len >= 4 && _parseMp3FrameHeader(backing, off) != null) {
           container = AudioContainer.mp3;
           break;
+        }
+        // Forward scan (mirrors [_findFirstMp3Frame]): past leading junk or
+        // a mis-sized tag, two consecutive valid frame headers are required
+        // so random payload bytes cannot be mistaken for an MP3 stream.
+        {
+          var foundSkip = -1;
+          var needMore = false;
+          final scanFrom = (len >= 3 && _startsWith(backing, off, 'ID3'))
+              ? _id3v2TagLength(backing, off)
+              : 0;
+          for (var i = scanFrom + 1; i + 4 <= len; i++) {
+            if (!_isFrameSync(backing[off + i], backing[off + i + 1])) {
+              continue;
+            }
+            final frame = _parseMp3FrameHeader(backing, off + i);
+            if (frame == null) continue;
+            final next = off + i + frame.size;
+            if (next + 4 <= off + len) {
+              if (_parseMp3FrameHeader(backing, next) != null) {
+                foundSkip = i;
+              }
+              break;
+            }
+            if (!exhausted) needMore = true;
+            break;
+          }
+          if (foundSkip >= 0) {
+            container = AudioContainer.mp3;
+            mp3Skip = foundSkip;
+            break;
+          }
+          if (needMore && await fill()) continue;
         }
         // Not enough bytes yet to rule WAV in or out.
         if (len >= 12 || exhausted) {
@@ -494,19 +526,19 @@ class AudioChunker {
   /// file should re-sniff at the first-frame offset (see
   /// `TranscriptionPipeline`).
   static AudioContainer detectContainer(Uint8List b) {
-    // Skip a leading ID3v2 tag (common on real MP3 files) so detection and
-    // frame scanning start at the first real audio frame.
-    int start = 0;
-    if (_startsWith(b, 0, 'ID3') && b.length >= 10) {
-      final tagSize = _id3v2Size(b, 0);
-      if (tagSize != null) start = 10 + tagSize;
-    }
-
-    if (start + 4 <= b.length && _parseMp3Frame(b, start) != null) {
-      return AudioContainer.mp3;
-    }
+    // A RIFF/WAVE header is definitive and must win over the forward MP3
+    // frame scan below: PCM payload bytes can accidentally look like MPEG
+    // frame headers (#2152).
     if (b.length >= 12 && _startsWith(b, 0, 'RIFF') && _startsWith(b, 8, 'WAVE')) {
       return AudioContainer.wav;
+    }
+
+    // Skip a leading ID3v2 tag (common on real MP3 files, footer included)
+    // and scan forward to the first run of valid frames instead of
+    // requiring one exactly after the tag (#2152).
+    final start = _id3v2End(b);
+    if (_findFirstMp3Frame(b, start) != null) {
+      return AudioContainer.mp3;
     }
     if (b.length >= 4 && _startsWith(b, 0, 'OggS')) {
       return AudioContainer.ogg;
@@ -526,16 +558,41 @@ class AudioChunker {
     return AudioContainer.unknown;
   }
 
-  static int? _id3v2Size(Uint8List b, int offset) {
-    // Flags byte (offset+1) may set a 10-byte header extension; the synchsafe
-    // size in bytes [offset+6..9] gives the body length after the 10-byte
-    // header. We ignore extended/footer flags for chunk boundary purposes: the
-    // frame scanner will skip any remaining header bytes it can't parse.
+  /// End offset of a leading ID3v2 tag (10-byte header + synchsafe body size
+  /// + optional 10-byte footer, flag 0x10), or 0 when there is no tag.
+  static int _id3v2End(Uint8List b) => _id3v2TagLength(b, 0);
+
+  /// Total length of the ID3v2 tag at [offset] (header + body + optional
+  /// footer), or 0 when there is no tag there.
+  static int _id3v2TagLength(Uint8List b, int offset) {
+    if (b.length < offset + 10 || !_startsWith(b, offset, 'ID3')) return 0;
+    // Synchsafe size in header bytes [6..9] is the body length after the
+    // 10-byte header and excludes an optional footer.
     var size = 0;
     for (var i = 0; i < 4; i++) {
       size = (size << 7) | (b[offset + 6 + i] & 0x7F);
     }
-    return size.isFinite ? size : null;
+    final hasFooter = (b[offset + 5] & 0x10) != 0;
+    return 10 + size + (hasFooter ? 10 : 0);
+  }
+
+  /// First offset at or after [start] holding a decodable MPEG frame.
+  ///
+  /// A frame exactly at [start] is accepted directly; when scanning past
+  /// junk (ID3 padding, a footer we mis-sized, arbitrary leading bytes) two
+  /// consecutive frames are required so random payload bytes cannot be
+  /// mistaken for an MP3 stream.
+  static int? _findFirstMp3Frame(Uint8List b, int start) {
+    if (_parseMp3Frame(b, start) != null) return start;
+    var i = start + 1;
+    while (i + 4 <= b.length) {
+      if (_isFrameSync(b[i], b[i + 1])) {
+        final f = _parseMp3Frame(b, i);
+        if (f != null && _parseMp3Frame(b, i + f.size) != null) return i;
+      }
+      i += 1;
+    }
+    return null;
   }
 
   static bool _startsWith(Uint8List b, int offset, String ascii) {
@@ -643,9 +700,10 @@ class AudioChunker {
       frameSize = ((12 * bitrateKbps * 1000 / sampleRate).floor() + padding) * 4;
       samples = 384;
     } else if (layer == 2) {
-      // Layer II
-      final factor = isMpeg1 ? 144 : 72;
-      frameSize = (factor * bitrateKbps * 1000 / sampleRate).floor() + padding;
+      // Layer II always carries 1152 samples, so its ISO frame length uses
+      // the 144 factor for every MPEG version (the 72 factor is MPEG-2/2.5
+      // Layer III only).
+      frameSize = (144 * bitrateKbps * 1000 / sampleRate).floor() + padding;
       samples = 1152;
     } else {
       // Layer III (layer == 1)
@@ -676,11 +734,7 @@ class AudioChunker {
       b0 == 0xFF && (b1 & 0xE0) == 0xE0;
 
   AudioChunkResult _chunkMp3(Uint8List b) {
-    int start = 0;
-    if (_startsWith(b, 0, 'ID3') && b.length >= 10) {
-      final tagSize = _id3v2Size(b, 0);
-      if (tagSize != null) start = 10 + tagSize;
-    }
+    final start = _id3v2End(b);
 
     final frames = <_Mp3Frame>[];
     int i = start;
@@ -742,15 +796,15 @@ class AudioChunker {
     return chunks;
   }
 
+  /// Zero-copy view of `b[start..end)` (#2154), clamped to the buffer
+  /// (#1911) so a helper must never throw a RangeError out of `chunk()` on
+  /// malformed input. Chunk boundaries are whole frames, so a view is a
+  /// valid, self-contained audio fragment; avoiding the double copy
+  /// (`sublist` then `setRange`) keeps whole-file chunking cheap.
   Uint8List _slice(Uint8List b, int start, int end) {
-    // Defensive clamp (#1911): every caller is expected to pass an in-range
-    // window, but a byte-slice helper must never throw a RangeError out of
-    // `chunk()` on malformed input.
     final safeStart = start.clamp(0, b.length);
     final safeEnd = end.clamp(safeStart, b.length);
-    final out = Uint8List(safeEnd - safeStart);
-    out.setRange(0, out.length, b.sublist(safeStart, safeEnd));
-    return out;
+    return Uint8List.sublistView(b, safeStart, safeEnd);
   }
 
   // ---------------------------------------------------------------------------
@@ -1052,10 +1106,31 @@ class AudioChunker {
   static List<int> _ascii(String s) => s.codeUnits;
 
   static double _estimateDurationFromSize(Uint8List b) =>
-      _estimateDurationFromByteCount(b.length);
+      estimateDuration(b, b.length);
+
+  /// Best-effort duration estimate (seconds) for a file of [totalBytes] whose
+  /// leading [header] bytes are available (#2153).
+  ///
+  /// A WAV header carries the exact byte rate, so its estimate matches the
+  /// real duration; MP3 and unknown containers fall back to the 128 kbps MP3
+  /// heuristic used for lecture recordings.
+  static double estimateDuration(Uint8List header, int totalBytes) {
+    if (totalBytes <= 0) return 0;
+    if (header.length >= 12 &&
+        _startsWith(header, 0, 'RIFF') &&
+        _startsWith(header, 8, 'WAVE')) {
+      final fmt = _findWavChunk(header, 'fmt ');
+      if (fmt != null) {
+        final byteRate = _le(header, fmt.$1 + 8, 4);
+        if (byteRate > 0) return totalBytes / byteRate;
+      }
+    }
+    return (totalBytes * 8) / 128000;
+  }
 
   static double _estimateDurationFromByteCount(int byteCount) {
     // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
+    // Used by the streaming chunker, which only knows the byte total.
     const bitsPerSecond = 128000;
     return (byteCount * 8) / bitsPerSecond;
   }

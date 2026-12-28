@@ -209,6 +209,33 @@ class _TrackingHttpClient extends http.BaseClient {
   }
 }
 
+List<int> _le(int value, int width) =>
+    List<int>.generate(width, (i) => (value >> (8 * i)) & 0xFF);
+
+/// Builds a canonical PCM WAV whose `fmt ` chunk declares [byteRate] and whose
+/// `data` chunk holds [dataBytes] bytes of silence.
+Uint8List _buildWav({required int dataBytes, required int byteRate}) {
+  final fmt = BytesBuilder()
+    ..add(_le(1, 2)) // audioFormat = PCM
+    ..add(_le(1, 2)) // channels
+    ..add(_le(byteRate, 4)) // sampleRate (only byte rate is read)
+    ..add(_le(byteRate, 4)) // byteRate
+    ..add(_le(2, 2)) // blockAlign
+    ..add(_le(16, 2)); // bitsPerSample
+  final fmtBytes = fmt.toBytes();
+  final bb = BytesBuilder()
+    ..add(Uint8List.fromList('RIFF'.codeUnits))
+    ..add(_le(4 + fmtBytes.length + 8 + dataBytes, 4))
+    ..add(Uint8List.fromList('WAVE'.codeUnits))
+    ..add(Uint8List.fromList('fmt '.codeUnits))
+    ..add(_le(fmtBytes.length, 4))
+    ..add(fmtBytes)
+    ..add(Uint8List.fromList('data'.codeUnits))
+    ..add(_le(dataBytes, 4))
+    ..add(Uint8List(dataBytes));
+  return Uint8List.fromList(bb.toBytes());
+}
+
 void main() {
   group('TranscriptionPipeline', () {
     test('dispose does not close an injected http client', () {
@@ -310,6 +337,25 @@ void main() {
 
       final result = await _ok(pipeline.transcribe(
         rawContent: 'https://www.YouTube.com/watch?v=abc123',
+      ));
+
+      // The transcript path converges on youtube_no_transcript; the download
+      // path would have returned pipeline_no_handler (no ASR/LLM configured).
+      expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
+    test('routes YouTube Shorts URLs to the transcript path', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+
+      final result = await _ok(pipeline.transcribe(
+        rawContent: 'https://www.youtube.com/shorts/abc123',
       ));
 
       // The transcript path converges on youtube_no_transcript; the download
@@ -1478,6 +1524,76 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'asr_file_too_large');
       expect(result.failure?.code, TranscriptionErrorCode.fileTooLarge);
+      pipeline.dispose();
+    });
+
+    test('oversized WAV estimate uses its real byte rate (#2153)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_est_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // 9000 data bytes at 200 B/s = 45s of audio (the old format-blind
+      // 128 kbps estimate read this as ~0.5s and rendered "0m").
+      final wav = _buildWav(dataBytes: 9000, byteRate: 200);
+      final largeFile = File('${dir.path}/large.wav');
+      await largeFile.writeAsBytes(wav);
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: NoopAsrEngine(),
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await _ok(pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      ));
+
+      expect(result.extractionMethod, 'asr_file_too_large');
+      expect(result.failure?.code, TranscriptionErrorCode.fileTooLarge);
+      // 9044 total bytes at 200 B/s ≈ 45s — the WAV byte rate, not the
+      // format-blind 128 kbps heuristic (~0.5s, previously rendered "0m").
+      expect(
+        result.failure?.params['estimatedDurationSeconds'],
+        closeTo(45, 45 * 0.2),
+      );
+      pipeline.dispose();
+    });
+
+    test('oversized WAV estimate over an hour uses its byte rate (#2153)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_est_h_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // 3900 data bytes at 1 B/s → 3944s ≈ 1h 5m.
+      final wav = _buildWav(dataBytes: 3900, byteRate: 1);
+      final largeFile = File('${dir.path}/long.wav');
+      await largeFile.writeAsBytes(wav);
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: NoopAsrEngine(),
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await _ok(pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      ));
+
+      expect(result.extractionMethod, 'asr_file_too_large');
+      expect(result.failure?.code, TranscriptionErrorCode.fileTooLarge);
+      // 3944 total bytes at 1 B/s = 3944s ≈ 1h 5m.
+      expect(
+        result.failure?.params['estimatedDurationSeconds'],
+        closeTo(3944, 3944 * 0.05),
+      );
       pipeline.dispose();
     });
 
