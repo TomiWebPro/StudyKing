@@ -115,7 +115,16 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
 
   Future<_ProgressData> _loadProgress() async {
     final topicRepo = widget.topicRepository ?? TopicRepository();
-    await topicRepo.init();
+    final topicInit = await topicRepo.init();
+    if (topicInit.isFailure) {
+      // A failed box open must surface as an error state with retry (#2502),
+      // never as a fabricated empty progress card.
+      _logger.w(
+        'Failed to open topics box for syllabus progress: '
+        '${topicInit.error ?? 'unknown error'}',
+      );
+      throw StateError(topicInit.error ?? 'Failed to open topics');
+    }
     final topicsResult = await topicRepo.getBySubject(widget.goal.subjectId);
     if (topicsResult.isFailure) {
       // A failed read must surface as an error state with retry, never as
@@ -131,7 +140,14 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
 
     final masteryRepo =
         widget.masteryGraphRepository ?? MasteryGraphRepository();
-    await masteryRepo.init();
+    final masteryInit = await masteryRepo.init();
+    if (masteryInit.isFailure) {
+      _logger.w(
+        'Failed to open mastery box for syllabus progress: '
+        '${masteryInit.error ?? 'unknown error'}',
+      );
+      throw StateError(masteryInit.error ?? 'Failed to open mastery');
+    }
     final masteryResult =
         await masteryRepo.getAllMasteryStates(widget.studentId);
     if (masteryResult.isFailure) {

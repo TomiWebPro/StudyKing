@@ -518,7 +518,6 @@ final dashboardMasteryRemainingLessonsProvider =
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final srService = ref.watch(spacedRepetitionServiceProvider);
-  final topicRepo = ref.watch(topicRepositoryProvider);
 
   final masteryResult = await masteryService.getAllTopicMastery(studentId);
   final states = masteryResult.requireData(
@@ -537,28 +536,29 @@ final dashboardMasteryRemainingLessonsProvider =
         (duePerTopic[question.topicId] ?? 0) + 1;
   }
 
+  // Scope syllabus coverage to the student's own plan goals (#2550):
+  // counting every topic in the box inflated remaining lessons with
+  // unrelated subjects, child/orphan topics and other students' imports.
+  // The breakdown provider is the dashboard's single plan-scoped view.
+  final breakdown = await ref.watch(
+    dashboardSyllabusBreakdownProvider(studentId).future,
+  );
+  final syllabusTopicIds = <String>{
+    for (final syllabus in breakdown) ...syllabus.topicIds,
+  };
+
   final inputs = states
+      .where((s) => syllabusTopicIds.contains(s.topicId))
       .map((s) => RemainingLessonsTopicInput.fromMasteryState(
             s,
             dueQuestionCount: duePerTopic[s.topicId] ?? 0,
           ))
       .toList();
 
-  final initResult = await topicRepo.init();
-  initResult.requireData(
-    logger: _dashboardLogger,
-    context: 'Failed to init topic repository for coverage',
-  );
-  final allTopics = await topicRepo.getAll();
-  final totalTopics = allTopics.requireData(
-    logger: _dashboardLogger,
-    context: 'Failed to load topic count for coverage',
-  ).length;
-
   final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
   final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
     inputs,
-    syllabusTopicCount: totalTopics,
+    syllabusTopicCount: syllabusTopicIds.length,
     lessonDurationMinutes: ref.watch(dashboardLessonDurationProvider),
     pace: paces[LessonPaceEstimator.allSubjectsKey] ??
         const QuestionPace.fallback(),
