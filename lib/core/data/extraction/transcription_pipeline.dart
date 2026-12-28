@@ -13,8 +13,8 @@ import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -50,12 +50,12 @@ class _DownloadResult {
   const _DownloadResult.success(String path) : this._(filePath: path);
 
   const _DownloadResult.tooLarge(int sizeBytes)
-      : this._(tooLargeSizeBytes: sizeBytes);
+    : this._(tooLargeSizeBytes: sizeBytes);
 
   const _DownloadResult.timeout() : this._(timedOut: true);
 
   const _DownloadResult.failed({int? statusCode, String? technicalDetail})
-      : this._(statusCode: statusCode, technicalDetail: technicalDetail);
+    : this._(statusCode: statusCode, technicalDetail: technicalDetail);
 
   bool get isSuccess => filePath != null;
 }
@@ -154,8 +154,9 @@ class TranscriptionPipeline {
   }) async {
     return Result.capture(() async {
       // An empty sourceUrl must not shadow a file:// rawContent (#1082).
-      final effectiveUrl =
-          (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
+      final effectiveUrl = (sourceUrl != null && sourceUrl.isNotEmpty)
+          ? sourceUrl
+          : rawContent;
 
       if (isYouTubeUrl(effectiveUrl)) {
         return _transcribeYouTube(effectiveUrl);
@@ -171,7 +172,9 @@ class TranscriptionPipeline {
       }
 
       return _extractor.transcribeAudio(
-          rawContent: rawContent, sourceUrl: sourceUrl);
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
     }, context: 'TranscriptionPipeline.transcribe');
   }
 
@@ -228,12 +231,19 @@ class TranscriptionPipeline {
 
     // Prefer a video-capable model for visual material. Whisper alone
     // can still recover speech if native video input is unavailable.
-    final video = const {'.mp4', '.webm'}.contains(p.extension(filePath).toLowerCase());
-    final triedVideo = video && fileSizeBytes <= maxFileSizeBytes &&
+    final video = const {
+      '.mp4',
+      '.webm',
+    }.contains(p.extension(filePath).toLowerCase());
+    final triedVideo =
+        video &&
+        fileSizeBytes <= maxFileSizeBytes &&
         _llmService?.config.provider == LlmProvider.openRouter;
     if (triedVideo) {
       final result = await _extractor.transcribeFileWithLlm(filePath);
-      if (result.text.isNotEmpty || _asrEngine?.isAvailable != true) return result;
+      if (result.text.isNotEmpty || _asrEngine?.isAvailable != true) {
+        return result;
+      }
     }
 
     if (_asrEngine != null && _asrEngine.isAvailable) {
@@ -242,8 +252,10 @@ class TranscriptionPipeline {
           'Pipeline: file size ${_mb(fileSizeBytes)} > ${_mb(maxFileSizeBytes)}, '
           'using frame-aware chunked ASR',
         );
-        final chunkResult =
-            await _transcribeFileChunked(filePath, fileSizeBytes);
+        final chunkResult = await _transcribeFileChunked(
+          filePath,
+          fileSizeBytes,
+        );
         if (chunkResult.text.isNotEmpty) return chunkResult;
         // Preserve the chunker/ASR's specific outcome (unsupported format,
         // all-empty or all-failed ASR): the chunker succeeded, so a generic
@@ -392,14 +404,8 @@ class TranscriptionPipeline {
   /// How many leading bytes are read to recognise a container header (#2153).
   static const _headerProbeBytes = 64 * 1024;
 
-  /// Human-readable size for developer logs and technical details only;
-  /// invariant `en` format like other non-UI strings (#210).
-  String _mb(int bytes) => '${formatDecimal(
-        bytes / (1024 * 1024),
-        'en',
-        minFractionDigits: 1,
-        maxFractionDigits: 1,
-      )}MB';
+  String _mb(int bytes) =>
+      '${formatDecimal(bytes / (1024 * 1024), localeName ?? 'en', minFractionDigits: 1, maxFractionDigits: 1)}MB';
 
   /// Detects the audio container from a bounded prefix of [file] (plus, for
   /// an ID3v2-tagged MP3 whose tag pushes the first frame beyond the prefix,
@@ -639,8 +645,10 @@ class TranscriptionPipeline {
       final fullText = segments.map((s) => s.text).join(' ');
       // Segments whose ASR backend reported no confidence (null) must not
       // dilute the average as if they were 0.0 (or inflate it as 1.0).
-      final confidences =
-          segments.map((s) => s.confidence).whereType<double>().toList();
+      final confidences = segments
+          .map((s) => s.confidence)
+          .whereType<double>()
+          .toList();
       final avgConfidence = confidences.isEmpty
           ? null
           : confidences.reduce((a, b) => a + b) / confidences.length;
@@ -794,9 +802,7 @@ class TranscriptionPipeline {
       extractionMethod: 'pipeline_no_handler',
       failure: hasAsr
           ? const TranscriptionFailure(TranscriptionErrorCode.downloadFailed)
-          : const TranscriptionFailure(
-              TranscriptionErrorCode.asrNotConfigured,
-            ),
+          : const TranscriptionFailure(TranscriptionErrorCode.asrNotConfigured),
     );
   }
 
@@ -833,22 +839,28 @@ class TranscriptionPipeline {
       final response = guarded.data!.response;
       if (response.statusCode != 200) {
         await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
+        _logger.w(
+          'Pipeline: failed to download URL, status ${response.statusCode}',
+        );
         return _DownloadResult.failed(statusCode: response.statusCode);
       }
       if ((response.contentLength ?? 0) > maxDownloadBytes) {
         await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
-            'ceiling (content-length); aborting before buffering $url');
+        _logger.w(
+          'Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
+          'ceiling (content-length); aborting before buffering $url',
+        );
         return _DownloadResult.tooLarge(response.contentLength!);
       }
 
       final contentType = response.headers['content-type'] ?? '';
       if (!_isMediaContentType(contentType, guarded.data!.uri)) {
         await response.stream.listen(null).cancel();
-        _logger.w('Pipeline: rejected non-media content-type '
-            '"${contentType.split(';').first.trim()}" from '
-            '${guarded.data!.uri.host}');
+        _logger.w(
+          'Pipeline: rejected non-media content-type '
+          '"${contentType.split(';').first.trim()}" from '
+          '${guarded.data!.uri.host}',
+        );
         return _DownloadResult.failed(
           statusCode: response.statusCode,
           technicalDetail: 'non-media content-type: $contentType',
@@ -871,8 +883,10 @@ class TranscriptionPipeline {
         )) {
           total += chunk.length;
           if (total > maxDownloadBytes) {
-            _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
-                'ceiling while streaming; aborting $url');
+            _logger.w(
+              'Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
+              'ceiling while streaming; aborting $url',
+            );
             await sink.close();
             file = null;
             await File(filePath).delete();
@@ -914,7 +928,14 @@ class TranscriptionPipeline {
     if (mediaType.isEmpty) {
       final ext = p.extension(uri.path).toLowerCase();
       return const [
-        '.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4', '.flac', '.aac',
+        '.mp3',
+        '.wav',
+        '.ogg',
+        '.m4a',
+        '.webm',
+        '.mp4',
+        '.flac',
+        '.aac',
         '.opus',
       ].contains(ext);
     }

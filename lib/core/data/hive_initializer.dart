@@ -58,6 +58,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/mastery_improvement_metric_model.dart';
 import '../errors/result.dart';
+import '../errors/data_failure.dart';
 import '../utils/logger.dart';
 import 'database_migration.dart';
 import 'hive_box_names.dart';
@@ -1166,7 +1167,7 @@ class HiveInitializer {
       return Result.success(entries);
     } catch (e, stack) {
       _logger.w('Failed to read the Hive quarantine state', e, stack);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()));
     }
   }
 
@@ -1226,7 +1227,7 @@ class HiveInitializer {
       );
     } catch (e, stack) {
       _logger.w('Failed to retry quarantined Hive records', e, stack);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()));
     }
   }
 

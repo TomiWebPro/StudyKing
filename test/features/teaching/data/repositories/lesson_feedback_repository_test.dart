@@ -161,7 +161,7 @@ void main() {
       final failingRepo = _FailingOpenBoxLessonFeedbackRepository();
       final result = await failingRepo.init();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to open box'));
+      expect(result.failure?.technicalDetail, contains('Failed to open box'));
     });
 
     test('init opens box and saveFeedback persists', () async {

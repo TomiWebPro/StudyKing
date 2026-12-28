@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
@@ -155,8 +156,11 @@ class PdfExtractor {
           'PDF file too large: ${redactPath(filePath)} is $length bytes '
           '(limit $maxFileBytes); rejecting before read',
         );
-        return Result.failure(
-          'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.fileReadFailed,
+            params: {'reason': 'file_too_large', 'limit': maxFileBytes},
+          ),
           errorKind: ResultErrorKind.unreadableFile,
         );
       }
@@ -164,8 +168,11 @@ class PdfExtractor {
       return await extractFromBytes(bytes);
     } catch (e, st) {
       _logger.w('Failed to read PDF file: $filePath', e, st);
-      return Result.failure(
-        'Failed to read PDF file: $e',
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.fileReadFailed,
+          technicalDetail: e.toString(),
+        ),
         errorKind: ResultErrorKind.unreadableFile,
       );
     }
@@ -179,7 +186,8 @@ class PdfExtractor {
     if (headerOffset == -1) return const [];
     try {
       final parser = _PdfParser(
-          headerOffset == 0 ? bytes : bytes.sublist(headerOffset));
+        headerOffset == 0 ? bytes : bytes.sublist(headerOffset),
+      );
       if (parser.isEncrypted()) return const [];
       return parser.parse().images;
     } catch (e, st) {
@@ -195,8 +203,11 @@ class PdfExtractor {
       _logger.w(
         'PDF bytes too large: ${bytes.length} bytes (limit $maxFileBytes)',
       );
-      return Result.failure(
-        'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.fileReadFailed,
+          params: {'reason': 'file_too_large', 'limit': maxFileBytes},
+        ),
         errorKind: ResultErrorKind.unreadableFile,
       );
     }
@@ -212,8 +223,11 @@ class PdfExtractor {
           'Input is not a PDF document (no %PDF- header in first '
           '$_headerSearchWindowBytes bytes)',
         );
-        return Result.failure(
-          'not a PDF document',
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.invalidDocument,
+            params: {'reason': 'not_pdf'},
+          ),
           errorKind: ResultErrorKind.unreadableFile,
         );
       }
@@ -229,9 +243,11 @@ class PdfExtractor {
           'PDF is encrypted (/Encrypt in trailer); its content streams '
           'cannot be extracted without decryption',
         );
-        return Result.failure(
-          'PDF is encrypted and cannot be extracted without the '
-          'document password',
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.invalidDocument,
+            params: {'reason': 'encrypted'},
+          ),
           errorKind: ResultErrorKind.encryptedFile,
         );
       }
@@ -243,17 +259,22 @@ class PdfExtractor {
             'PDF contained CID/Type0 text without a usable /ToUnicode '
             'mapping; refusing to report undecoded garbage as text',
           );
-          return Result.failure(
-            'CID/Type0 text has no /ToUnicode mapping and cannot be '
-            'decoded; OCR not available',
+          return Result.dataFailure(
+            DataFailure(
+              DataFailureCode.noTextFound,
+              params: {'reason': 'cid_without_unicode'},
+            ),
             errorKind: ResultErrorKind.noTextFound,
           );
         }
         _logger.w(
           'No extractable text found in PDF (likely scanned/image-only)',
         );
-        return Result.failure(
-          'no extractable text; OCR not available',
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.noTextFound,
+            params: {'reason': 'no_extractable_text'},
+          ),
           errorKind: ResultErrorKind.noTextFound,
         );
       }
@@ -277,8 +298,11 @@ class PdfExtractor {
       );
     } catch (e, st) {
       _logger.w('PDF text extraction failed', e, st);
-      return Result.failure(
-        e.toString(),
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.invalidDocument,
+          technicalDetail: e.toString(),
+        ),
         errorKind: ResultErrorKind.unreadableFile,
       );
     }
@@ -1033,6 +1057,7 @@ class _PdfParser {
 
   static bool _hasEncryptEntry(String span) =>
       RegExp(r'/Encrypt(?![\w])').hasMatch(span);
+
   /// Finds the end of the object body starting at [bodyStart] with the
   /// same lexical rules as [_indexObjects]: strings, comments and a
   /// `stream` payload (by direct `/Length` when available, otherwise to
@@ -1090,9 +1115,7 @@ class _PdfParser {
           (_src.codeUnitAt(i) == 0x0A || _src.codeUnitAt(i) == 0x0D)) {
         final dataStart = _streamDataStart(start);
         final declared = _declaredStreamLength(bodyStart, start);
-        if (declared != null &&
-            declared >= 0 &&
-            dataStart + declared <= n) {
+        if (declared != null && declared >= 0 && dataStart + declared <= n) {
           i = dataStart + declared;
         } else {
           final endstreamIdx = _src.indexOf('endstream', dataStart);
@@ -3263,9 +3286,7 @@ class _PdfParser {
       if (name == null) return _colorSpaceComponents(value.first, depth + 1);
       switch (name) {
         case 'ICCBased':
-          final profile = value.length > 1
-              ? _resolveDictValue(value[1])
-              : null;
+          final profile = value.length > 1 ? _resolveDictValue(value[1]) : null;
           return _intValue(profile?['/N']);
         case 'DeviceN':
           final names = value.length > 1 ? value[1] : null;

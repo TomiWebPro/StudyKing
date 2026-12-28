@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -401,7 +402,8 @@ void main() {
         final child = createTestTopic(id: 'child-1', title: 'Child');
         final result = await repository.addParent(child, 'non-existent');
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('Parent topic not found'));
+        expect(result.failure?.code, DataFailureCode.parentTopicNotFound);
+        expect(result.failure?.params['parentId'], 'non-existent');
         expect((await repository.get('child-1')).data, isNull);
       });
 
@@ -1134,7 +1136,7 @@ void main() {
       final result = await repository.putAllAtomically([createTestTopic(id: 'x')]);
 
       expect(result.isFailure, isTrue);
-      expect(result.error, contains(HiveBoxNames.topics));
+      expect(result.failure?.technicalDetail, contains(HiveBoxNames.topics));
     });
 
     test('getBySubject works after init', () async {
@@ -1277,7 +1279,7 @@ void main() {
       final result =
           await repo.addParent(createTestTopic(id: 'child'), 'parent');
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('simulated read error'));
+      expect(result.failure?.technicalDetail, contains('simulated read error'));
     });
 
     test('succeeds and inherits the parent subject when the write succeeds',

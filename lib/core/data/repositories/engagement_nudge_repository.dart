@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -99,12 +100,24 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
       if (rejection != null) {
         _logger.w('Skipping nudge ${nudge.id} for student '
             '${nudge.studentId}: $rejection');
-        return Result.failure(rejection);
+        return Result.dataFailure(DataFailure(
+          rejection.contains('Duplicate')
+              ? DataFailureCode.duplicateNudge
+              : DataFailureCode.nudgeDailyCapReached,
+          params: {
+            'studentId': nudge.studentId,
+            'date': nudge.sentAt.dateOnly.toIso8601String(),
+          },
+          technicalDetail: rejection,
+        ));
       }
       return await super.put(nudge.id, nudge);
     } catch (e) {
       _logger.w('Failed to create nudge ${nudge.id}', e);
-      return Result.failure('Failed to create nudge: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -162,12 +175,15 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
     try {
       final allResult = await getByStudent(studentId);
       if (allResult.isFailure) {
-        return Result.failure(allResult.error);
+        return Result.propagate(allResult);
       }
       return Result.success(allResult.data!.take(limit).toList());
     } catch (e) {
       _logger.w(e.toString(), e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -194,7 +210,10 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
       return result;
     } catch (e) {
       _logger.w('markActedUpon failed for nudge $id: $e', e);
-      return Result.failure('markActedUpon failed: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -233,15 +252,19 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
         }
       }
       if (failures.isNotEmpty) {
-        return Result.failure(
-          'Failed to delete ${failures.length} old nudge(s): '
-          '${failures.join('; ')}',
-        );
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.storageDelete,
+          params: {'count': failures.length},
+          technicalDetail: failures.join('; '),
+        ));
       }
       return Result.success(null);
     } catch (e) {
       _logger.w('deleteOld failed: $e', e);
-      return Result.failure('deleteOld failed: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -97,8 +98,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'getByPlan failed to read adherence records for ${redactIdentifier(studentId)}',
           result.error,
         );
-        return Result.failure(
-            result.error ?? 'Failed to read adherence records');
+        return Result.propagate(result);
       }
       return Result.success(
         (result.data ?? [])
@@ -107,7 +107,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       );
     } catch (e) {
       _logger.w('getByPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -121,8 +124,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'for $studentId',
           result.error,
         );
-        return Result.failure(
-            result.error ?? 'Failed to read adherence records');
+        return Result.propagate(result);
       }
       return Result.success(
         (result.data ?? [])
@@ -131,7 +133,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       );
     } catch (e) {
       _logger.w('getByDateRangeForPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -155,8 +160,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         'for $studentId',
         metricsResult.error,
       );
-      return Result.failure(
-          metricsResult.error ?? 'Failed to read adherence records');
+      return Result.propagate(metricsResult);
     }
     final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
     // Off-plan rows (including legacy 0/0 days, see
@@ -206,8 +210,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         '$studentId',
         metricsResult.error,
       );
-      return Result.failure(
-          metricsResult.error ?? 'Failed to read adherence records');
+      return Result.propagate(metricsResult);
     }
     final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
     return Result.capture(() async {
@@ -247,8 +250,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'records for $studentId',
           metricsResult.error,
         );
-        return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+        return Result.propagate(metricsResult);
       }
       // Off-plan rows carry no adherence and must neither extend nor break
       // the low-adherence chain: they are simply not part of it.
@@ -273,7 +275,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -296,8 +301,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'records for $studentId',
           metricsResult.error,
         );
-        return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+        return Result.propagate(metricsResult);
       }
       final rest = restDays.map((d) => d.dateOnly).toSet();
       // Complete-day semantics live in the shared walk
@@ -319,7 +323,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -366,7 +373,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       }
       _logger.w(
           'Failed to delete plan adherence records for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }
