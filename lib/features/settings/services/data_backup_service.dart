@@ -39,7 +39,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart'
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
+    show Flashcard, FlashcardReviewState;
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart'
@@ -925,6 +925,12 @@ class DataBackupService {
           return buildStorageKey([currentId]) +
               storedKey.substring(prefix.length);
         }
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.remapStudentId(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
     }
     return storedKey;
   }
@@ -1415,6 +1421,8 @@ class DataBackupService {
         return json;
       case HiveBoxNames.flashcards:
         return Flashcard.fromJson(json);
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.fromBackup(json);
       case HiveBoxNames.studyGuides:
         return StudyGuide.fromJson(json);
       case HiveBoxNames.conceptMaps:

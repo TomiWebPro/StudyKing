@@ -4,11 +4,19 @@ import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 
+/// Reviews one student's flashcards.
+///
+/// A review is always attributed to a real student: there is no anonymous
+/// bucket. Card content stays shared; only the per-student
+/// [FlashcardReviewState] records change, so one student's grade can never
+/// move another student's due date (#1666).
 class FlashcardReviewService {
   static final Logger _logger = const Logger('FlashcardReviewService');
   final FlashcardRepository _flashcardRepository;
+  final FlashcardReviewStateRepository _reviewStateRepository;
   final SpacedRepetitionEngine _srEngine;
 
   /// SR configuration injected from the typed settings state (see
@@ -18,14 +26,21 @@ class FlashcardReviewService {
   final int Function() _maxIntervalDays;
   final double Function() _minEaseFactor;
 
+  /// Student whose review state is read/written. Never empty: callers must
+  /// resolve the id first (see `studentIdValueProvider`).
+  final String _studentId;
+
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
+    required FlashcardReviewStateRepository reviewStateRepository,
     SpacedRepetitionEngine? srEngine,
     int Function()? dailyReviewLimit,
     int Function()? minIntervalDays,
     int Function()? maxIntervalDays,
     double Function()? minEaseFactor,
+    required String studentId,
   }) : _flashcardRepository = flashcardRepository,
+       _reviewStateRepository = reviewStateRepository,
        _srEngine = srEngine ?? SpacedRepetitionEngine(),
        _dailyReviewLimit =
            dailyReviewLimit ?? (() => SrConfig.defaultDailyReviewLimit),
@@ -34,51 +49,35 @@ class FlashcardReviewService {
        _maxIntervalDays =
            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
        _minEaseFactor =
-           minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor);
+           minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor),
+       _studentId = studentId {
+    assert(
+      studentId.isNotEmpty,
+      'A flashcard review must be attributed to a student',
+    );
+  }
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
     String? topicId,
     DateTime? asOf,
   }) async {
-    try {
-      final reviewDate = asOf ?? DateTime.now();
-      final allResult = await _flashcardRepository.getAll();
-      // A failed read must not masquerade as "no cards due": that would show a
-      // cheerful empty state while the student's deck is actually unavailable.
-      if (allResult.isFailure) {
-        _logger.w('Failed to load flashcards for due review', allResult.error);
-        return Result.failure(allResult.error ?? 'Failed to load flashcards');
-      }
-      final all = allResult.data ?? const <Flashcard>[];
-
-      final due = all.where((f) {
-        final nextReview = f.nextReview;
-        final isDue = nextReview == null || nextReview.isBefore(reviewDate);
-        if (subjectId != null && f.subjectId != subjectId) return false;
-        if (topicId != null && f.topicId != topicId) return false;
-        return isDue;
-      }).toList();
-
-      due.sort(
-        (a, b) => (a.nextReview ?? DateTime(0)).compareTo(
-          b.nextReview ?? DateTime(0),
-        ),
-      );
-
-      // The SR settings tile caps how many due cards surface per day
-      // (0 = unlimited). The list is already sorted most-overdue first,
-      // so the cap keeps the most urgent cards.
-      final limit = _dailyReviewLimit();
-      if (limit > 0 && due.length > limit) {
-        return Result.success(due.sublist(0, limit));
-      }
-
-      return Result.success(due);
-    } catch (e) {
-      _logger.w('Failed to get due flashcards', e);
-      return Result.failure(e.toString());
+    final result = await _flashcardRepository.getDueForReview(
+      studentId: _studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+      asOf: asOf,
+    );
+    if (result.isFailure) return result;
+    // The SR settings tile caps how many due cards surface per day
+    // (0 = unlimited). The repository list is already sorted
+    // most-overdue first, so the cap keeps the most urgent cards.
+    final due = result.data ?? const <Flashcard>[];
+    final limit = _dailyReviewLimit();
+    if (limit > 0 && due.length > limit) {
+      return Result.success(due.sublist(0, limit));
     }
+    return result;
   }
 
   Future<Result<void>> recordReview({
@@ -94,12 +93,25 @@ class FlashcardReviewService {
         );
         return Result.failure(getResult.error ?? 'Flashcard not found');
       }
-      final flashcard = getResult.data;
-      if (flashcard == null) {
+      if (getResult.data == null) {
         return Result.failure('Flashcard not found');
       }
 
-      final srData = _deserializeSrData(flashcard);
+      final stateResult = await _reviewStateRepository.getState(
+        _studentId,
+        flashcardId,
+      );
+      if (stateResult.isFailure) {
+        _logger.w(
+          'Failed to load review state for $flashcardId',
+          stateResult.error,
+        );
+        return Result.failure(
+          stateResult.error ?? 'Failed to load review state',
+        );
+      }
+      final state = stateResult.data;
+      final srData = _deserializeSrData(state, flashcardId);
       final srResult = _srEngine.scheduleReview(
         questionId: flashcardId,
         grade: grade,
@@ -109,14 +121,16 @@ class FlashcardReviewService {
         minEaseFactor: _minEaseFactor(),
       );
 
-      final updated = flashcard.copyWith(
+      final updatedState = FlashcardReviewState(
+        studentId: _studentId,
+        cardId: flashcardId,
         nextReview: srResult.nextReview,
         srDataJson: _serializeSrData(srResult.updatedData),
         mastery: _gradeToMastery(grade),
         updatedAt: DateTime.now(),
       );
 
-      final saveResult = await _flashcardRepository.save(flashcardId, updated);
+      final saveResult = await _reviewStateRepository.saveState(updatedState);
       if (saveResult.isFailure) {
         _logger.w(
           'Failed to persist flashcard review for $flashcardId: ${saveResult.error}',
@@ -149,22 +163,25 @@ class FlashcardReviewService {
     return 0.0;
   }
 
-  QuestionSRData _deserializeSrData(Flashcard flashcard) {
-    final json = flashcard.srDataJson;
+  QuestionSRData _deserializeSrData(
+    FlashcardReviewState? state,
+    String cardId,
+  ) {
+    final json = state?.srDataJson;
     if (json == null || json.isEmpty) {
-      // Cards created before srDataJson was persisted still carry their SM-2
-      // schedule in nextReview/updatedAt/mastery. Seeding from that legacy
-      // state keeps the card's interval instead of restarting it at the
-      // 1-day interval on its first review after the upgrade.
-      final legacyNextReview = flashcard.nextReview;
+      // Cards reviewed before srDataJson was persisted still carry their
+      // SM-2 schedule in nextReview/updatedAt/mastery. Seeding from that state
+      // keeps the card's interval instead of restarting it at the 1-day
+      // interval on its first review after the upgrade.
+      final legacyNextReview = state?.nextReview;
       if (legacyNextReview != null) {
         return _srEngine
             .migrateFromLegacy(
-              questionId: flashcard.id,
+              questionId: cardId,
               legacyNextReview: legacyNextReview,
-              legacyLastReview: flashcard.updatedAt,
+              legacyLastReview: state!.updatedAt,
               totalAttempts: 0,
-              accuracy: flashcard.mastery,
+              accuracy: state.mastery,
             )
             .updatedData;
       }

@@ -67,6 +67,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(StudentAttemptAdapter());
   visit(BadgeModelAdapter());
   visit(FlashcardAdapter());
+  visit(FlashcardReviewStateAdapter());
   visit(StudyGuideAdapter());
   visit(ConceptMapAdapter());
   visit(ConceptNodeAdapter());
