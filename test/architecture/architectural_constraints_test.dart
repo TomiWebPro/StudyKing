@@ -1274,7 +1274,6 @@ void main() {
         'lib/features/ingestion/services/semantic_chunk_index.dart': 1,
         'lib/features/lessons/data/repositories/lesson_repository.dart': 1,
         'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
-        'lib/features/lessons/services/lesson_agent_service.dart': 1,
         'lib/features/mentor/presentation/mentor_screen.dart': 5,
         'lib/features/mentor/services/mentor_context_builder.dart': 11,
         'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,

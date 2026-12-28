@@ -197,7 +197,13 @@ class LessonAgentService {
       return Result.failure(result.error ?? 'LLM lesson generation failed');
     }
 
-    final blocks = _parseBlocks(result.data!, subjectId);
+    final blocksResult = _parseBlocks(result.data!, subjectId);
+    if (blocksResult.isFailure) {
+      _logger.w('LLM lesson generation failed: ${blocksResult.error}');
+      return Result.failure(
+          blocksResult.error ?? 'LLM lesson generation failed');
+    }
+    final blocks = blocksResult.data!;
     if (blocks.isEmpty) {
       _logger.w('LLM lesson generation produced no blocks');
       return Result.failure('LLM lesson generation produced no blocks');
@@ -206,7 +212,7 @@ class LessonAgentService {
     return Result.success(blocks);
   }
 
-  List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
+  Result<List<LessonBlock>> _parseBlocks(String llmResponse, String subjectId) {
     // Shared envelope decoder (architect redirect on #2540): unwraps an outer
     // fence without truncating inner ones, and a wrongly shaped wrapper is a
     // failure instead of a silent empty list.
@@ -229,7 +235,7 @@ class LessonAgentService {
           'LLM lesson JSON has an unexpected shape, not using it as text: '
           '${itemsResult.error}',
         );
-        return const <LessonBlock>[];
+        return Result.success(const <LessonBlock>[]);
       }
       _logger.w(
         'Failed to parse LLM lesson blocks, trying text fallback: '
@@ -242,9 +248,10 @@ class LessonAgentService {
       itemsResult.data!,
       subjectId: subjectId,
     );
-    // All items malformed means no blocks: the caller reports generation
-    // failure instead of text-parsing the raw JSON as prose.
-    return blocksResult.data ?? const <LessonBlock>[];
+    // All items malformed is a decoder failure: propagate it so the caller
+    // reports generation failure instead of text-parsing the raw JSON as
+    // prose (or masking the failure as an empty success, §536).
+    return blocksResult;
   }
 
   /// One anchored block-marker match, reused for both detection and
@@ -281,7 +288,8 @@ class LessonAgentService {
     return null;
   }
 
-  List<LessonBlock> _parseBlocksFromText(String text, String subjectId) {
+  Result<List<LessonBlock>> _parseBlocksFromText(
+      String text, String subjectId) {
     final rawBlocks = <Map<String, dynamic>>[];
     final lines = text.split('\n');
     var order = 0;
@@ -333,7 +341,9 @@ class LessonAgentService {
       rawBlocks,
       subjectId: subjectId,
     );
-    return decoded.data ?? const <LessonBlock>[];
+    // Propagate a decoder failure (§536) instead of masking it as an
+    // empty success; callers turn an empty success into a failure too.
+    return decoded;
   }
 
   String _buildLessonPrompt(String topicTitle, String localeName) {
@@ -389,7 +399,14 @@ class LessonAgentService {
         return Result.failure(result.error ?? 'LLM lesson generation failed');
       }
 
-      final blocks = _parseBlocks(result.data!, subjectId);
+      final blocksResult = _parseBlocks(result.data!, subjectId);
+      if (blocksResult.isFailure) {
+        _logger.w(
+            'LLM lesson generation from source failed: ${blocksResult.error}');
+        return Result.failure(
+            blocksResult.error ?? 'LLM lesson generation from source failed');
+      }
+      final blocks = blocksResult.data!;
       if (blocks.isEmpty) {
         _logger.w('LLM lesson generation from source produced no blocks');
         return Result.failure('LLM lesson generation produced no blocks');
