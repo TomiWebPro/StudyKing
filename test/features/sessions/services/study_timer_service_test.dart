@@ -2446,6 +2446,7 @@ class _FakeNotificationService extends NotificationService {
     String? payload,
     String? channelId,
     String? channelName,
+    String? channelDescription,
   }) async {
     showNotificationCalls++;
     return Result.success(null);
