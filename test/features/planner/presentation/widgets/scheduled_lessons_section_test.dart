@@ -118,5 +118,44 @@ void main() {
       expect(find.textContaining(secondDate), findsOneWidget);
       expect(find.textContaining(time), findsNWidgets(2));
     });
+
+    testWidgets('"more lessons" lists every scheduled lesson across topics',
+        (tester) async {
+      final topicIds = ['topic-a', 'topic-b', 'topic-c', 'topic-a', 'topic-b'];
+      final lessons = [
+        for (final (index, topicId) in topicIds.indexed)
+          Session(
+            id: 'lesson-$index',
+            studentId: 'student-1',
+            topicId: topicId,
+            tutorMetadata: TutorMetadata(topicTitle: 'Lesson $index'),
+            startTime: DateTime(2026, 12, 15 + index, 9),
+          ),
+      ];
+      await tester.pumpWidget(buildApp(
+        const ScheduledLessonsSection(),
+        state: PlannerState(scheduledLessons: lessons),
+      ));
+
+      // Only the first three render inline; the rest hide behind the button.
+      expect(find.text('Lesson 0'), findsOneWidget);
+      expect(find.text('Lesson 4'), findsNothing);
+
+      await tester.tap(find.text('2 more...'));
+      await tester.pumpAndSettle();
+
+      // The destination is unfiltered: every lesson is reachable, including
+      // the ones from other topics, so the count is no longer a lie.
+      final sheet = find.byType(BottomSheet);
+      expect(sheet, findsOneWidget);
+      final sheetList = find
+          .descendant(of: sheet, matching: find.byType(Scrollable))
+          .last;
+      for (var i = 0; i < lessons.length; i++) {
+        final tile = find.descendant(of: sheet, matching: find.text('Lesson $i'));
+        await tester.scrollUntilVisible(tile, 60, scrollable: sheetList);
+        expect(tile, findsOneWidget);
+      }
+    });
   });
 }

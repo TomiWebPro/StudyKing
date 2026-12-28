@@ -80,6 +80,24 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+/// Records the hours the UI hands to plan generation so a test can prove
+/// the over-cap warning never falls through to a generation call.
+class _RecordingPlannerService extends _FakePlannerService {
+  final List<int> syllabusHours = [];
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlanFromSyllabus({
+    required List<SyllabusGoal> syllabusGoals,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+    String? existingPlanId,
+  }) async {
+    syllabusHours.add(hoursValue);
+    return Result.success(null);
+  }
+}
+
 class _TopicList extends TopicRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -365,6 +383,70 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('over-cap multi-syllabus hours warn without generating',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 2400);
+      addTearDown(tester.view.reset);
+      final service = _RecordingPlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [
+            Subject(
+              id: 's1',
+              name: 'Algebra',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+            Subject(
+              id: 's2',
+              name: 'Biology',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+          ],
+          topics: _TopicList(),
+          plannerService: service,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Several subjects'));
+      await tester.pumpAndSettle();
+
+      Future<void> addEntryWith(
+          String subject, String days, String hours) async {
+        await tester.ensureVisible(find.text('Add Course/Subject'));
+        await tester.tap(find.text('Add Course/Subject'));
+        await tester.pumpAndSettle();
+        final dropdowns = find.byType(DropdownButtonFormField<String>);
+        await tester.tap(dropdowns.last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(subject).last);
+        await tester.pumpAndSettle();
+        final numeric = find.byWidgetPredicate(
+          (w) => w is TextField && w.keyboardType == TextInputType.number,
+        );
+        await tester.enterText(
+            numeric.at(numeric.evaluate().length - 2), days);
+        await tester.enterText(
+            numeric.at(numeric.evaluate().length - 1), hours);
+        await tester.pumpAndSettle();
+      }
+
+      // 13h + 12h = 25h summed, over the 24h daily cap.
+      await addEntryWith('Algebra', '10', '13');
+      await addEntryWith('Biology', '10', '12');
+
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('exceed the 24 hour limit'), findsOneWidget);
+      expect(service.syllabusHours, isEmpty);
     });
 
     testWidgets('rejects plan lengths above the cap, accepts the boundary', (

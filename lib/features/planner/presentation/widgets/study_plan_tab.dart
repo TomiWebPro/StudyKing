@@ -208,7 +208,12 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
             content: Text(l10nGen.planHoursExceedsDailyCap(overallHours, 24)),
           ),
         );
-      } else if (!await _confirmWorkloadFeasibility(
+        // Match the single-subject path (:195-207) and adjustPace /
+        // updateSyllabusGoalHours, which all reject >24h: generating here
+        // would persist a daily target the rest of the planner refuses.
+        return;
+      }
+      if (!await _confirmWorkloadFeasibility(
         totalTopics: totalTopics,
         targetDays: dims.days.clamp(1, 365),
         hoursPerDay: overallHours,

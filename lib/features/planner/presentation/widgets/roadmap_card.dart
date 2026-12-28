@@ -1,4 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -9,10 +14,12 @@ import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'milestone_timeline.dart';
 
-class RoadmapCard extends StatefulWidget {
+class RoadmapCard extends ConsumerStatefulWidget {
   final RoadmapModel roadmap;
   final DateTime? asOf;
   final Future<void> Function(
@@ -33,20 +40,85 @@ class RoadmapCard extends StatefulWidget {
   });
 
   @override
-  State<RoadmapCard> createState() => _RoadmapCardState();
+  ConsumerState<RoadmapCard> createState() => _RoadmapCardState();
 }
 
-class _RoadmapCardState extends State<RoadmapCard> {
+class _RoadmapCardState extends ConsumerState<RoadmapCard> {
   /// Milestone ids with a toggle call in flight (#2301): their checkbox is
   /// disabled so a tap cannot send the same intent twice, and it shows the
   /// optimistic value below instead of the not-yet-persisted one.
   final Set<String> _pendingMilestoneIds = {};
   final Map<String, bool> _optimisticValues = {};
 
+  static final Logger _logger = const Logger('RoadmapCard');
+
+  /// Topic id -> title, resolved from the topic repository. Milestones only
+  /// persist topic ids, so the card must resolve them before display.
+  final Map<String, String> _topicTitles = {};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadTopicTitles());
+  }
+
+  @override
+  void didUpdateWidget(RoadmapCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldIds = oldWidget.roadmap.milestones
+        .expand((m) => m.topicsCovered)
+        .toSet();
+    final newIds = widget.roadmap.milestones
+        .expand((m) => m.topicsCovered)
+        .toSet();
+    if (!setEquals(oldIds, newIds)) unawaited(_loadTopicTitles());
+  }
+
+  Future<void> _loadTopicTitles() async {
+    final ids = widget.roadmap.milestones
+        .expand((m) => m.topicsCovered)
+        .toSet();
+    if (ids.isEmpty) return;
+    // A card embedded outside a ProviderScope (previews, isolated tests)
+    // has no repository to resolve through: keep the raw ids.
+    TopicRepository repo;
+    try {
+      repo = ref.read(topicRepositoryProvider);
+    } on StateError catch (e) {
+      _logger.w('No topic repository available for roadmap titles', e);
+      return;
+    }
+    final initResult = await repo.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Failed to open topic repository for roadmap titles',
+        initResult.error,
+      );
+      return;
+    }
+    final allResult = await repo.getAll();
+    if (allResult.isFailure) {
+      _logger.w('Failed to load topics for roadmap titles', allResult.error);
+      return;
+    }
+    if (!mounted) return;
+    final titles = <String, String>{
+      for (final topic in allResult.data ?? [])
+        if (ids.contains(topic.id)) topic.id: topic.title,
+    };
+    setState(() {
+      _topicTitles
+        ..clear()
+        ..addAll(titles);
+    });
+  }
+
   String _formatTopicNames(List<String> topicIds, AppLocalizations l10n) {
     if (topicIds.isEmpty) return '';
-    if (topicIds.length <= 2) return topicIds.join(', ');
-    return '${topicIds.take(2).join(', ')}${l10n.andMoreCount(topicIds.length - 2)}';
+    // Unknown ids fall back to the raw id rather than disappearing.
+    final names = topicIds.map((id) => _topicTitles[id] ?? id).toList();
+    if (names.length <= 2) return names.join(', ');
+    return '${names.take(2).join(', ')}${l10n.andMoreCount(names.length - 2)}';
   }
 
   Future<void> _toggleMilestone(MilestoneModel milestone, bool value) async {
@@ -69,6 +141,10 @@ class _RoadmapCardState extends State<RoadmapCard> {
 
   @override
   Widget build(BuildContext context) {
+    final roadmap = widget.roadmap;
+    final onToggleMilestone = widget.onToggleMilestone;
+    final onEdit = widget.onEdit;
+    final onDelete = widget.onDelete;
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final completedMilestones = widget.roadmap.milestones
