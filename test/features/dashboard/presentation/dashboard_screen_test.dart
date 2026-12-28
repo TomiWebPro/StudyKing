@@ -39,7 +39,9 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, spacedRepetitionServiceProvider, readinessScorerProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart'
-    show questionRepositoryProvider;
+    show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/core/data/enums.dart';
@@ -278,6 +280,27 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+/// Returns an empty source list on the first read and one source afterwards,
+/// simulating a source upload followed by pull-to-refresh.
+class _RefreshableSourceRepository extends SourceRepository {
+  int calls = 0;
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    calls++;
+    return Result.success(calls <= 1
+        ? const []
+        : [
+            Source(
+              id: 'src-1',
+              title: 'Uploaded material',
+              type: SourceType.pdf,
+              studentId: studentId,
+            ),
+          ]);
+  }
+}
+
 class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   _FakeDashboardSpacedRepetitionService()
       : super(
@@ -470,6 +493,8 @@ Widget _buildTestApp(
   QuestionRepository? questionRepo,
   SessionRepository? sessionRepo,
   Future<void>? dashboardReady,
+  Future<void> Function(Ref)? dashboardInit,
+  SourceRepository? sourceRepo,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   StateProvider<List<SyllabusBreakdown>>? breakdownState,
@@ -487,10 +512,12 @@ Widget _buildTestApp(
       ),
       if (refreshOverrides.isEmpty)
         dashboardInitProvider.overrideWith(
-          (ref) => dashboardReady ?? Future.value(),
+          (ref) => dashboardInit?.call(ref) ?? dashboardReady ?? Future.value(),
         ),
       ...refreshOverrides,
       plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      if (sourceRepo != null)
+        sourceRepositoryProvider.overrideWithValue(sourceRepo),
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
@@ -1904,6 +1931,52 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(RefreshIndicator), findsOneWidget);
+      });
+
+      testWidgets('pull-to-refresh reloads the source count', (tester) async {
+        final sourceRepo = _RefreshableSourceRepository();
+        var initBuilds = 0;
+
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: FakeTopicRepository(),
+          sourceRepo: sourceRepo,
+          // Stub the unrelated refresh-wait providers (same set as the
+          // sibling #353 refresh test): their real implementations await
+          // Hive boxes this harness never opens, so the refresh future
+          // would never complete. The real source-count provider and the
+          // counting init below are what this test exercises (#2632).
+          refreshOverrides: [
+            dashboardInitProvider.overrideWith((_) async {
+              initBuilds++;
+            }),
+            dashboardUpcomingLessonsProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardWeakTopicsProvider('student-1')
+                .overrideWith((_) async => const []),
+            flashcardDueCountProvider.overrideWith((_) async => 0),
+            lessonsNeedingReviewProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardLastFocusSessionProvider('student-1')
+                .overrideWith((_) async => null),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No sources available'), findsOneWidget);
+
+        await tester.fling(
+          find.byType(SingleChildScrollView).first,
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(initBuilds, greaterThan(1));
+        expect(find.text('1 source'), findsOneWidget);
       });
     });
 

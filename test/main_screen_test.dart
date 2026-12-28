@@ -450,9 +450,15 @@ Widget _buildTestApp({
   Locale? locale = const Locale('en'),
   String? fixedStudentId = 'test-student',
   void Function()? onStudentIdProviderRead,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
+      // The checklist awaits dashboardInitProvider (#2632); the real init
+      // opens Hive boxes whose IO never completes under fake async.
+      // Tests may replace it via extraOverrides.
+      dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ...extraOverrides,
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
       if (studentIdService != null) ...[
@@ -949,7 +955,11 @@ void main() {
     testWidgets('checklist Start Practicing switches to the Practice tab', (
       tester,
     ) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        // The checklist awaits dashboardInitProvider (#2632); stub it so the
+        // widget test does not open real Hive boxes.
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
 
       final startPracticing = find.text('Start Practicing');
@@ -1013,7 +1023,9 @@ void main() {
       tester.view.physicalSize = const Size(375, 800);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
 
       await tester.tap(find.byTooltip('More options'));
@@ -1035,7 +1047,9 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 800);
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();

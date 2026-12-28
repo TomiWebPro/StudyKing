@@ -354,8 +354,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // Decide completion from that day's mean score through the
       // canonical aggregation, not from whichever record happens to
       // come first (#522).
-      final scoresByDay =
-          PlanAdherenceRepository.meanAdherenceByDay(records);
+      // Off-plan rows carry no adherence (#2629).
+      final scoresByDay = PlanAdherenceRepository.meanAdherenceByDay(
+          records.where((m) => m.countsTowardAdherence));
       final annotatedPlans = plan.dailyPlans.map((day) {
         final isCompleted = PlanAdherenceRepository.isDayCompleted(
             scoresByDay[day.date.dateOnly]);
