@@ -793,7 +793,8 @@ void main() {
       expect(recorder.recordedConfidences, [1, 3]);
     });
 
-    testWidgets('avoids setState after dispose when popped while recordAttempt is in flight', (tester) async {      final gate = Completer<void>();
+    testWidgets('avoids setState after dispose when popped while recordAttempt is in flight', (tester) async {
+      final gate = Completer<void>();
       final recorder = _FakeMasteryRecorder()..recordAttemptGate = gate;
       final questions = [
         typedQuestion(id: 'q1'),

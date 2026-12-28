@@ -54,7 +54,8 @@ void main() {
       final recorded = <String>[];
       var badgeChecks = 0;
       final effects = FocusCompletionEffects(
-        timerService: timer,
+        addOnSessionComplete: timer.addOnSessionComplete,
+        removeOnSessionComplete: timer.removeOnSessionComplete,
         recordAdherence: (session) async => recorded.add(session.id),
         checkBadges: () async => badgeChecks++,
       );
@@ -79,7 +80,8 @@ void main() {
       final timer = _FakeStudyTimerService();
       var badgeChecks = 0;
       final effects = FocusCompletionEffects(
-        timerService: timer,
+        addOnSessionComplete: timer.addOnSessionComplete,
+        removeOnSessionComplete: timer.removeOnSessionComplete,
         recordAdherence: (_) async => throw Exception('adherence failed'),
         checkBadges: () async => badgeChecks++,
       );
@@ -95,7 +97,8 @@ void main() {
       final timer = _FakeStudyTimerService();
       var badgeChecks = 0;
       final effects = FocusCompletionEffects(
-        timerService: timer,
+        addOnSessionComplete: timer.addOnSessionComplete,
+        removeOnSessionComplete: timer.removeOnSessionComplete,
         recordAdherence: (_) async {},
         checkBadges: () async => badgeChecks++,
       );

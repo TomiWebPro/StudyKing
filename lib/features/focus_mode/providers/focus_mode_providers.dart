@@ -88,8 +88,10 @@ final focusCountdownProvider = Provider<Countdown>((ref) {
 /// still records plan adherence and checks badges. Each completed session is
 /// handled exactly once by [FocusCompletionEffects].
 final focusCompletionEffectsProvider = Provider<FocusCompletionEffects>((ref) {
+  final timerService = ref.watch(studyTimerServiceProvider);
   final effects = FocusCompletionEffects(
-    timerService: ref.watch(studyTimerServiceProvider),
+    addOnSessionComplete: timerService.addOnSessionComplete,
+    removeOnSessionComplete: timerService.removeOnSessionComplete,
     recordAdherence: (session) => _recordFocusAdherence(ref, session),
     checkBadges: () => _checkFocusBadges(ref),
   );
