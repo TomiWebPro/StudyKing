@@ -3171,7 +3171,7 @@ void main() {
         expect(record.cost, greaterThan(0.0));
       });
 
-      test('Ollama stream parses done token counts and records cost', () async {
+      test('Ollama stream parses done token counts and records no cost', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async {
           return http.Response(
@@ -3198,7 +3198,7 @@ void main() {
 
         final task = taskManager.tasks.first;
         expect(task.tokensUsed, 13);
-        expect(task.estimatedCost, greaterThan(0.0));
+        expect(task.estimatedCost, 0.0);
       });
 
       test('falls back to chars/4 estimate when no usage payload is present', () async {

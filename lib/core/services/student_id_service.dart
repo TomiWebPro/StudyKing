@@ -53,7 +53,7 @@ class StudentIdService {
       () async => _activeBox ?? await HiveInitializer.box<dynamic>(_boxName),
       context: 'StudentIdService.init',
     );
-    if (opened.isFailure) return Result.failure(opened.error);
+    if (opened.isFailure) return Result.propagate(opened);
     final box = _box = opened.data!;
     final pending = _writing[box];
     if (pending != null) return pending;

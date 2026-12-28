@@ -695,6 +695,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
+          studentIdValueProvider.overrideWithValue('u1'),
           flashcardRepoProvider.overrideWithValue(
             _FakeFlashcardRepository([
               _flashcard('fc1', 'Capital of France?', 'Paris'),

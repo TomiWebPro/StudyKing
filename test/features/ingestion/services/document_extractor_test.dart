@@ -3587,6 +3587,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');

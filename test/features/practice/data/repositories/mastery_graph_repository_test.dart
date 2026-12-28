@@ -752,7 +752,7 @@ void main() {
       final result = await repository.init();
 
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('question_evaluations'));
+      expect(result.failure?.technicalDetail, contains('question_evaluations'));
     });
   });
 }

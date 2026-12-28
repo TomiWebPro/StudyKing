@@ -178,6 +178,9 @@ class FakeNotificationService extends NotificationService {
   bool failInit = false;
 
   @override
+  Future<Result<void>> cancelAll() async => Result.success(null);
+
+  @override
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
     if (failInit) return Result.failure('Simulated init failure');
     return Result.success(null);
@@ -544,8 +547,8 @@ Widget buildSettingsScreen({
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
       if (sourceRepository != null)
         sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
-      if (notificationService != null)
-        notificationServiceProvider.overrideWith((ref) => notificationService),
+      notificationServiceProvider
+          .overrideWith((ref) => notificationService ?? FakeNotificationService()),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],

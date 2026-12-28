@@ -361,9 +361,9 @@ void main() {
         rawContent: 'https://www.youtube.com/shorts/abc123',
       ));
 
-      // The transcript path converges on youtube_no_transcript; the download
-      // path would have returned pipeline_no_handler (no ASR/LLM configured).
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      // The transcript path ran (every endpoint 404s); the download path
+      // would have returned pipeline_no_handler (no ASR/LLM configured).
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 

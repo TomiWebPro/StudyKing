@@ -246,8 +246,11 @@ class SessionRepository extends Repository<Session> {
     DateTime now,
   ) {
     if (s.status == SessionStatus.inProgress && s.endTime == null) {
-      final studiedMs =
+      var studiedMs =
           _liveSessions[s.id]?.elapsedMsAt(now) ?? s.actualDurationMs;
+      // The timer stops at the planned duration (#3483).
+      final plannedMs = s.plannedDuration?.inMilliseconds;
+      if (plannedMs != null && studiedMs > plannedMs) studiedMs = plannedMs;
       s = s.copyWith(
         endTime: s.startTime.add(Duration(milliseconds: studiedMs)),
         actualDurationMs: studiedMs,

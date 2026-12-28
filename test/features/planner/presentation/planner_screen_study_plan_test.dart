@@ -9,6 +9,21 @@ import 'package:studyking/core/errors/result.dart';
 import 'planner_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
+/// Confirms the workload warning when the requested plan triggers it.
+Future<void> acceptFeasibilityWarning(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    final anyway = find.text('Generate anyway');
+    if (anyway.evaluate().isNotEmpty) {
+      await tester.tap(anyway);
+      await tester.pump();
+      return;
+    }
+    // Generation already started, so no warning is coming.
+    if (find.byType(LinearProgressIndicator).evaluate().isNotEmpty) return;
+  }
+}
+
 void main() {
   group('PlannerScreen - Study Plan tab', () {
     testWidgets('renders title and form fields', (tester) async {
@@ -57,6 +72,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       // Since the field-level validation rework, invalid inputs are marked
@@ -133,6 +149,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -174,6 +191,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       // The loaded plan's stats stay on screen while the next plan runs.
@@ -206,6 +224,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -237,6 +256,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       expect(
@@ -280,6 +300,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       final generatingButton = tester.widget<FilledButton>(
@@ -318,6 +339,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       expect(find.text('Generating...'), findsOneWidget);
@@ -432,6 +454,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -453,6 +476,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter 1 to 24 hours'), findsOneWidget);
@@ -474,6 +498,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -494,6 +519,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -624,6 +650,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);

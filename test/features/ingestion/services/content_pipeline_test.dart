@@ -2336,6 +2336,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
 
       expect(saved.isSuccess, isTrue, reason: saved.error);
@@ -2394,6 +2395,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
       expect(first.isSuccess, isTrue, reason: first.error);
       // Only a completed source blocks re-upload (#343).
@@ -2407,6 +2409,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
 
       // Deterministic durable name keeps duplicate detection working.

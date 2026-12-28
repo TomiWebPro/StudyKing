@@ -585,8 +585,7 @@ void main() {
       );
 
       test('caps a running timer session at its planned duration (#3483)', () async {
-        // A killed focus session keeps counting as wall clock until it is
-        // finalized; the timer would have stopped at the planned duration,
+        // The timer would have stopped at the planned duration,
         // so counting past it made today's total drop on finalization.
         final repoWithClock = InMemorySessionRepository(
           clock: _FakeClock(DateTime(2024, 6, 15, 15, 0)),
@@ -599,8 +598,7 @@ void main() {
           actualDurationMs: 0,
           status: SessionStatus.inProgress,
         ));
-        // This process started the session at 16:00 and is still running it.
-        repoWithClock.registerLiveSession('running', at: DateTime(2024, 6, 15, 16, 0));
+        repoWithClock.registerLiveSession('killed', at: DateTime(2024, 6, 15, 13, 0));
 
         final result = await repoWithClock.getTodayDurationMs('stu1');
 
@@ -622,6 +620,8 @@ void main() {
           actualDurationMs: 0,
           status: SessionStatus.inProgress,
         ));
+        // This process started the session at 16:00 and is still running it.
+        eveningRepo.registerLiveSession('running', at: DateTime(2024, 6, 15, 16, 0));
 
         final result = await eveningRepo.getTodayDurationMs('stu1');
 

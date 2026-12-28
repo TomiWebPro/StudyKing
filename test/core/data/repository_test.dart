@@ -205,7 +205,7 @@ void main() {
       final repo = _TestRepository();
       final result = await repo.ensureOpen();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('no box name'));
+      expect(result.failure?.technicalDetail, contains('no box name'));
       expect(repo.isOpen, isFalse);
     });
 
@@ -215,7 +215,7 @@ void main() {
       final repo = _TestRepository(boxName: HiveBoxNames.sources);
       final result = await repo.ensureOpen();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('HiveError'));
+      expect(result.failure?.technicalDetail, contains('HiveError'));
       expect(repo.isOpen, isFalse);
     });
   });

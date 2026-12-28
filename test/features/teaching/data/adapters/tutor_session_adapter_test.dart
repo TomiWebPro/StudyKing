@@ -257,9 +257,9 @@ void main() {
       final writeCache = <int, dynamic>{};
       adapter.write(TestBinaryWriter(writeCache), session);
 
-      // The frame covers exactly fields 0..19, matching the annotated
+      // The frame covers exactly fields 0..20, matching the annotated
       // schema on TutorSession.
-      expect(writeCache[0], 20);
+      expect(writeCache[0], 21);
       expect(writeCache[_fieldSlot(writeCache, 18)], isTrue);
       expect(writeCache[_fieldSlot(writeCache, 19)], isTrue);
     });

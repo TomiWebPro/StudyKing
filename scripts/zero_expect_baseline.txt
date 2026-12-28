@@ -7,7 +7,6 @@ test/core/data/repositories/engagement_nudge_repository_test.dart::does nothing 
 test/core/data/repositories/topic_repository_test.dart::delete from empty storage does not throw
 test/core/data/repositories/topic_repository_test.dart::delete non-existent does not throw
 test/core/data/repository_test.dart::delete is idempotent
-test/core/services/conversation_memory_test.dart::does not persist when repository is null
 test/core/services/voice_service_test.dart::multiple dispose calls do not throw
 test/core/utils/logger_test.dart::log methods do not throw
 test/core/utils/logger_test.dart::log methods do not throw when verbose
@@ -18,13 +17,6 @@ test/features/ingestion/data/repositories/source_repository_test.dart::does noth
 test/features/llm_tasks/presentation/llm_task_manager_screen_test.dart::no crash when task changes after widget removed from tree
 test/features/llm_tasks/services/llm_task_service_test.dart::listeners can be added and removed
 test/features/mentor/presentation/mentor_screen_golden_test.dart::mentor retry colors in $label at ${size.width}px
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::at_risk mastery read failure is not "no at-risk questions"
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::at_risk question read failure is not "no matching questions"
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::exam question read failure is not "no questions available"
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::spaced_repetition read failure is not an empty success
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::topic_focus question read failure is not "no questions"
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::weak_areas mastery read failure is not "no weak areas"
-test/features/mentor/services/tools/create_practice_session_tool_test.dart::weak_areas question read failure is not "no questions"
 test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN collapsed
 test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN expanded
 test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow ES collapsed

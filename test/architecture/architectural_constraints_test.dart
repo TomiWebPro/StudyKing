@@ -362,10 +362,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Feature-to-feature import violations (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Feature-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -476,10 +475,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Core-to-feature import violations (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Core-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -793,10 +791,9 @@ void main() {
           fail('No nullable service fields found under $libDir; '
               'the force-unwrap guard would be vacuous');
         }
-        if (violations.isNotEmpty) {
-          fail('Force-unwraps on nullable service fields '
+        expect(violations, isEmpty,
+            reason: 'Force-unwraps on nullable service fields '
               '(${violations.length}):\n${violations.join('\n')}');
-        }
       });
     });
 
@@ -1179,10 +1176,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Raw throw violations in services/repositories (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -1471,10 +1467,9 @@ void main() {
           fail('No *_test.dart files found under ${testDir.path}; '
               'the hashCode guard would be vacuous');
         }
-        if (violations.isNotEmpty) {
-          fail('Tautological hashCode assertions (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Tautological hashCode assertions (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('seeded tautology fixture fails detection', () {
@@ -1869,11 +1864,10 @@ final afterCheck =
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('New StudentIdService.shared call sites (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'New StudentIdService.shared call sites (${violations.length}):\n'
                '${violations.join('\n')}\n'
                'Pass the studentId explicitly or use studentIdServiceProvider.');
-        }
       });
     });
 
@@ -1925,11 +1919,10 @@ final afterCheck =
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Repository reads collapse a failure into a default '
+        expect(violations, isEmpty,
+            reason: 'Repository reads collapse a failure into a default '
               '(${violations.length}). Propagate Result.failure instead:\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('no isFailure branch that returns a default value', () {
@@ -1949,11 +1942,10 @@ final afterCheck =
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('A failed repository read is reported as a successful default '
+        expect(violations, isEmpty,
+            reason: 'A failed repository read is reported as a successful default '
               '(${violations.length}). Return the failure instead:\n'
               '${violations.join('\n')}');
-        }
       });
     });
   });

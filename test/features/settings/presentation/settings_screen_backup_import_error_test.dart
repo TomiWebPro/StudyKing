@@ -127,22 +127,18 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Import Backup'));
       await tester.pumpAndSettle();
-
-      expect(backup.passwords, [null, 'secret']);
     }
 
     testWidgets('legacy passwordRequired sentinel', (tester) async {
-      await expectPromptAndRetry(
-        tester,
-        _PasswordRequiredBackupService(structured: false),
-      );
+      final backup = _PasswordRequiredBackupService(structured: false);
+      await expectPromptAndRetry(tester, backup);
+      expect(backup.passwords, [null, 'secret']);
     });
 
     testWidgets('structured backupPasswordRequired failure', (tester) async {
-      await expectPromptAndRetry(
-        tester,
-        _PasswordRequiredBackupService(structured: true),
-      );
+      final backup = _PasswordRequiredBackupService(structured: true);
+      await expectPromptAndRetry(tester, backup);
+      expect(backup.passwords, [null, 'secret']);
     });
   });
 }

@@ -17,6 +17,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import 'package:studyking/features/planner/providers/plan_completion.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/redistribution_window.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -323,7 +324,7 @@ class MentorContextBuilder {
       // Remaining workload: how much planned work is still ahead. Lets the
       // mentor reason about whether the student is on pace instead of only
       // seeing the day number. LLM-facing: invariant English per AGENTS.md.
-      final remaining = _remainingWorkload(plan);
+      final remaining = _remainingWorkload(plan, await _completedDays(plan));
       if (remaining != null) {
         buffer.writeln(
           '$bullet Remaining workload: '
@@ -942,15 +943,32 @@ class MentorContextBuilder {
     }
   }
 
-  /// Remaining planned workload from today onwards: minutes on non-rest days, the number of such days, and the average per day.
+  /// Plan days whose adherence records meet their targets. A failed read
+  /// counts nothing as completed.
+  Future<Set<DateTime>> _completedDays(PersonalLearningPlan plan) async {
+    final records = await _plannerService.getAdherenceRecords();
+    if (records.isFailure) {
+      _logger.w('Failed to read adherence records: ${records.error}');
+      return const {};
+    }
+    return completedPlanDays(
+      records: records.data!.where((m) => m.countsTowardAdherence),
+      planDays: plan.dailyPlans,
+    );
+  }
+
+  /// Remaining planned workload from today onwards: minutes on open, non-rest days, the number of such days, and the average per day.
   /// Returns null when nothing remains or the plan has no future days.
   ({int minutes, int days, double minutesPerDay})? _remainingWorkload(
     PersonalLearningPlan plan,
+    Set<DateTime> completedDays,
   ) {
     final today = DateTime.now().dateOnly;
     final remainingDays = plan.dailyPlans
         .where((d) =>
-            !d.isRestDay && !d.date.dateOnly.isBefore(today))
+            !d.isRestDay &&
+            !completedDays.contains(d.date.dateOnly) &&
+            !d.date.dateOnly.isBefore(today))
         .toList();
     if (remainingDays.isEmpty) return null;
     final minutes =

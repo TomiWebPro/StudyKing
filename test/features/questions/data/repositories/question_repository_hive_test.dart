@@ -79,7 +79,7 @@ void main() {
       final repo = _FailingOpenBoxQuestionRepository();
       final result = await repo.init();
       expect(result.isFailure, isTrue);
-      expect(result.failure?.technicalDetail, contains('Failed to open box'));
+      expect(result.error, contains('Failed to open box'));
     });
 
     test('can create and retrieve after init', () async {

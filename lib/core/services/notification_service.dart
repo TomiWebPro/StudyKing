@@ -221,11 +221,6 @@ class NotificationService {
         initSettings,
         onDidReceiveNotificationResponse: _onNotificationResponse,
       );
-      if (initialized == false) {
-        _logger.w('Notification plugin initialization failed');
-        throw StateError('Notification plugin initialization failed');
-      }
-
       // On iOS/Darwin `initialize` returns the notification authorization
       // grant: an explicit `false` means the student denied permission, so
       // reporting success here would leave every reminder silently dead
@@ -233,9 +228,15 @@ class NotificationService {
       // platforms that expose no permission result and still counts as
       // success. `_initialized` stays false on denial so a later init retries
       // after the student re-enables notifications in system settings.
+      // Elsewhere `false` means the plugin itself did not start.
       if (initialized == false) {
-        _logger.w('Notification permission denied by the system');
-        return Result.failure('notification permission denied');
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS) {
+          _logger.w('Notification permission denied by the system');
+          return Result.failure('notification permission denied');
+        }
+        _logger.w('Notification plugin initialization failed');
+        throw StateError('Notification plugin initialization failed');
       }
 
       await _createNotificationChannels();

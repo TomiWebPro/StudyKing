@@ -1,3 +1,4 @@
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -180,6 +181,12 @@ class _FakePlannerService extends PlannerService {
   /// Number of plan reads issued through [loadExistingPlan], so tests can
   /// assert one read per context build (#1340).
   int planReads = 0;
+
+  List<PlanAdherenceModel> adherenceRecords = [];
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(adherenceRecords);
 
   _FakePlannerService({
     PlanAdherenceOrchestrator? planOrchestrator,
@@ -724,6 +731,18 @@ void main() {
           ),
           recommendations: const [],
         ));
+        planner.adherenceRecords = [
+          PlanAdherenceModel(
+            id: 'done-today',
+            studentId: 'test-student',
+            date: now,
+            adherenceScore: 1.0,
+            plannedQuestions: 10,
+            actualQuestions: 10,
+            plannedMinutes: 30,
+            actualMinutes: 30,
+          ),
+        ];
 
         final builder = _createBuilder(plannerService: planner);
         final result = await builder.buildContextPrompt();
