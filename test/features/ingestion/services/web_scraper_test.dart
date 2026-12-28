@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -318,6 +319,30 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.content, contains('café naïve'));
+    });
+
+    test('a header charset wins over the meta declaration (#2338)',
+        () async {
+      // Declares ISO-8859-1 in the meta tag but the header says UTF-8 and
+      // the bytes really are UTF-8: the header must win.
+      const body = '<html><head><meta charset="iso-8859-1"></head>'
+          '<body><p>caf\u00e9 served here readable page content.</p>'
+          '</body></html>';
+      final client = MockClient((_) async => bytesResponse(
+            utf8.encode(body),
+            contentType: 'text/html; charset=utf-8',
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.content, contains('caf\u00e9'));
+      expect(result.data!.content, isNot(contains('\uFFFD')));
     });
 
     test('a non-ASCII byte in a us-ascii page does not fail the fetch',

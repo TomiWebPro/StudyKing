@@ -2377,6 +2377,26 @@ class DocumentExtractor {
     return buffer.toString();
   }
 
+  /// Joins the non-empty text of [elements] with [separator] (a space by
+  /// default).
+  ///
+  /// The paragraph text writers add no trailing separator of their own (the
+  /// newline is added only by the paragraph-level writers), so writing
+  /// several paragraphs back to back glued words together (#2332).
+  static String _joinParagraphTexts(
+    Iterable<XmlElement> elements,
+    String Function(XmlElement) textOf, {
+    String separator = ' ',
+  }) {
+    final parts = <String>[];
+    for (final element in elements) {
+      final text = textOf(element);
+      if (text.trim().isEmpty) continue;
+      parts.add(text);
+    }
+    return parts.join(separator);
+  }
+
   void _extractDocxParagraph(
     Archive archive,
     XmlElement paragraph,
@@ -2443,16 +2463,30 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     final cellText = StringBuffer();
+    var hasContent = false;
 
     void writeNode(XmlNode node) {
       if (node is! XmlElement) return;
       switch (node.name.local) {
         case 'tbl':
-          cellText.write(
-            _extractDocxTable(node, archive, figures, seenImagePaths),
-          );
+          final nested =
+              _extractDocxTable(node, archive, figures, seenImagePaths);
+          if (nested.trim().isNotEmpty) {
+            // #2332: keep a word boundary between a nested table and the
+            // paragraph text around it.
+            if (hasContent) cellText.write(' ');
+            cellText.write(nested);
+            hasContent = true;
+          }
         case 'p':
-          cellText.write(_docxParagraphText(node));
+          final paraText = _docxParagraphText(node);
+          if (paraText.trim().isNotEmpty) {
+            // #2332: paragraph writers add no separator, so join cell
+            // paragraphs explicitly instead of gluing FirstSecond.
+            if (hasContent) cellText.write(' ');
+            cellText.write(paraText);
+            hasContent = true;
+          }
           _collectDocxParagraphFigures(
             archive,
             node,
@@ -2692,18 +2726,24 @@ class DocumentExtractor {
         final id = int.tryParse(idStr);
         if (id == null || id < 1) continue;
 
-        final text = StringBuffer();
-        for (final paragraph in fn.findAllElements('w:p')) {
-          text.write(_docxParagraphText(paragraph));
-        }
+        // Multi-paragraph footnotes must keep their paragraph boundary
+        // (#2332); a newline keeps each paragraph readable on its own line.
+        final text = _joinParagraphTexts(
+          fn.findAllElements('w:p'),
+          _docxParagraphText,
+          separator: '\n',
+        );
         if (text.isEmpty) {
+          final fallback = StringBuffer();
           for (final t in fn.findAllElements('w:t')) {
-            text.write(t.innerText);
+            fallback.write(t.innerText);
           }
+          if (fallback.isNotEmpty) {
+            notes[id] = fallback.toString();
+          }
+          continue;
         }
-        if (text.isNotEmpty) {
-          notes[id] = text.toString();
-        }
+        notes[id] = text;
       }
     } catch (e) {
       _logger.w('Failed to extract DOCX $label: $e');
@@ -3645,14 +3685,27 @@ class DocumentExtractor {
   /// row/cell searches.
   String _odtCellText(XmlElement cell, _OdtExpansionBudget budget) {
     final cellText = StringBuffer();
+    var hasContent = false;
 
     void writeNode(XmlNode node) {
       if (node is! XmlElement) return;
       switch (node.name.local) {
         case 'table':
-          cellText.write(_extractOdtTable(node, budget));
+          final nested = _extractOdtTable(node, budget);
+          if (nested.trim().isNotEmpty) {
+            // #2332: word boundary around a nested table, as in DOCX cells.
+            if (hasContent) cellText.write(' ');
+            cellText.write(nested);
+            hasContent = true;
+          }
         case 'p':
-          cellText.write(_odtParagraphText(node, budget));
+          final paraText = _odtParagraphText(node, budget);
+          if (paraText.trim().isNotEmpty) {
+            // #2332: join cell paragraphs instead of gluing AlphaBeta.
+            if (hasContent) cellText.write(' ');
+            cellText.write(paraText);
+            hasContent = true;
+          }
         default:
           for (final child in node.nodes) {
             writeNode(child);
