@@ -88,8 +88,8 @@ void main() {
     });
 
     test(
-        'honors fast OCR mode: interpretImage does not call the LLM engine '
-        'when no on-device engine is available (#1071)', () async {
+        'fast OCR mode falls back to the LLM when on-device is unavailable '
+        '(#1515)', () async {
       final llm = _FakeLlmService('y = 2x');
       final container = ProviderContainer(overrides: [
         llmServiceProvider.overrideWithValue(llm),
@@ -105,13 +105,13 @@ void main() {
       ]);
       final result = await service.interpretImage(pngBytes);
 
-      // Behavioral assertion: fast mode is on-device only, so with ML Kit
-      // unavailable (non-mobile test host) interpretation fails locally
-      // instead of silently falling back to the LLM engine as hybrid did.
-      expect(llm.callCount, 0,
-          reason: 'fast OCR mode must never invoke the LLM engine');
-      expect(llm.lastImageDataUrl, isNull);
-      expect(result.isFailure, isTrue);
+      // Behavioral assertion: on this non-mobile host ML Kit is unavailable,
+      // so fast mode's documented "fall back to the LLM only when the
+      // on-device engine is unavailable" promise must reach the LLM once
+      // (#1515 supersedes the #1071 no-fallback strictness).
+      expect(llm.callCount, 1);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 'y = 2x');
     });
 
     test('reports failure when the vision model returns empty text', () async {

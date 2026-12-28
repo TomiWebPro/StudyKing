@@ -78,5 +78,74 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(tempDir.listSync(), isEmpty);
     });
+    group('temp image lifecycle (#2320)', () {
+      test('deletes the temp file after a bytes-based call', () async {
+        String? captured;
+        await engine.withInputImage(
+          const OcrImageInput(rawContent: 'raw-image', bytes: [1, 2, 3]),
+          (inputImage) async {
+            captured = inputImage.filePath;
+            expect(captured, isNotNull);
+            expect(
+              File(captured!).existsSync(),
+              isTrue,
+              reason: 'the image must exist while the engine processes it',
+            );
+          },
+        );
+        expect(
+          File(captured!).existsSync(),
+          isFalse,
+          reason: 'the temp file must be deleted after processing',
+        );
+      });
+
+      test('deletes the temp file even when processing throws', () async {
+        String? captured;
+        await expectLater(
+          engine.withInputImage(
+            const OcrImageInput(rawContent: 'raw-image', bytes: [1, 2, 3]),
+            (inputImage) async {
+              captured = inputImage.filePath;
+              throw StateError('recognition blew up');
+            },
+          ),
+          throwsA(isA<StateError>()),
+        );
+        expect(captured, isNotNull);
+        expect(File(captured!).existsSync(), isFalse);
+      });
+
+      test('never deletes a caller-provided file', () async {
+        final dir = Directory.systemTemp.createTempSync('mlkit_ocr_test_');
+        try {
+          final file = File('${dir.path}/student.png');
+          await file.writeAsBytes([9, 8, 7]);
+          await engine.withInputImage(
+            OcrImageInput(rawContent: file.path, filePath: file.path),
+            (_) async {},
+          );
+          expect(
+            file.existsSync(),
+            isTrue,
+            reason: 'the caller owns the file and must keep it',
+          );
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
+      test('two concurrent bytes-based calls use distinct temp files', () async {
+        final paths = <String>[];
+        Future<void> run() => engine.withInputImage(
+          const OcrImageInput(rawContent: 'raw-image', bytes: [1]),
+          (inputImage) async {
+            paths.add(inputImage.filePath!);
+          },
+        );
+        await Future.wait([run(), run()]);
+        expect(paths.toSet(), hasLength(2));
+      });
+    });
   });
 }

@@ -48,7 +48,7 @@ final visionInterpretationServiceProvider =
     preferredModelId: router.resolve(LlmTaskType.transcription),
   );
   final ocrExtractor = OcrExtractor(
-    // Honor the student's OCR mode setting (fast = on-device only) just
+    // Honor the student's OCR mode setting (fast = on-device first) just
     // like the ingestion path does, instead of always defaulting to
     // hybrid and potentially sending the image to the LLM (#1071).
     mode: ref.watch(ocrModeProvider),
@@ -56,10 +56,10 @@ final visionInterpretationServiceProvider =
     modelId: modelId,
     localeName: locale.languageCode,
   );
-  // OcrExtractor.dispose() is currently a no-op (guarded downloads create
-  // and close their client per request and injected clients stay
-  // caller-owned), so this registers uniform cleanup rather than closing a
-  // connection pool (#2636).
+  // OcrExtractor.dispose() closes only a factory-created client it owns;
+  // in production there is none (guarded downloads close their per-request
+  // client), so this registers uniform cleanup rather than closing a
+  // connection pool (#2636, #1603).
   ref.onDispose(ocrExtractor.dispose);
   return VisionInterpretationService(ocrExtractor: ocrExtractor);
 });
