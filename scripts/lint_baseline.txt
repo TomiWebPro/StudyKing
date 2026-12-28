@@ -48,7 +48,7 @@ lib/features/questions/presentation/question_bank_screen.dart 11
 lib/features/questions/presentation/widgets/audio_recording_widget.dart 2
 lib/features/quickguide/presentation/quick_guide_screen.dart 1
 lib/features/quickguide/presentation/widgets/help_dialog.dart 1
-lib/features/quickguide/presentation/widgets/mode_navigation_widget.dart 2
+lib/features/quickguide/presentation/widgets/mode_navigation_widget.dart 1
 lib/features/sessions/presentation/session_history_screen.dart 4
 lib/features/sessions/presentation/session_tracker_screen.dart 2
 lib/features/settings/presentation/api_config_screen.dart 2
