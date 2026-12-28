@@ -571,7 +571,7 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<bool>> markRestDay(
     DateTime date, {
-    required AppLocalizations l10n,
+    AppLocalizations? l10n,
     List<String>? confirmedLessonIds,
   }) async {
     markRestDayCallCount++;

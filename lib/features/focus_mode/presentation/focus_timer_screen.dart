@@ -2520,6 +2520,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   button: true,
                   selected: selected,
                   child: ChoiceChip(
+                    labelStyle: theme.textTheme.labelSmall?.copyWith(
+                      color: selected
+                          ? theme.colorScheme.onSecondaryContainer
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

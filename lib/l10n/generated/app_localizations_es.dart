@@ -8225,6 +8225,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
+  String get notificationActionOpen => 'Abrir';
+
+  @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 
   @override
