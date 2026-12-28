@@ -1171,6 +1171,20 @@ void main() {
         expect(settings.fontSize, equals(22.0));
         expect(settings.totalSessionCount, equals(7));
       });
+
+      test('rejects an out-of-range request timeout without persisting it (#2705)', () async {
+        await repository.updateSettings(const SettingsUpdate(requestTimeoutSeconds: 300));
+
+        final rejected = await repository.updateSettings(
+          const SettingsUpdate(requestTimeoutSeconds: 600),
+        );
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.errorKind, ResultErrorKind.invalidValue);
+
+        // The stored value is untouched: 600 was never written.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.requestTimeoutSeconds, equals(300));
+      });
     });
 
     group('write failure leaves settings and keys consistent', () {

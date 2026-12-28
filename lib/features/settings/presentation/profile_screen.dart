@@ -267,7 +267,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           if (mounted) {
             showAppSnackBar(
               context,
-              l10n.errorSavingProfile(updateResult.error!),
+              l10n.errorSavingProfile(updateResult.error ?? l10n.somethingWentWrong),
               kind: AppSnackBarKind.error,
             );
           }
@@ -301,7 +301,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         if (mounted) {
           showAppSnackBar(
             context,
-            l10n.errorSavingProfile(saveResult.error!),
+            l10n.errorSavingProfile(saveResult.error ?? l10n.somethingWentWrong),
             kind: AppSnackBarKind.error,
           );
         }
