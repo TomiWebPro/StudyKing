@@ -279,13 +279,33 @@ class MentorService {
   }
 
   Future<Result<bool>> hasMeaningfulData() async {
-    final result = await Result.capture(() async {
-      final subjectsResult = await _database.subjectRepository.getAll();
-      final hasSubjects = subjectsResult.data != null && subjectsResult.data!.isNotEmpty;
-      final statsResult = await _progressTracker.getOverallStats(_studentId);
-      final stats = statsResult.data ?? <String, dynamic>{};
-      final attempts = stats['totalAttempts'] as int? ?? 0;
+    // A failed read is NOT an empty account (#549): returning success(false)
+    // would route an existing student to onboarding just because Hive failed.
+    // Propagate the failure instead; the caller treats an unknown verdict as
+    // "has data" (`?? true`) and stays on the normal mentor path.
+    final subjectsResult = await _database.subjectRepository.getAll();
+    if (subjectsResult.isFailure) {
+      _logger.w(
+        'Failed to read subjects for hasMeaningfulData: ${subjectsResult.error}',
+      );
+      return Result.failure(
+        subjectsResult.error,
+        errorKind: subjectsResult.errorKind,
+      );
+    }
+    final statsResult = await _progressTracker.getOverallStats(_studentId);
+    if (statsResult.isFailure) {
+      _logger.w(
+        'Failed to read progress stats for hasMeaningfulData: '
+        '${statsResult.error}',
+      );
+      return Result.failure(statsResult.error, errorKind: statsResult.errorKind);
+    }
 
+    final hasSubjects = subjectsResult.data?.isNotEmpty ?? false;
+    final attempts = statsResult.data?['totalAttempts'] as int? ?? 0;
+
+    return Result.capture(() async {
       // Vision Next-Term §3.1 (scenario_new_user_learn_chemistry): a student
       // who has uploaded a syllabus or other materials but not yet created
       // subjects must NOT be routed to the empty-start path. The source
@@ -301,8 +321,8 @@ class MentorService {
 
       return attempts > 0 || hasSubjects || hasMaterials;
     }, context: 'hasMeaningfulData');
-    return result;
   }
+
 
   Future<List<String>> _expandSearch(String message) async {
     final result = await _llmService.chat(
@@ -620,10 +640,18 @@ class MentorService {
         )
         .toList();
 
+    final topicChoicesResult = await loadTopicChoices();
+    if (topicChoicesResult.isFailure) {
+      _logger.w(
+        'Failed to load topic choices for planning intent resolution: '
+        '${topicChoicesResult.error}',
+      );
+    }
+
     final result = await _planningIntentResolver.resolve(
       message: originalMessage,
       candidates: candidates,
-      topicCandidates: (await loadTopicChoices()).data ?? const [],
+      topicCandidates: topicChoicesResult.data ?? const [],
     );
     if (result.isFailure) {
       // No structured decision (no API key, LLM failure, unparseable
