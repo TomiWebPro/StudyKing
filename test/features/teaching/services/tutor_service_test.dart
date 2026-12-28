@@ -420,6 +420,7 @@ class FailingMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     return Result.failure('Simulated attempt write failure');
   }

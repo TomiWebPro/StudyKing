@@ -124,6 +124,7 @@ class _PartialMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     return Result.failure(
