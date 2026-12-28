@@ -19,6 +19,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -110,6 +111,8 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  PageMetadata fetchAndScrapeMetadata = const PageMetadata();
+  PageMetadata? lastPageMetadata;
   bool? lastGenerateSlideDecks;
   bool? lastSyllabusMode;
   bool fetchAndScrapeReturnsSuccess = true;
@@ -127,6 +130,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -137,6 +141,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     lastStudentId = studentId;
     return Result.success(Source(
       id: 'src_test',
@@ -161,6 +166,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -187,6 +193,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     lastStudentId = studentId;
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
@@ -198,12 +205,14 @@ class _FakeContentPipeline extends ContentPipeline {
   }
 
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     fetchAndScrapeUrlCalled = true;
     lastFetchUrl = url;
     if (fetchAndScrapeReturnsSuccess) {
-      return Result.success(
-          fetchAndScrapeContent ?? 'Fetched content for $url');
+      return Result.success(ScrapedPage(
+        content: fetchAndScrapeContent ?? 'Fetched content for $url',
+        metadata: fetchAndScrapeMetadata,
+      ));
     } else {
       return Result.failure('Server error');
     }
@@ -222,6 +231,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -240,6 +250,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -278,6 +289,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -297,6 +309,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -354,6 +367,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -394,6 +408,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -420,6 +435,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -488,6 +504,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -520,7 +537,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
 
 class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
   }
 }
@@ -528,10 +545,10 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
 /// Pipeline fake whose URL fetch stays in flight until the test completes it,
 /// so a response can arrive after the student changed the input (#2235).
 class _PendingFetchPipeline extends _FakeContentPipeline {
-  final pending = Completer<Result<String>>();
+  final pending = Completer<Result<ScrapedPage>>();
 
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) {
     fetchAndScrapeUrlCalled = true;
     lastFetchUrl = url;
     return pending.future;
@@ -1626,6 +1643,49 @@ void main() {
         expect(pipeline.lastFetchUrl, 'https://example.com/notes');
       });
 
+      testWidgets(
+          'prefills the title from scraped metadata and passes it to the pipeline',
+          (tester) async {
+        final pipeline = _FakeContentPipeline()
+          ..fetchAndScrapeMetadata = const PageMetadata(
+            title: 'Scraped page title',
+            canonicalUrl: 'https://example.com/notes',
+          );
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await enterTextInLastField(tester, 'https://example.com/notes');
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // The required title is prefilled from the page's own metadata.
+        expect(
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller!
+              .text,
+          'Scraped page title',
+        );
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastPageMetadata, isNotNull);
+        expect(
+          pipeline.lastPageMetadata!.canonicalUrl,
+          'https://example.com/notes',
+        );
+      });
+
       testWidgets('shows success snackbar after successful URL fetch',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -1764,7 +1824,8 @@ void main() {
         await enterTextInLastField(tester, 'typed while fetching');
 
         // The slow response now arrives: it must not clobber the typed text.
-        pipeline.pending.complete(Result.success('Fetched content'));
+        pipeline.pending.complete(Result.success(ScrapedPage(
+          content: 'Fetched content', metadata: const PageMetadata())));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
@@ -1791,7 +1852,8 @@ void main() {
             find.widgetWithText(TextButton, 'Fetch & Scrape'));
         expect(fetchButton().onPressed, isNull);
 
-        pipeline.pending.complete(Result.success('Fetched content'));
+        pipeline.pending.complete(Result.success(ScrapedPage(
+          content: 'Fetched content', metadata: const PageMetadata())));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 

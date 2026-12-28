@@ -913,6 +913,65 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('retries a transient failure of the consolidation call (#2482)',
+        () async {
+      // Two chunk summaries succeed; the consolidation call fails once
+      // with a transient error and must be retried like the per-chunk calls.
+      final fake = _ScriptedLlmService([
+        Result.success('summary one'),
+        Result.success('summary two'),
+        Result.failure('429 rate limited'),
+        Result.success('consolidated'),
+      ]);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 2,
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.generateConsolidatedSummary(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'one'),
+          SourceChunk(chunkIndex: 1, text: 'two'),
+        ],
+        modelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 'consolidated');
+      // 2 chunk summaries + 1 failed consolidation + 1 retried consolidation.
+      expect(fake.chatCallCount, 4);
+    });
+
+    test('does not call the LLM for consolidation after cancel (#2482)',
+        () async {
+      late ChunkedContentProcessor processor;
+      final fake = _ScriptedLlmService(
+        [Result.success('one'), Result.success('two')],
+        onCall: (callCount) {
+          if (callCount == 2) processor.cancel();
+        },
+      );
+      processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.generateConsolidatedSummary(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'one'),
+          SourceChunk(chunkIndex: 1, text: 'two'),
+        ],
+        modelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      // Only the two per-chunk summaries ran; the consolidation call did not.
+      expect(fake.chatCallCount, 2);
+    });
+
     test('returns success with empty string for empty chunks', () async {
       final processor = ChunkedContentProcessor(
         llmService: FakeLlmService('summary'),
@@ -1358,9 +1417,10 @@ class _FailingLlmService extends LlmService {
 /// per attempt (#2233).
 class _ScriptedLlmService extends LlmService {
   final List<Result<String>> results;
+  final void Function(int callCount)? onCall;
   int chatCallCount = 0;
 
-  _ScriptedLlmService(this.results)
+  _ScriptedLlmService(this.results, {this.onCall})
       : super(config: const LlmConfiguration(
           provider: LlmProvider.ollama,
           apiKey: 'k',
@@ -1384,6 +1444,7 @@ class _ScriptedLlmService extends LlmService {
     final index =
         chatCallCount < results.length ? chatCallCount : results.length - 1;
     chatCallCount++;
+    onCall?.call(chatCallCount);
     return results[index];
   }
 }
