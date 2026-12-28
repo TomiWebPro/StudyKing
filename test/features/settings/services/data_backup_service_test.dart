@@ -237,6 +237,60 @@ class _FailingReadService extends DataBackupService {
   }
 }
 
+/// Wraps a real [RestoreTarget] and simulates a concurrent async writer: once
+/// the restore has written, an extra key exists in the box that is not part
+/// of the backup. Later writes (rollback) do not re-add it.
+class _ConcurrentWriterRestoreTarget implements RestoreTarget {
+  _ConcurrentWriterRestoreTarget(this.inner);
+
+  final RestoreTarget inner;
+  bool _injected = false;
+
+  static const concurrentKey = 'concurrent-write';
+  static const concurrentValue = 'written-while-restoring';
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    await inner.writeAll(records);
+    if (_injected) return;
+    _injected = true;
+    // Another async writer (auto-backup, usage meter, ...) lands mid-restore.
+    await inner.writeAll({concurrentKey: concurrentValue});
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+/// Restore service whose [concurrentBox] receives a concurrent write while the
+/// restore is in flight and whose [failBox] (when set) fails its write.
+class _ConcurrentAndFailingRestoreService extends DataBackupService {
+  _ConcurrentAndFailingRestoreService({
+    required this.concurrentBox,
+    this.failBox,
+  });
+
+  final String concurrentBox;
+  final String? failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    if (name == failBox) return _ThrowingRestoreTarget(target);
+    if (name == concurrentBox) return _ConcurrentWriterRestoreTarget(target);
+    return target;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // Expected plugin: path_provider ^2.0 (channel: plugins.flutter.io/path_provider)
@@ -1040,6 +1094,34 @@ void main() {
         () async {
           final file = await writeSkbak(
             legacyCbc({'version': 3, 'boxes': <String, dynamic>{}}, 'secret'),
+          );
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+
+          expect(restored.error, DataBackupService.decryptionFailed);
+        },
+      );
+      test('refuses a legacy payload without exportedAt (#1428)', () async {
+        final file = await writeSkbak(
+          legacyCbc({'version': 2, 'boxes': <String, dynamic>{}}, 'secret'),
+        );
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: 'secret',
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
+      });
+
+      test(
+        'refuses a legacy payload whose boxes are not record lists (#1428)',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc(envelope({'sessions': 'not-a-record-list'}), 'secret'),
           );
 
           final restored = await service.restoreData(
@@ -2812,6 +2894,130 @@ void main() {
           expect(metrics.values.single.studentId, 'stu1');
         });
       });
+    });
+
+    group('concurrent writes and duplicate keys (#1483, #1485)', () {
+      test('keeps a record written concurrently during a successful overwrite '
+          'restore (#1483)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('existing', 'old');
+
+        final concurrent = _ConcurrentAndFailingRestoreService(
+          concurrentBox: HiveBoxNames.sessions,
+        );
+        final result = await concurrent.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'existing', '_backupValue': 'restored'},
+              {'_backupKey': 'fresh', '_backupValue': 'fresh-value'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+
+        expect(result.error, isNull);
+        expect(sessions.get('existing'), 'restored');
+        expect(sessions.get('fresh'), 'fresh-value');
+        expect(
+          sessions.get(_ConcurrentWriterRestoreTarget.concurrentKey),
+          _ConcurrentWriterRestoreTarget.concurrentValue,
+          reason: 'a concurrent write must not be treated as stale',
+        );
+      });
+
+      test('keeps a record written concurrently when a restore fails and '
+          'rolls back (#1483)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        await sessions.put('existing', 'original-session');
+        await planContext.put('student-1', 'original-plan');
+
+        final failing = _ConcurrentAndFailingRestoreService(
+          concurrentBox: HiveBoxNames.sessions,
+          failBox: HiveBoxNames.planContext,
+        );
+        final result = await failing.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'existing', '_backupValue': 'new-session'},
+              {'_backupKey': 'added', '_backupValue': 'added-session'},
+            ],
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'student-1', '_backupValue': 'new-plan'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(sessions.get('existing'), 'original-session');
+        expect(sessions.containsKey('added'), isFalse);
+        expect(
+          sessions.get(_ConcurrentWriterRestoreTarget.concurrentKey),
+          _ConcurrentWriterRestoreTarget.concurrentValue,
+          reason: 'rollback must not delete a concurrent write',
+        );
+        expect(planContext.get('student-1'), 'original-plan');
+      });
+
+      test('merge restore skips a duplicate derived key (#1485)', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-first'},
+              {'_backupKey': 'old-student', '_backupValue': 'plan-second'},
+            ],
+          },
+          merge: true,
+          deserialize: (_, record) => record,
+          studentIdRemap: (
+            previousId: 'old-student',
+            currentId: 'current-student',
+          ),
+        );
+
+        expect(result.error, isNull);
+        expect(result.data!.appliedRecords, 1);
+        expect(result.data!.skippedRecords, 1);
+        expect(planContext.get('current-student'), 'plan-first');
+        expect(planContext.length, 1);
+      });
+
+      test(
+        'overwrite restore still reports a duplicate derived key (#1485)',
+        () async {
+          final planContext = await Hive.openBox<String>(
+            HiveBoxNames.planContext,
+          );
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.planContext: [
+                {'_backupKey': 'old-student', '_backupValue': 'plan-first'},
+                {'_backupKey': 'old-student', '_backupValue': 'plan-second'},
+              ],
+            },
+            merge: false,
+            deserialize: (_, record) => record,
+            studentIdRemap: (
+              previousId: 'old-student',
+              currentId: 'current-student',
+            ),
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('Duplicate backup key'));
+          expect(planContext.isEmpty, isTrue);
+        },
+      );
     });
 
     group('clearStudyData', () {

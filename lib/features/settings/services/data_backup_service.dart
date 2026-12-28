@@ -622,6 +622,18 @@ class DataBackupService {
               boxSkipped++;
               continue;
             }
+            // Two records of the same backup collapse to one storage key
+            // (e.g. planContext is always re-keyed to the current student).
+            // Merge keeps the first and skips the second; overwrite treats
+            // the ambiguous input as a failure (#1485).
+            if (merge) {
+              _logger.w(
+                'Skipping duplicate backup key in ${entry.key} ($key)',
+              );
+              skippedRecords++;
+              boxSkipped++;
+              continue;
+            }
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
           if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
@@ -1408,14 +1420,19 @@ class DataBackupService {
   /// `lastAutoBackupDate`, ...), and restore is defined to merge onto the
   /// current settings (see [decodeSettingsRecord]) instead of resetting them
   /// (#3485).
+  ///
+  /// Stale keys are computed from the snapshot taken before the writes, never
+  /// from a post-write read: a record another async writer added while the
+  /// restore was in flight is not part of the backup and must not be deleted
+  /// as stale (#1483).
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
   }) async {
-    final failure = await runAtomicBoxBatch([
-      for (final write in writes)
-        AtomicBoxStep(write.boxName, write.target, () =>
-            write.target.writeAll(write.records)),
+    final before = <String, Map<dynamic, dynamic>>{
+      for (final write in writes) write.boxName: write.target.readAll(),
+    };
+    final staleByBox = <String, List<dynamic>>{
       if (!merge)
         for (final write in writes)
           // The settings box merges onto current device-local preferences
@@ -1424,13 +1441,28 @@ class DataBackupService {
           // replace (#4053).
           if (write.boxName != HiveBoxNames.settings &&
               !write.preserveExisting)
-            AtomicBoxStep(write.boxName, write.target, () async {
-              final current = write.target.readAll();
-              final stale = current.keys
-                  .where((key) => !write.records.containsKey(key))
-                  .toList();
-              if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-            }),
+            write.boxName: before[write.boxName]!
+                .keys
+                .where((key) => !write.records.containsKey(key))
+                .toList(),
+    };
+    final failure = await runAtomicBoxBatch([
+      for (final write in writes)
+        AtomicBoxStep(
+          write.boxName,
+          write.target,
+          () => write.target.writeAll(write.records),
+          writtenKeys: write.records.keys.toSet(),
+        ),
+      if (!merge)
+        for (final write in writes)
+          if ((staleByBox[write.boxName] ?? const []).isNotEmpty)
+            AtomicBoxStep(
+              write.boxName,
+              write.target,
+              () => write.target.deleteKeys(staleByBox[write.boxName]!),
+              writtenKeys: staleByBox[write.boxName]!.toSet(),
+            ),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
   }
@@ -2089,6 +2121,20 @@ class DataBackupService {
     );
   }
 
+  /// Decrypts a pre-SKB3 backup: AES-256-CBC with a key derived from the
+  /// first 32 hex chars of `sha256(password)` and the file's first 16 bytes
+  /// as IV.
+  ///
+  /// This format has no MAC, so a corrupt or tampered file cannot be
+  /// distinguished from a genuine one. It is kept only as a migration path
+  /// (#1428): [restoreData] refuses its output unless it matches
+  /// [_isLegacyBackupEnvelope], and a successful restore logs that the backup
+  /// should be re-exported in the authenticated format.
+  ///
+  /// Removal plan: delete this method and the legacy fallback in
+  /// [restoreData] once backups written before SKB3 are no longer expected;
+  /// the envelope check above is the guard that keeps the path from accepting
+  /// arbitrary unauthenticated ciphertext until then.
   static Uint8List _decryptLegacyData(Uint8List data, String password) {
     if (data.length < 16) {
       throw ArgumentError('Encrypted data too short');
@@ -2114,11 +2160,20 @@ class DataBackupService {
       data['boxes'] is Map<String, dynamic>;
 
   /// Shape of legacy exports written before the SKB magic existed: version 1
-  /// (plain) or 2 (compressed) with a boxes map. Anything else after a CBC
-  /// decrypt means the password was wrong or the ciphertext is corrupt.
-  static bool _isLegacyBackupEnvelope(Map<String, dynamic> data) =>
-      const [1, 2].contains(data['version']) &&
-      data['boxes'] is Map<String, dynamic>;
+  /// (plain) or 2 (compressed) — the only versions the CBC format ever
+  /// wrote — a string `exportedAt` and a `boxes` map whose values are lists
+  /// of records. Anything else after a CBC decrypt means the password was
+  /// wrong or the ciphertext is corrupt (#1428).
+  static bool _isLegacyBackupEnvelope(Map<String, dynamic> data) {
+    if (!const [1, 2].contains(data['version'])) return false;
+    if (data['exportedAt'] is! String) return false;
+    final boxes = data['boxes'];
+    if (boxes is! Map<String, dynamic>) return false;
+    return boxes.values.every(
+      (records) =>
+          records is List && records.every((record) => record is Map),
+    );
+  }
 
   Future<Result<String>> exportSingleBox({
     required String boxName,
@@ -2261,8 +2316,17 @@ class DataBackupService {
               );
             }
             if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
+              _logger.w(
+                'Refusing legacy CBC backup: payload does not match the '
+                'documented version 1/2 envelope with a boxes map (#1428)',
+              );
               return Result.failure(decryptionFailed);
             }
+            _logger.w(
+              'Restoring a legacy unauthenticated AES-CBC backup from '
+              '$filePath; re-export it as an authenticated encrypted backup '
+              '(see the removal plan in DataBackupService._decryptLegacyData)',
+            );
             data = legacy;
           }
         }
