@@ -19,7 +19,6 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/result_extensions.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';

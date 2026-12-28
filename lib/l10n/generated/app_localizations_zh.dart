@@ -2453,6 +2453,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get suggestedPromptMath => '帮我解数学题';
 
   @override
+  String get quickGuideReplyNotSaved =>
+      'The reply couldn\'t be saved to the conversation memory, so it may be missing after you reopen the app.';
+
+  @override
   String get quickGuideHelpContent =>
       '快速指南是你的 AI 学习助手。你可以：\n\n• 询问任何科目的问题\n• 请它讲解概念\n• 在做练习题时求助\n\n输入问题，点按发送即可！';
 
