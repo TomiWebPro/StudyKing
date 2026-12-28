@@ -45,7 +45,6 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -283,7 +282,6 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
       : super(
           questionRepo: _FakeDashboardQuestionRepo(),
           attemptRepo: _FakeDashboardAttemptRepo(),
-          srEngine: _FakeDashboardSpacedRepetitionEngine(),
         );
 
   @override
@@ -337,23 +335,6 @@ class _FakeReadinessScorer extends ReadinessScorer {
 class _FakeDashboardAttemptRepo extends AttemptRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
-}
-
-class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-    Duration? minInterval,
-    Duration? maxInterval,
-  }) {
-    return SM2Result(
-      nextReview: DateTime.now(),
-      updatedData: currentData ?? const QuestionSRData(),
-    );
-  }
 }
 
 class _FakeDashboardSubjectRepo extends SubjectRepository {

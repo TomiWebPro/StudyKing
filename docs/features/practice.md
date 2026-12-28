@@ -23,21 +23,20 @@ Manages a practice session timer and auto-save:
 - `startTimer()` — Start session timer with periodic elapsed time notification via `elapsedNotifier`
 - `cancelTimer()` — Stop the timer
 - `autoSaveSession(questionsAnswered, correctAnswers)` — Save a session record to `SessionRepository`
-- `updateNextReview(questionId, isCorrect)` — *(Deprecated)* Use `MasteryRecorder.recordAttempt` instead
 
 ### SpacedRepetitionService / SpacedRepetitionEngine
 
 The spaced repetition system (SM-2 inspired):
 
 - **Engine:** `SpacedRepetitionEngine` implements the SM-2 algorithm with `scheduleReview()`, `migrateFromLegacy()`, `computeRecallProbability()`, `mapConfidenceToGrade()`
-- **Service:** `SpacedRepetitionService` manages scheduling, due items, and review prompts:
+- **Service:** `SpacedRepetitionService` provides due-item reads and review prompts:
   - `getQuestionsDueForReview(asOf?)` — Get questions due based on next_review date
   - `isQuestionDueForReview(question, asOf?)` — Check if a specific question is due
   - `getQuestionsDue(asOf?)` — Same as above with error handling for closed box
-  - `updateNextReviewDate(questionId, masteryLevel)` — Update next review using SM-2
   - `getPracticeQuestions(subjectId)` — Get all practice questions for a subject
   - `getTopicTimeDue(topicId)` — Get all questions for a topic
   - `getSubjectDueCount(subjectId)` — Count due questions for a subject
+- **Single SM-2 writer:** `MasteryRecorder.recordAttempt` is the only path that schedules reviews; it updates `Question.nextReview`/`srDataJson` and `QuestionMasteryState` together.
 - **Factors:** Question difficulty, student confidence (mapped to SM-2 grade), previous performance, time since last review
 - **Output:** Recommended review intervals, next review dates, serialized SM-2 state (`QuestionSRData`)
 
