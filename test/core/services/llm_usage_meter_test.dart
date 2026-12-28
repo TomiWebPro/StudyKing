@@ -229,6 +229,62 @@ void main() {
       expect(meter.getRecords(), isEmpty);
     });
 
+    test('local provider usage meters free but counts tokens (#2424)', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      final record = meter.recordUsage(
+        id: 'local1',
+        feature: 'chat',
+        modelId: 'llama3.2',
+        inputTokens: 100,
+        outputTokens: 50,
+        provider: 'ollama',
+      );
+      expect(record.cost, 0.0);
+      expect(meter.getTotalCost(), 0.0);
+      expect(meter.getTotalTokens(), 150);
+    });
+
+    test('sentinel registered price cannot poison totals (#2422/#2424)', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      TokenPricingConfig.registerModelPricing(
+        'sentinel-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: -1),
+      );
+      final record = meter.recordUsage(
+        id: 'sent1',
+        feature: 'chat',
+        modelId: 'sentinel-model',
+        inputTokens: 1000,
+        outputTokens: 500,
+      );
+      expect(record.cost.isFinite, isTrue);
+      expect(record.cost, greaterThanOrEqualTo(0.0));
+      expect(meter.getTotalCost(), greaterThanOrEqualTo(0.0));
+    });
+
+    test('local model without provider is free, with hosted provider bills',
+        () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      TokenPricingConfig.registerLocalModel('shared-model');
+      final local = meter.recordUsage(
+        id: 'shared-local',
+        feature: 'chat',
+        modelId: 'shared-model',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      final hosted = meter.recordUsage(
+        id: 'shared-hosted',
+        feature: 'chat',
+        modelId: 'shared-model',
+        inputTokens: 100,
+        outputTokens: 50,
+        provider: 'openRouter',
+      );
+      expect(local.cost, 0.0);
+      expect(hosted.cost, greaterThan(0.0));
+    });
+
     test('init skips a corrupt record and keeps the valid one', () async {
       final box = Hive.box(HiveBoxNames.llmUsageRecords);
       await box.put('good', {

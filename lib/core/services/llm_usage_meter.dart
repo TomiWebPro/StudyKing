@@ -672,6 +672,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     bool success = true,
     String? taskType,
     String? sessionId,
+    String? provider,
     DateTime? timestamp,
   }) {
     // Normalize to UTC (#2215) so bucketing, ordering and persistence all
@@ -684,13 +685,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     final input = inputTokens < 0 ? 0 : inputTokens;
     final output = outputTokens < 0 ? 0 : outputTokens;
     final cached = cachedInputTokens.clamp(0, input);
-    final cost = TokenPricingConfig.costForModel(
+    final rawCost = TokenPricingConfig.costForModel(
       modelId,
       recordedAt,
       inputTokens: input,
       outputTokens: output,
       cachedInputTokens: cached,
+      provider: provider,
     );
+    // A sentinel/NaN price must never reach the permanent aggregates
+    // (#2422/#2424); registration already rejects these, this is the guard.
+    final cost = rawCost.isFinite && rawCost >= 0 ? rawCost : 0.0;
     final record = LlmUsageRecord(
       id: id,
       feature: feature,

@@ -155,6 +155,17 @@ void main() {
         expect(cost, closeTo(8 * 1 + 5 * 2 + 2 * 3, 1e-12));
       });
 
+      test('local provider costs nothing (#2424)', () {
+        final cost = UsageRecord.calculateTotalCost(
+          10,
+          5,
+          0,
+          modelId: 'llama3.2',
+          provider: 'ollama',
+        );
+        expect(cost, 0.0);
+      });
+
       test('unknown models fall back to the documented default', () {
         final cost = UsageRecord.calculateTotalCost(10, 5, 0, modelId: 'no/such-model');
         expect(cost, const TokenPricingConfig().calculateTotalCost(10, 5, 0));

@@ -2853,6 +2853,47 @@ void main() {
         expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
       });
 
+      test(
+          'an abandoned Ollama stream meters free tokens '
+          'without a listing fetch (#2424)', () async {
+        // Ollama streams newline-delimited JSON instead of SSE.
+        final client = _GatedStreamHttpClient(
+          firstLine: '${jsonEncode({
+                "message": {"content": "Hello"},
+                "done": false
+              })}\n',
+        );
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        await for (final chunk in service.chatStream(
+          message: 'Hi',
+          modelId: 'llama3.2',
+          feature: 'abandon-ollama',
+        )) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        // No Ollama listing ran, so the free rate must come from the
+        // stream's own provider id, not from the global fallback.
+        expect(usageMeter.getRecords(), hasLength(1));
+        final record = usageMeter.getRecords().first;
+        expect(record.outputTokens, greaterThan(0));
+        expect(record.cost, 0);
+      });
+
       group('subscription cancellation (#1414)', () {
         Future<LlmUsageMeter> expectConsumerCancelMeters({
           required LlmProvider provider,

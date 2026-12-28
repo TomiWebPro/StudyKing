@@ -259,6 +259,7 @@ class FakeRecordingUsageMeter extends LlmUsageMeter {
     bool success = true,
     String? taskType,
     String? sessionId,
+    String? provider,
     DateTime? timestamp,
   }) {
     final record = LlmUsageRecord(

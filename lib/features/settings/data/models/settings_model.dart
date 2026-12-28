@@ -54,6 +54,7 @@ class UsageRecord {
       outputTokens,
       cachedTokens,
       modelId: modelId,
+      provider: provider,
       timestamp: timestamp,
     );
 
@@ -80,17 +81,21 @@ class UsageRecord {
     int outputTokens,
     int cachedTokensCost, {
     String modelId = '',
+    String? provider,
     DateTime? timestamp,
   }) {
     // Cached tokens are a subset of the input tokens: bill them at the
     // cached rate and the rest at the input rate, never twice (#1674).
-    return TokenPricingConfig.costForModel(
+    final cost = TokenPricingConfig.costForModel(
       modelId,
       timestamp ?? DateTime.now(),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: cachedTokensCost,
+      provider: provider,
     );
+    // Sentinel/NaN guard, same as the usage meter (#2424).
+    return cost.isFinite && cost >= 0 ? cost : 0.0;
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(
@@ -138,12 +143,14 @@ class LLMSettingsModel extends ChangeNotifier {
   String? get lastCost => _lastCost;
 
   void setModelPricing(String modelId, ModelPrice pricing) {
+    // registerModelPricing ignores sentinel (negative/non-finite) prices,
+    // so a poisoned settings entry keeps fallback pricing instead (#2424).
     TokenPricingConfig.registerModelPricing(
       modelId,
-      (_) => TokenPricingConfig(
-        inputCostPerToken: pricing.inputPrice / 1000000,
-        outputCostPerToken: pricing.outputPrice / 1000000,
-        cachedInputCostPerToken: pricing.cacheReadPrice / 1000000,
+      (_) => TokenPricingConfig.fromPerMillionTokens(
+        inputPrice: pricing.inputPrice,
+        outputPrice: pricing.outputPrice,
+        cachedInputPrice: pricing.cacheReadPrice,
       ),
     );
     _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';

@@ -894,6 +894,7 @@ class LlmService {
           modelId: model,
           inputTokens: inputTokens,
           outputTokens: outputTokens,
+          provider: config.provider.name,
         );
         taskManager!.completeTaskWithTokenSplit(
           taskId,
@@ -2758,6 +2759,7 @@ class LlmService {
             inputTokens: inputTokens,
             outputTokens: outputTokens,
             cachedInputTokens: cachedInputTokens,
+            provider: config.provider.name,
           );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
@@ -2799,6 +2801,7 @@ class LlmService {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: cachedInputTokens,
+      provider: config.provider.name,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2900,6 +2903,7 @@ class LlmService {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: _cachedTokens(usage),
+      provider: config.provider.name,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
