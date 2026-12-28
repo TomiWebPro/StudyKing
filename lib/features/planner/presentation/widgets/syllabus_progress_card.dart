@@ -124,7 +124,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to open topics box for syllabus progress: '
         '${topicInit.error ?? 'unknown error'}',
       );
-      throw StateError(topicInit.error ?? 'Failed to open topics');
+      throw ResultReadError(topicInit.error ?? 'Failed to open topics',
+          errorKind: topicInit.errorKind);
     }
     final topicsResult = await topicRepo.getBySubject(widget.goal.subjectId);
     if (topicsResult.isFailure) {
@@ -148,7 +149,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to open mastery box for syllabus progress: '
         '${masteryInit.error ?? 'unknown error'}',
       );
-      throw StateError(masteryInit.error ?? 'Failed to open mastery');
+      throw ResultReadError(masteryInit.error ?? 'Failed to open mastery',
+          errorKind: masteryInit.errorKind);
     }
     final masteryResult =
         await masteryRepo.getAllMasteryStates(widget.studentId);

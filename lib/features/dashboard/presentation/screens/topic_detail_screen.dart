@@ -12,6 +12,7 @@ import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
@@ -134,7 +135,7 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
         );
         return;
       }
-      final allQuestions = questionsResult.data ?? [];
+      final allQuestions = questionsResult.requireData();
       final topicQuestions =
           allQuestions.where((q) => q.topicId == widget.topicId).toList();
       if (topicQuestions.isEmpty) {

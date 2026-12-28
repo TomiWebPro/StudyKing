@@ -2062,7 +2062,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      final currentStudentId = studentIdResult.data ?? '';
+      final currentStudentId = studentIdResult.requireData();
       if (backupStudentId != null && currentStudentId.isEmpty) {
         _logger.w('Current student id is empty; skipping the student-id remap');
       }

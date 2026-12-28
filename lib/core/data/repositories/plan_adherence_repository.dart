@@ -301,7 +301,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // on one day counting as a single low day, and rest-day records
       // are dropped because a rest day is neutral in the walk
       // (#520/#3372).
-      final dayScores = meanScoreByDay((metricsResult.requireData()
+      final dayScores = meanScoreByDay(metricsResult.requireData()
           .where((m) => !rest.contains(m.date.dateOnly))
           .map((m) => (date: m.date, score: m.adherenceScore)));
       final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),

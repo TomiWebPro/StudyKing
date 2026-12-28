@@ -1,6 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart'
