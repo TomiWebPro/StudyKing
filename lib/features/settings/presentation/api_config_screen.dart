@@ -838,7 +838,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         const SizedBox(height: 4),
         Text(
           description,
-          style: Theme.of(context).textTheme.bodySmall,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontWeight: AppWeight.medium,
+          ),
         ),
       ],
     );
@@ -1024,6 +1027,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   _selectedProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: AppWeight.medium,
                   ),
                 ),
               ],
@@ -1265,6 +1269,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   _selectedBackupProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: AppWeight.medium,
                   ),
                 ),
               ],
