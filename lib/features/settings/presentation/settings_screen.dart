@@ -22,6 +22,7 @@ import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
@@ -328,6 +329,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           questions: settings.totalQuestions,
           time: Duration(milliseconds: settings.totalStudyTimeMs),
         );
+    // Platform capability and the Android 13+ permission state decide
+    // whether the reminder switches can be shown as armed
+    // (#312, #313, #478).
+    final notificationService = ref.watch(notificationServiceProvider);
+    final notificationSupport = notificationService.platformSupport;
+    final notificationsPermission =
+        notificationService.notificationsPermissionGranted;
+    final notificationsAvailable =
+        notificationSupport != NotificationPlatformSupport.unsupported &&
+            notificationsPermission != false;
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -483,12 +494,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ]),
             _section(l10n.notificationPreferences, [
+              // Honest capability state: the toggles below must never show a
+              // reminder as armed when the platform cannot deliver it
+              // (#312, #313, #478).
+              if (notificationSupport ==
+                  NotificationPlatformSupport.unsupported)
+                ListTile(
+                  leading: const Icon(Icons.notifications_off),
+                  title: Text(l10n.notifPlatformUnsupported),
+                )
+              else if (notificationSupport ==
+                  NotificationPlatformSupport.inAppOnly)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(l10n.notifPlatformLimited),
+                ),
+              if (notificationsPermission == false)
+                ListTile(
+                  leading: const Icon(Icons.notifications_paused),
+                  title: Text(l10n.notifPermissionDenied),
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.notifications_active),
                 title: Text(l10n.enableNotifications),
                 subtitle: Text(l10n.enableNotificationAlerts),
-                value: settings.studyRemindersEnabled,
-                onChanged: (value) async {
+                value: settings.studyRemindersEnabled && notificationsAvailable,
+                onChanged: notificationsAvailable
+                    ? (value) async {
                   await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
                   if (!value || !mounted) return;
                   // The toggles only persist a preference; the OS grant is
@@ -504,7 +536,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     );
                   }
                   await _refreshNotificationPermission();
-                },
+                      }
+                    : null,
               ),
               if (_notificationsAllowed == false)
                 ListTile(
@@ -515,7 +548,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   title: Text(l10n.notificationsBlockedBySystem),
                   subtitle: Text(l10n.notificationsBlockedBySystemHint),
                 ),
-              if (settings.studyRemindersEnabled) ...[
+              if (settings.studyRemindersEnabled && notificationsAvailable) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.alarm),
                   title: Text(l10n.dailyReminders),
