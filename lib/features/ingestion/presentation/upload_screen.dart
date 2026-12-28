@@ -998,6 +998,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           generateSlideDecks: _generateSlideDecks,
           generateFlashcards: _generateFlashcards,
           syllabusMode: _isSyllabus,
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
@@ -1042,6 +1045,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: sourceUrl,
           pageMetadata: pageMetadata,
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
         );
         if (!mounted) return;
         if (result.isFailure) {

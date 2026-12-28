@@ -870,6 +870,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
           generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
           syllabusMode: job.syllabusMode,
+          pickedFilePath: job.filePath,
           onProgress: (status, description) {
             if (job.isCancelled) return;
             job.processingStage = status;
@@ -885,6 +886,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
           type: job.sourceType,
           studentId: job.studentId,
           subjectId: job.subjectId,
+          pickedFilePath: job.filePath,
         );
       }
 
