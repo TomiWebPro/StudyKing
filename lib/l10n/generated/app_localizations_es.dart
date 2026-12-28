@@ -6249,6 +6249,32 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta fuente aún no tiene texto extraído, así que no se puede generar una guía de estudio.';
 
   @override
+  String get conceptMapSection => 'Mapa conceptual';
+
+  @override
+  String get noConceptMapYet => 'Aún no hay mapa conceptual.';
+
+  @override
+  String get generateConceptMap => 'Generar mapa conceptual';
+
+  @override
+  String get regenerateConceptMap => 'Regenerar mapa conceptual';
+
+  @override
+  String get conceptMapGenerating => 'Generando mapa conceptual…';
+
+  @override
+  String get conceptMapReady => 'Mapa conceptual listo';
+
+  @override
+  String get conceptMapGenerationFailed =>
+      'No se pudo generar un mapa conceptual. Inténtalo de nuevo.';
+
+  @override
+  String get conceptMapNoContent =>
+      'Esta fuente aún no tiene texto extraído, así que no se puede generar un mapa conceptual.';
+
+  @override
   String get extractedText => 'Texto extraído';
 
   @override
@@ -8173,6 +8199,15 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get bulkQueuePersistenceWarning =>
       'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.';
+
+  @override
+  String get clearFinishedJobs => 'Limpiar terminados';
+
+  @override
+  String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
+
+  @override
+  String get noFilesSelected => 'No se han seleccionado archivos';
 
   @override
   String get removeFile => 'Eliminar';

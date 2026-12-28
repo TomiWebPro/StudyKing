@@ -6206,6 +6206,32 @@ class AppLocalizationsDe extends AppLocalizations {
       'Aus dieser Quelle wurde noch kein Text ausgelesen, deshalb ist keine Lernhilfe möglich.';
 
   @override
+  String get conceptMapSection => 'Concept Map';
+
+  @override
+  String get noConceptMapYet => 'No concept map yet.';
+
+  @override
+  String get generateConceptMap => 'Generate concept map';
+
+  @override
+  String get regenerateConceptMap => 'Regenerate concept map';
+
+  @override
+  String get conceptMapGenerating => 'Generating concept map…';
+
+  @override
+  String get conceptMapReady => 'Concept map ready';
+
+  @override
+  String get conceptMapGenerationFailed =>
+      'Could not generate a concept map. Please try again.';
+
+  @override
+  String get conceptMapNoContent =>
+      'This source has no extracted text yet, so a concept map cannot be generated.';
+
+  @override
   String get extractedText => 'Ausgelesener Text';
 
   @override
@@ -8126,6 +8152,15 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get bulkQueuePersistenceWarning =>
       'Hintergrundaufgaben können gerade nicht gespeichert werden. Wartende Aufgaben gehen bei einem Neustart verloren.';
+
+  @override
+  String get clearFinishedJobs => 'Clear finished';
+
+  @override
+  String get noBackgroundJobs => 'No background jobs in progress';
+
+  @override
+  String get noFilesSelected => 'No files selected';
 
   @override
   String get removeFile => 'Entfernen';

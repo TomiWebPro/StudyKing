@@ -7703,6 +7703,38 @@
   "@studyGuideNoContent": {
     "description": "Guard message when a source has no text to build a study guide from"
   },
+  "conceptMapSection": "Mapa conceptual",
+  "@conceptMapSection": {
+    "description": "Section header for the generated concept map of a source"
+  },
+  "noConceptMapYet": "Aún no hay mapa conceptual.",
+  "@noConceptMapYet": {
+    "description": "Placeholder when a source has no generated concept map"
+  },
+  "generateConceptMap": "Generar mapa conceptual",
+  "@generateConceptMap": {
+    "description": "Button that generates a concept map from the source"
+  },
+  "regenerateConceptMap": "Regenerar mapa conceptual",
+  "@regenerateConceptMap": {
+    "description": "Button that replaces the concept map with a freshly generated one"
+  },
+  "conceptMapGenerating": "Generando mapa conceptual…",
+  "@conceptMapGenerating": {
+    "description": "Progress label while the LLM builds a concept map"
+  },
+  "conceptMapReady": "Mapa conceptual listo",
+  "@conceptMapReady": {
+    "description": "Confirmation when a concept map was generated and saved"
+  },
+  "conceptMapGenerationFailed": "No se pudo generar un mapa conceptual. Inténtalo de nuevo.",
+  "@conceptMapGenerationFailed": {
+    "description": "Error when concept map generation fails"
+  },
+  "conceptMapNoContent": "Esta fuente aún no tiene texto extraído, así que no se puede generar un mapa conceptual.",
+  "@conceptMapNoContent": {
+    "description": "Guard message when a source has no text to build a concept map from"
+  },
   "extractedText": "Texto extraído",
   "@extractedText": {
     "description": "Section header for extracted text"
@@ -10140,6 +10172,18 @@
   "bulkQueuePersistenceWarning": "Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.",
   "@bulkQueuePersistenceWarning": {
     "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
+  "clearFinishedJobs": "Limpiar terminados",
+  "@clearFinishedJobs": {
+    "description": "Button that removes completed, failed and cancelled bulk ingestion jobs from the queue"
+  },
+  "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
+  "@noBackgroundJobs": {
+    "description": "Empty state for the background queue section"
+  },
+  "noFilesSelected": "No se han seleccionado archivos",
+  "@noFilesSelected": {
+    "description": "Placeholder when the file list is empty"
   },
   "removeFile": "Eliminar",
   "@removeFile": {

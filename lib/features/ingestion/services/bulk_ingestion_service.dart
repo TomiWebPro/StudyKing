@@ -331,6 +331,12 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
+  /// Maximum number of finished (completed/failed/cancelled) jobs retained
+  /// in memory and in Hive. Older finished jobs are pruned on init and
+  /// whenever a job finishes, so the queue and its persisted box no longer
+  /// grow without bound across runs (#2239).
+  static const int maxRetainedFinishedJobs = 10;
+
   /// Pre-run token estimates stamped on enqueued `pdf_ingestion` idle
   /// tasks so the executor's prep-budget gate can check the category cap
   /// before work starts (issue #884). The numbers come from the shared
@@ -492,6 +498,9 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     }
     _box = box;
     _loadJobsFromBox();
+    // Bound the restored history before persisting it back (#2239): the box
+    // used to accumulate every finished job from every previous run.
+    _pruneFinishedJobs();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
     // reach disk instead of living only in memory (issue #1899).
@@ -507,6 +516,30 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     _taskHandlersRegistered = true;
     _registerTaskReconstructor();
     _registerTaskCancellationHandler();
+  }
+
+  /// Drops the oldest finished (completed/failed/cancelled) jobs beyond
+  /// [maxRetainedFinishedJobs]. Pending/deferred/running jobs are never
+  /// pruned. Returns true when at least one job was removed.
+  bool _pruneFinishedJobs() {
+    final finished =
+        _jobs.where((j) => !j.isPending && !j.isRunning).toList();
+    if (finished.length <= maxRetainedFinishedJobs) return false;
+    finished.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final excess = finished.length - maxRetainedFinishedJobs;
+    final staleIds = finished.take(excess).map((j) => j.id).toSet();
+    _jobs.removeWhere((j) => staleIds.contains(j.id));
+    return true;
+  }
+
+  /// Removes every finished (completed/failed/cancelled) job from the list
+  /// and from the persisted box, keeping pending/running work (#2239).
+  void clearFinishedJobs() {
+    final before = _jobs.length;
+    _jobs.removeWhere((j) => !j.isPending && !j.isRunning);
+    if (_jobs.length == before) return;
+    notifyListeners();
+    _persistJobs();
   }
 
   void _loadJobsFromBox({bool replace = false}) {
@@ -878,6 +911,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     } finally {
       _runningRunTokens.remove(job.id);
       _runningPipelines.remove(job.id);
+      _pruneFinishedJobs();
       notifyListeners();
       _persistJobs();
     }
@@ -1022,6 +1056,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       // switch it is the resolved pipeline, not the captured one.
       (_runningPipelines[job.id] ?? _pipeline).cancelRun(runToken);
     }
+    _pruneFinishedJobs();
     notifyListeners();
     _persistJobs();
     return Result.success(null);

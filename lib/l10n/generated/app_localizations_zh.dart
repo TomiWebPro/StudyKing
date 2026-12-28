@@ -5911,6 +5911,32 @@ class AppLocalizationsZh extends AppLocalizations {
   String get studyGuideNoContent => '这份资料还没有提取到文本，因此无法生成学习指南。';
 
   @override
+  String get conceptMapSection => 'Concept Map';
+
+  @override
+  String get noConceptMapYet => 'No concept map yet.';
+
+  @override
+  String get generateConceptMap => 'Generate concept map';
+
+  @override
+  String get regenerateConceptMap => 'Regenerate concept map';
+
+  @override
+  String get conceptMapGenerating => 'Generating concept map…';
+
+  @override
+  String get conceptMapReady => 'Concept map ready';
+
+  @override
+  String get conceptMapGenerationFailed =>
+      'Could not generate a concept map. Please try again.';
+
+  @override
+  String get conceptMapNoContent =>
+      'This source has no extracted text yet, so a concept map cannot be generated.';
+
+  @override
   String get extractedText => '提取的文本';
 
   @override
@@ -7717,6 +7743,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bulkQueuePersistenceWarning => '目前无法保存后台任务。重新启动后，排队中的任务会丢失。';
+
+  @override
+  String get clearFinishedJobs => 'Clear finished';
+
+  @override
+  String get noBackgroundJobs => 'No background jobs in progress';
+
+  @override
+  String get noFilesSelected => 'No files selected';
 
   @override
   String get removeFile => '移除';
