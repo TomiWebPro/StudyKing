@@ -263,16 +263,18 @@ class SettingsRepository {
     legacyKeys.forEach((rawKey, typedKey) {
       final value = box.get(rawKey);
       if (map.containsKey(typedKey)) {
-        // Typed value already in the record wins; the raw key is a stale
-        // shadow and is dropped below (#2773).
-        if (value is num) migratedRawKeys.add(rawKey);
+        // Typed value already in the record wins; an SR raw key is a stale
+        // shadow and is dropped below (#2773). Non-SR auxiliary keys
+        // (dailyCapMinutes, autoBackupIntervalDays) stay readable through
+        // readAuxiliaryValue, so they are left in place.
+        if (value is num && rawKey.startsWith('sr')) migratedRawKeys.add(rawKey);
         return;
       }
       if (value is num) {
         map[typedKey] =
             typedKey == 'srMinEaseFactor' ? value.toDouble() : value.toInt();
         migrated = true;
-        migratedRawKeys.add(rawKey);
+        if (rawKey.startsWith('sr')) migratedRawKeys.add(rawKey);
       }
     });
     if (!migrated && migratedRawKeys.isEmpty) return;
@@ -654,15 +656,14 @@ class SettingsRepository {
       );
       await _writeSettings(box, legacy);
       await box.delete('llmProvider');
-      // The typed record now owns the legacy raw SR/focus keys (#2773):
-      // drop them so they cannot shadow the record on a later read.
+      // The typed record now owns the legacy raw SR keys (#2773): drop
+      // them so they cannot shadow the record on a later read. Non-SR
+      // auxiliary keys stay readable through readAuxiliaryValue.
       for (final rawKey in const [
         'srMinIntervalDays',
         'srMaxIntervalDays',
         'srDailyReviewLimit',
         'srMinEaseFactor',
-        'dailyCapMinutes',
-        'autoBackupIntervalDays',
       ]) {
         if (box.containsKey(rawKey)) await box.delete(rawKey);
       }
