@@ -362,6 +362,7 @@ class ExamSessionService {
     QuestionType questionType,
     String userAnswer,
     Markscheme? markscheme, {
+    String? mediaType,
     String? questionText,
     List<String> options = const [],
   }) async {
@@ -394,10 +395,10 @@ class ExamSessionService {
             markscheme: markscheme,
           );
         } else {
-          evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme);
+          evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme, questionText: questionText);
         }
       case QuestionType.fileUpload:
-        evalResult = await _evaluator.evaluateFileUpload(userAnswer, markscheme);
+        evalResult = await _evaluator.evaluateFileUpload(userAnswer, markscheme, mediaType: mediaType, questionText: questionText);
       case QuestionType.audioRecording:
         evalResult = await _evaluator.evaluateAudioRecording(userAnswer, markscheme);
       default:

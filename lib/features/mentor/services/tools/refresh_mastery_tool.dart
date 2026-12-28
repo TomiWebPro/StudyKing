@@ -51,12 +51,9 @@ class RefreshMasteryTool extends PrepTool {
   @override
   Map<String, dynamic> get parameters => {
         'type': 'object',
-        'properties': {
-          'studentId': {
-            'type': 'string',
-            'description': 'Student ID (uses StudentIdService if omitted)',
-          },
-        },
+        // Student scope comes from the session (StudentIdService), never
+        // from LLM-supplied arguments (#2021).
+        'properties': <String, dynamic>{},
         'required': [],
       };
 
@@ -80,17 +77,23 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final explicitStudentId = (args['studentId'] as String? ?? '').trim();
-    var studentId = explicitStudentId;
-    if (studentId.isEmpty) {
-      // A failed/empty student id is an error, never a query id.
-      final (studentId: id, error: readError) = AgentTool.readStudentId(
-        _studentIdService.getStudentId(),
-        tool: name,
+    // `args` is untrusted LLM JSON: an LLM-supplied studentId must never
+    // select whose mastery data is read. Every other student-scoped tool
+    // ignores it and so does this one (#2021).
+    final requestedStudentId = args['studentId'];
+    if (requestedStudentId is String && requestedStudentId.isNotEmpty) {
+      _logger.w(
+        'Ignoring LLM-supplied studentId in refresh_mastery; '
+        'using the session student',
       );
-      if (readError != null) return readError;
-      studentId = id!;
     }
+    // A failed/empty student id is an error, never a query id.
+    final (studentId: id, error: readError) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (readError != null) return readError;
+    final studentId = id!;
 
     // Vision §4.2: consult the preparation budget. Light tasks (no LLM calls)
     // proceed even when a category cap is exhausted — the check is advisory

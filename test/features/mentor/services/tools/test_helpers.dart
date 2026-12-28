@@ -110,6 +110,8 @@ class FakeMasteryGraphService extends MasteryGraphService {
   String? atRiskFailure;
   String? allMasteryFailure;
   String? topicMasteryFailure;
+  final List<String> weakTopicStudentIds = [];
+  final List<String> atRiskStudentIds = [];
   int weakTopicsCallCount = 0;
   int atRiskCallCount = 0;
   int allMasteryCallCount = 0;
@@ -135,6 +137,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String? subjectId,
   }) async {
     weakTopicsCallCount++;
+    weakTopicStudentIds.add(studentId);
     final failure = weakTopicsFailure;
     if (failure != null) return Result.failure(failure);
     if (subjectId == null || subjectId.isEmpty) {
@@ -151,6 +154,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     double threshold = 0.5,
   }) async {
     atRiskCallCount++;
+    atRiskStudentIds.add(studentId);
     final failure = atRiskFailure;
     if (failure != null) return Result.failure(failure);
     return Result.success(atRisk);
