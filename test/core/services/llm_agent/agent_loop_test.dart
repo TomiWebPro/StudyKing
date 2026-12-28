@@ -12,6 +12,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 import '../../../helpers/hive_init_helper.dart';
 
@@ -3015,6 +3016,110 @@ void main() {
           .join();
 
       expect(fakeLlm.cacheableCalls, [false]);
+    });
+  });
+
+  group('AgentLoop localized fallbacks (#408)', () {
+    test('run localizes the empty-reply fallback', () async {
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        l10n: AppLocalizationsEs(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hola',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, AppLocalizationsEs().agentEmptyReply);
+      expect(response.error, 'Empty LLM reply');
+    });
+
+    test('run localizes the LLM failure fallback', () async {
+      final loop = AgentLoop(
+        llmService: _FakeLlmService(const [], failureMessage: 'provider down'),
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        l10n: AppLocalizationsEs(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hola',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, AppLocalizationsEs().agentErrorProcessingRequest);
+      expect(response.error, 'provider down');
+    });
+
+    test('run localizes the unavailable-tool fallback', () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: missing_tool\nARGUMENTS: {}',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        l10n: AppLocalizationsEs(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hola',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(
+        response.content,
+        AppLocalizationsEs().agentToolNotAvailable('missing_tool'),
+      );
+    });
+
+    test('run localizes the prep-deferred message', () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": "math"}',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: IdleExecutor(shouldDeferForQuietHours: (_) => true),
+        l10n: AppLocalizationsEs(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Prepara el material',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.content, AppLocalizationsEs().agentPrepDeferred);
+      expect(response.toolCalls.single.result, AppLocalizationsEs().agentPrepDeferred);
+    });
+
+    test('English defaults are unchanged when no localization is provided', () async {
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, "I didn't receive a response. Please try again.");
     });
   });
 }

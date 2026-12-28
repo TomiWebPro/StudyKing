@@ -10063,5 +10063,14 @@
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
   },
-  "unknownLlmProvider": "El proveedor de IA guardado no se reconoce"
+  "unknownLlmProvider": "El proveedor de IA guardado no se reconoce",
+  "agentErrorProcessingRequest": "Se produjo un error al procesar su solicitud.",
+  "agentToolNotAvailable": "Intenté usar la herramienta \"{toolName}\", pero no está disponible.",
+  "agentIterationLimit": "Me detuve después de {maxIterations} pasos de herramientas sin terminar ({toolCallCount, plural, =1{1 llamada a herramienta} other{{toolCallCount} llamadas a herramientas}} realizadas). Inténtelo de nuevo con una solicitud más sencilla.",
+  "agentErrorDuringProcessing": "Se produjo un error durante el procesamiento.",
+  "agentEmptyReply": "No recibí una respuesta. Inténtelo de nuevo.",
+  "agentPrepDeferred": "Prepararé esto mientras usted está ausente y lo tendré listo antes de su próxima lección.",
+  "agentMalformedReply": "No pude completar su solicitud porque mi respuesta no era válida. Inténtelo de nuevo.",
+  "conversationHistoryTrimmed": "Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA."
+
 }

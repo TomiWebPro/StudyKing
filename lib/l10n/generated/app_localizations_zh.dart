@@ -7791,4 +7791,32 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get unknownLlmProvider => '无法识别已保存的 AI 提供商';
+
+  @override
+  String get agentErrorProcessingRequest => '处理您的请求时遇到错误。';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return '我尝试使用工具\"$toolName\"，但它不可用。';
+  }
+
+  @override
+  String agentIterationLimit(int maxIterations, int toolCallCount) {
+    return '我已在 $maxIterations 个工具步骤后停止，未能完成（已进行 $toolCallCount 次工具调用）。请尝试更简单的请求。';
+  }
+
+  @override
+  String get agentErrorDuringProcessing => '处理时发生错误。';
+
+  @override
+  String get agentEmptyReply => '我没有收到回复。请再试一次。';
+
+  @override
+  String get agentPrepDeferred => '您不在时我会准备这些内容，并在下节课前准备好。';
+
+  @override
+  String get agentMalformedReply => '由于我的回复格式不正确，我无法完成您的请求。请再试一次。';
+
+  @override
+  String get conversationHistoryTrimmed => '对话记录已截断。AI 不再可见较早的消息。';
 }

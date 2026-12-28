@@ -7,6 +7,7 @@ import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart' show PrepBudgetService;
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -206,6 +207,7 @@ class AgentFactory {
     PrepBudgetService? prepBudgetService,
     IdleExecutor? idleExecutor,
     ConfirmationGate? confirmationGate,
+    AppLocalizations? l10n,
   }) {
     final toolRegistry = ToolRegistry();
     if (tools != null) {
@@ -248,6 +250,7 @@ class AgentFactory {
       taskManager: taskManager,
       idleExecutor: executor,
       confirmationGate: confirmationGate,
+      l10n: l10n,
     );
 
     final agent = LlmAgent(
