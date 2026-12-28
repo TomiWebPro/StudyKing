@@ -4280,7 +4280,6 @@
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
   "toggleSlideControls": "Show or hide slide controls",
   "noQuestionsMatchFilters": "No questions match your filters",
-  "voiceListeningFailed": "Failed to start listening",
   "weakTopicAlerts": "Weak topic reminders",
   "weakTopicAlertsDescription": "Nudges about topics where your mastery is low.",
   "milestoneStatusOverdue": "Overdue",
@@ -10358,14 +10357,6 @@
   "clearFinishedJobs": "Clear finished",
   "@clearFinishedJobs": {
     "description": "Button that removes completed, failed and cancelled bulk ingestion jobs from the queue"
-  },
-  "noBackgroundJobs": "No background jobs in progress",
-  "@noBackgroundJobs": {
-    "description": "Empty state for the background queue section"
-  },
-  "noFilesSelected": "No files selected",
-  "@noFilesSelected": {
-    "description": "Placeholder when the file list is empty"
   },
   "removeFile": "Remove",
   "@removeFile": {

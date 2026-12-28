@@ -5632,12 +5632,6 @@ abstract class AppLocalizations {
   /// **'No questions match your filters'**
   String get noQuestionsMatchFilters;
 
-  /// No description provided for @voiceListeningFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Failed to start listening'**
-  String get voiceListeningFailed;
-
   /// No description provided for @weakTopicAlerts.
   ///
   /// In en, this message translates to:
@@ -13096,18 +13090,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clear finished'**
   String get clearFinishedJobs;
-
-  /// Empty state for the background queue section
-  ///
-  /// In en, this message translates to:
-  /// **'No background jobs in progress'**
-  String get noBackgroundJobs;
-
-  /// Placeholder when the file list is empty
-  ///
-  /// In en, this message translates to:
-  /// **'No files selected'**
-  String get noFilesSelected;
 
   /// Tooltip for the remove-file icon in the multi-file list
   ///

@@ -597,7 +597,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final models = List<AiModel>.from(
-        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+        result.data!.where((m) => m.isChatCapable),
       )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       ref.read(availableModelsProvider.notifier).state = models;

@@ -58,6 +58,8 @@ class OnboardingService {
       return Result.failure(completedResult.error,
           errorKind: completedResult.errorKind);
     }
+    // An unset flag reads as null, which is a first launch.
+    final completed = completedResult.data ?? false;
     // A dismissed-forever onboarding is not a first launch either (#1377).
     final dontShowResult = await _storage.getBool(dontShowAgainKey);
     if (dontShowResult.isFailure) {
@@ -66,7 +68,6 @@ class OnboardingService {
       return Result.failure(dontShowResult.error,
           errorKind: dontShowResult.errorKind);
     }
-    final completed = completedResult.data ?? false;
     final dontShow = dontShowResult.data ?? false;
     return Result.success(!completed && !dontShow);
   }

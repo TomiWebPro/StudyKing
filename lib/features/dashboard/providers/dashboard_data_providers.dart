@@ -37,7 +37,8 @@ final _dashboardLogger = const Logger('DashboardDataProviders');
 T _requireData<T>(Result<T> result, String context) {
   if (result.isFailure) {
     _dashboardLogger.w(context, result.error);
-    throw StateError(result.error ?? context);
+    throw ResultReadError(result.error ?? context,
+        errorKind: result.errorKind);
   }
   return result.data as T;
 }
@@ -159,7 +160,8 @@ final dashboardOverallStatsProvider =
   final result = await tracker.getOverallStats(studentId);
   return result.fold<Future<OverallStats?>>(
     (stats) => Future.value(OverallStats.fromMap(stats)),
-    (error) => Future.error(StateError(error)),
+    (error) => Future.error(
+        ResultReadError(error, errorKind: result.errorKind)),
   );
 });
 
@@ -519,7 +521,8 @@ final dashboardLastFocusSessionProvider =
   final result = await repo.getLatest(studentId);
   if (result.isFailure) {
     _dashboardLogger.w('Failed to load last focus session', result.error);
-    throw StateError(result.error ?? 'Failed to load last focus session');
+    throw ResultReadError(result.error ?? 'Failed to load last focus session',
+        errorKind: result.errorKind);
   }
   final latest = result.data!;
   if (latest.isPartial) {
@@ -543,7 +546,8 @@ final dashboardLearningInsightsProvider =
   final result = await analyticsService.getLearningInsights(studentId);
   if (result.isFailure) {
     _dashboardLogger.w('Failed to get learning insights', result.error);
-    throw StateError(result.error ?? 'Failed to get learning insights');
+    throw ResultReadError(result.error ?? 'Failed to get learning insights',
+        errorKind: result.errorKind);
   }
   return result.data;
 });

@@ -14,7 +14,6 @@ lib/core/errors/handlers.dart 1
 lib/core/providers/app_providers.dart 2
 lib/core/providers/idle_executor_providers.dart 1
 lib/core/providers/prep_budget_providers.dart 1
-lib/core/services/engagement_scheduler.dart 2
 lib/core/services/handwriting_recognition_service.dart 2
 lib/core/services/llm_agent/idle_executor.dart 2
 lib/core/services/llm_agent/llm_agent.dart 1
@@ -35,8 +34,6 @@ lib/features/planner/presentation/planner_screen.dart 1
 lib/features/planner/presentation/widgets/catch_up_sheet.dart 1
 lib/features/planner/presentation/widgets/lesson_booking_sheet.dart 5
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
-lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
-lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22

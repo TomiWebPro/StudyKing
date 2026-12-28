@@ -158,7 +158,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
           );
           return;
         }
-        final topics = topicsResult.data ?? [];
+        final topics = topicsResult.data!;
         if (topics.isEmpty) {
           final subjectName =
               entry.selectedSubjectTitle ?? entry.selectedSubjectId!;
@@ -281,7 +281,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
       );
       return;
     }
-    final hasTopics = (topicsResult.data ?? []).isNotEmpty;
+    final hasTopics = topicsResult.data!.isNotEmpty;
     if (!hasTopics) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -308,7 +308,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
     }
 
     if (!await _confirmWorkloadFeasibility(
-      totalTopics: (topicsResult.data ?? []).length,
+      totalTopics: topicsResult.data!.length,
       targetDays: daysValue,
       hoursPerDay: hoursValue,
       l10n: l10nGen,

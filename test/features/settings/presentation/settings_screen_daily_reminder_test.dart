@@ -126,6 +126,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -162,6 +163,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -192,6 +194,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -236,6 +239,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -278,6 +282,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -319,6 +324,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final reminderTimeTile = find.text('Reminder Time');
@@ -432,6 +438,7 @@ void main() {
             dailyReminderHour: 9,
             dailyReminderMinute: 0,
           ),
+          realNotificationService: true,
         );
 
         final toggle = find.text('Daily Reminders');

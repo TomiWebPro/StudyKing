@@ -504,6 +504,7 @@ Widget buildSettingsScreen({
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
   NotificationService? notificationService,
+  bool realNotificationService = false,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -547,8 +548,10 @@ Widget buildSettingsScreen({
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
       if (sourceRepository != null)
         sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
-      notificationServiceProvider
-          .overrideWith((ref) => notificationService ?? FakeNotificationService()),
+      // The real service is opted into by tests that watch its platform channel.
+      if (!realNotificationService)
+        notificationServiceProvider.overrideWith(
+            (ref) => notificationService ?? FakeNotificationService()),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -587,6 +590,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
   NotificationService? notificationService,
+  bool realNotificationService = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -612,6 +616,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     sourceRepository: sourceRepository,
     onboardingService: onboardingService,
     notificationService: notificationService,
+    realNotificationService: realNotificationService,
   ));
   await tester.pumpAndSettle();
 }

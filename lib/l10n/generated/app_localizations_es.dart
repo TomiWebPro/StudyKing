@@ -3441,9 +3441,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Ninguna pregunta coincide con los filtros';
 
   @override
-  String get voiceListeningFailed => 'No se pudo empezar a escuchar';
-
-  @override
   String get weakTopicAlerts => 'Recordatorios de temas débiles';
 
   @override
@@ -8220,12 +8217,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get clearFinishedJobs => 'Limpiar terminados';
-
-  @override
-  String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
-
-  @override
-  String get noFilesSelected => 'No se han seleccionado archivos';
 
   @override
   String get removeFile => 'Eliminar';

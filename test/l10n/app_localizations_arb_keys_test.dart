@@ -1224,7 +1224,6 @@ void main() {
     test('noAnswerProvided', () => expect(l10n.noAnswerProvided, 'No answer provided'));
     test('noAnswersForWeakAreas', () => expect(l10n.noAnswersForWeakAreas, 'Answer a few questions first, then your weak areas can be found.'));
     test('noAtRiskTopics', () => expect(l10n.noAtRiskTopics, 'No at-risk topics. Keep up the good work!'));
-    test('noBackgroundJobs', () => expect(l10n.noBackgroundJobs, 'No background jobs in progress'));
     test('noBadgesYet', () => expect(l10n.noBadgesYet, 'No achievements yet. Keep studying!'));
     test('noChunksAvailable', () => expect(l10n.noChunksAvailable, 'No structured content available for this source'));
     test('noCode', () => expect(l10n.noCode, 'No code'));
@@ -1238,7 +1237,6 @@ void main() {
     test('noExamHistory', () => expect(l10n.noExamHistory, 'No exam history available'));
     test('noExtractedText', () => expect(l10n.noExtractedText, 'No extracted text available'));
     test('noFailedUploads', () => expect(l10n.noFailedUploads, 'No failed uploads'));
-    test('noFilesSelected', () => expect(l10n.noFilesSelected, 'No files selected'));
     test('noLabel', () => expect(l10n.noLabel, 'No'));
     test('noLessonsUsePlanner', () => expect(l10n.noLessonsUsePlanner, 'No lessons - use Planner to generate!'));
     test('noLessonsYet', () => expect(l10n.noLessonsYet, 'No lessons yet'));
@@ -2264,7 +2262,6 @@ void main() {
     test('visualLearnerLabel', () => expect(l10n.visualLearnerLabel, 'Visual Learner'));
     test('voiceInput', () => expect(l10n.voiceInput, 'Voice Input'));
     test('voiceInputNotAvailable', () => expect(l10n.voiceInputNotAvailable, 'Voice input not available'));
-    test('voiceListeningFailed', () => expect(l10n.voiceListeningFailed, 'Failed to start listening'));
     test('voiceListeningHint', () => expect(l10n.voiceListeningHint, 'Listening. Speak now.'));
     test('voiceStartFailed', () => expect(l10n.voiceStartFailed, 'Could not start listening. Please try again.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Weak Areas'));
@@ -3516,7 +3513,6 @@ void main() {
     test('noAnswerProvided', () => expect(l10n.noAnswerProvided, 'No se proporcionó respuesta'));
     test('noAnswersForWeakAreas', () => expect(l10n.noAnswersForWeakAreas, 'Responde primero algunas preguntas para poder encontrar tus puntos débiles.'));
     test('noAtRiskTopics', () => expect(l10n.noAtRiskTopics, 'No hay temas en riesgo. ¡Siga así!'));
-    test('noBackgroundJobs', () => expect(l10n.noBackgroundJobs, 'No hay trabajos en segundo plano en progreso'));
     test('noBadgesYet', () => expect(l10n.noBadgesYet, 'Aún no hay logros. ¡Sigue estudiando!'));
     test('noChunksAvailable', () => expect(l10n.noChunksAvailable, 'No hay contenido estructurado disponible para esta fuente'));
     test('noCode', () => expect(l10n.noCode, 'Sin código'));
@@ -3530,7 +3526,6 @@ void main() {
     test('noExamHistory', () => expect(l10n.noExamHistory, 'No hay historial de exámenes disponible'));
     test('noExtractedText', () => expect(l10n.noExtractedText, 'No hay texto extraído disponible'));
     test('noFailedUploads', () => expect(l10n.noFailedUploads, 'Sin cargas fallidas'));
-    test('noFilesSelected', () => expect(l10n.noFilesSelected, 'No se han seleccionado archivos'));
     test('noLabel', () => expect(l10n.noLabel, 'No'));
     test('noLessonsUsePlanner', () => expect(l10n.noLessonsUsePlanner, '¿No hay lecciones? ¡Use el Planificador para generar!'));
     test('noLessonsYet', () => expect(l10n.noLessonsYet, 'Sin lecciones todavía'));
@@ -4556,7 +4551,6 @@ void main() {
     test('visualLearnerLabel', () => expect(l10n.visualLearnerLabel, 'Aprendiz visual'));
     test('voiceInput', () => expect(l10n.voiceInput, 'Entrada de voz'));
     test('voiceInputNotAvailable', () => expect(l10n.voiceInputNotAvailable, 'Entrada de voz no disponible'));
-    test('voiceListeningFailed', () => expect(l10n.voiceListeningFailed, 'No se pudo empezar a escuchar'));
     test('voiceListeningHint', () => expect(l10n.voiceListeningHint, 'Escuchando. Hable ahora.'));
     test('voiceStartFailed', () => expect(l10n.voiceStartFailed, 'No se pudo iniciar la escucha. Inténtalo de nuevo.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Áreas por mejorar'));

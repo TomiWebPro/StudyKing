@@ -3277,9 +3277,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noQuestionsMatchFilters => '没有符合筛选条件的题目';
 
   @override
-  String get voiceListeningFailed => '无法开始聆听';
-
-  @override
   String get weakTopicAlerts => '薄弱主题提醒';
 
   @override
@@ -7745,12 +7742,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clearFinishedJobs => '清除已完成';
-
-  @override
-  String get noBackgroundJobs => '没有进行中的后台任务';
-
-  @override
-  String get noFilesSelected => '未选择文件';
 
   @override
   String get removeFile => '移除';

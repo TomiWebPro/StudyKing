@@ -2655,31 +2655,10 @@ class ContentPipeline {
     return matched;
   }
 
-  /// Pure subject matcher: returns the id of the first subject whose
-  /// normalized name or code equals [text] or occurs in it as whole tokens.
-  /// Returns '' when nothing matches. Pure helper for unit tests.
-  static String matchSubjectId(String text, List<Subject> subjects) {
-    final needle = text.normalized;
-    if (needle.isEmpty || subjects.isEmpty) return '';
-    for (final subject in subjects) {
-      final name = subject.name.normalized;
-      if (name.isNotEmpty &&
-          (name == needle || matchesTopicTitle(text, subject.name))) {
-        return subject.id;
-      }
-      final code = (subject.code ?? '').normalized;
-      if (code.isNotEmpty &&
-          (code == needle || matchesTopicTitle(text, subject.code ?? ''))) {
-        return subject.id;
-      }
-    }
-    return '';
-  }
-
-  /// Auto-detects the subject for [text]: whole-token keyword matching
-  /// against known subjects first, then one structured LLM choice over the
-  /// candidate list (the model picks a candidate key; prose is never scraped
-  /// for a subject name). Returns a [Result] with the subject id or a failure
+  /// Auto-detects the subject for [text] with one structured model choice over
+  /// the known subjects (the model picks a candidate key; prose is never
+  /// scraped for a subject name, and a name appearing in the text is not a
+  /// verdict, #3589). Returns a [Result] with the subject id or a failure
   /// (never throws). The caller keeps the explicit subject when detection
   /// fails.
   Future<Result<String>> detectSubject({
@@ -2692,13 +2671,9 @@ class ContentPipeline {
       if (known.isEmpty) {
         return Result.failure('No subjects available for auto-detect');
       }
-      final keywordHit = matchSubjectId(text, known);
-      if (keywordHit.isNotEmpty) return Result.success(keywordHit);
       final modelId = classificationModelId ?? '';
       if (modelId.isEmpty) {
-        return Result.failure(
-          'No subject keyword match and no model for LLM fallback',
-        );
+        return Result.failure('No model configured for subject auto-detect');
       }
       final criteria = {
         for (final (index, subject) in known.indexed) 's$index': subject.name,
@@ -2720,8 +2695,8 @@ class ContentPipeline {
         taskType: _feature,
       );
       if (chatResult.isFailure) {
-        _logger.w('Subject auto-detect LLM fallback failed', chatResult.error);
-        return Result.failure(chatResult.error ?? 'Subject LLM fallback failed');
+        _logger.w('Subject auto-detect model call failed', chatResult.error);
+        return Result.failure(chatResult.error ?? 'Subject auto-detect failed');
       }
       final choice = parseClassifierResponse(
         chatResult.data ?? '',

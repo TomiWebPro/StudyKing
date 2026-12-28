@@ -16,15 +16,17 @@ Future<void> acceptFeasibilityWarning(WidgetTester tester) async {
     // caught while it is generating.
     await tester.pump(i < 8 ? Duration.zero : const Duration(milliseconds: 50));
     final anyway = find.text('Generate anyway');
-    if (anyway.evaluate().isNotEmpty) {
+    final warned = anyway.evaluate().isNotEmpty;
+    if (warned) {
       await tester.tap(anyway);
       await tester.pump();
       return;
     }
     // The button also spins while the topics load, so only give up once
     // the warning has had time to open.
-    if (i == 7 &&
-        find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+    final generating =
+        find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+    if (i == 7 && generating) {
       return;
     }
   }

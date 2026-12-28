@@ -1,4 +1,5 @@
-// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -49,7 +50,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
     List<Session> lessons,
     AppLocalizations l10n,
   ) {
-    showModalBottomSheet<void>(
+    unawaited(showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -82,7 +83,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildLessonTile(
@@ -152,9 +153,11 @@ class ScheduledLessonsSection extends ConsumerWidget {
                         ),
                       );
                     case 'reschedule':
-                      _openRescheduleLesson(context, ref, lesson, l10n);
+                      unawaited(
+                          _openRescheduleLesson(context, ref, lesson, l10n));
                     case 'cancel':
-                      _confirmCancelLesson(context, ref, lesson, l10n);
+                      unawaited(
+                          _confirmCancelLesson(context, ref, lesson, l10n));
                   }
                 },
               ),

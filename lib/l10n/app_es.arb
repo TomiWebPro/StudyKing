@@ -4205,7 +4205,6 @@
   "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
   "weakTopicAlerts": "Recordatorios de temas débiles",
   "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
-  "voiceListeningFailed": "No se pudo empezar a escuchar",
   "milestoneStatusOverdue": "Atrasado",
   "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
@@ -10197,14 +10196,6 @@
   "clearFinishedJobs": "Limpiar terminados",
   "@clearFinishedJobs": {
     "description": "Button that removes completed, failed and cancelled bulk ingestion jobs from the queue"
-  },
-  "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
-  "@noBackgroundJobs": {
-    "description": "Empty state for the background queue section"
-  },
-  "noFilesSelected": "No se han seleccionado archivos",
-  "@noFilesSelected": {
-    "description": "Placeholder when the file list is empty"
   },
   "removeFile": "Eliminar",
   "@removeFile": {

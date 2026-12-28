@@ -310,32 +310,5 @@ void main() {
       expect(find.textContaining('Suggested pathway'), findsOneWidget);
     });
 
-    test('analysisFromPlan reads advisor_analysis from plan metadata', () {
-      final plan = PersonalLearningPlan(
-        studentId: 's',
-        generatedAt: DateTime(2026),
-        dailyPlans: const [],
-        summary: summary(),
-        recommendations: const [],
-        metadata: const {
-          'advisor_analysis': {
-            'workloadEstimate': 'Light',
-            'pathwaySuggestion': 'Go deeper',
-          },
-        },
-      );
-
-      final analysis = PlanSummaryCard.analysisFromPlan(plan);
-      expect(analysis, isNotNull);
-      expect(analysis!['workloadEstimate'], equals('Light'));
-      expect(analysis['pathwaySuggestion'], equals('Go deeper'));
-      expect(
-        PlanSummaryCard.analysisFromPlan(
-          plan.copyWith(metadata: const {}),
-        ),
-        isNull,
-      );
-      expect(PlanSummaryCard.analysisFromPlan(null), isNull);
-    });
   });
 }

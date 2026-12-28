@@ -3397,9 +3397,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noQuestionsMatchFilters => 'No questions match your filters';
 
   @override
-  String get voiceListeningFailed => 'Failed to start listening';
-
-  @override
   String get weakTopicAlerts => 'Weak topic reminders';
 
   @override
@@ -8122,12 +8119,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clearFinishedJobs => 'Clear finished';
-
-  @override
-  String get noBackgroundJobs => 'No background jobs in progress';
-
-  @override
-  String get noFilesSelected => 'No files selected';
 
   @override
   String get removeFile => 'Remove';

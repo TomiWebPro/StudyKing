@@ -36,6 +36,14 @@ import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 
+/// A model's structured pick of the only listed subject.
+final String _picksTheSubject = jsonEncode({
+  'type': 'choice',
+  'choice': 's0',
+  'confidence': 0.95,
+  'probabilities': {'s0': 0.95, 'unsure': 0.05},
+});
+
 class _ScriptLlmService extends LlmService {
   final List<String> script;
   int calls = 0;
@@ -558,65 +566,40 @@ void main() {
     });
   });
 
-  group('ContentPipeline.matchSubjectId (pure subject matcher)', () {
-    test('matches subject name in content', () {
-      final subjects = [
-        Subject(id: 'phys', name: 'Physics'),
-        Subject(id: 'chem', name: 'Chemistry'),
-      ];
-      expect(ContentPipeline.matchSubjectId('intro to physics motion', subjects), 'phys');
-    });
-
-    test('matches subject code in content', () {
-      final subjects = [
-        Subject(id: 'phys', name: 'Physics', code: 'PHY101'),
-      ];
-      expect(ContentPipeline.matchSubjectId('phy101 lab notes', subjects), 'phys');
-    });
-
-    test('returns empty when no match', () {
-      expect(ContentPipeline.matchSubjectId('cooking recipes', [Subject(id: 'p', name: 'Physics')]),
-          isEmpty);
-    });
-
-    test('never matches fragments inside unrelated words', () {
-      // Behavioral: the banned substring match would return 'art' for
-      // 'Arthropods' and 'ai' for 'said'.
-      expect(
-        ContentPipeline.matchSubjectId('Arthropods notes', [Subject(id: 'art', name: 'Art')]),
-        isEmpty,
-      );
-      expect(
-        ContentPipeline.matchSubjectId('he said nothing', [Subject(id: 'ai', name: 'AI')]),
-        isEmpty,
-      );
-    });
-  });
-
   group('ContentPipeline.detectSubject', () {
-    test('resolves via keyword without calling LLM', () async {
-      final llm = _ScriptLlmService(['should-not-be-used']);
+    test('the model decides even when the text names another subject',
+        () async {
+      final llm = _ScriptLlmService([
+        jsonEncode({
+          'type': 'choice',
+          'choice': 's1',
+          'confidence': 0.9,
+          'probabilities': {'s0': 0.05, 's1': 0.9, 'unsure': 0.05},
+        }),
+      ]);
       final pipeline = _buildPipeline(
         llm: llm,
         sources: _FakeSourceRepository(),
         topics: _FakeTopicRepository([]),
-        subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
+        subjects: _FakeSubjectRepository([
+          Subject(id: 'phys', name: 'Physics'),
+          Subject(id: 'hist', name: 'History'),
+        ]),
         chunks: _MultiChunkProcessor(
           MultiClassificationResult(topicNames: const [], confidences: const {}),
           ClassificationResult(topicId: '', confidence: 0),
         ),
       );
       final result = await pipeline.detectSubject(
-        text: 'physics motion and forces',
+        text: 'a history of physics departments',
         classificationModelId: 'm',
       );
       expect(result.isSuccess, isTrue);
-      expect(result.data, 'phys');
-      // Behavioral: keyword hit avoids the LLM fallback entirely.
-      expect(llm.calls, 0);
+      expect(result.data, 'hist');
+      expect(llm.calls, 1);
     });
 
-    test('falls back to LLM when keyword misses', () async {
+    test('picks the candidate the model chose', () async {
       // Structured choice answer over criteria {s0: Chemistry, s1: Physics,
       // unsure}: the model picks a candidate key, never a prose name.
       final llm = _ScriptLlmService([
@@ -719,7 +702,7 @@ void main() {
     test('auto-detects subject when subjectId is empty', () async {
       final sources = _FakeSourceRepository();
       final pipeline = _buildPipeline(
-        llm: _ScriptLlmService(['x']),
+        llm: _ScriptLlmService([_picksTheSubject, 'x']),
         sources: sources,
         topics: _FakeTopicRepository([]),
         subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
@@ -799,7 +782,7 @@ void main() {
       final sources = _FakeSourceRepository();
       final topics = _FakeTopicRepository([]);
       final subjects = _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]);
-      final llm = _ScriptLlmService([jsonEncode(['Topic A', 'Topic B'])]);
+      final llm = _ScriptLlmService([_picksTheSubject, jsonEncode(['Topic A', 'Topic B'])]);
       final pipeline = _buildPipeline(
         llm: llm,
         sources: sources,
@@ -851,7 +834,7 @@ void main() {
       final topics = _FakeTopicRepository([]);
       final subjects = _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]);
       final questions = _RecordingQuestionRepository();
-      final llm = _ScriptLlmService([
+      final llm = _ScriptLlmService([_picksTheSubject, 
         jsonEncode([
           {
             'text': 'What is 2 + 2?',
@@ -1075,7 +1058,7 @@ void main() {
       );
     }
 
-    test('detectSubject fails cleanly on keyword miss with no model', () async {
+    test('detectSubject stays unknown when no model is configured', () async {
       final pipeline = pipelineWith(
         subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
       );
@@ -1084,10 +1067,10 @@ void main() {
         classificationModelId: '',
       );
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('No subject keyword match'));
+      expect(result.error, contains('No model configured'));
     });
 
-    test('detectSubject surfaces LLM fallback failure', () async {
+    test('detectSubject surfaces a model failure', () async {
       final pipeline = pipelineWith(
         llm: _FailingLlmService(),
         subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
@@ -1193,7 +1176,7 @@ void main() {
 
     test('processFullPipeline fails when persisting the auto-detected subject fails', () async {
       final pipeline = _buildPipeline(
-        llm: _ScriptLlmService(['x']),
+        llm: _ScriptLlmService([_picksTheSubject, 'x']),
         sources: _FailingSubjectSaveSourceRepository(),
         topics: _FakeTopicRepository([]),
         subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),

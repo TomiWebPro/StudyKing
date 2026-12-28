@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -120,13 +119,13 @@ class _InFlightCheck {
     _inFlight = future;
     // Future.sync turns a synchronous throw into a failed future so the
     // guard is always released by the handlers below.
-    Future<Result<void>>.sync(check).then((result) {
+    unawaited(Future<Result<void>>.sync(check).then((result) {
       if (identical(_inFlight, future)) _inFlight = null;
       completer.complete(result);
     }, onError: (Object error, StackTrace stackTrace) {
       if (identical(_inFlight, future)) _inFlight = null;
       completer.completeError(error, stackTrace);
-    });
+    }));
     return future;
   }
 
@@ -1128,7 +1127,7 @@ class EngagementScheduler {
     _lessonCheckTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
       await _checkUpcomingLessons();
     });
-    _checkUpcomingLessons();
+    unawaited(_checkUpcomingLessons());
   }
 
   void _scheduleDailyCheck() {
@@ -1477,7 +1476,7 @@ class EngagementScheduler {
     if (inFlight != null) return inFlight;
     final completer = Completer<void>();
     _lessonCheckInFlight = completer.future;
-    _checkUpcomingLessonsInner().then((_) {
+    unawaited(_checkUpcomingLessonsInner().then((_) {
       if (identical(_lessonCheckInFlight, completer.future)) {
         _lessonCheckInFlight = null;
       }
@@ -1487,7 +1486,7 @@ class EngagementScheduler {
         _lessonCheckInFlight = null;
       }
       completer.completeError(error, stackTrace);
-    });
+    }));
     return completer.future;
   }
 

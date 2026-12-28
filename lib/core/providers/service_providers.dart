@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -71,7 +72,8 @@ final studentIdProvider = FutureProvider<String>((ref) async {
   if (result.isFailure) {
     // A missing identity must surface as an error, never as '' which
     // callers then treat as a valid owner (#2208).
-    throw StateError('Student id unavailable: ${result.error}');
+    throw ResultReadError('Student id unavailable: ${result.error}',
+        errorKind: result.errorKind);
   }
   return result.data!;
 });
@@ -99,7 +101,8 @@ final studentIdValueProvider = Provider<String>((ref) {
       if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
       final result = ref.watch(studentIdServiceProvider).requireStudentId();
       if (result.isFailure) {
-        throw StateError('Student id unavailable: ${result.error}');
+        throw ResultReadError('Student id unavailable: ${result.error}',
+            errorKind: result.errorKind);
       }
       return result.data!;
     },
