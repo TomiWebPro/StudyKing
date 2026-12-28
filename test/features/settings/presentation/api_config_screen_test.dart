@@ -2819,6 +2819,45 @@ void main() {
       });
     });
 
+    group('Model list error surfacing (#1379)', () {
+      testWidgets('custom provider without a base URL shows the specific error',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+          initialApiKey: 'sk-test',
+        );
+
+        await tester.tap(find.byTooltip('Refresh available models'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Base URL required for custom provider'), findsOneWidget);
+        expect(find.text('Something went wrong'), findsNothing);
+      });
+
+      testWidgets('insecure endpoint shows the localized endpoint error',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: 'http://example.com',
+          initialApiKey: 'sk-test',
+        );
+
+        await tester.tap(find.byTooltip('Refresh available models'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on '
+            'localhost or a private IP address.',
+          ),
+          findsOneWidget,
+        );
+      });
+    });
+
     group('Navigation', () {
       testWidgets('save triggers Navigator.pop', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
@@ -3675,7 +3714,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(calls, greaterThanOrEqualTo(2));
-        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
+        expect(find.text('Exception: boom'), findsAtLeastNWidgets(1));
       });
 
       testWidgets('a hanging reload times out and shows the error state',
@@ -3712,7 +3751,7 @@ void main() {
         await tester.pump(Timeouts.apiCall + const Duration(seconds: 1));
         await tester.pumpAndSettle();
 
-        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
+        expect(find.textContaining('TimeoutException'), findsAtLeastNWidgets(1));
       });
     });
   });
@@ -3934,7 +3973,7 @@ void main() {
       request.complete(statusCode: 500);
       await tester.pumpAndSettle();
 
-      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Failed to fetch OpenRouter models: HTTP 500'), findsOneWidget);
     });
   });
   group('Provider key isolation (#417)', () {
