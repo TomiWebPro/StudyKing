@@ -144,6 +144,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   /// The running end-of-lesson run, shared by overlapping callers (#643).
   Future<Result<void>>? _endLessonInFlight;
+
+  /// The in-flight top-level tutor turn, if any. Assigned where a turn is
+  /// started and awaited by [_endLessonOnce] after
+  /// [ConversationManager.requestStop] so the session snapshot includes the
+  /// whole exchange (#1448).
+  Future<void>? _activeSend;
   String? _retryMessage;
 
   /// Message ids already rated via thumbs feedback in this lesson; repeat
@@ -407,7 +413,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         if (widget.byCall) {
           unawaited(_openVoice(call: true));
         } else {
-          _sendInitialGreeting();
+          unawaited(_trackSend(_sendInitialGreeting()));
         }
       }
     } catch (e) {
@@ -485,11 +491,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     } catch (e) {
       _logger.w('Initial greeting failed: $e');
       _timer?.cancel();
-      _finalizeStreamingMessage();
-      if (mounted) {
-        setState(() {
-          _initError = true;
-        });
+      // A discard during the greeting nulls `_manager`; do not touch the
+      // streaming placeholder or show an init error on the exiting screen
+      // (#1357).
+      if (_manager != null) {
+        _finalizeStreamingMessage();
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
       }
     }
 
@@ -510,6 +521,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // message so the tutor explains the question instead of asking the student
     // to re-describe it.
     if (mounted &&
+        !_isEnding &&
         !_initError &&
         widget.initialPrompt != null &&
         _manager != null) {
@@ -532,7 +544,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (text.isEmpty || _isSending || _manager == null || _lessonEnded) return;
     _textController.clear();
     _retryMessage = null;
-    await _sendText(text);
+    await _trackSend(_sendText(text));
   }
 
   Future<void> _retryLastMessage() async {
@@ -547,7 +559,19 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _retryMessage = null;
     // The failed turn already persisted this message and graded any exercise
     // answer; the manager keys the retry to that unfinished turn (#2251).
-    await _sendText(text, isRetry: true);
+    await _trackSend(_sendText(text, isRetry: true));
+  }
+
+  /// Keeps [_activeSend] pointed at the running turn so ending the lesson can
+  /// stop and await it instead of snapshotting a half-finished exchange
+  /// (#1448).
+  Future<void> _trackSend(Future<void> turn) async {
+    _activeSend = turn;
+    try {
+      await turn;
+    } finally {
+      if (identical(_activeSend, turn)) _activeSend = null;
+    }
   }
 
   /// Sends [text] through the tutor.
@@ -673,7 +697,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// placeholder with the accumulated stream content.
   void _updateStreamingMessage(StringBuffer buffer) {
     final manager = _manager;
-    if (manager == null) return;
+    // A discard mid-stream nulls the manager while the loop may still
+    // deliver a chunk (#1357).
+    if (manager == null || _displayMessages.isEmpty) return;
     _displayMessages = [
       ...manager.messages,
       _displayMessages.last.copyWith(
@@ -859,7 +885,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   void _clearConversation() {
     final manager = _manager;
-    if (manager == null) return;
+    // Clearing mid-stream would empty the list the stream handler is
+    // updating through `_displayMessages.last` (#1204); wait for the turn
+    // to finish instead.
+    if (manager == null || _isSending) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -991,6 +1020,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// orphaned `inProgress` session behind (#1583, #2398).
   Future<void> _discardAndExit() async {
     _cancelClosingGraceTimer();
+    // Stop the in-flight turn before dropping the manager: the stream loop
+    // outlives this method and would otherwise dereference the nulled
+    // manager on its next chunk (#1357).
+    _manager?.requestStop();
     final cancelResult = await _tutorService.cancelActiveSession();
     if (!mounted) return;
     if (cancelResult.isFailure) {
@@ -1107,8 +1140,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final manager = _manager;
     if (manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
-    // A reply still streaming must not grade or speak after the save (#3474).
-    if (_isSending) manager.requestStop();
+    // A reply still streaming must not grade or speak after the save (#3474):
+    // stop it and let the turn close before TutorService snapshots the
+    // session, so the last exchange is not missing from the saved session,
+    // mastery attempts, summary and recap (#1448).
+    if (_isSending) {
+      manager.requestStop();
+      await _activeSend;
+    }
     // Capture the lesson id before ending: endLesson resets the service's
     // active lesson, and the summary dialog's feedback must still be linked
     // to the lesson that just ended (#2446).
@@ -1404,7 +1443,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               AppBarAction(
                 Icons.refresh,
                 l10n.clearConversation,
-                _clearConversation,
+                _isSending ? null : _clearConversation,
               ),
             ],
           ],
@@ -1517,14 +1556,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                         IconButton(
                           icon: const Icon(Icons.image_outlined),
                           onPressed: _isInitialized && !_isSending && !_lessonEnded
-                              ? _pickImage
+                              ? () => _trackSend(_pickImage())
                               : null,
                           tooltip: l10n.captureImage,
                         ),
                         IconButton(
                           icon: const Icon(Icons.draw_outlined),
                           onPressed: _isInitialized && !_isSending && !_lessonEnded
-                              ? _openDrawingCanvas
+                              ? () => _trackSend(_openDrawingCanvas())
                               : null,
                           tooltip: l10n.openDrawingCanvas,
                         ),
