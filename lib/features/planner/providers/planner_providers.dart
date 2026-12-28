@@ -445,8 +445,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (deviationResult.isFailure) {
         _logger.w('Failed to check adherence', deviationResult.error);
         // #3759: never keep a stale deviation on a failed read - it may
-        // belong to another plan and drives the Redistribute action.
-        state = state.clearDeviation();
+        // belong to another plan and drives the Redistribute action. A
+        // failed check must not leave an old prompt looking current, and
+        // the failure is surfaced (#1258) instead of failing silently.
+        state = state.clearDeviation()
+            .copyWith(error: 'failedToCheckAdherence');
         return;
       }
       final deviation = deviationResult.data;
@@ -455,7 +458,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           : state.copyWith(adherenceDeviation: deviation);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
-      state = state.clearDeviation();
+      state = state.clearDeviation()
+          .copyWith(error: 'failedToCheckAdherence');
     }
   }
 
@@ -811,7 +815,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final planResult = await _service.planOrchestrator.suggestRegeneration(studentId: _service.studentId);
       final plan = planResult.data;
       if (plan != null) {
-        state = state.copyWith(
+        // The deviation the user just acted on is no longer current (#1258).
+        state = state.clearDeviation().copyWith(
           plan: plan,
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
@@ -990,7 +995,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
       await loadExistingPlan();
       _markPlanChanged();
-      state = state.copyWith(
+      // Redistribution addresses the missed-workload deviation; the prompt
+      // offering it must not survive the action (#1258).
+      state = state.clearDeviation().copyWith(
         successMessage: l10n.missedWorkloadRedistributed,
       );
     } catch (e) {

@@ -2320,6 +2320,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSourcesAvailable => '没有可用的资料';
 
   @override
+  String get sourcesLoadFailed => 'Could not load sources';
+
+  @override
   String get noSourcesMatchFilters => '没有符合当前筛选条件的资料';
 
   @override

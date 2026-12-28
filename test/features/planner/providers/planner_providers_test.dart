@@ -878,6 +878,7 @@ void main() {
       expect(copied.activeTab, 3);
     });
 
+
     test('an unrelated copyWith preserves error and successMessage (#2052)',
         () {
       final state = PlannerState(error: 'err', successMessage: 'ok');
@@ -2033,6 +2034,35 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
         expect(notifier.currentState.error, l10n.somethingWentWrong);
       });
+
+      test('clears the adherence deviation after a successful regeneration',
+          () async {
+        planOrchestrator.setDeviation(const AdherenceDeviation(
+          requiresRegeneration: true,
+          message: 'old prompt',
+        ));
+        await notifier.checkAdherence();
+        expect(notifier.currentState.adherenceDeviation, isNotNull);
+
+        planOrchestrator.setRegeneratedPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+
+        await notifier.regenerateFromAdherence(l10n);
+
+        expect(notifier.currentState.adherenceDeviation, isNull);
+      });
     });
 
     group('loadExistingPlan', () {
@@ -2532,6 +2562,7 @@ void main() {
         await notifier.checkAdherence();
 
         expect(notifier.currentState.adherenceDeviation, isNull);
+        expect(notifier.currentState.error, 'failedToCheckAdherence');
       });
 
       test('clears a previous deviation when the adherence read throws',
@@ -2549,6 +2580,7 @@ void main() {
         await notifier.checkAdherence();
 
         expect(notifier.currentState.adherenceDeviation, isNull);
+        expect(notifier.currentState.error, 'failedToCheckAdherence');
       });
     });
 
@@ -2894,6 +2926,20 @@ void main() {
         await notifier.redistributeWorkload(30, l10n);
         expect(notifier.currentState.error, 'Failed to redistribute workload');
         expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('clears the adherence deviation after a successful redistribution',
+          () async {
+        planOrchestrator.setDeviation(const AdherenceDeviation(
+          requiresRegeneration: true,
+          message: 'old prompt',
+        ));
+        await notifier.checkAdherence();
+        expect(notifier.currentState.adherenceDeviation, isNotNull);
+
+        await notifier.redistributeWorkload(30, l10n);
+
+        expect(notifier.currentState.adherenceDeviation, isNull);
       });
     });
 
