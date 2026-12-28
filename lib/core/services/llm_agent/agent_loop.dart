@@ -542,10 +542,12 @@ class AgentLoop {
           }
           emptyReplyPendingRetry = false;
           if (parser.sawMarker) {
-            if (parser.rejectedArguments && finalContent.trim().isEmpty) {
-              // Bad ARGUMENTS and nothing at all reached the student: let the
-              // model correct the call once, as [run] does (#1829). A second
-              // failure ends in the fallback below, not in an empty reply.
+            if (parser.rejectedArguments) {
+              // Bad ARGUMENTS never execute the tool and never end the
+              // stream silently, even when pre-marker text was already
+              // shown (#2434): let the model correct the call once, as
+              // [run] does (#1829). A second failure ends in the fallback
+              // below when nothing reached the student, not in silence.
               _logger.w('Stream ended with an undecodable TOOL_CALL');
               if (!markerRetried && iteration < _maxIterations) {
                 markerRetried = true;

@@ -219,6 +219,11 @@ void main() {
 
         expect(response.content, contains('I will try again with valid input.'));
         expect(response.content, isNot(contains('{this is not valid json}')));
+        // The malformed call is fed back to the model for correction (#2434)
+        // and its raw syntax is never returned as the assistant's answer.
+        expect(response.content, isNot(contains('TOOL_CALL')));
+        expect(fakeLlm.chatMessages, hasLength(2));
+        expect(fakeLlm.chatMessages[1], contains('were not valid JSON'));
         expect(response.toolCalls, isEmpty);
         expect(response.error, isNull);
       });
