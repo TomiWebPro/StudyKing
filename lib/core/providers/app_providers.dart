@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -171,13 +173,20 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     if (next != null) scheduler.updateLocalization(next);
   });
   ref.listen(settingsProvider, (_, next) {
-    scheduler.updateSettings(next).then((result) {
-      if (result.isFailure) {
+    unawaited(scheduler.updateSettings(next).then(
+      (result) {
+        if (result.isFailure) {
+          _appProvidersLogger.w(
+            'Failed to apply settings to EngagementScheduler: ${result.error}',
+          );
+        }
+      },
+      onError: (Object e) {
         _appProvidersLogger.w(
-          'Failed to apply settings to EngagementScheduler: ${result.error}',
+          'Failed to apply settings to EngagementScheduler: $e',
         );
-      }
-    });
+      },
+    ));
   });
   ref.onDispose(() {
     scheduler.dispose();
