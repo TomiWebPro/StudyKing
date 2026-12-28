@@ -147,9 +147,12 @@ void main() {
     );
 
     test('refuses any tool-call turn even without a key', () {
-      const input = 'TOOL_CALL: get_weather\nARGUMENTS: {"city":"Paris"}';
-      expect(isSafeToCacheLlmResponse(input), isFalse);
-      expect(containsUnredactedSecretMaterial(input), isFalse);
+      for (final marker in ['tool_call:', 'Tool_Call:', 'TOOL_CALL:']) {
+        final input =
+            'Example: $marker get_weather\nARGUMENTS: {"city":"Paris"}';
+        expect(isSafeToCacheLlmResponse(input), isFalse, reason: marker);
+        expect(containsUnredactedSecretMaterial(input), isFalse);
+      }
     });
 
     test('refuses a bare apiKey value without a tool-call marker', () {
