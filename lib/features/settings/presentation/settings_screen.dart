@@ -2263,7 +2263,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // aborts on failure above (#2390); an empty success (unreachable via
       // StudentIdService, which fails on a missing id) skips the remap and
       // the import proceeds with the backup's own ids untouched.
-      final currentStudentId = studentIdResult.data ?? '';
+      final currentStudentId = studentIdResult.requireData();
       if (backupStudentId != null && currentStudentId.isEmpty) {
         _logger.w('Current student id is empty; skipping the student-id remap');
       }

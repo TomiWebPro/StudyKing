@@ -64,7 +64,8 @@ class DatabaseMigration {
         case 2:
           final moved = await SessionMigrationService.migrateIfNeeded();
           if (moved.isFailure) {
-            throw StateError(moved.error ?? 'Session migration failed');
+            throw ResultReadError(moved.error ?? 'Session migration failed',
+              errorKind: moved.errorKind);
           }
         case 3:
           await _rekeyMasteryRows();
@@ -90,7 +91,8 @@ class DatabaseMigration {
     // retries the drain; a completed migration is a no-op.
     final stranded = await SessionMigrationService.migrateIfNeeded();
     if (stranded.isFailure) {
-      throw StateError(stranded.error ?? 'Session migration failed');
+      throw ResultReadError(stranded.error ?? 'Session migration failed',
+          errorKind: stranded.errorKind);
     }
   }
 

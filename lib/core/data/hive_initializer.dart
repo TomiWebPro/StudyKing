@@ -967,7 +967,10 @@ class HiveInitializer {
       );
     }
     if (failed.isNotEmpty || migrationFailed) {
-      throw StateError(
+      // A storage read failed at startup: keep it a StateError for the
+      // startup error screen, but as a ResultReadError so the structured
+      // error kind survives for retry classification (#3345).
+      throw ResultReadError(
         'Hive initialization incomplete: failed boxes '
         '[${failed.join(', ')}]'
         '${migrationFailed ? '; migrations failed' : ''}',

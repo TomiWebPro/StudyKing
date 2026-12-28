@@ -74,9 +74,12 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
     final text = _titleText(title);
     if (text == null || available <= 0) return false;
     final style = (_titleStyle(context) ?? const TextStyle()).merge(text.style);
+    // Text has exactly one of data/textSpan set, so this order is
+    // equivalent to reading data first.
+    final plainTitle = text.textSpan?.toPlainText() ?? text.data;
     final painter = TextPainter(
       text: TextSpan(
-        text: text.data ?? text.textSpan?.toPlainText(),
+        text: plainTitle,
         style: style,
       ),
       maxLines: maxLines,

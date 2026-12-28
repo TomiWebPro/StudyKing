@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -123,7 +124,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to open topics box for syllabus progress: '
         '${topicInit.error ?? 'unknown error'}',
       );
-      throw StateError(topicInit.error ?? 'Failed to open topics');
+      throw ResultReadError(topicInit.error ?? 'Failed to open topics',
+          errorKind: topicInit.errorKind);
     }
     final topicsResult = await topicRepo.getBySubject(widget.goal.subjectId);
     if (topicsResult.isFailure) {
@@ -133,7 +135,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to load topics for syllabus progress: '
         '${topicsResult.error ?? 'unknown error'}',
       );
-      throw StateError(topicsResult.error ?? 'Failed to load topics');
+      throw ResultReadError(topicsResult.error ?? 'Failed to load topics',
+          errorKind: topicsResult.errorKind);
     }
     final allTopics = topicsResult.data ?? [];
     final totalTopics = allTopics.length;
@@ -146,7 +149,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to open mastery box for syllabus progress: '
         '${masteryInit.error ?? 'unknown error'}',
       );
-      throw StateError(masteryInit.error ?? 'Failed to open mastery');
+      throw ResultReadError(masteryInit.error ?? 'Failed to open mastery',
+          errorKind: masteryInit.errorKind);
     }
     final masteryResult =
         await masteryRepo.getAllMasteryStates(widget.studentId);
@@ -155,7 +159,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to load mastery for syllabus progress: '
         '${masteryResult.error ?? 'unknown error'}',
       );
-      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+      throw ResultReadError(masteryResult.error ?? 'Failed to load mastery',
+          errorKind: masteryResult.errorKind);
     }
     // Scope the mastery states to this subject's topics (mirrors the pattern
     // in dashboard_data_providers.dart): getAllMasteryStates returns states

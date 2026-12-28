@@ -101,7 +101,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.propagate(result);
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => matchesPlan(m, planId))
             .toList(),
       );
@@ -127,7 +127,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.propagate(result);
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
             .toList(),
       );
@@ -162,7 +162,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       );
       return Result.propagate(metricsResult);
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
     // Off-plan rows (including legacy 0/0 days, see
     // [PlanAdherenceModel.countsForAdherenceStats]) carry no adherence: the
     // plan-scoped average must exclude them exactly like the student-wide
@@ -212,7 +212,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       );
       return Result.propagate(metricsResult);
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
     return Result.capture(() async {
       // One mean per calendar day before averaging (#521): raw-row means
       // let a day with three sessions weigh three times a day with one.
@@ -254,7 +254,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       }
       // Off-plan rows carry no adherence and must neither extend nor break
       // the low-adherence chain: they are simply not part of it.
-      final metrics = (metricsResult.data ?? []).where((m) => m.countsForAdherenceStats).toList();
+      final metrics = metricsResult.requireData().where((m) => m.countsForAdherenceStats).toList();
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 

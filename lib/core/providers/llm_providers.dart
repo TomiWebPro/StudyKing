@@ -9,7 +9,9 @@ import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
@@ -149,7 +151,7 @@ final llmCoreServicesReadyProvider = FutureProvider<void>((ref) async {
     usageMeter,
     responseCache,
   ]);
-  if (failure != null) throw StateError(failure);
+  if (failure != null) throw ResultReadError(failure);
 });
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);

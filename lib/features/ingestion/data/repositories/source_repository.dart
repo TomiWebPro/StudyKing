@@ -425,7 +425,7 @@ class SourceChunkIndex {
         degraded: true,
       );
     }
-    final queryVector = queryEmbed.data ?? const <double>[];
+    final queryVector = queryEmbed.requireData();
     final semantic = _searchSemantic(
       queryVector,
       normalizedQuery: normalizedQuery,

@@ -21,6 +21,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -1322,7 +1323,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
       return false;
     }
-    final mistakes = mistakesResult.data ?? [];
+    final mistakes = mistakesResult.requireData();
     if (!mounted || mistakes.isEmpty) return true;
     final completer = Completer<bool>();
     void completeOnce(bool value) {
@@ -1381,7 +1382,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final result = await _variantService.selectVariantForRetry(
       mistake.question,
     );
-    final question = result.data ?? mistake.question;
+    final question =
+        result.isFailure ? mistake.question : result.requireData();
     if (!mounted) return;
     setState(() {
       _questions = [question];
