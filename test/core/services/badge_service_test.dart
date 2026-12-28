@@ -224,8 +224,8 @@ void main() {
         );
         final below = await belowService.checkAndUnlockBadges('student1');
         expect(
-          below.data!.map((b) => b.id),
-          isNot(contains('accuracy_gold_student1')),
+          below.data!.map((b) => b.definitionId),
+          isNot(contains('accuracy_gold')),
         );
 
         final atService = BadgeService(
@@ -234,7 +234,7 @@ void main() {
           notificationService: null,
         );
         final at = await atService.checkAndUnlockBadges('student1');
-        expect(at.data!.map((b) => b.id), contains('accuracy_gold_student1'));
+        expect(at.data!.map((b) => b.definitionId), contains('accuracy_gold'));
       });
     });
 
@@ -285,7 +285,7 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data, hasLength(1));
-        expect(result.data!.first.id, startsWith('first_attempt'));
+        expect(result.data!.first.definitionId, 'first_attempt');
         expect(mockRepo._badges, hasLength(1));
       });
 
@@ -307,6 +307,7 @@ void main() {
         expect(second.data, isEmpty);
         expect(notif.unlocked, hasLength(1));
         expect(mockRepo._badges, hasLength(1));
+        expect(mockRepo._badges.first.definitionId, 'first_attempt');
         expect(mockRepo._badges.first.id, 'first_attempt_student1');
       });
     });

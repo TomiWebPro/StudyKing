@@ -90,7 +90,7 @@ class QuestionRepository extends Repository<Question>
   Future<Result<void>> create(Question question) async {
     try {
       final result = await save(question.id, question);
-      if (result.isFailure) return Result.failure(result.error);
+      if (result.isFailure) return Result.propagate(result);
       return Result.success(null);
     } catch (e) {
       _logger.w('Error creating question', e);
@@ -312,7 +312,7 @@ class QuestionRepository extends Repository<Question>
           'getVariantFamily failed to read question $questionId',
           baseResult.error,
         );
-        return Result.failure(baseResult.error);
+        return Result.propagate(baseResult);
       }
       final base = baseResult.data;
       if (base == null) {

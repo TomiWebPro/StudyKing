@@ -908,7 +908,7 @@ void main() {
       final repo = _FailingOpenBoxSourceRepository();
       final result = await repo.init();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to open box'));
+      expect(result.failure?.technicalDetail, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {
@@ -1430,7 +1430,7 @@ void main() {
         Source(id: 's1', title: 'Test', type: SourceType.pdf),
       );
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('simulated open failure'));
+      expect(result.failure?.technicalDetail, contains('simulated open failure'));
       expect(repo.savedKeys, isEmpty);
       expect(repo.isOpen, isFalse);
     });

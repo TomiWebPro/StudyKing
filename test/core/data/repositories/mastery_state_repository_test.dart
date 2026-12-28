@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/storage_key.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 
@@ -388,7 +389,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data?.subjectId, 'math');
-      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+      expect(repository.box.get(buildStorageKey(['s1', 't1']))?.subjectId, 'math');
     });
 
     test('never-attempted topics are not weak in getWeakTopics or the snapshot',
@@ -462,7 +463,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data?.subjectId, 'math');
-      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+      expect(repository.box.get(buildStorageKey(['s1', 't1']))?.subjectId, 'math');
     });
 
     test('a saved state is visible to a fresh repository handle', () async {

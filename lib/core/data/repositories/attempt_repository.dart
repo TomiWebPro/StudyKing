@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repository.dart';
@@ -54,7 +55,7 @@ class AttemptRepository extends Repository<StudentAttempt> {
     try {
       final attemptsResult = await getBySubject(subjectId);
       if (attemptsResult.isFailure) {
-        return Result.failure(attemptsResult.error);
+        return Result.propagate(attemptsResult);
       }
       final attempts = attemptsResult.data!;
       final correct = attempts.where((a) => a.isCorrect).length;
@@ -68,7 +69,10 @@ class AttemptRepository extends Repository<StudentAttempt> {
       });
     } catch (e) {
       _logger.w(e.toString(), e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
 }
 }

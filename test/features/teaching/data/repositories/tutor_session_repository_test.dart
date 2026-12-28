@@ -7,6 +7,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 
 class _FixedClock implements Clock {
@@ -304,7 +305,7 @@ void main() {
         final result = await closedRepository.getAllSessions();
 
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('Failed to get all'));
+        expect(result.failure?.code, DataFailureCode.storageGetAll);
       });
 
       test('an empty open box still returns success with an empty list',
@@ -670,7 +671,8 @@ void main() {
           final session = createSession();
           final result = await repository.saveSession(session);
           expect(result.isFailure, true);
-          expect(result.error, contains('Failed to put'));
+          expect(result.failure?.code, DataFailureCode.storagePut);
+          expect(result.failure?.technicalDetail, contains('put error'));
         });
       });
 
@@ -680,7 +682,8 @@ void main() {
           final session = createSession();
           final result = await repository.create(session);
           expect(result.isFailure, true);
-          expect(result.error, contains('Failed to put'));
+          expect(result.failure?.code, DataFailureCode.storagePut);
+          expect(result.failure?.technicalDetail, contains('put error'));
         });
       });
 
@@ -689,7 +692,8 @@ void main() {
           errorBox.throwOnGet = true;
           final result = await repository.getSession('any');
           expect(result.isFailure, true);
-          expect(result.error, contains('Failed to get'));
+          expect(result.failure?.code, DataFailureCode.storageGet);
+          expect(result.failure?.technicalDetail, contains('get error'));
         });
       });
 
@@ -698,7 +702,8 @@ void main() {
           errorBox.throwOnValues = true;
           final result = await repository.getAllSessions();
           expect(result.isFailure, true);
-          expect(result.error, contains('Failed to get all'));
+          expect(result.failure?.code, DataFailureCode.storageGetAll);
+          expect(result.failure?.technicalDetail, contains('values error'));
           expect(result.data, isNull);
         });
       });
@@ -740,7 +745,8 @@ void main() {
           errorBox.throwOnDelete = true;
           final result = await repository.deleteSession('any');
           expect(result.isFailure, true);
-          expect(result.error, contains('Failed to delete'));
+          expect(result.failure?.code, DataFailureCode.storageDelete);
+          expect(result.failure?.technicalDetail, contains('delete error'));
         });
       });
 

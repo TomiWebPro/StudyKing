@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../errors/data_failure.dart';
 import '../errors/result.dart';
 import '../utils/logger.dart';
 
@@ -54,14 +55,14 @@ class Repository<T> {
     final boxName = _boxName;
     if (boxName == null) {
       _logger.w('Cannot open box: repository has no box name');
-      return Result.failure('Repository not initialized: no box name');
+      return Result.dataFailure(DataFailure(DataFailureCode.storageInit, technicalDetail: 'Repository not initialized: no box name'));
     }
     try {
       await openBox(boxName);
       return Result.success(null);
     } catch (e, stack) {
       _logger.w('Failed to open box "$boxName": $e', e, stack);
-      return Result.failure('Failed to open box "$boxName": $e');
+      return Result.dataFailure(DataFailure(DataFailureCode.storageInit, technicalDetail: 'Failed to open box "$boxName": $e'));
     }
   }
 
@@ -79,7 +80,11 @@ class Repository<T> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to put: $e', e);
-      return Result.failure('Failed to put: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -89,7 +94,11 @@ class Repository<T> {
       return Result.success(item);
     } catch (e) {
       _logger.w('Failed to get: $e', e);
-      return Result.failure('Failed to get: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -99,7 +108,11 @@ class Repository<T> {
       return Result.success(items);
     } catch (e) {
       _logger.w('Failed to get all: $e', e);
-      return Result.failure('Failed to get all: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -109,7 +122,11 @@ class Repository<T> {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to delete: $e', e);
-      return Result.failure('Failed to delete: $e');
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        params: {'box': _boxName},
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

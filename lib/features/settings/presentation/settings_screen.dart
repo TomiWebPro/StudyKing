@@ -62,8 +62,29 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/data_failure.dart';
+import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/settings/presentation/about_version_resolver.dart';
+
+String _failureText(
+  AppLocalizations l10n,
+  String? error,
+  DataFailure? failure,
+) {
+  if (failure != null) return dataFailureMessage(failure, l10n);
+  return error ?? l10n.somethingWentWrong;
+}
+
+/// Whether a restore result means "this backup is encrypted, ask for the
+/// password". The magic format reports a structured
+/// [DataFailureCode.backupPasswordRequired], while the legacy CBC format
+/// (still supported by `_decryptLegacyData`) reports the
+/// [DataBackupService.passwordRequired] sentinel - both must re-prompt or
+/// the oldest encrypted backups become a dead end (#2954).
+bool _backupPasswordRequired(Result<Object?> result) =>
+    result.failure?.code == DataFailureCode.backupPasswordRequired ||
+    result.error == DataBackupService.passwordRequired;
 
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Opens the Backup & Restore import picker once after the first frame.
@@ -1915,7 +1936,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(selectedPath);
-      if (result.error == DataBackupService.passwordRequired) {
+      if (_backupPasswordRequired(result)) {
         if (!mounted) return;
         var password = '';
         final enteredPassword = await showDialog<String>(
@@ -1950,10 +1971,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isFailure) {
         if (mounted) {
           final error = result.error;
-          final message = error == DataBackupService.invalidBackupFormat
+          final message =
+              result.failure == null &&
+                  error == DataBackupService.invalidBackupFormat
               ? l10n.invalidBackupFile
               : l10n.invalidBackupFileWithError(
-                  error ?? l10n.somethingWentWrong);
+                  _failureText(l10n, error, result.failure),
+                );
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(message)),
           );
@@ -2128,7 +2152,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(l10n.importFailedWithError(
-                restore.error ?? l10n.somethingWentWrong)),
+                _failureText(l10n, restore.error, restore.failure))),
           ));
         }
         return;

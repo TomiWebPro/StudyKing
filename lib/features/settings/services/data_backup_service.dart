@@ -8,7 +8,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'package:flutter/foundation.dart' show compute, kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show compute, kIsWeb, visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:pointycastle/export.dart'
     show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
@@ -82,6 +83,8 @@ import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/box_memory_owner.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/storage_key.dart';
+import '../../../core/errors/data_failure.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
@@ -385,10 +388,7 @@ class DataBackupService {
       // Tagged so restore normalises only this payload and leaves
       // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
       // untouched.
-      record = {
-        ...value.toJson(),
-        backupRecordTypeKey: settingsBoxRecordType,
-      };
+      record = {...value.toJson(), backupRecordTypeKey: settingsBoxRecordType};
     } else if (value is MasteryImprovementMetric) {
       // The metrics box is typed; restore must rebuild the object from
       // this map instead of storing the map itself.
@@ -545,7 +545,12 @@ class DataBackupService {
         }
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
-          return Result.failure('Unsupported backup box: ${entry.key}');
+          return Result.dataFailure(
+            DataFailure(
+              DataFailureCode.unsupportedBackupBox,
+              params: {'box': entry.key},
+            ),
+          );
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
@@ -573,18 +578,20 @@ class DataBackupService {
             record['questionId'],
           )) {
             (HiveBoxNames.masteryStates, String student, String topic, _) =>
-              '${student}_$topic',
-            (HiveBoxNames.questionMasteryStates, String student, _, String question) =>
-              '${student}_$question',
+              buildStorageKey([student, topic]),
+            (
+              HiveBoxNames.questionMasteryStates,
+              String student,
+              _,
+              String question,
+            ) =>
+              buildStorageKey([student, question]),
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
-            (HiveBoxNames.studentAvailability, String student, _, _) =>
-              student,
+            (HiveBoxNames.studentAvailability, String student, _, _) => student,
             (HiveBoxNames.settings, _, _, _) =>
               storedKey ?? _legacySettingsKey(record),
             _ =>
-              storedKey ??
-                  _legacyRestoreKey(entry.key, record) ??
-                  record['id'],
+              storedKey ?? _legacyRestoreKey(entry.key, record) ?? record['id'],
           };
           if (studentIdRemap != null) {
             key = _reconciledRestoreKey(
@@ -611,7 +618,12 @@ class DataBackupService {
           // byte length, so a 100-unit multi-byte key can still overflow it.
           if ((key is String && utf8.encode(key).length > 255) ||
               (key is int && (key < 0 || key > 0xffffffff))) {
-            return Result.failure('Invalid backup key in ${entry.key}');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupKey,
+                params: {'box': entry.key},
+              ),
+            );
           }
           if (entry.key == HiveBoxNames.settings &&
               key == 'lastAutoBackupPath') {
@@ -646,7 +658,13 @@ class DataBackupService {
               boxSkipped++;
               continue;
             }
-            return Result.failure('Duplicate backup key in ${entry.key}');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.duplicateBackupKey,
+                params: {'box': entry.key},
+                technicalDetail: 'Duplicate backup key in ${entry.key}',
+              ),
+            );
           }
           if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
             // Bookkeeping aggregates are stored as plain maps beside the
@@ -686,12 +704,21 @@ class DataBackupService {
               e,
               stackTrace,
             );
-            return Result.failure(
-              'Invalid backup record in ${entry.key} ($key): $e',
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupRecord,
+                params: {'box': entry.key},
+                technicalDetail: '$key: $e',
+              ),
             );
           }
           if (!target.accepts(key, value)) {
-            return Result.failure('Invalid backup record in ${entry.key} ($key)');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupRecord,
+                params: {'box': entry.key},
+              ),
+            );
           }
           records[key] = value;
         }
@@ -724,8 +751,9 @@ class DataBackupService {
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
         RestoreOutcome(
-          appliedBoxes:
-              writes.where((write) => write.records.isNotEmpty).length,
+          appliedBoxes: writes
+              .where((write) => write.records.isNotEmpty)
+              .length,
           appliedRecords: writes.fold(
             0,
             (int total, write) => total + write.records.length,
@@ -739,7 +767,12 @@ class DataBackupService {
       );
     } catch (e, stackTrace) {
       _logger.w('Could not apply backup', e, stackTrace);
-      return Result.failure('Could not apply backup: $e');
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.backupRestoreFailed,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -808,9 +841,7 @@ class DataBackupService {
 
   /// The student a backup belongs to: the id most of its records carry, `''`
   /// when records have only empty ids, null when none has an id at all.
-  static String? backupOwnerId(
-    Map<String, List<Map<String, dynamic>>> data,
-  ) {
+  static String? backupOwnerId(Map<String, List<Map<String, dynamic>>> data) {
     final counts = <String, int>{};
     var sawEmpty = false;
     for (final record in data.values.expand((records) => records)) {
@@ -884,9 +915,15 @@ class DataBackupService {
         );
       case HiveBoxNames.masteryStates:
       case HiveBoxNames.questionMasteryStates:
-        final prefix = '${previousId}_';
-        if (storedKey.startsWith(prefix)) {
+        final legacyPrefix = '${previousId}_';
+        if (storedKey.startsWith(legacyPrefix)) {
           return '$currentId${storedKey.substring(previousId.length)}';
+        }
+        // Length-prefixed keys: replace the typed student part only.
+        final prefix = buildStorageKey([previousId]);
+        if (storedKey.startsWith(prefix)) {
+          return buildStorageKey([currentId]) +
+              storedKey.substring(prefix.length);
         }
     }
     return storedKey;
@@ -1302,10 +1339,7 @@ class DataBackupService {
   /// accepted for it are the same knowledge and must be maintained together
   /// (a new box belongs in both, and its contract decides what the decoded
   /// value may be).
-  static dynamic decodeBackupRecord(
-    String boxName,
-    Map<String, dynamic> json,
-  ) {
+  static dynamic decodeBackupRecord(String boxName, Map<String, dynamic> json) {
     switch (boxName) {
       case HiveBoxNames.subjects:
         return Subject.fromJson(json);
@@ -1399,7 +1433,10 @@ class DataBackupService {
 
   /// Whether [candidatePath] resolves inside [directoryPath] once `.`/`..`
   /// segments are normalized away. Both paths are made absolute first.
-  static bool isPathInsideDirectory(String candidatePath, String directoryPath) {
+  static bool isPathInsideDirectory(
+    String candidatePath,
+    String directoryPath,
+  ) {
     final directory = path.normalize(path.absolute(directoryPath));
     final candidate = path.normalize(path.absolute(candidatePath));
     return path.isWithin(directory, candidate);
@@ -1416,8 +1453,7 @@ class DataBackupService {
     String documentsDirectoryPath,
   ) {
     if (storedPath.trim().isEmpty) return null;
-    final fileName =
-        path.basename(storedPath.replaceAll('\\', '/')).trim();
+    final fileName = path.basename(storedPath.replaceAll('\\', '/')).trim();
     if (fileName.isEmpty || fileName == '.' || fileName == '..') return null;
     // Joining the normalized directory with a bare file name (no
     // separators, not `.`/`..`) always lands directly inside it.
@@ -1556,7 +1592,8 @@ class DataBackupService {
     try {
       final targets = <({String name, RestoreTarget target})>[
         for (final name in HiveBoxNames.allStudyDataBoxes)
-          if (Hive.isBoxOpen(name)) (name: name, target: openRestoreTarget(name)),
+          if (Hive.isBoxOpen(name))
+            (name: name, target: openRestoreTarget(name)),
       ];
       steps = [
         for (final entry in targets)
@@ -1577,7 +1614,11 @@ class DataBackupService {
     } catch (e, stackTrace) {
       // Snapshotting happens before the first clear; a failing snapshot must
       // still surface as a Result, never as an uncaught exception (#920).
-      _logger.w('Could not snapshot study data boxes for clearing', e, stackTrace);
+      _logger.w(
+        'Could not snapshot study data boxes for clearing',
+        e,
+        stackTrace,
+      );
       return Result.failure('Could not clear study data: $e');
     }
     if (failure == null) return Result.success(null);
@@ -1749,7 +1790,9 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.backupNotSupportedOnWeb),
+      );
     }
     final password = encryptionPassword;
     final encrypted = password != null && password.isNotEmpty;
@@ -1776,8 +1819,7 @@ class DataBackupService {
 
       final json = const JsonEncoder.withIndent('  ').convert(backup);
       final dir = switch (outputDir) {
-        BackupDirectory.persistent =>
-          await getApplicationDocumentsDirectory(),
+        BackupDirectory.persistent => await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
       };
       return await _withExportLock(dir, () async {
@@ -1875,9 +1917,11 @@ class DataBackupService {
     if (!await newest.exists()) return;
     final oldest = _generationFile(newest, backupRetentionCount - 1);
     if (await oldest.exists()) await oldest.delete();
-    for (var generation = backupRetentionCount - 2;
-        generation >= 1;
-        generation--) {
+    for (
+      var generation = backupRetentionCount - 2;
+      generation >= 1;
+      generation--
+    ) {
       final source = _generationFile(newest, generation);
       if (await source.exists()) {
         await source.rename(_generationFile(newest, generation + 1).path);
@@ -1933,7 +1977,10 @@ class DataBackupService {
       final file = File(filePath);
       if (await file.exists()) await file.delete();
     } on FileSystemException catch (e) {
-      _logger.w('Could not delete shared backup file ${redactPath(filePath)}', e);
+      _logger.w(
+        'Could not delete shared backup file ${redactPath(filePath)}',
+        e,
+      );
     }
   }
 
@@ -2007,13 +2054,7 @@ class DataBackupService {
     String password, {
     required int kdfId,
     required int iterations,
-  }) =>
-      _encryptWithKdf(
-        data,
-        password,
-        kdfId: kdfId,
-        iterations: iterations,
-      );
+  }) => _encryptWithKdf(data, password, kdfId: kdfId, iterations: iterations);
 
   /// SKB4 layout:
   /// `magic(4) | kdfId(1) | iterations(4, big-endian) | salt(16) | nonce(12) | ciphertext+tag`.
@@ -2044,8 +2085,7 @@ class DataBackupService {
 
   static bool _hasMagic(Uint8List data, List<int> magic) =>
       data.length >= magic.length &&
-      Iterable<int>.generate(magic.length)
-          .every((i) => data[i] == magic[i]);
+      Iterable<int>.generate(magic.length).every((i) => data[i] == magic[i]);
 
   static bool _isEncryptedBackup(Uint8List data) =>
       _hasMagic(data, _encryptedMagic) ||
@@ -2182,12 +2222,19 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.backupNotSupportedOnWeb),
+      );
     }
     try {
       final file = File(filePath);
       if (!await file.exists()) {
-        return Result.failure('Backup_not_found: $filePath');
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.backupFileNotFound,
+            params: {'path': filePath},
+          ),
+        );
       }
 
       // Reject oversized files by their declared on-disk size before reading
@@ -2215,13 +2262,17 @@ class DataBackupService {
         if (_isEncryptedBackup(bytes)) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
-            return Result.failure(passwordRequired);
+            return Result.dataFailure(
+              DataFailure(DataFailureCode.backupPasswordRequired),
+            );
           }
           try {
             bytes = await compute(_decryptData, (bytes, password));
           } catch (e, stackTrace) {
             _logger.w('Failed to decrypt backup data', e, stackTrace);
-            return Result.failure(decryptionFailed);
+            return Result.dataFailure(
+              DataFailure(DataFailureCode.backupDecryptionFailed),
+            );
           }
           if (bytes.length > maxDecompressedBackupBytes) {
             _logger.w(
@@ -2230,8 +2281,9 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          final decoded =
-              await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+          final decoded = await _decodeGzipWithLimit(
+            Stream<List<int>>.value(bytes),
+          );
           if (decoded == null) {
             _logger.w(
               'Backup decompressed payload exceeds '
@@ -2252,8 +2304,9 @@ class DataBackupService {
           // it really decodes to a backup envelope (#570).
           Map<String, dynamic>? plain;
           try {
-            final plainBytes =
-                await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+            final plainBytes = await _decodeGzipWithLimit(
+              Stream<List<int>>.value(bytes),
+            );
             if (plainBytes == null) {
               _logger.w(
                 'Backup decompressed payload exceeds '
@@ -2333,7 +2386,9 @@ class DataBackupService {
       }
 
       if (!_isBackupEnvelope(data)) {
-        return Result.failure(invalidBackupFormat);
+        return Result.dataFailure(
+          DataFailure(DataFailureCode.invalidBackupFormat),
+        );
       }
 
       // Migration state is device-local, so an older backup may still carry
@@ -2342,7 +2397,9 @@ class DataBackupService {
       // understood by this app version and is refused before any write.
       final schemaVersion = data['schemaVersion'];
       if (schemaVersion != null && schemaVersion is! int) {
-        return Result.failure(invalidBackupFormat);
+        return Result.dataFailure(
+          DataFailure(DataFailureCode.invalidBackupFormat),
+        );
       }
       if (schemaVersion is int &&
           schemaVersion > DatabaseMigration.currentVersionNum) {
@@ -2350,7 +2407,12 @@ class DataBackupService {
           'Refusing backup from newer schema $schemaVersion '
           '(current ${DatabaseMigration.currentVersionNum})',
         );
-        return Result.failure(newerSchema);
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.invalidBackupFormat,
+            params: {'reason': 'newer_schema', 'schemaVersion': schemaVersion},
+          ),
+        );
       }
 
       final boxes = data['boxes'] as Map<String, dynamic>;
@@ -2371,7 +2433,12 @@ class DataBackupService {
         return Result.failure(invalidBackupFormat);
       }
       _logger.w('Failed to restore backup', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.backupRestoreFailed,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -2480,7 +2547,8 @@ class DataBackupService {
     final credentials = <String, String>{};
     for (final record in records) {
       final tag = record[backupRecordTypeKey];
-      final isSettingsPayload = tag == settingsBoxRecordType ||
+      final isSettingsPayload =
+          tag == settingsBoxRecordType ||
           (tag == null && _isSettingsBoxPayload(record));
       if (!isSettingsPayload) continue;
       for (final name in legacyCredentialKeys) {
@@ -2546,8 +2614,7 @@ class DataBackupService {
   static MasteryImprovementMetric decodeMasteryMetricRecord(
     Map<String, dynamic> json,
   ) {
-    final record = Map<String, dynamic>.of(json)
-      ..remove(backupRecordTypeKey);
+    final record = Map<String, dynamic>.of(json)..remove(backupRecordTypeKey);
     return MasteryImprovementMetric.fromJson(record);
   }
 
@@ -2639,8 +2706,7 @@ class _HiveRestoreTarget implements RestoreTarget {
       Map<dynamic, dynamic>.from(_box.box.toMap());
 
   @override
-  Future<void> writeAll(Map<dynamic, dynamic> records) =>
-      _box.putAll(records);
+  Future<void> writeAll(Map<dynamic, dynamic> records) => _box.putAll(records);
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>

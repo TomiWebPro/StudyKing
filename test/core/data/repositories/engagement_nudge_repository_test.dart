@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -377,7 +378,7 @@ void main() {
         ));
       final result = await repository.markActedUpon('n1');
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to put'));
+      expect(result.failure?.code, DataFailureCode.storagePut);
     });
 
     test('markActedUpon persists acted-upon flag when write succeeds',
@@ -423,7 +424,7 @@ void main() {
         ));
       final result = await repository.deleteOld(7);
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('Failed to delete'));
+      expect(result.failure?.code, DataFailureCode.storageDelete);
     });
 
     test('deleteOld purges past a mid-loop failure and names the stuck id '
@@ -440,7 +441,7 @@ void main() {
         ));
       final result = await repository.deleteOld(7);
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('old2'));
+      expect(result.failure?.technicalDetail, contains('old2'));
       // The failure of old2 must not stop old3 from being purged.
       final remaining = (await repository.getByStudent('s1')).data!;
       expect(remaining.map((n) => n.id), ['old2']);
@@ -509,7 +510,7 @@ void main() {
       ));
 
       expect(overCap.isFailure, isTrue);
-      expect(overCap.error, contains('cap'));
+      expect(overCap.failure?.code, DataFailureCode.nudgeDailyCapReached);
       expect((await repository.getByStudent('s1')).data,
           hasLength(EngagementNudgeRepository.maxPerStudentPerDay));
       expect((await repository.getTodayCount('s1')).data,
@@ -535,7 +536,7 @@ void main() {
 
       expect(first.isSuccess, isTrue);
       expect(second.isFailure, isTrue);
-      expect(second.error, contains('already recorded today'));
+      expect(second.failure?.code, DataFailureCode.duplicateNudge);
       expect((await repository.getByStudent('s1')).data, hasLength(1));
     });
 
@@ -647,7 +648,7 @@ void main() {
       expect(first.isSuccess, isTrue);
       expect(second.isSuccess, isTrue);
       expect(repeat.isFailure, isTrue);
-      expect(repeat.error, contains('already recorded today'));
+      expect(repeat.failure?.technicalDetail, contains('already recorded today'));
       expect((await repository.getByStudent('s1')).data, hasLength(2));
     });
 
@@ -707,7 +708,7 @@ void main() {
         sentAt: now,
       ));
       expect(repeat.isFailure, isTrue);
-      expect(repeat.error, contains('Overwork'));
+      expect(repeat.failure?.technicalDetail, contains('Overwork'));
       expect((await repository.getByStudent('s1')).data,
           hasLength(EngagementNudgeRepository.maxPerStudentPerDay + 1));
     });
@@ -732,7 +733,7 @@ void main() {
         id: 'weak_1000_s1', studentId: 's1', nudgeType: 'weakTopics', sentAt: now,
       ));
       expect(another.isFailure, isTrue);
-      expect(another.error, contains('cap'));
+      expect(another.failure?.technicalDetail, contains('cap'));
     });
 
     test('writeRejection is the single policy: duplicate, shared cap and '
@@ -865,7 +866,7 @@ void main() {
         createTestNudge(id: 'sixth', studentId: 's1', sentAt: now),
       );
       expect(overCap.isFailure, isTrue);
-      expect(overCap.error, contains('cap'));
+      expect(overCap.failure?.technicalDetail, contains('cap'));
     });
 
     test('a nudge stamped at the next midnight does not consume today\'s budget',
@@ -916,7 +917,7 @@ void main() {
       final results = await Future.wait([first, second]);
 
       expect(results.where((r) => r.isSuccess), hasLength(1));
-      expect(results.where((r) => r.isFailure).single.error, contains('cap'));
+      expect(results.where((r) => r.isFailure).single.failure?.technicalDetail, contains('cap'));
       expect((await repository.getTodayCount('s1')).data,
           EngagementNudgeRepository.maxPerStudentPerDay);
       expect((await repository.getByStudent('s1')).data,

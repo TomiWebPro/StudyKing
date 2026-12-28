@@ -1118,7 +1118,7 @@ void main() {
         final repository = _FailingOpenBoxSubjectRepository();
         final result = await repository.init();
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('Failed to open box'));
+        expect(result.failure?.technicalDetail, contains('Failed to open box'));
       });
 
       test('allows CRUD operations after init', () async {
