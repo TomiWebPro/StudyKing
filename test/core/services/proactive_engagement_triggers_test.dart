@@ -1679,6 +1679,7 @@ class _FakeSchedulerNotificationService extends NotificationService {
     String? payload,
     String? channelId,
     String? channelName,
+    String? channelDescription,
   }) async {
     if (throwOnNotify) throw StateError('notify throw');
     if (failNotify) return Result.failure('notify boom');

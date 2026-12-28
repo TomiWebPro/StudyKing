@@ -57,4 +57,12 @@ class NotificationIds {
     'break': wellbeingReminderBase + 2,
     'pacing': wellbeingReminderBase + 3,
   };
+
+  /// Base id for mentor wellbeing notifications. The scheduler shows one
+  /// notification per generated mentor message, offset by its index, so a
+  /// multi-message wellbeing check never collapses into a single
+  /// notification. Kept in its own band clear of [wellbeingReminderBase]
+  /// (8000000, used by the recurring wellbeing reminder alarms) and the
+  /// badge band above.
+  static const int mentorNudgeBase = 9000000;
 }
