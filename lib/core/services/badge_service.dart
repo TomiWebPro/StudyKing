@@ -30,20 +30,13 @@ class BadgeService {
 
   /// Derives a stable, int32-bounded OS notification ID for a badge.
   ///
-  /// Uses the same deterministic DJB2 string hash as
-  /// `NotificationService.lessonReadyNotificationId` (not Dart's
-  /// runtime-salted [String.hashCode], and never an epoch-millisecond
-  /// timestamp, which exceeds the plugin's int32 range and is rejected by
-  /// `validateId`). The hash is masked into the badge band (see
-  /// [NotificationIds.badgeBase]) so every badge id stays in
-  /// `[0, 0x7FFFFFFF]` and distinct badges get distinct ids.
-  static int badgeNotificationId(String badgeId) {
-    var hash = 5381;
-    for (final c in badgeId.codeUnits) {
-      hash = ((hash << 5) + hash + c) & NotificationIds.badgeHashMask;
-    }
-    return NotificationIds.badgeBase + hash;
-  }
+  /// Delegates to the single allocator ([NotificationIds.badgeId]): the
+  /// deterministic DJB2 string hash (not Dart's runtime-salted
+  /// [String.hashCode]) is bounded into the badge band, so every badge id
+  /// stays in `[0, 0x7FFFFFFF]`, clear of every other notification category,
+  /// and distinct badges get distinct ids.
+  static int badgeNotificationId(String badgeId) =>
+      NotificationIds.badgeId(badgeId);
 
   Future<Result<List<BadgeModel>>> getBadges(String studentId) async {
     try {

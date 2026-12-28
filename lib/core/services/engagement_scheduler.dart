@@ -164,13 +164,19 @@ class EngagementScheduler {
   /// Whether any scheduler timer is currently armed.
   bool get hasActiveTimers =>
       _dailyTimer != null || _eveningTimer != null || _lessonCheckTimer != null;
-  int _notificationIdCounter = 1000;
+  /// Next value of the rolling scheduler notification counter. Kept
+  /// band-relative (see [NotificationIdCategory.scheduler]); loaded from the
+  /// settings box on first use and advanced on every allocation.
+  int _notificationIdCounter = 0;
+
+  /// Whether the persisted counter has been loaded into
+  /// [_notificationIdCounter] yet.
+  bool _notificationCounterLoaded = false;
 
   /// Set when the welcome-back nudge for a missed period could not be
   /// persisted: `scheduler_last_run` keeps its old value so the next launch
   /// retries, even if a daily check runs in this launch (#316).
   bool _welcomeBackPending = false;
-
   /// Keys of lessons that already had an upcoming-lesson reminder shown
   /// for their current 30-minute window, as `lessonId|startTimeMillis`.
   /// Keying by start time (not just lesson id) means a lesson rescheduled
@@ -334,6 +340,11 @@ class EngagementScheduler {
   /// startup) so a long-running app does not report its whole uptime
   /// as absence on the next launch.
   static const String _schedulerLastRunKey = 'scheduler_last_run';
+
+  /// Settings-box key holding the next rolling notification id counter.
+  /// Persisting it means a relaunched app continues the sequence instead of
+  /// overwriting the notifications armed by the previous run (#477).
+  static const String _notificationCounterKey = 'notification_id_counter';
 
   /// How long persisted engagement nudges are kept. `deleteOld` prunes the
   /// Hive box at startup so it stays bounded instead of growing forever
@@ -943,6 +954,43 @@ class EngagementScheduler {
     }
   }
 
+  /// Allocates the next rolling notification id from
+  /// [NotificationIdCategory.scheduler] and persists the advanced counter.
+  ///
+  /// The counter is persisted (not process-local) so a relaunch continues the
+  /// sequence: a restarted app used to reuse the same low ids and overwrite
+  /// the previous run's nudges (#477). When the settings box is unavailable
+  /// (unit tests / storage failure) the in-memory counter still advances
+  /// monotonically for this session.
+  Future<int> _nextNotificationId() async {
+    if (!_notificationCounterLoaded) {
+      try {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+        final stored = box.get(_notificationCounterKey);
+        if (stored is int && stored >= 0) {
+          _notificationIdCounter = stored & NotificationIdCategory.scheduler.mask;
+        }
+      } catch (e) {
+        _logger.w('Failed to read notification id counter: $e');
+      }
+      _notificationCounterLoaded = true;
+    }
+    final id = NotificationIds.schedulerId(_notificationIdCounter);
+    _notificationIdCounter =
+        (_notificationIdCounter + 1) & NotificationIdCategory.scheduler.mask;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_notificationCounterKey, _notificationIdCounter);
+    } catch (e) {
+      _logger.w('Failed to persist notification id counter: $e');
+    }
+    return id;
+  }
+
   /// Advances the `scheduler_last_run` marker to now, so the next
   /// launch measures absence from the last activity (daily/evening
   /// check or startup), not from the last time the app was launched.
@@ -1186,12 +1234,14 @@ class EngagementScheduler {
       // wellbeing check can return several messages in one run (overwork,
       // late night, revision needed, streak) and each one is persisted as an
       // EngagementNudgeModel, so each one must reach the notification path
-      // too. The banded id per index keeps them distinct and deterministic
-      // across runs.
+      // too. Each message allocates the next persisted scheduler-band id
+      // (#477), so the notifications stay distinct within and across runs
+      // without a hard-coded mentor band that could collide with another
+      // producer's range.
       for (var index = 0; index < nudges.length; index++) {
         final message = nudges[index];
         final notifResult = await _notificationService.showMentorMessage(
-          id: NotificationIds.mentorNudgeBase + index,
+          id: await _nextNotificationId(),
           title: _l10n.mentorCheckIn,
           body: message.truncateGraphemes(120),
         );
@@ -1448,7 +1498,7 @@ class EngagementScheduler {
                 ? _l10n.lesson
                 : await _topicDisplayName(lesson.topicId!));
         final notifResult = await _notificationService.showLessonReminder(
-          id: _notificationIdCounter++,
+          id: await _nextNotificationId(),
           lessonTitle: title,
           startTime: lesson.startTime,
         );
@@ -1512,7 +1562,7 @@ class EngagementScheduler {
           continue;
         }
         final notifResult = await _notificationService.showOverworkWarning(
-          id: _notificationIdCounter++,
+          id: await _nextNotificationId(),
           hoursStudied: nudge.hoursStudied ?? 0.0,
         );
         if (notifResult.isFailure) {
@@ -1563,7 +1613,7 @@ class EngagementScheduler {
           // The body shows the topic title, but the payload keeps the id
           // for tap routing (#2067).
           final notifResult = await _notificationService.showRevisionNudge(
-            id: _notificationIdCounter++,
+            id: await _nextNotificationId(),
             topicName: await _topicDisplayName(topicId),
             daysSinceLastPractice: days,
             topicId: topicId,
@@ -1603,7 +1653,7 @@ class EngagementScheduler {
         }
         final days = nudge.dayCount ?? 3;
         final notifResult = await _notificationService.showPlanAdjustmentSuggestion(
-          id: _notificationIdCounter++,
+          id: await _nextNotificationId(),
           consecutiveLowDays: days,
         );
         if (notifResult.isFailure) {
@@ -1658,7 +1708,7 @@ class EngagementScheduler {
         return;
       }
       final notifResult = await _notificationService.showLowMasteryWarning(
-        id: _notificationIdCounter++,
+        id: await _nextNotificationId(),
         weakTopics: topicNames,
       );
       if (notifResult.isFailure) {
@@ -2406,14 +2456,14 @@ class EngagementScheduler {
               lesson.topicId ??
               _l10n.lesson;
           return await _notificationService.showLessonReminder(
-            id: _notificationIdCounter++,
+            id: await _nextNotificationId(),
             lessonTitle: title,
             startTime: lesson.startTime,
           );
         }
         _notificationService.setAppLocalizations(_l10n);
         return await _notificationService.showNotification(
-          id: _notificationIdCounter++,
+          id: await _nextNotificationId(),
           title: _l10n.notifTitleUpcomingLesson,
           body: nudge.message,
           payload: 'pre_lesson',
@@ -2424,7 +2474,7 @@ class EngagementScheduler {
       if (nudge.nudgeType == NudgeType.revision.name) {
         _notificationService.setAppLocalizations(_l10n);
         return await _notificationService.showNotification(
-          id: _notificationIdCounter++,
+          id: await _nextNotificationId(),
           title: _l10n.notifTitleTimeToReview,
           body: nudge.message,
           payload: 'revision_due',
@@ -2433,7 +2483,7 @@ class EngagementScheduler {
         );
       }
       return await _notificationService.showMentorMessage(
-        id: _notificationIdCounter++,
+        id: await _nextNotificationId(),
         title: _l10n.mentorCheckIn,
         body: nudge.message.truncateGraphemes(120),
       );
