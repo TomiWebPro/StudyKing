@@ -12,6 +12,7 @@ import '../../../helpers/fakes.dart';
 
 class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool suggestFailure = false;
+  bool suggestReturnsNull = false;
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
   String? lastStudentId;
@@ -38,6 +39,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     lastAdjustmentFactor = adjustmentFactor;
     lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
+    if (suggestReturnsNull) return Result.success(null);
     return Result.success(regeneratedPlan);
   }
 
@@ -1039,6 +1041,20 @@ void main() {
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
           expect(result.error, contains('suggest failed'));
+        });
+
+        test('a null regeneration is not reported as an executed action', () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          orch.suggestReturnsNull = true;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue,
+              reason: 'success(null) means nothing changed; the pending '
+                  'action must stay pending instead of being completed');
+          expect(result.data, isNot(isTrue));
         });
 
         test('plan adjustment uses the planner student, not the action '

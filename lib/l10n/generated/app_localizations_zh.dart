@@ -4573,8 +4573,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String mentorScheduleSuccess(String topic, String time) {
-    return '“$topic”的课程已安排在 $time（30 分钟）。你可以随时查看或改期。';
+  String mentorScheduleSuccess(String topic, String time, int duration) {
+    return '“$topic”的课程已安排在 $time（$duration 分钟）。你可以随时查看或改期。';
   }
 
   @override
@@ -4707,6 +4707,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String mentorRescheduleNoFreeSlot(String topic) {
     return '找不到可以改期“$topic”的空档。请在学习计划中查看你的空闲时间。';
   }
+
+  @override
+  String get mentorRescheduleFail => '无法重新安排该课程。请重试或查看你的学习计划。';
 
   @override
   String mentorReschedulePending(String topic, String time) {

@@ -481,8 +481,8 @@ class PersonalLearningPlanService {
       await _planRepository.init();
       final saveResult = await _planRepository.savePlan(plan);
       if (saveResult.isFailure) {
-        // A failed write must not be reported as a generated plan (#517):
-        // the caller would show success while nothing was persisted.
+        // A failed write must not be reported as a generated plan (#517,
+        // #1944): the caller would show success while nothing was persisted.
         _logger.w('Failed to save generated plan', saveResult.error);
         return Result.failure(saveResult.error);
       }

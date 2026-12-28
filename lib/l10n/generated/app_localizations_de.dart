@@ -4798,8 +4798,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String mentorScheduleSuccess(String topic, String time) {
-    return 'Lektion zu „$topic“ für $time geplant (30 Min.). Du kannst sie jederzeit ansehen oder verschieben.';
+  String mentorScheduleSuccess(String topic, String time, int duration) {
+    return 'Lektion zu „$topic“ für $time geplant ($duration Min.). Du kannst sie jederzeit ansehen oder verschieben.';
   }
 
   @override
@@ -4945,6 +4945,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String mentorRescheduleNoFreeSlot(String topic) {
     return 'Kein freier Termin, um „$topic“ zu verschieben. Schau im Planer nach, wann du Zeit hast.';
   }
+
+  @override
+  String get mentorRescheduleFail =>
+      'Ich konnte die Lektion nicht verschieben. Bitte versuche es erneut oder schau in deinen Planer.';
 
   @override
   String mentorReschedulePending(String topic, String time) {
