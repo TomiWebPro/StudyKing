@@ -625,6 +625,29 @@ void main() {
       expect(bounded.get('model-a', 'sp', 'pre-4'), equals('resp-4'));
     });
 
+    test('rejects tool calls regardless of marker case (#4193)', () {
+      for (final marker in ['tool_call:', 'Tool_Call:', 'TOOL_CALL:']) {
+        cache.set('model-a', 'sp', marker, '$marker get_topics\nARGUMENTS: {}');
+        expect(cache.size, 0, reason: marker);
+      }
+    });
+
+    test('evicts previously cached mixed-case tool calls (#4193)', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final key = cache.buildKey('model-a', 'sp', 'topics');
+      await box.put(key, {
+        'response': 'Tool_Call: get_topics\nARGUMENTS: {}',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'modelId': 'model-a',
+      });
+
+      expect(cache.get('model-a', 'sp', 'topics'), isNull);
+      expect(box.get(key), isNull);
+    });
+
     test('does not persist a switch_provider response carrying an API key '
         '(#2749)', () async {
       const secretResponse =

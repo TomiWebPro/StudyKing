@@ -84,7 +84,8 @@ bool containsUnredactedSecretMaterial(String input) =>
 /// already cached the raw response. Responses containing unredacted secret
 /// material are likewise refused, even without a tool-call marker.
 bool isSafeToCacheLlmResponse(String response) {
-  if (response.contains('TOOL_CALL:')) return false;
+  // Match the case handling in ToolCallStreamParser._startsLike (#4193).
+  if (response.toUpperCase().contains('TOOL_CALL:')) return false;
   return !containsUnredactedSecretMaterial(response);
 }
 
