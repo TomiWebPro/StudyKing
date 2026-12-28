@@ -941,3 +941,30 @@ class SequenceSettingsHttpOverride extends HttpOverrides {
     });
   }
 }
+
+/// Serves one scripted response per created [HttpClient], in order, so a
+/// test can drive a failing request followed by a succeeding retry. The last
+/// response is reused once the script is exhausted.
+class SequencedSettingsHttpOverride extends HttpOverrides {
+  SequencedSettingsHttpOverride(this._responses);
+
+  final List<({int statusCode, String body, bool throwsError})> _responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    // Consume the script entry at request time, not creation time: a
+    // client created before the request (e.g. a lazily-watched service)
+    // must not eat the failing first entry. A throwsError entry surfaces
+    // as a 500 response, which the listing service treats as a failure.
+    return _FakeHttpClient(500, '', responseProvider: () {
+      final index = _next < _responses.length ? _next : _responses.length - 1;
+      _next++;
+      final response = _responses[index];
+      return MapEntry(
+        response.throwsError ? 500 : response.statusCode,
+        response.body,
+      );
+    });
+  }
+}
