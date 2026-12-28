@@ -223,6 +223,8 @@ void main() {
           reportedDimensions: {AdherenceDimension.questions},
         );
         expect(copy.reportedDimensions, {AdherenceDimension.questions});
+      });
+    });
 
     group('countsForAdherenceStats', () {
       test('counts a record with planned work', () {
