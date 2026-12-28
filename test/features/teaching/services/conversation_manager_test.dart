@@ -13,7 +13,6 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';

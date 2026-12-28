@@ -194,7 +194,6 @@ void main() {
         sessionRepo.sessions.add(draft);
         final serviceWithFailingId = PracticeSessionService(
           sessionRepo: sessionRepo,
-          srService: srService,
           studentIdService: idService,
           subjectId: 'subj-1',
         );

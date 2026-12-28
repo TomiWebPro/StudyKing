@@ -67,7 +67,6 @@ DailyPlan _day(
   int targetQuestions = 10,
   int targetMinutes = 30,
   bool isRestDay = false,
-  bool isCompleted = false,
   String? focus,
 }) {
   return DailyPlan(
@@ -79,7 +78,6 @@ DailyPlan _day(
     targetQuestions: targetQuestions,
     targetMinutes: targetMinutes,
     isRestDay: isRestDay,
-    isCompleted: isCompleted,
     focus: focus,
   );
 }
@@ -190,7 +188,7 @@ void main() {
       final today = DateTime.now();
       final planner = FakePlannerService(_plan([
         _day(today, 1, isRestDay: true),
-        _day(today.add(const Duration(days: 1)), 2, isCompleted: true),
+        _day(today.add(const Duration(days: 1)), 2),
       ]));
       final tool = GetDailyPlanTool(plannerService: planner);
 
@@ -198,7 +196,6 @@ void main() {
 
       final days = result['days'] as List<dynamic>;
       expect((days[0] as Map<String, dynamic>)['isRestDay'], isTrue);
-      expect((days[1] as Map<String, dynamic>)['isCompleted'], isTrue);
     });
 
     test('returns an empty day list with a message for an expired plan',

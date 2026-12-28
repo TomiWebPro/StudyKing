@@ -942,8 +942,7 @@ class MentorContextBuilder {
     }
   }
 
-  /// Remaining planned workload from today onwards: minutes on not-completed,
-  /// non-rest days, the number of such days, and the average per day.
+  /// Remaining planned workload from today onwards: minutes on non-rest days, the number of such days, and the average per day.
   /// Returns null when nothing remains or the plan has no future days.
   ({int minutes, int days, double minutesPerDay})? _remainingWorkload(
     PersonalLearningPlan plan,
@@ -951,7 +950,7 @@ class MentorContextBuilder {
     final today = DateTime.now().dateOnly;
     final remainingDays = plan.dailyPlans
         .where((d) =>
-            !d.isCompleted && !d.isRestDay && !d.date.dateOnly.isBefore(today))
+            !d.isRestDay && !d.date.dateOnly.isBefore(today))
         .toList();
     if (remainingDays.isEmpty) return null;
     final minutes =

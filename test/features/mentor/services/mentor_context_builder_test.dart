@@ -654,7 +654,6 @@ void main() {
               stretchGoalQuestionIds: [],
               targetQuestions: 10,
               targetMinutes: 500,
-              isCompleted: true,
             ),
             DailyPlan(
               date: now,
@@ -713,7 +712,6 @@ void main() {
               stretchGoalQuestionIds: [],
               targetQuestions: 10,
               targetMinutes: 30,
-              isCompleted: true,
             ),
           ],
           summary: PlanSummary(

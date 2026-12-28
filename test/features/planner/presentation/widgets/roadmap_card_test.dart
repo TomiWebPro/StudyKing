@@ -172,7 +172,7 @@ void main() {
           roadmap: roadmap(milestones: [
             milestone(topicsCovered: ['topic-1']),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
       await tester.pumpAndSettle();
@@ -187,7 +187,7 @@ void main() {
           roadmap: roadmap(milestones: [
             milestone(topicsCovered: ['topic-1', 'deleted-topic']),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
       await tester.pumpAndSettle();
@@ -202,7 +202,7 @@ void main() {
           roadmap: roadmap(milestones: [
             milestone(topicsCovered: ['topic-1']),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
         topics: _FailingTopics(),
       ));

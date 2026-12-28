@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4098,7 +4097,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one:
+          'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -4786,7 +4786,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one:
+          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4798,7 +4799,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one: 'You have 1 question approaching its review date. Time for a revision session!',
+      one:
+          'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }
@@ -8534,4 +8536,105 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get conversationHistoryTrimmed =>
       'Conversation history trimmed. Older messages are no longer visible to the AI.';
+
+  @override
+  String get voiceStartFailed => 'Could not start listening. Please try again.';
+
+  @override
+  String get llmApiKeyEmpty => 'API key is empty';
+
+  @override
+  String get llmNoModelSelected =>
+      'No model selected. Please go to Settings and select an AI model.';
+
+  @override
+  String get llmApiKeyInvalid =>
+      'API key is invalid or expired. Update in Settings.';
+
+  @override
+  String get llmAccessForbidden =>
+      'Access forbidden. Check your API key permissions.';
+
+  @override
+  String get llmModelNotFound =>
+      'Model not found. Check model name in Settings.';
+
+  @override
+  String get llmTooManyRequests => 'Too many requests. Wait and try again.';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider server error (HTTP $code). Try again later or switch providers.';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider API Error (HTTP $code)';
+  }
+
+  @override
+  String get llmRateLimitExceeded =>
+      'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.';
+
+  @override
+  String get llmBaseUrlRequired => 'Base URL required for custom provider';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total correct';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Correct',
+      one: '1 Correct',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => 'Backup file not found';
+
+  @override
+  String get invalidBackupFormat => 'The backup file has an invalid format';
+
+  @override
+  String get backupPasswordRequired =>
+      'This backup is protected. Enter its password.';
+
+  @override
+  String get backupDecryptionFailed =>
+      'Could not decrypt the backup. Check the password.';
+
+  @override
+  String get backupFromNewerSchema =>
+      'This backup was made by a newer app version. Update StudyKing and try again.';
 }

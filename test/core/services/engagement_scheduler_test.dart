@@ -7124,7 +7124,9 @@ void main() {
             adherenceRepo: _FakeAdherenceRepo(),
           ),
           sessionRepository: _FakeSessionRepo(),
-          mentorService: _FakeMentorService(nudges: ['Wellbeing check']),
+          mentorService: _FakeMentorService(nudges: [
+            (id: 'wellbeing-1', message: 'Wellbeing check'),
+          ]),
           config: const EngagementSchedulerConfig(
             checkHour: 9,
             checkMinute: 0,

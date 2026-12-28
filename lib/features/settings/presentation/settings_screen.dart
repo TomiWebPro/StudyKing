@@ -26,7 +26,6 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
-import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -65,7 +64,6 @@ import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -2896,7 +2894,6 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       apiKey: widget.apiKey,
       baseUrl: widget.apiBaseUrl,
       provider: widget.llmProvider,
-      localeName: widget.localeName,
     );
     try {
       final result = await modelService.fetchAvailableModels().timeout(

@@ -96,7 +96,6 @@ void main() {
       expect(mastery.get(migratedKey)!.studentId, 'stu1');
     });
 
-    test(
     test('runMigrations retries session rows kept by an incomplete migration',
         () async {
       HiveInitializer.registerAdapters();
@@ -130,6 +129,7 @@ void main() {
       expect(versions.get(SessionMigrationService.flag), 1);
     });
 
+    test(
       'resumeSessionMigrationAfterRestore migrates legacy rows once',
       () async {
         HiveInitializer.registerAdapters();

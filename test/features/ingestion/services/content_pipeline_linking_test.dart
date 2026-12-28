@@ -95,6 +95,7 @@ class _FakeOcrExtractor extends OcrExtractor {
     required String rawContent,
     required String? sourceUrl,
     String? sessionId,
+    String? pickedFilePath,
   }) async =>
       const OcrExtractionResult(text: '', extractionMethod: 'x');
 }
@@ -138,6 +139,7 @@ class _FakeDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async =>
       Result.success(resultToReturn);
 

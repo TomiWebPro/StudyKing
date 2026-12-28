@@ -50,8 +50,6 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
-import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -498,7 +496,6 @@ Widget _buildTestApp(
   SessionRepository? sessionRepo,
   Future<void>? dashboardReady,
   Future<void> Function(Ref)? dashboardInit,
-  SourceRepository? sourceRepo,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   StateProvider<List<SyllabusBreakdown>>? breakdownState,
@@ -520,8 +517,6 @@ Widget _buildTestApp(
         ),
       ...refreshOverrides,
       plannerServiceProvider.overrideWithValue(_FakePlannerService()),
-      if (sourceRepo != null)
-        sourceRepositoryProvider.overrideWithValue(sourceRepo),
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,

@@ -298,6 +298,7 @@ class FileAwareDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     if (rawContent.startsWith('file://')) {
       final file = File(rawContent.substring(7));

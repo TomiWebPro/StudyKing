@@ -42,8 +42,6 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
         studyGuideRepoProvider;
 import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 
-export 'package:studyking/core/providers/llm_providers.dart'
-    show whisperAsrEngineProvider;
 /// Clock used by the ingestion UI (e.g. the upload processing stopwatch) so
 /// elapsed-time behaviour is driven by an injectable time source in tests,
 /// following the same per-feature [Clock] pattern as practice/planner/teaching.

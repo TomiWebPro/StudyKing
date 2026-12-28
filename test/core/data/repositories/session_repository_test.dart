@@ -600,7 +600,7 @@ void main() {
           status: SessionStatus.inProgress,
         ));
         // This process started the session at 16:00 and is still running it.
-        eveningRepo.registerLiveSession('running', at: DateTime(2024, 6, 15, 16, 0));
+        repoWithClock.registerLiveSession('running', at: DateTime(2024, 6, 15, 16, 0));
 
         final result = await repoWithClock.getTodayDurationMs('stu1');
 

@@ -1,3 +1,4 @@
+import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -10,7 +11,7 @@ class _FailingMemory extends ConversationMemory {
   static const _error = 'HiveError: Box has already been closed';
 
   @override
-  Future<Result<void>> addMessage(String role, String content) async =>
+  Future<Result<ConversationMessage>> addMessage(String role, String content) async =>
       Result.failure(_error);
 }
 

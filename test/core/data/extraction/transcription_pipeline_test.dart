@@ -13,7 +13,6 @@ import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
-import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>

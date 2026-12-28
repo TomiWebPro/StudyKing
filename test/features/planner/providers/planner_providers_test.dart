@@ -2377,17 +2377,15 @@ void main() {
 
         await localNotifier.loadExistingPlan();
         expect(localNotifier.currentState.error, isNull);
-        expect(
-          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
-          isTrue,
+        expect(localNotifier.currentState.completedDays, isNotEmpty,
         );
 
         adherenceRepo.setReturnFailureOnGetByStudent();
         await localNotifier.loadExistingPlan();
 
         expect(
-          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
-          isTrue,
+          localNotifier.currentState.completedDays,
+          isNotEmpty,
           reason: 'a failed adherence read must not wipe completion marks',
         );
         expect(localNotifier.currentState.error, 'failedToLoadPlan');
@@ -2434,9 +2432,9 @@ void main() {
         await localNotifier.loadExistingPlan();
 
         expect(localNotifier.currentState.error, isNull);
-        final days = localNotifier.currentState.plan!.dailyPlans;
-        expect(days[0].isCompleted, isTrue);
-        expect(days[1].isCompleted, isFalse,
+        final completed = localNotifier.currentState.completedDays;
+        expect(completed, contains(today));
+        expect(completed, isNot(contains(tomorrow)),
             reason: 'a successful empty read for a day is not an error');
       });
     });

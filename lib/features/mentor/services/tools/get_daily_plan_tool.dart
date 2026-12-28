@@ -128,7 +128,6 @@ class GetDailyPlanTool extends AgentTool {
       'date': _formatPlanDate(day.date),
       'dayNumber': day.dayNumber,
       'isRestDay': day.isRestDay,
-      'isCompleted': day.isCompleted,
       'focus': day.focus,
       'targetQuestions': day.targetQuestions,
       'targetMinutes': day.targetMinutes,

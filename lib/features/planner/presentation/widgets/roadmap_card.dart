@@ -141,10 +141,6 @@ class _RoadmapCardState extends ConsumerState<RoadmapCard> {
 
   @override
   Widget build(BuildContext context) {
-    final roadmap = widget.roadmap;
-    final onToggleMilestone = widget.onToggleMilestone;
-    final onEdit = widget.onEdit;
-    final onDelete = widget.onDelete;
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final completedMilestones = widget.roadmap.milestones

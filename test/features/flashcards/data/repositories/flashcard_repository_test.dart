@@ -140,7 +140,7 @@ void main() {
 
     test('getDueForReview on a successful empty deck returns an empty list',
         () async {
-      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      final result = await repo.getDueForReview(studentId: 'student-1', asOf: DateTime(2026, 8, 1));
       expect(result.isSuccess, isTrue);
       expect(result.data, isEmpty);
     });
@@ -168,7 +168,7 @@ void main() {
     });
 
     test('getDueForReview returns empty success for an empty box', () async {
-      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      final result = await repo.getDueForReview(studentId: 'student-1', asOf: DateTime(2026, 8, 1));
       expect(result.isSuccess, isTrue);
       expect(result.data, isEmpty);
     });

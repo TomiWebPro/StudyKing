@@ -5893,6 +5893,7 @@ class _FakeMeter extends LlmUsageMeter {
   @override
   LlmUsageRecord recordUsage(
       {required String id,
+      int cachedInputTokens = 0,
       required String feature,
       required String modelId,
       required int inputTokens,

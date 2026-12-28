@@ -80,8 +80,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -89,9 +88,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -13729,6 +13726,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Conversation history trimmed. Older messages are no longer visible to the AI.'**
   String get conversationHistoryTrimmed;
+
+  /// Snackbar shown when voice recognition fails to start
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start listening. Please try again.'**
+  String get voiceStartFailed;
+
+  /// LLM setup error: no API key configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key is empty'**
+  String get llmApiKeyEmpty;
+
+  /// LLM setup error: no model chosen
+  ///
+  /// In en, this message translates to:
+  /// **'No model selected. Please go to Settings and select an AI model.'**
+  String get llmNoModelSelected;
+
+  /// LLM HTTP 401 error
+  ///
+  /// In en, this message translates to:
+  /// **'API key is invalid or expired. Update in Settings.'**
+  String get llmApiKeyInvalid;
+
+  /// LLM HTTP 403 error
+  ///
+  /// In en, this message translates to:
+  /// **'Access forbidden. Check your API key permissions.'**
+  String get llmAccessForbidden;
+
+  /// LLM HTTP 404 error
+  ///
+  /// In en, this message translates to:
+  /// **'Model not found. Check model name in Settings.'**
+  String get llmModelNotFound;
+
+  /// LLM HTTP 429 error
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Wait and try again.'**
+  String get llmTooManyRequests;
+
+  /// LLM provider 5xx error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} server error (HTTP {code}). Try again later or switch providers.'**
+  String llmServerError(String provider, String code);
+
+  /// Generic LLM provider HTTP error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} API Error (HTTP {code})'**
+  String llmApiError(String provider, String code);
+
+  /// Client-side token bucket limit exceeded
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.'**
+  String get llmRateLimitExceeded;
+
+  /// Model listing error for a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL required for custom provider'**
+  String get llmBaseUrlRequired;
+
+  /// File size in bytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} B'**
+  String fileSizeBytes(String value);
+
+  /// File size in kilobytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} KB'**
+  String fileSizeKilobytes(String value);
+
+  /// File size in megabytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} MB'**
+  String fileSizeMegabytes(String value);
+
+  /// Inline practice completion score
+  ///
+  /// In en, this message translates to:
+  /// **'{correct} / {total} correct'**
+  String practiceScoreSummary(String correct, String total);
+
+  /// Per-topic accuracy line in the inline practice summary
+  ///
+  /// In en, this message translates to:
+  /// **'{correct}/{total} ({percent})'**
+  String practiceTopicAccuracy(String correct, String total, String percent);
+
+  /// Inline practice progress header
+  ///
+  /// In en, this message translates to:
+  /// **'{current} / {total}'**
+  String inlinePracticeProgress(String current, String total);
+
+  /// Running count of correct answers in inline practice
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 Correct} other{{count} Correct}}'**
+  String practiceCorrectCount(int count);
+
+  /// Restore error: the backup file does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Backup file not found'**
+  String get backupNotFound;
+
+  /// Restore error: the backup file cannot be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file has an invalid format'**
+  String get invalidBackupFormat;
+
+  /// Restore error: an encrypted backup needs a password
+  ///
+  /// In en, this message translates to:
+  /// **'This backup is protected. Enter its password.'**
+  String get backupPasswordRequired;
+
+  /// Restore error: the backup password is wrong
+  ///
+  /// In en, this message translates to:
+  /// **'Could not decrypt the backup. Check the password.'**
+  String get backupDecryptionFailed;
+
+  /// Restore error: backup schema is newer than the app
+  ///
+  /// In en, this message translates to:
+  /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
+  String get backupFromNewerSchema;
 }
 
 class _AppLocalizationsDelegate

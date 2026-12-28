@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1225,7 +1224,8 @@ class AppLocalizationsEs extends AppLocalizations {
       other:
           'Se recuperaron $count registros; el resto permanece en cuarentena.',
       one: 'Se recuperó 1 registro; el resto permanece en cuarentena.',
-      zero: 'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
+      zero:
+          'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
     );
     return '$_temp0';
   }
@@ -4150,7 +4150,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one:
+          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4847,7 +4848,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one:
+          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4859,7 +4861,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one:
+          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -8634,4 +8637,110 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get conversationHistoryTrimmed =>
       'Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA.';
+
+  @override
+  String get voiceStartFailed =>
+      'No se pudo iniciar la escucha. Inténtalo de nuevo.';
+
+  @override
+  String get llmApiKeyEmpty => 'La clave de API está vacía';
+
+  @override
+  String get llmNoModelSelected =>
+      'Ningún modelo seleccionado. Ve a Ajustes y elige un modelo de IA.';
+
+  @override
+  String get llmApiKeyInvalid =>
+      'La clave de API no es válida o venció. Actualízala en Ajustes.';
+
+  @override
+  String get llmAccessForbidden =>
+      'Acceso denegado. Revisa los permisos de tu clave de API.';
+
+  @override
+  String get llmModelNotFound =>
+      'Modelo no encontrado. Revisa el nombre del modelo en Ajustes.';
+
+  @override
+  String get llmTooManyRequests =>
+      'Demasiadas solicitudes. Espera e inténtalo de nuevo.';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider: error del servidor (HTTP $code). Inténtalo más tarde o cambia de proveedor.';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return 'Error de API de $provider (HTTP $code)';
+  }
+
+  @override
+  String get llmRateLimitExceeded =>
+      'Demasiadas solicitudes. Se superó el límite por usuario; espera un momento e inténtalo de nuevo.';
+
+  @override
+  String get llmBaseUrlRequired =>
+      'Se requiere la URL base para el proveedor personalizado';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total correctas';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Correctas',
+      one: '1 Correcta',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound =>
+      'No se encontró el archivo de copia de seguridad';
+
+  @override
+  String get invalidBackupFormat =>
+      'El archivo de copia de seguridad tiene un formato no válido';
+
+  @override
+  String get backupPasswordRequired =>
+      'Esta copia está protegida. Ingresa su contraseña.';
+
+  @override
+  String get backupDecryptionFailed =>
+      'No se pudo descifrar la copia. Revisa la contraseña.';
+
+  @override
+  String get backupFromNewerSchema =>
+      'Esta copia se creó con una versión más reciente de la app. Actualiza StudyKing e inténtalo de nuevo.';
 }

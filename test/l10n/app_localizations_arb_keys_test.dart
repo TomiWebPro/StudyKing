@@ -1074,7 +1074,7 @@ void main() {
     test('mentorScheduleFail', () => expect(l10n.mentorScheduleFail, 'I was unable to schedule the lesson. Please try again or check your planner.'));
     test('mentorScheduleFailWithReason', () => expect(l10n.mentorScheduleFailWithReason('test_reason'), isNotEmpty));
     test('mentorSchedulePickTopic', () => expect(l10n.mentorSchedulePickTopic, 'Topic for this lesson'));
-    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test_topic', 'test_time'), isNotEmpty));
+    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test_topic', 'test_time', 30), isNotEmpty));
     test('mentorScheduleTopic', () => expect(l10n.mentorScheduleTopic('test_topicTitle'), isNotEmpty));
     test('mentorScheduleTopicNotFound', () => expect(l10n.mentorScheduleTopicNotFound('test_topic'), isNotEmpty));
     test('mentorShortHint', () => expect(l10n.mentorShortHint, 'Ask me'));
@@ -3239,7 +3239,7 @@ void main() {
     test('mentorScheduleFail', () => expect(l10n.mentorScheduleFail, 'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.'));
     test('mentorScheduleFailWithReason', () => expect(l10n.mentorScheduleFailWithReason('test_reason'), isNotEmpty));
     test('mentorSchedulePickTopic', () => expect(l10n.mentorSchedulePickTopic, 'Tema de esta lección'));
-    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test_topic', 'test_time'), isNotEmpty));
+    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test_topic', 'test_time', 30), isNotEmpty));
     test('mentorScheduleTopic', () => expect(l10n.mentorScheduleTopic('test_topicTitle'), isNotEmpty));
     test('mentorScheduleTopicNotFound', () => expect(l10n.mentorScheduleTopicNotFound('test_topic'), isNotEmpty));
     test('mentorShortHint', () => expect(l10n.mentorShortHint, 'Pregúnteme'));
