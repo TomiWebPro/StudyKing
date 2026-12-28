@@ -84,6 +84,7 @@ import 'features/focus_mode/presentation/focus_timer_screen.dart';
 import 'features/focus_mode/providers/focus_mode_providers.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
 import 'features/onboarding/presentation/onboarding_dialog.dart';
+import 'core/widgets/settings_load_error_banner.dart';
 import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
@@ -2308,7 +2309,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       },
     );
 
-    return StudyKingShell(
+    final focusRemaining = hasRoomBehind(context)
+        ? ref.watch(focusCountdownProvider)
+        : null;
+    final settingsLoadState = ref.watch(settingsLoadStateProvider);
+    return ValueListenableBuilder<SettingsLoadState>(
+      valueListenable: settingsLoadState,
+      builder: (context, loadState, _) => StudyKingShell(
       selectedIndex: selectedIndex,
       onSelected: (index) {
         // The tab that is open already goes back to its first page.
@@ -2319,13 +2326,22 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         }
       },
       bodyContent: bodyContent,
-      focusRemaining: hasRoomBehind(context)
-          ? ref.watch(focusCountdownProvider)
-          : null,
-      banner: _apiKeyBannerEligible &&
+      focusRemaining: focusRemaining,
+      // A failed settings load (#2646) renders above the API-key banner:
+      // running on defaults is the more fundamental problem, and both can
+      // be active at once.
+      banner: loadState.isError ||
+              (_apiKeyBannerEligible &&
+                  !_apiKeyBannerDismissed &&
+                  !providerConfig.canUseProvider)
+          ? Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SettingsLoadErrorBanner(),
+          if (_apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
-              !providerConfig.canUseProvider
-          ? ApiKeyBanner(
+              !providerConfig.canUseProvider)
+            ApiKeyBanner(
               onDismiss: () {
                 unawaited(
                   _persistBannerDismissal(
@@ -2339,8 +2355,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                   _persistBannerDismissal(_bannerPermanentlyDismissedKey, true),
                 );
               },
-            )
-          : null,
+            ),
+        ],
+      ) : null,
+      ),
     );
   }
 }

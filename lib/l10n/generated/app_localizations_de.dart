@@ -187,6 +187,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settings => 'Einstellungen';
 
   @override
+  String get settingsLoadFailedUsingDefaults =>
+      'Ihre Einstellungen konnten nicht geladen werden. Die Standardwerte werden verwendet.';
+
+  @override
   String get studyPlannerShort => 'Lernplaner';
 
   @override

@@ -48,6 +48,7 @@
   "subjects": "Fächer",
   "practice": "Üben",
   "settings": "Einstellungen",
+  "settingsLoadFailedUsingDefaults": "Ihre Einstellungen konnten nicht geladen werden. Die Standardwerte werden verwendet.",
   "studyPlannerShort": "Lernplaner",
   "studyPlanner": "Lernplaner",
   "createStudyPlan": "Lernplan erstellen",

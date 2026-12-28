@@ -16,6 +16,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/core/widgets/settings_load_error_banner.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -92,6 +95,19 @@ class WidgetGoldenEntry {
 
 /// Every isolated golden fixture in the shared-widget suite.
 final List<WidgetGoldenEntry> widgetGoldenEntries = [
+  WidgetGoldenEntry(
+    name: 'settings_load_error_banner',
+    files: ['settings_load_error_banner.dart'],
+    height: 220,
+    build: (context, l10n) => ProviderScope(
+      overrides: [
+        settingsLoadStateProvider.overrideWithValue(
+          ValueNotifier(const SettingsLoadState.failed('unavailable')),
+        ),
+      ],
+      child: const SettingsLoadErrorBanner(),
+    ),
+  ),
   WidgetGoldenEntry(
     name: 'restart_required_screen',
     files: ['restart_required_screen.dart'],
