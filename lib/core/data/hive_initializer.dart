@@ -276,7 +276,11 @@ class HiveInitializer {
 
   // Hive 2.2 reports a failed open both through its returned Future and
   // an internal completer with no listeners. Forward the failure once.
-  static Future<Box<T>> _open<T>(String name, HiveCipher? encryptionCipher) {
+  static Future<Box<T>> _open<T>(
+    String name,
+    HiveCipher? encryptionCipher, {
+    bool crashRecovery = false,
+  }) {
     final result = Completer<Box<T>>();
     Object? reported;
     void fail(Object error, StackTrace stack) {
@@ -298,7 +302,7 @@ class HiveInitializer {
           await Hive.openBox<T>(
             name,
             encryptionCipher: encryptionCipher,
-            crashRecovery: false,
+            crashRecovery: crashRecovery,
           ),
         );
       } catch (error, stack) {
@@ -311,6 +315,51 @@ class HiveInitializer {
   /// Overrides the phase-2 manifest flush in migration ordering tests.
   @visibleForTesting
   static Future<void> Function(Box<int> manifest)? migrationPhaseTwoFlushForTest;
+
+  /// Boxes whose corrupt trailing frame had to be dropped by crash
+  /// recovery in this process (#1459). Recovery keeps the complete
+  /// records, so startup proceeds normally, but a recovered box was
+  /// corrupt: schema validation must still report it as invalid instead
+  /// of passing on the repaired open alone (#795).
+  static final Set<String> _recoveredBoxes = <String>{};
+
+  /// Whether [name] was opened through crash recovery in this process.
+  static bool wasRecovered(String name) =>
+      _recoveredBoxes.contains(name.toLowerCase());
+
+  /// Opens a data or staging box whose key the manifest has already
+  /// validated.
+  ///
+  /// An interrupted write leaves a partial trailing frame in the box file.
+  /// Hive detects it, but with crash recovery disabled it refuses to open
+  /// the box forever, so every later launch fails on the same file. Retry
+  /// once with crash recovery, which truncates only the partial trailing
+  /// frame and keeps every complete record before it. The manifest open and
+  /// the plaintext probe stay strict on purpose: a wrong key must never
+  /// truncate data.
+  static Future<Box<T>> _openRecoverable<T>(
+    String name,
+    HiveCipher? encryptionCipher,
+  ) async {
+    try {
+      return await _open<T>(name, encryptionCipher);
+    } on HiveError catch (e) {
+      if (!_isCorruptBoxError(e)) rethrow;
+      _logger.w(
+        'Box $name has a corrupt trailing frame; retrying with Hive crash '
+        'recovery (the incomplete frame is dropped, earlier records kept)',
+        e,
+      );
+      final box = await _open<T>(name, encryptionCipher, crashRecovery: true);
+      _recoveredBoxes.add(name.toLowerCase());
+      return box;
+    }
+  }
+
+  static bool _isCorruptBoxError(HiveError error) {
+    final message = error.message.toLowerCase();
+    return message.contains('checksum') || message.contains('corrupted');
+  }
 
   static const _manifestName = 'sk_cipher_v1';
   static const _keyName = 'studyking_data_key_v1';
@@ -648,8 +697,10 @@ class HiveInitializer {
     if (!keepStagingThisRun && await Hive.boxExists(staging)) {
       await Hive.deleteBoxFromDisk(staging);
     }
-    if (phase == _phaseMigrationFailed) return _open<T>(name, null);
-    return _open<T>(name, cipher);
+    if (phase == _phaseMigrationFailed) {
+      return _openRecoverable<T>(name, null);
+    }
+    return _openRecoverable<T>(name, cipher);
   }
 
   /// Waits for the shared unlock, dropping it from the cache on failure so
@@ -680,7 +731,7 @@ class HiveInitializer {
     // The plaintext box is only copied, never used as T, so opening it as
     // dynamic lets a wrong-typed record reach the typed quarantine below
     // instead of failing the whole box.
-    final old = await _open<dynamic>(name, null);
+    final old = await _openRecoverable<dynamic>(name, null);
     Box<dynamic>? quarantine;
     var failed = 0;
     var preserved = 0;
@@ -688,7 +739,7 @@ class HiveInitializer {
       if (await Hive.boxExists(staging)) {
         await Hive.deleteBoxFromDisk(staging);
       }
-      final copy = await _open<List>(staging, cipher);
+      final copy = await _openRecoverable<List>(staging, cipher);
       try {
         for (final key in old.keys.toList()) {
           try {
@@ -777,7 +828,7 @@ class HiveInitializer {
       await manifest.flush();
       return _phaseMigrationFailed;
     }
-    final copy = await _open<List>(staging, cipher);
+    final copy = await _openRecoverable<List>(staging, cipher);
     final data = <dynamic, T>{};
     Box<dynamic>? quarantine;
     var failed = 0;
@@ -832,7 +883,7 @@ class HiveInitializer {
       );
     }
     await Hive.deleteBoxFromDisk(name);
-    final target = await _open<T>(name, cipher);
+    final target = await _openRecoverable<T>(name, cipher);
     try {
       await target.putAll(data);
       await target.flush();
@@ -916,6 +967,7 @@ class HiveInitializer {
   }
 
   static Future<void> _initialize() async {
+    _recoveredBoxes.clear();
     registerAdapters();
     final opens = <String, Future<dynamic> Function()>{};
     visitBoxes(<T>(String name) {
@@ -1083,6 +1135,7 @@ class HiveInitializer {
     } finally {
       _unlocking = null;
       _opening.clear();
+      _recoveredBoxes.clear();
     }
     if (failure != null) {
       Error.throwWithStackTrace(failure, failureStack ?? StackTrace.current);

@@ -123,7 +123,8 @@ class DatabaseMigration {
   /// the app opens at startup - instead of a hand-maintained subset that
   /// drifts from it. Boxes are opened through [HiveInitializer.box], so a
   /// corrupt file is reported as invalid instead of passing on existence
-  /// alone, and a missing box is reported without being created (#795).
+  /// alone (including a box repaired by crash recovery, #1459), and a
+  /// missing box is reported without being created (#795).
   static Future<DatabaseValidationResult> validateSchema() async {
     var currentVersion = 0;
     try {
@@ -139,6 +140,13 @@ class DatabaseMigration {
               return;
             }
             final box = await HiveInitializer.box<T>(boxName);
+            // A box whose corrupt trailing frame was dropped by crash
+            // recovery opens fine, but it was corrupt: report it invalid
+            // instead of passing on the repaired open alone (#1459, #795).
+            if (HiveInitializer.wasRecovered(boxName)) {
+              invalidBoxes.add(boxName);
+              return;
+            }
             // Opening decodes the file, reading an entry proves the records
             // are usable too.
             if (box.isNotEmpty) box.get(box.keys.first);
