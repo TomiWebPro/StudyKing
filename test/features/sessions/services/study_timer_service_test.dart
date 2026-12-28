@@ -657,7 +657,7 @@ void main() {
         final repo = _SaveFailingRepository();
         final svc = StudyTimerService(repository: repo, clock: clock);
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
           final started = svc.currentSession!;
 
@@ -670,7 +670,7 @@ void main() {
           expect(svc.elapsedMs, 2000);
 
           repo.failOnSave = true;
-          svc.cancelSession();
+          unawaited(svc.cancelSession());
           async.flushMicrotasks();
 
           // The failed save restored the live session instead of leaving
@@ -689,12 +689,12 @@ void main() {
 
           // And a retry persists the full elapsed time.
           repo.failOnSave = false;
-          svc.cancelSession();
+          unawaited(svc.cancelSession());
           async.flushMicrotasks();
           expect(repo._store[started.id]!.actualDurationMs, 5000);
           expect(svc.hasActiveSession, isFalse);
 
-          svc.dispose();
+          unawaited(svc.dispose());
           async.flushMicrotasks();
         });
       });
