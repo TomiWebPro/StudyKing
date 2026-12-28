@@ -477,6 +477,28 @@ class TranscriptionExtractor {
           // Long error pages and plain HTTP 200 responses are not captions
           // (#378). Only accept the transcript service's structured segment
           // list.
+          // Some APIs wrap the transcript in `{"text": "..."}` (#2323);
+          // a JSON map without that field is an error payload, never a
+          // transcript.
+          if (trimmed.startsWith('{')) {
+            try {
+              final decoded = jsonDecode(body);
+              if (decoded is Map) {
+                final topLevelText = decoded['text'];
+                if (topLevelText is String && topLevelText.trim().isNotEmpty) {
+                  return topLevelText.trim();
+                }
+              }
+            } catch (e) {
+              _logger.w('Failed to parse YouTube transcript JSON', e);
+            }
+            _logger.w(
+              'YouTube transcript API returned JSON without transcript text; '
+              'ignoring it as a transcript',
+            );
+            continue;
+          }
+
           if (!trimmed.startsWith('[')) {
             _logger.w(
               'YouTube transcript API returned a non-JSON body; '

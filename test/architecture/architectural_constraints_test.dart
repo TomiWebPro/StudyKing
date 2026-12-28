@@ -1090,6 +1090,11 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
+        // #2227: _extractEpub throws _EpubEncryptedException from private
+        // helpers when a spine item is DRM-encrypted, and rethrows it past
+        // the partial-success catch; its only caller _extractFromZip catches
+        // it and converts it to an explicit ExtractionResult failure.
+        'lib/features/ingestion/services/document_extractor.dart': 2,
       };
 
       // Matches `throw`, `rethrow` and `Future.error` anywhere on a line,

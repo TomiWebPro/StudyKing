@@ -50,6 +50,16 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
       text: widget.topic?.syllabusText ?? '',
     );
     _parentId = widget.topic?.parentId ?? '';
+    // #2249: a dangling parentId (the parent topic was deleted) must never
+    // be passed as the dropdown's value - no item would match it. Fall
+    // back to the root so the dialog renders and saving drops the stale
+    // parent.
+    if (_parentId.isNotEmpty &&
+        !widget.existingTopics.any(
+          (t) => t.id == _parentId && t.id != widget.topic?.id,
+        )) {
+      _parentId = '';
+    }
     // Guard against pre-existing cyclic data (#841): never keep a current
     // parent that is the edited topic itself or one of its descendants —
     // saving it would store a parent/child cycle.
