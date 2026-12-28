@@ -14,8 +14,8 @@ class TopicDependencyRepository extends Repository<TopicDependency> {
   TopicDependencyRepository() : super(boxName: HiveBoxNames.topicDependencies);
 
   Future<Result<void>> init() => Result.capture(() async {
-        await openBox(HiveBoxNames.topicDependencies);
-      }, context: 'TopicDependencyRepository.init');
+    await openBox(HiveBoxNames.topicDependencies);
+  }, context: 'TopicDependencyRepository.init');
 
   Future<Result<TopicDependency>> getTopicDependency(String topicId) async {
     // Read-only: a missing dependency returns a transient default and
@@ -23,8 +23,11 @@ class TopicDependencyRepository extends Repository<TopicDependency> {
     // phantom row in getAllDependencies(). Explicit persistence goes
     // through updateTopicDependency().
     final depResult = await get(topicId);
-    if (depResult.isFailure) return Result.failure(depResult.error);
-    return Result.success(depResult.data ?? TopicDependency(topicId: topicId));
+    if (depResult.isFailure) {
+      return Result.failure(depResult.error, errorKind: depResult.errorKind);
+    }
+    final dep = depResult.data;
+    return Result.success(dep ?? TopicDependency(topicId: topicId));
   }
 
   Future<Result<void>> updateTopicDependency(TopicDependency dependency) =>
