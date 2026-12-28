@@ -204,9 +204,15 @@ class AiModel {
   }
 
   static double? _parsePriceValue(dynamic raw) {
-    if (raw is num) return raw.toDouble();
-    if (raw is String) return double.tryParse(raw);
-    return null;
+    final value = raw is num
+        ? raw.toDouble()
+        : raw is String
+            ? double.tryParse(raw)
+            : null;
+    // Reject provider sentinels (-1 = dynamic routing) and NaN/infinity:
+    // registering them would poison the permanent usage aggregates (#2424).
+    if (value == null || !value.isFinite || value < 0) return null;
+    return value;
   }
 
   /// Parses an OpenAI-compatible listing's nested `cost.text.{input,output}`
@@ -319,7 +325,7 @@ int registerCatalogPricing(Iterable<AiModel> models) {
   var registered = 0;
   for (final model in models) {
     final pricing = model.pricing;
-    if (pricing == null) continue;
+    if (pricing == null || !pricing.isFiniteAndNonNegative) continue;
     TokenPricingConfig.registerModelPricing(model.id, (_) => pricing);
     registered++;
   }
@@ -336,7 +342,9 @@ Future<int> learnCatalogPricing(Iterable<AiModel> models) async {
   if (registered > 0) {
     await ModelPricingStore.save({
       for (final model in models)
-        if (model.pricing != null) model.id: model.pricing!,
+        if (model.pricing != null &&
+            model.pricing!.isFiniteAndNonNegative)
+          model.id: model.pricing!,
     });
   }
   return registered;
@@ -391,7 +399,7 @@ class ModelListingService {
     try {
       if (!profile.isEndpointAllowed(requestBaseUrl)) {        return Result.failure('Insecure or invalid provider endpoint');
       }
-      return await _requestModels(
+      final result = await _requestModels(
         url: '$requestBaseUrl${profile.modelsPath}',
         providerName: profile.modelListProviderName,
         listKey: profile.modelsListKey,
@@ -399,6 +407,14 @@ class ModelListingService {
         filter: profile.filterModel,
         headers: profile.buildModelsHeaders(apiKey: _apiKey),
       );
+      // Local inference costs the student nothing (#2424), even when the
+      // provider id is not passed at record time.
+      if (activeProvider == LlmProvider.ollama && result.isSuccess) {
+        for (final model in result.data!) {
+          TokenPricingConfig.registerLocalModel(model.id);
+        }
+      }
+      return result;
     } catch (e) {
       _logger.w('Error fetching models', e);
       return Result.failure(e.toString(), errorKind: classifyResultError(e));

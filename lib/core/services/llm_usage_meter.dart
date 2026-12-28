@@ -516,17 +516,23 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     bool success = true,
     String? taskType,
     String? sessionId,
+    String? provider,
     DateTime? timestamp,
   }) {
     final recordedAt = timestamp ?? DateTime.now();
-    final pricing =
-        TokenPricingConfig.pricingFor(modelId, recordedAt) ??
-        const TokenPricingConfig();
+    final pricing = TokenPricingConfig.resolvePricing(
+      modelId,
+      provider: provider,
+      timestamp: recordedAt,
+    );
     // Last line of defence: a negative record would raise the remaining
     // preparation budget above its cap (#3865).
     final input = inputTokens < 0 ? 0 : inputTokens;
     final output = outputTokens < 0 ? 0 : outputTokens;
-    final cost = pricing.calculateTotalCost(input, output, 0);
+    final rawCost = pricing.calculateTotalCost(input, output, 0);
+    // A sentinel/NaN price must never reach the permanent aggregates
+    // (#2422/#2424); registration already rejects these, this is the guard.
+    final cost = rawCost.isFinite && rawCost >= 0 ? rawCost : 0.0;
     final record = LlmUsageRecord(
       id: id,
       feature: feature,

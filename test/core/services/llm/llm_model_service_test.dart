@@ -1388,6 +1388,18 @@ void main() {
       );
     });
 
+    test('skips sentinel (-1) listing prices (#2424)', () {
+      final sentinel = AiModel.fromOpenRouter({
+        'id': 'vendor/sentinel',
+        'pricing': {'prompt': '-1', 'completion': '-1'},
+      });
+      expect(registerCatalogPricing([sentinel]), 0);
+      expect(
+        TokenPricingConfig.pricingFor('vendor/sentinel', DateTime.utc(2026)),
+        isNull,
+      );
+    });
+
     test('a later listing overwrites the earlier price', () {
       final first = AiModel.fromOpenRouter({
         'id': 'vendor/m',
