@@ -1720,6 +1720,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Big',
         content: uri,
+        pickedFilePath: '/virtual/big-video.mp4',
         type: SourceType.externalResource,
         studentId: 's1',
       );
@@ -1756,6 +1757,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Large',
         content: 'file:///virtual/large.pdf',
+        pickedFilePath: '/virtual/large.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1789,6 +1791,7 @@ void main() {
       final first = await pipeline.processUpload(
         title: 'At ceiling',
         content: 'file:///virtual/a.bin',
+        pickedFilePath: '/virtual/a.bin',
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1815,6 +1818,7 @@ void main() {
       final second = await pipeline.processUpload(
         title: 'Again',
         content: 'file:///virtual/b.bin',
+        pickedFilePath: '/virtual/b.bin',
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1835,6 +1839,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Gone',
         content: uri,
+        pickedFilePath: '/virtual/gone.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1857,6 +1862,7 @@ void main() {
       final readFail = await readFailPipeline.processUpload(
         title: 'Broken',
         content: uri,
+        pickedFilePath: '/virtual/gone.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1904,6 +1910,7 @@ void main() {
       final result = await pipeline.processFullPipeline(
         title: 'Big',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
         classificationModelId: 'm',
