@@ -367,7 +367,16 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
         debugLabel: 'DailyActivityHeatmap',
         includeSemantics: false,
         onFocusChange: (focused) => setState(() => _hasFocus = focused),
-        child: child,
+        child: DecoratedBox(
+          key: const ValueKey('heatmap-focus'),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: _hasFocus
+                ? Border.all(color: theme.colorScheme.onSurface, width: 2)
+                : null,
+          ),
+          child: child,
+        ),
       ),
     );
 
