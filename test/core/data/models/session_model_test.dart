@@ -681,6 +681,52 @@ void main() {
         expect(session.tags, isEmpty);
       });
 
+      test('derives completed status from the completed flag', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+          'completed': true,
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.completed);
+      });
+
+      test('derives inProgress status from endTime when status is absent', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.inProgress);
+      });
+
+      test('keeps an explicit status over legacy completion markers', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': now.add(const Duration(minutes: 20)).toIso8601String(),
+          'completed': true,
+          'status': 'cancelled',
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.cancelled);
+      });
+
+      test('defaults to planned without status or completion markers', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+        };
+        final session = Session.fromJson(json);
+        expect(session.status, SessionStatus.planned);
+      });
+
       test('handles null type defaults to practice', () {
         final json = {
           'id': 's1',
@@ -735,6 +781,43 @@ void main() {
         };
         final session = Session.fromJson(json);
         expect(session.startTime.millisecondsSinceEpoch, 0);
+      });
+
+      test('falls back when endTime is malformed instead of throwing', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': 'not-a-date',
+        };
+        final session = Session.fromJson(json);
+        // Same fallback as the endTime field itself; the legacy status
+        // inference must agree with the stored value and not throw (#1845).
+        expect(session.endTime, isNotNull);
+        expect(session.endTime!.millisecondsSinceEpoch, 0);
+        expect(session.status, SessionStatus.inProgress);
+      });
+
+      test('drops a non-list sourceIds instead of throwing', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'sourceIds': 'subject-1',
+        };
+        final session = Session.fromJson(json);
+        expect(session.sourceIds, isEmpty);
+      });
+
+      test('keeps only string elements of a mistyped sourceIds list', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'sourceIds': ['subject-1', 42, null],
+        };
+        final session = Session.fromJson(json);
+        expect(session.sourceIds, ['subject-1']);
       });
 
       test('falls back to an empty id when id is missing or mistyped', () {

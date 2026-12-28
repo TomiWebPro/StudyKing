@@ -189,14 +189,22 @@ class SessionMigrationService {
     DateTime? date(dynamic value) =>
         value is String ? DateTime.tryParse(value) : null;
     final end = date(row['endTime']);
-    final subjectIds = row['subjectIds'];
-    final subjectId = subjectIds is List && subjectIds.isNotEmpty
-        ? subjectIds.first?.toString()
-        : null;
+    // `FocusSession.toJson` writes `subjectIds` (a list) and
+    // `durationMinutes`; older rows wrote a single `subjectId` and
+    // `actualDurationSeconds`. Keep the legacy keys as fallbacks so
+    // neither format loses attribution or duration (#2411).
+    final subjectIds = row['subjectIds'] is List
+        ? (row['subjectIds'] as List).whereType<String>().toList()
+        : const <String>[];
+    final legacySubjectId = row['subjectId'];
+    final subjectId = legacySubjectId is String
+        ? legacySubjectId
+        : (subjectIds.isNotEmpty ? subjectIds.first : null);
     final breakdown = row['topicBreakdown'];
     final topicId = breakdown is Map && breakdown.isNotEmpty
         ? breakdown.keys.first.toString()
         : null;
+    final seconds = row['actualDurationSeconds'];
     final minutes = row['durationMinutes'];
     final completed = end != null;
     return Session(
@@ -207,11 +215,17 @@ class SessionMigrationService {
       type: SessionType.focus,
       startTime: start,
       endTime: end,
-      actualDurationMs: minutes is int && minutes >= 0
+      actualDurationMs: seconds is int && seconds >= 0
+          ? seconds * msPerSecond
+          : minutes is int && minutes >= 0
           ? minutes * msPerMinute
           : end != null && end.isAfter(start)
           ? end.difference(start).inMilliseconds
           : 0,
+      // A focus session can span several subjects. `Session.subjectId` holds
+      // the first one; when more exist, keep them all in sourceIds instead of
+      // dropping them: the source row is deleted after migration.
+      sourceIds: subjectIds.length > 1 ? subjectIds : const [],
       questionsAnswered: row['questionsAnswered'] as int? ?? 0,
       correctAnswers: row['correctAnswers'] as int? ?? 0,
       completed: completed,
