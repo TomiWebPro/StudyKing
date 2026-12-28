@@ -1909,6 +1909,9 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
+    // #2582: the active font is part of the graphics state that `q` saves
+    // and `Q` restores (PDF 32000-1 §8.4.4, §9.3).
+    final fontStack = <_FontInfo?>[];
     final operands = <Object>[];
     final lexer = _PdfLexer(content);
 
@@ -1959,6 +1962,12 @@ class _PdfParser {
         case '"':
           out.lineBreak();
           show(lastOperand());
+        case 'q':
+          fontStack.add(activeFont);
+        case 'Q':
+          if (fontStack.isNotEmpty) {
+            activeFont = fontStack.removeLast();
+          }
         case 'Tf':
           if (operands.length >= 2) {
             final name = operands[operands.length - 2];
