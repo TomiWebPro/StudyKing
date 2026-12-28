@@ -649,6 +649,20 @@ class SettingsRepository {
     // Re-read inside the critical section: read-modify-write of the whole
     // settings map must not interleave with another writer (#2611).
     return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final requestTimeout = update.requestTimeoutSeconds;
+      if (requestTimeout != null &&
+          (requestTimeout < SettingsBox.minRequestTimeoutSeconds ||
+              requestTimeout > SettingsBox.maxRequestTimeoutSeconds)) {
+        // The request-timeout control can only represent this range; reject
+        // out-of-range writes at the boundary instead of persisting them
+        // (#2705). Out-of-range stored values stay readable as data.
+        return Result.failure(
+          'requestTimeoutSeconds must be between '
+          '${SettingsBox.minRequestTimeoutSeconds} and '
+          '${SettingsBox.maxRequestTimeoutSeconds} (got $requestTimeout)',
+          errorKind: ResultErrorKind.invalidValue,
+        );
+      }
       final boxResult = _requireSettingsBox();
       if (boxResult.isFailure) return Result.failure(boxResult.error);
       final box = boxResult.data!;

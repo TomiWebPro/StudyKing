@@ -117,7 +117,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            content: Text(l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong)),
           ));
         }
         return false;
@@ -906,7 +906,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showTimeoutDialog(int currentTimeout) {
     final l10n = AppLocalizations.of(context)!;
-    double selected = currentTimeout.clamp(30, 300).toDouble();
+    const min = SettingsBox.minRequestTimeoutSeconds;
+    const max = SettingsBox.maxRequestTimeoutSeconds;
+    // The stored timeout is data; the slider range is presentation. Never
+    // clamp it on display and then persist the clamp: an out-of-range value
+    // is shown as-is with a warning and Save stays disabled until the user
+    // actually moves the slider (#2705).
+    double selected = currentTimeout.toDouble();
+    var sliderTouched = false;
+    final isOutOfRange = currentTimeout < min || currentTimeout > max;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -914,17 +922,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.requestTimeout),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(l10n.secondsValue(selected.round())),
+            if (isOutOfRange && !sliderTouched)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  l10n.requestTimeoutOutOfRange(min, max),
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
             MergeSemantics(
               child: Semantics(
                 label: l10n.requestTimeout,
                 slider: true,
                 value: selected.round().toString(),
                 child: Slider(
-                  value: selected,
-                  min: 30,
-                  max: 300,
+                  value: selected.clamp(min, max).toDouble(),
+                  min: min.toDouble(),
+                  max: max.toDouble(),
                   divisions: 27,
-                  onChanged: (value) => setInnerState(() => selected = value),
+                  onChanged: (value) => setInnerState(() {
+                    selected = value;
+                    sliderTouched = true;
+                  }),
                 ),
               ),
             ),
@@ -932,13 +951,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () async {
-                final saved = await _persistSettings(
-                  SettingsUpdate(requestTimeoutSeconds: selected.round()),
-                  l10n,
-                );
-                if (saved && ctx.mounted) Navigator.pop(ctx);
-              },
+              onPressed: isOutOfRange && !sliderTouched
+                  ? null
+                  : () async {
+                      final saved = await _persistSettings(
+                        SettingsUpdate(requestTimeoutSeconds: selected.round()),
+                        l10n,
+                      );
+                      if (saved && ctx.mounted) Navigator.pop(ctx);
+                    },
               child: Text(l10n.save),
             ),
           ],
@@ -1437,7 +1458,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                l10n.backupExportFailedWithError(snapshot.error!),
+                l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong),
               ),
             ),
           );
@@ -1476,7 +1497,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  l10n.backupExportFailedWithError(snapshot.error!),
+                  l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong),
                 ),
               ),
             );
@@ -2553,7 +2574,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error ?? l10n.somethingWentWrong))),
         );
         return;
       }

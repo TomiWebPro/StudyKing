@@ -28,6 +28,9 @@ enum ResultErrorKind {
   /// The peer sent more bytes than the caller's ceiling allows; the read was
   /// cut off and the body was never fully materialised (#3764).
   responseTooLarge,
+
+  /// A value was well-formed but outside the range the writer accepts.
+  invalidValue,
   unknown,
 }
 
