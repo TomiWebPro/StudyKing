@@ -1770,7 +1770,20 @@ class EngagementScheduler {
           // sweep used to erase a session killed mid-run (#3483). The
           // canonical rule caps the elapsed time at the planned duration
           // and keeps an already recorded actualDurationMs.
-          final creditedMs = creditedStudyDurationMs(session, now);
+          // Legacy started focus/practice rows can still carry the
+          // `planned` status (#1029): the canonical rule credits a
+          // planned row with no end time as 0 because it never started,
+          // so evaluate those orphans as running rows here.
+          final creditedMs = session.status == SessionStatus.inProgress
+              ? creditedStudyDurationMs(session, now)
+              : sessionSpanMs(
+                  startTime: session.startTime,
+                  status: SessionStatus.inProgress,
+                  now: now,
+                  actualDurationMs: session.actualDurationMs,
+                  runningCap:
+                      session.plannedDuration ?? maxTimerSessionDuration,
+                );
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
             // End exactly where the credit ends: the repository's finished-row
