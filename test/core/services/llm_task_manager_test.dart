@@ -385,7 +385,6 @@ void main() {
       expect(restored.sessionId, equals('tutor_1700000000000'));
       expect(restored.attributionId, isNull);
       expect(restored.teachingSessionId, equals('tutor_1700000000000'));
->>>>>>> 15d6392a6 (func(#2005,#2007,#2009,#2171,#2402): LLM task manager UI truthfulness)
     });
   });
 

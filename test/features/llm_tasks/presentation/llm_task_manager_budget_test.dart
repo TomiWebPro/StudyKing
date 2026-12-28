@@ -9,7 +9,6 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
->>>>>>> 15d6392a6 (func(#2005,#2007,#2009,#2171,#2402): LLM task manager UI truthfulness)
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -356,7 +355,6 @@ void main() {
       manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final meter = _FakeMeter({});
       final repo = _FakePrepBudgetRepository()..shouldFail = true;
->>>>>>> 15d6392a6 (func(#2005,#2007,#2009,#2171,#2402): LLM task manager UI truthfulness)
 
       await tester.pumpWidget(_buildTestApp(
         taskManager: manager,
@@ -390,7 +388,6 @@ void main() {
       expect(container.read(prepBudgetLoadErrorProvider), isNull);
       expect(container.read(prepBudgetSettingsProvider).enabled, isTrue);
       expect(repo.initCallCount, greaterThan(1));
->>>>>>> 15d6392a6 (func(#2005,#2007,#2009,#2171,#2402): LLM task manager UI truthfulness)
     });
 
     testWidgets('budget bars are above task list', (tester) async {
