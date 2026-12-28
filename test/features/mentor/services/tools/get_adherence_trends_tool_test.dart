@@ -180,7 +180,7 @@ void main() {
       );
       expect(
         result['averageAdherence'],
-        equals(double.parse(((dayScore * 2) / 14).toStringAsFixed(2))),
+        equals(double.parse(((dayScore! * 2) / 14).toStringAsFixed(2))),
         reason: 'the average is over the full window, not the two studied days',
       );
     });
@@ -599,7 +599,7 @@ void main() {
             actualQuestions: m.actualQuestions,
             plannedMinutes: m.plannedMinutes,
             actualMinutes: m.actualMinutes,
-          );
+          )!;
       double weekAverage(List<PlanAdherenceModel> week) => double.parse(
             (week.map(dayScore).reduce((a, b) => a + b) / week.length)
                 .toStringAsFixed(2),

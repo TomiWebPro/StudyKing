@@ -305,7 +305,9 @@ class _FakeSessionRepo extends SessionRepository {
     }
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
+    // Mirror the real repository: getByDate is student-scoped (#2631).
     return Result.success(_sessions.where((s) =>
+        s.studentId == studentId &&
         s.startTime.isAfter(start.subtract(const Duration(seconds: 1))) &&
         s.startTime.isBefore(end)).toList());
   }
