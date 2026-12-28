@@ -741,6 +741,41 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               : SourceType.externalResource;
       final sourceType = _resolveUploadSourceType(inferredType);
 
+      // Never ingest under an empty owner: a failed identity read aborts
+      // the upload with a surfaced error instead of persisting sources
+      // owned by nobody (#2208).
+      final String uploadStudentId;
+      if (widget.fixedStudentId != null) {
+        uploadStudentId = widget.fixedStudentId!;
+      } else {
+        final studentIdResult =
+            ref.read(studentIdServiceProvider).requireStudentId();
+        if (studentIdResult.isFailure) {
+          _logger.w(
+            'Cannot upload: student identity unavailable',
+            studentIdResult.error,
+          );
+          if (mounted) {
+            setState(() {
+              _error = _UploadError.studentIdUnavailable;
+              _isUploading = false;
+            });
+          }
+          return;
+        }
+        uploadStudentId = studentIdResult.data!;
+      }
+      if (uploadStudentId.isEmpty) {
+        _logger.w('Cannot upload: student identity is empty');
+        if (mounted) {
+          setState(() {
+            _error = _UploadError.studentIdUnavailable;
+            _isUploading = false;
+          });
+        }
+        return;
+      }
+
       // URL mode without a successful scrape for this exact URL (#495):
       // scrape now and submit the page text. A failed/empty scrape rejects
       // the submit instead of sending the bare URL as content. File picks
@@ -886,7 +921,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: studentId,
+          studentId: uploadStudentId,
           classificationModelId: classificationModelId,
           summarizationModelId: summarizationModelId,
           generationModelId: generationModelId,
@@ -938,7 +973,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: studentId,
+          studentId: uploadStudentId,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: sourceUrl,
         );
