@@ -1380,12 +1380,23 @@ void main() {
     });
 
     test('skips models without a published price', () {
-      final unpriced = AiModel.fromOllama({'name': 'llama3.2:latest'});
+      final unpriced = AiModel(
+        id: 'vendor/unpriced', name: 'Unpriced', provider: 'OpenRouter',
+      );
       expect(registerCatalogPricing([unpriced]), 0);
       expect(
-        TokenPricingConfig.pricingFor('llama3.2:latest', DateTime.utc(2026)),
+        TokenPricingConfig.pricingFor('vendor/unpriced', DateTime.utc(2026)),
         isNull,
       );
+    });
+
+    test('registers local Ollama models at the free rate (#2424)', () {
+      final local = AiModel.fromOllama({'name': 'llama3.2:latest'});
+      expect(registerCatalogPricing([local]), 1);
+      final pricing =
+          TokenPricingConfig.pricingFor('llama3.2:latest', DateTime.utc(2026));
+      expect(pricing, isNotNull);
+      expect(pricing!.calculateTotalCost(1000, 500, 0), 0.0);
     });
 
     test('a later listing overwrites the earlier price', () {

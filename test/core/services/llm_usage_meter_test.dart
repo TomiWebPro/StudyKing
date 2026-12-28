@@ -78,7 +78,7 @@ void main() {
       expect(restored.inputTokens, original.inputTokens);
       expect(restored.outputTokens, original.outputTokens);
       expect(restored.cost, original.cost);
-      expect(restored.timestamp, original.timestamp);
+      expect(restored.timestamp, original.timestamp.toUtc());
       expect(restored.success, original.success);
     });
 
@@ -311,6 +311,76 @@ void main() {
       expect(record.id, equals('r1'));
       expect(record.feature, equals('chat'));
       expect(meter.getRecords(), hasLength(1));
+    });
+
+    test('getRecords treats a negative limit as no limit (#2216)', () {
+      meter.recordUsage(
+        id: 'n1', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5,
+      );
+      meter.recordUsage(
+        id: 'n2', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5,
+      );
+      expect(meter.getRecords(limit: -1), hasLength(2));
+      expect(meter.getRecords(limit: -99), hasLength(2));
+      expect(meter.getRecords(limit: 0), isEmpty);
+      expect(meter.getRecords(limit: 1), hasLength(1));
+    });
+
+    test('reusing an id replaces the record instead of double-counting (#2217)',
+        () async {
+      meter.recordUsage(
+        id: 'dup', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 100, outputTokens: 50, taskType: 'tutor',
+      );
+      final replacement = meter.recordUsage(
+        id: 'dup', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5, taskType: 'mentor',
+      );
+      expect(meter.getRecords(), hasLength(1));
+      expect(meter.getRecords().single.id, 'dup');
+      expect(meter.getTotalTokens(), replacement.totalTokens);
+      expect(meter.getTotalCost(), closeTo(replacement.cost, 1e-12));
+      expect(meter.getTotalTokensPerTaskType(), {'mentor': 15});
+      await meter.persistenceComplete;
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords(), hasLength(1));
+      expect(reloaded.getTotalTokens(), 15);
+      expect(reloaded.getTotalTokensPerTaskType(), {'mentor': 15});
+    });
+
+    test('recordUsage stores timestamps in UTC (#2215)', () {
+      final record = meter.recordUsage(
+        id: 'utc1', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 1, outputTokens: 1,
+      );
+      expect(record.timestamp.isUtc, isTrue);
+      expect(record.toJson()['timestamp'], endsWith('Z'));
+      final restored = LlmUsageRecord.fromJson(record.toJson());
+      expect(restored.timestamp, record.timestamp);
+    });
+
+    test('reload orders records by timestamp, not box key order (#1935)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('task_10', {
+        'id': 'task_10', 'feature': 'chat', 'modelId': 'gpt-4',
+        'inputTokens': 10, 'outputTokens': 0, 'cost': 0.0,
+        'timestamp': DateTime.utc(2026, 5, 18).toIso8601String(),
+      });
+      await box.put('task_9', {
+        'id': 'task_9', 'feature': 'chat', 'modelId': 'gpt-4',
+        'inputTokens': 10, 'outputTokens': 0, 'cost': 0.0,
+        'timestamp': DateTime.utc(2026, 5, 19).toIso8601String(),
+      });
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(
+        reloaded.getRecords().map((r) => r.id).toList(),
+        ['task_9', 'task_10'],
+      );
     });
 
     test('rapid successive recordUsage calls all persist for the next session',

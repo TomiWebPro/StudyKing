@@ -91,8 +91,10 @@ class LlmTask {
     'feature': feature,
     'modelId': modelId,
     'status': status.name,
-    'startTime': startTime.toIso8601String(),
-    'endTime': endTime?.toIso8601String(),
+    // Persist instants with an explicit UTC marker (#2215): an offsetless
+    // local string would be reinterpreted in whatever timezone loads it.
+    'startTime': startTime.toUtc().toIso8601String(),
+    'endTime': endTime?.toUtc().toIso8601String(),
     'tokensUsed': tokensUsed,
     'estimatedCost': estimatedCost,
     'inputTokens': inputTokens,

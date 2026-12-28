@@ -151,13 +151,30 @@ void main() {
       expect(restored.feature, original.feature);
       expect(restored.modelId, original.modelId);
       expect(restored.status, original.status);
-      expect(restored.startTime, original.startTime);
-      expect(restored.endTime, original.endTime);
+      expect(restored.startTime, original.startTime.toUtc());
+      expect(restored.endTime, original.endTime?.toUtc());
       expect(restored.tokensUsed, original.tokensUsed);
       expect(restored.estimatedCost, original.estimatedCost);
       expect(restored.error, original.error);
       expect(restored.taskType, 'tutor');
       expect(restored.parentTaskId, 'rt-parent');
+    });
+
+    test('toJson persists UTC timestamps (#2215)', () {
+      final original = LlmTask(
+        id: 'utc-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 6, 1, 12),
+        endTime: DateTime(2026, 6, 1, 12, 1),
+      );
+      final json = original.toJson();
+      expect(json['startTime'], endsWith('Z'));
+      expect(json['endTime'], endsWith('Z'));
+      final restored = LlmTask.fromJson(json);
+      expect(restored.startTime, original.startTime.toUtc());
+      expect(restored.endTime, original.endTime!.toUtc());
     });
 
     test('toJson/fromJson round-trip with null endTime and error', () {

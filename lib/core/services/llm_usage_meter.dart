@@ -83,7 +83,10 @@ class LlmUsageRecord {
     'inputTokens': inputTokens,
     'outputTokens': outputTokens,
     'cost': cost,
-    'timestamp': timestamp.toIso8601String(),
+    // Persist the instant with an explicit UTC marker (#2215). An offsetless
+    // local string is reinterpreted in whatever timezone loads it, so every
+    // record would shift across a DST change or travel.
+    'timestamp': timestamp.toUtc().toIso8601String(),
     'success': success,
     'taskType': taskType,
     'sessionId': sessionId,
@@ -95,6 +98,11 @@ class LlmUsageRecord {
   /// Throws [JsonDecodeException] (a [FormatException]) with the offending
   /// field name on corrupt data; `_loadFromBox` catches it per entry so one
   /// bad record never aborts the rest of the restore.
+  ///
+  /// Records written since #2215 carry a `Z`/offset marker and therefore load
+  /// as the same instant on every device. Legacy records stored an offsetless
+  /// local ISO string: [DateTime.parse] reads those in the device's current
+  /// timezone exactly once, and the next save rewrites them as UTC.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
     id: JsonDecode.requireString(json['id'], 'id'),
     feature: JsonDecode.requireString(json['feature'], 'feature'),
@@ -152,6 +160,10 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
   /// Retention of the window buckets: the longest prep window
   /// ([PrepBudgetWindow.week], 7 days) plus the boundary hour and a margin.
   static const Duration _windowRetention = Duration(days: 8);
+
+  /// Cap on retained raw records. Spend evicted here still counts in the
+  /// persisted lifetime/window aggregates (#394).
+  static const int _maxRawRecords = 1000;
 
   bool _isDisposed = false;
 
@@ -228,6 +240,50 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     _accumulateBucket(record);
   }
 
+  /// Removes one record's contribution from both aggregate stores. Used when
+  /// a re-used id replaces its record (#2217): aggregates back the totals,
+  /// so the replaced spend must be subtracted, not left behind.
+  void _deaccumulateRecord(LlmUsageRecord record) {
+    final key = record.taskType ?? 'unknown';
+    final tokens = (_lifetimeTokensByTaskType[key] ?? 0) - record.totalTokens;
+    final cost = (_lifetimeCostByTaskType[key] ?? 0.0) - record.cost;
+    if (tokens <= 0 && cost.abs() < 1e-9) {
+      _lifetimeTokensByTaskType.remove(key);
+      _lifetimeCostByTaskType.remove(key);
+    } else {
+      _lifetimeTokensByTaskType[key] = tokens;
+      _lifetimeCostByTaskType[key] = cost;
+    }
+    final bucketId = _bucketOf(record.timestamp);
+    final bucket = _windowBuckets[bucketId];
+    if (bucket != null) {
+      final spend = bucket[key];
+      if (spend != null) {
+        final left = spend.subtract(record);
+        if (left.isEmpty) {
+          bucket.remove(key);
+        } else {
+          bucket[key] = left;
+        }
+        if (bucket.isEmpty) _windowBuckets.remove(bucketId);
+      }
+    }
+  }
+
+  /// Inserts [record] after every record with an equal or earlier timestamp,
+  /// keeping [_records] ordered oldest-first so the raw-record cap evicts
+  /// the oldest spend by time, not by insertion order (#1935).
+  void _insertOldestFirst(LlmUsageRecord record) {
+    var index = _records.length;
+    for (var i = 0; i < _records.length; i++) {
+      if (_records[i].timestamp.compareTo(record.timestamp) > 0) {
+        index = i;
+        break;
+      }
+    }
+    _records.insert(index, record);
+  }
+
   /// Moves one already recorded entry from its old task type to [taskType]
   /// in both aggregate stores (called by [reattributeUsageTaskType]).
   void _reattributeAggregates(LlmUsageRecord record, String? oldType) {
@@ -298,6 +354,28 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
         _logger.w('Skipping non-map usage record');
       }
     }
+    // Dedupe by id (#2217): a reused id persisted under two keys must not
+    // double-count. Keep the newest entry per id.
+    final byId = <String, LlmUsageRecord>{};
+    for (final record in loaded) {
+      final previous = byId[record.id];
+      if (previous == null ||
+          !record.timestamp.isBefore(previous.timestamp)) {
+        byId[record.id] = record;
+      }
+    }
+    loaded
+      ..clear()
+      ..addAll(byId.values);
+    // Hive iterates box keys in comparator order (plain lexicographic ids),
+    // so `task_10` loads before `task_9` even though it is newer. Restore
+    // one timestamp ordering (#1935), then drop the oldest raw records past
+    // the cap: their spend still counts in the persisted aggregates.
+    loaded.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    while (loaded.length > _maxRawRecords) {
+      loaded.removeAt(0);
+    }
+
     // Merge rather than clear: records created while init was in
     // flight (#2282) must survive the load; persisted (older)
     // records come first.
@@ -307,6 +385,20 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       ..clear()
       ..addAll(loaded.where((r) => !existingIds.contains(r.id)))
       ..addAll(preInit);
+    // Stable oldest-first restore (#1935): pre-init records may interleave
+    // with the loaded ones by timestamp.
+    final order = List<int>.generate(_records.length, (i) => i);
+    order.sort((a, b) {
+      final byTimestamp = _records[a].timestamp.compareTo(_records[b].timestamp);
+      return byTimestamp != 0 ? byTimestamp : a.compareTo(b);
+    });
+    final sortedRecords = [for (final index in order) _records[index]];
+    _records
+      ..clear()
+      ..addAll(sortedRecords);
+    while (_records.length > _maxRawRecords) {
+      _records.removeAt(0);
+    }
 
     _lifetimeTokensByTaskType.clear();
     _lifetimeCostByTaskType.clear();
@@ -518,7 +610,9 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     String? sessionId,
     DateTime? timestamp,
   }) {
-    final recordedAt = timestamp ?? DateTime.now();
+    // Normalize to UTC (#2215) so bucketing, ordering and persistence all
+    // agree on one instant regardless of the device timezone.
+    final recordedAt = (timestamp ?? DateTime.now()).toUtc();
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
         const TokenPricingConfig();
@@ -539,10 +633,19 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       taskType: taskType,
       sessionId: sessionId,
     );
-    _records.add(record);
+    // Ids key the persisted box and the aggregates back the totals, so a
+    // re-used id must replace its previous contribution instead of adding
+    // to it: otherwise in-memory totals double-count what a restart
+    // collapses to one record (#2217).
+    final previousIndex = _records.indexWhere((r) => r.id == id);
+    if (previousIndex >= 0) {
+      final previous = _records.removeAt(previousIndex);
+      _deaccumulateRecord(previous);
+    }
+    _insertOldestFirst(record);
     _accumulateRecord(record);
     _pruneBuckets(recordedAt);
-    if (_records.length > 1000) {
+    if (_records.length > _maxRawRecords) {
       _records.removeAt(0);
     }
     _persist();
@@ -598,6 +701,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     return total;
   }
 
+  /// [limit] caps the result: `null` or a negative value means no limit
+  /// (the common `-1` sentinel), `0` returns an empty list (#2216).
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) {
     var result = _records.reversed.toList();
     if (feature != null) {
@@ -606,7 +711,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     if (sessionId != null) {
       result = result.where((r) => r.sessionId == sessionId).toList();
     }
-    if (limit != null && limit < result.length) {
+    if (limit != null && limit >= 0 && limit < result.length) {
       result = result.take(limit).toList();
     }
     return result;
