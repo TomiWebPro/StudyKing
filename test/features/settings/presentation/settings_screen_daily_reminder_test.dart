@@ -51,6 +51,71 @@ void main() {
 
   group('SettingsScreen - Daily Reminders', () {
     testWidgets(
+      'a failed reminder-time save shows an error and leaves the alarm unarmed',
+      (tester) async {
+        final notif = FakeNotificationService();
+        await pumpWithSettings(
+          tester,
+          initialSettings: SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 9,
+            dailyReminderMinute: 0,
+          ),
+          notificationService: notif,
+        );
+        fakeRepo.failUpdateSettings = true;
+        addTearDown(() => fakeRepo.failUpdateSettings = false);
+
+        final reminderTimeTile = find.text('Reminder Time');
+        await scrollToWidget(tester, reminderTimeTile);
+        await tester.pumpAndSettle();
+        await tester.tap(reminderTimeTile);
+        await tester.pumpAndSettle();
+
+        // Confirm the picker with its default (9:00) value.
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(notif.dailyReminderTimes, isEmpty);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'the alarm is armed from the persisted time via the shared '
+      'notification service',
+      (tester) async {
+        final notif = FakeNotificationService();
+        await pumpWithSettings(
+          tester,
+          initialSettings: SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 9,
+            dailyReminderMinute: 0,
+          ),
+          notificationService: notif,
+        );
+        // The repository persists 7:15 no matter what was picked: the alarm
+        // must follow what was persisted, not the picked 9:00.
+        fakeRepo.forcedDailyReminderTime = const TimeOfDay(hour: 7, minute: 15);
+        addTearDown(() => fakeRepo.forcedDailyReminderTime = null);
+
+        final reminderTimeTile = find.text('Reminder Time');
+        await scrollToWidget(tester, reminderTimeTile);
+        await tester.pumpAndSettle();
+        await tester.tap(reminderTimeTile);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(notif.dailyReminderTimes, [const TimeOfDay(hour: 7, minute: 15)]);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
       'confirming the reminder time schedules the daily alarm '
       'with the shared notification id',
       (tester) async {
