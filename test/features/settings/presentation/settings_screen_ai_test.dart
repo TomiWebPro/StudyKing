@@ -284,8 +284,7 @@ void main() {
     });
 
     testWidgets('timeout branch leaves a diagnostic log', (tester) async {
-      HttpOverrides.global = TimeoutSettingsHttpOverride();
-      addTearDown(() => HttpOverrides.global = null);
+      useHttpOverrides(TimeoutSettingsHttpOverride());
 
       final logs = <String>[];
       final originalDebugPrint = debugPrint;

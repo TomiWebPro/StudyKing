@@ -4777,7 +4777,11 @@ void main() {
 
         await scheduler.updateSettings(settings);
 
-        expect(notif.initCount, 1);
+        // The daily-reminder sync and the wellbeing sync both init on
+        // master's scheduler, so assert the denial was attempted and
+        // nothing was armed rather than an exact init count.
+        expect(notif.initCount, greaterThanOrEqualTo(1));
+        final initCountAfterDenial = notif.initCount;
         expect(notif.dailyReminders, isEmpty);
 
         // Once the OS grant exists, the unchanged spec must be retried
@@ -4785,7 +4789,7 @@ void main() {
         notif.denied = false;
         await scheduler.updateSettings(settings);
 
-        expect(notif.initCount, 2);
+        expect(notif.initCount, greaterThan(initCountAfterDenial));
         expect(notif.dailyReminders, hasLength(1));
         expect(notif.dailyReminders.single.hour, 7);
         expect(notif.dailyReminders.single.minute, 30);

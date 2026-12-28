@@ -5258,6 +5258,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dailyReminderDescription => '每天在你选定的时间提醒你学习';
 
   @override
+  String get notificationsBlockedBySystem =>
+      'Notifications are blocked by the system';
+
+  @override
+  String get notificationsBlockedBySystemHint =>
+      'Allow notifications for StudyKing in your device settings to receive reminders';
+
+  @override
   String get reminderTime => '提醒时间';
 
   @override

@@ -5528,6 +5528,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'Täglich zur gewünschten Zeit ans Lernen erinnern';
 
   @override
+  String get notificationsBlockedBySystem =>
+      'Notifications are blocked by the system';
+
+  @override
+  String get notificationsBlockedBySystemHint =>
+      'Allow notifications for StudyKing in your device settings to receive reminders';
+
+  @override
   String get reminderTime => 'Erinnerungszeit';
 
   @override
