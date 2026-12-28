@@ -455,6 +455,40 @@ void main() {
       expect(notifications.overworkHoursStudied, hasLength(1));
     });
 
+    test('behavioral: settings changes propagate to the provider scheduler '
+        'without a manual updateSettings (#2271)', () async {
+      final notifications = _SchedulerNotifications();
+      final container = _makeSchedulerContainer(
+        notifications,
+        settingsRepository: _FakeSettingsRepository(),
+      );
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      await container.read(settingsProvider.notifier).loadSettings();
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      // Default settings (overwork alerts on): the check notifies.
+      final first = await scheduler.runDailyChecksNow();
+      expect(first.isSuccess, isTrue);
+      expect(notifications.overworkHoursStudied, hasLength(1));
+
+      // Turning the toggle off through settingsProvider must reach the
+      // provider-owned scheduler via its listener (#2271) — previously it
+      // never received settings, so its gates always passed.
+      await container.read(settingsProvider.notifier).updateSettings(
+            const SettingsUpdate(overworkAlertsEnabled: false),
+          );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(settingsProvider).overworkAlertsEnabled,
+        isFalse,
+      );
+
+      final second = await scheduler.runDailyChecksNow();
+      expect(second.isSuccess, isTrue);
+      expect(notifications.overworkHoursStudied, hasLength(1));
+    });
+
     test('behavioral: nudge text resolves topic titles through the resolver',
         () async {
       final notifications = _SchedulerNotifications();
@@ -824,10 +858,13 @@ ProviderContainer _makeSchedulerContainer(
   MasteryGraphService? mastery,
   TopicRepository? topicRepository,
   SpacedRepetitionService? spaced,
+  SettingsRepository? settingsRepository,
 }) {
   const studentId = 'scheduler-student';
   return ProviderContainer(
     overrides: [
+      if (settingsRepository != null)
+        settingsRepositoryProvider.overrideWithValue(settingsRepository),
       studentIdProvider.overrideWith((ref) async => studentId),
       notificationServiceProvider.overrideWithValue(notifications),
       engagementNudgeRepoProvider.overrideWithValue(_SchedulerNudgeRepo()),

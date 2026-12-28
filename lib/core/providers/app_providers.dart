@@ -158,11 +158,26 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // and refuses to persist any nudge, so nothing is silently attributed
     // to a student that does not exist.
     config: ref.watch(engagementSchedulerConfigProvider),
+    // Seed the current settings so the notification gates apply from the
+    // first check; the settings listener below keeps them current (#2271).
+    // Without this the scheduler's settings are null, its gates pass, and
+    // a manual "check nudges now" could fire notifications the user has
+    // disabled.
+    settingsBox: ref.read(settingsProvider),
     l10n: l10n ?? defaultL10n,
   );
   if (l10n != null) scheduler.updateLocalization(l10n);
   ref.listen(l10nProvider, (_, next) {
     if (next != null) scheduler.updateLocalization(next);
+  });
+  ref.listen(settingsProvider, (_, next) {
+    scheduler.updateSettings(next).then((result) {
+      if (result.isFailure) {
+        _appProvidersLogger.w(
+          'Failed to apply settings to EngagementScheduler: ${result.error}',
+        );
+      }
+    });
   });
   ref.onDispose(() {
     scheduler.dispose();
