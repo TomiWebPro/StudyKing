@@ -155,6 +155,9 @@ class MentorService {
           maxTurns: 50,
           sessionId: 'mentor_$studentId',
           repository: conversationRepo,
+          truncationNotice: lookupAppLocalizations(
+            Locale(localeName),
+          ).conversationHistoryTrimmed,
           summarizer: (messages) => _summarizeMessages(messages, llmService, modelId),
         ) {
     _contextBuilder = MentorContextBuilder(

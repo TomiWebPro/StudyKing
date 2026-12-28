@@ -8246,4 +8246,43 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
+
+  @override
+  String get agentErrorProcessingRequest =>
+      'Se produjo un error al procesar su solicitud.';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return 'Intenté usar la herramienta \"$toolName\", pero no está disponible.';
+  }
+
+  @override
+  String agentIterationLimit(int maxIterations, int toolCallCount) {
+    String _temp0 = intl.Intl.pluralLogic(
+      toolCallCount,
+      locale: localeName,
+      other: '$toolCallCount llamadas a herramientas',
+      one: '1 llamada a herramienta',
+    );
+    return 'Me detuve después de $maxIterations pasos de herramientas sin terminar ($_temp0 realizadas). Inténtelo de nuevo con una solicitud más sencilla.';
+  }
+
+  @override
+  String get agentErrorDuringProcessing =>
+      'Se produjo un error durante el procesamiento.';
+
+  @override
+  String get agentEmptyReply => 'No recibí una respuesta. Inténtelo de nuevo.';
+
+  @override
+  String get agentPrepDeferred =>
+      'Prepararé esto mientras usted está ausente y lo tendré listo antes de su próxima lección.';
+
+  @override
+  String get agentMalformedReply =>
+      'No pude completar su solicitud porque mi respuesta no era válida. Inténtelo de nuevo.';
+
+  @override
+  String get conversationHistoryTrimmed =>
+      'Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA.';
 }

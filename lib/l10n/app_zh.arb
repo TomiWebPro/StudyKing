@@ -2155,5 +2155,14 @@
   "notificationActionOpen": "打开",
   "toolScheduleRestDayResultWithLessons": "已将 {date} 设为休息日；已取消 {count} 节课程。",
   "toolScheduleRestDayLessonsUnreadable": "无法检查当天预订的课程，因此未进行任何更改。",
-  "pipelineErrorQuestionGenerationWithoutTopic": "{count} 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。"
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count} 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。",
+  "agentErrorProcessingRequest": "处理您的请求时遇到错误。",
+  "agentToolNotAvailable": "我尝试使用工具\"{toolName}\"，但它不可用。",
+  "agentIterationLimit": "我已在 {maxIterations} 个工具步骤后停止，未能完成（已进行 {toolCallCount} 次工具调用）。请尝试更简单的请求。",
+  "agentErrorDuringProcessing": "处理时发生错误。",
+  "agentEmptyReply": "我没有收到回复。请再试一次。",
+  "agentPrepDeferred": "您不在时我会准备这些内容，并在下节课前准备好。",
+  "agentMalformedReply": "由于我的回复格式不正确，我无法完成您的请求。请再试一次。",
+  "conversationHistoryTrimmed": "对话记录已截断。AI 不再可见较早的消息。"
+
 }

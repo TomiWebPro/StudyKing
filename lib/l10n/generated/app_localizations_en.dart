@@ -8153,4 +8153,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unknownLlmProvider => 'Stored AI provider is not recognized';
+
+  @override
+  String get agentErrorProcessingRequest =>
+      'I encountered an error processing your request.';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return 'I tried to use a tool \"$toolName\" but it is not available.';
+  }
+
+  @override
+  String agentIterationLimit(int maxIterations, int toolCallCount) {
+    String _temp0 = intl.Intl.pluralLogic(
+      toolCallCount,
+      locale: localeName,
+      other: '$toolCallCount tool calls',
+      one: '1 tool call',
+    );
+    return 'I stopped after $maxIterations tool steps without finishing ($_temp0 made). Please try again with a simpler request.';
+  }
+
+  @override
+  String get agentErrorDuringProcessing =>
+      'An error occurred during processing.';
+
+  @override
+  String get agentEmptyReply =>
+      'I didn\'t receive a response. Please try again.';
+
+  @override
+  String get agentPrepDeferred =>
+      'I\'ll prepare this while you\'re away and have it ready before your next lesson.';
+
+  @override
+  String get agentMalformedReply =>
+      'I could not complete your request because my reply was malformed. Please try again.';
+
+  @override
+  String get conversationHistoryTrimmed =>
+      'Conversation history trimmed. Older messages are no longer visible to the AI.';
 }

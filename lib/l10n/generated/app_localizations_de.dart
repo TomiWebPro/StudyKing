@@ -8205,4 +8205,44 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get unknownLlmProvider =>
       'Der gespeicherte KI-Anbieter wird nicht erkannt';
+
+  @override
+  String get agentErrorProcessingRequest =>
+      'Beim Verarbeiten Ihrer Anfrage ist ein Fehler aufgetreten.';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return 'Ich habe versucht, das Tool \"$toolName\" zu verwenden, aber es ist nicht verfügbar.';
+  }
+
+  @override
+  String agentIterationLimit(int maxIterations, int toolCallCount) {
+    String _temp0 = intl.Intl.pluralLogic(
+      toolCallCount,
+      locale: localeName,
+      other: '$toolCallCount Tool-Aufrufe',
+      one: '1 Tool-Aufruf',
+    );
+    return 'Ich habe nach $maxIterations Tool-Schritten aufgehört, ohne fertig zu werden ($_temp0 gemacht). Bitte versuchen Sie es mit einer einfacheren Anfrage.';
+  }
+
+  @override
+  String get agentErrorDuringProcessing =>
+      'Bei der Verarbeitung ist ein Fehler aufgetreten.';
+
+  @override
+  String get agentEmptyReply =>
+      'Ich habe keine Antwort erhalten. Bitte versuchen Sie es erneut.';
+
+  @override
+  String get agentPrepDeferred =>
+      'Ich bereite dies vor, während Sie weg sind, und habe es vor Ihrer nächsten Stunde bereit.';
+
+  @override
+  String get agentMalformedReply =>
+      'Ich konnte Ihre Anfrage nicht abschließen, weil meine Antwort fehlerhaft war. Bitte versuchen Sie es erneut.';
+
+  @override
+  String get conversationHistoryTrimmed =>
+      'Gesprächsverlauf gekürzt. Ältere Nachrichten sind für die KI nicht mehr sichtbar.';
 }

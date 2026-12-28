@@ -2155,5 +2155,14 @@
   "notificationActionOpen": "Öffnen",
   "toolScheduleRestDayResultWithLessons": "Ruhetag für {date} geplant; {count, plural, one{1 Unterrichtseinheit abgesagt} other{{count} Unterrichtseinheiten abgesagt}}.",
   "toolScheduleRestDayLessonsUnreadable": "Die gebuchten Unterrichtseinheiten konnten nicht geprüft werden. Es wurde nichts geändert.",
-  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generierte Frage wurde ohne Thema gespeichert} other{{count} generierte Fragen wurden ohne Thema gespeichert}}; sie aktualisieren den Themenfortschritt nicht."
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generierte Frage wurde ohne Thema gespeichert} other{{count} generierte Fragen wurden ohne Thema gespeichert}}; sie aktualisieren den Themenfortschritt nicht.",
+  "agentErrorProcessingRequest": "Beim Verarbeiten Ihrer Anfrage ist ein Fehler aufgetreten.",
+  "agentToolNotAvailable": "Ich habe versucht, das Tool \"{toolName}\" zu verwenden, aber es ist nicht verfügbar.",
+  "agentIterationLimit": "Ich habe nach {maxIterations} Tool-Schritten aufgehört, ohne fertig zu werden ({toolCallCount, plural, =1{1 Tool-Aufruf} other{{toolCallCount} Tool-Aufrufe}} gemacht). Bitte versuchen Sie es mit einer einfacheren Anfrage.",
+  "agentErrorDuringProcessing": "Bei der Verarbeitung ist ein Fehler aufgetreten.",
+  "agentEmptyReply": "Ich habe keine Antwort erhalten. Bitte versuchen Sie es erneut.",
+  "agentPrepDeferred": "Ich bereite dies vor, während Sie weg sind, und habe es vor Ihrer nächsten Stunde bereit.",
+  "agentMalformedReply": "Ich konnte Ihre Anfrage nicht abschließen, weil meine Antwort fehlerhaft war. Bitte versuchen Sie es erneut.",
+  "conversationHistoryTrimmed": "Gesprächsverlauf gekürzt. Ältere Nachrichten sind für die KI nicht mehr sichtbar."
+
 }

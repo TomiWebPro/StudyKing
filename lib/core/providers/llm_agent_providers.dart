@@ -839,6 +839,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: idleExecutor,
+    l10n: ref.watch(l10nProvider),
     // Same gate instance the plan-mutation tools use: the loop marks each
     // student turn so a token can never be consumed in the turn that minted
     // it (#3708).
