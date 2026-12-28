@@ -13,6 +13,8 @@ import 'package:studyking/features/subjects/services/topic_dependency_graph.dart
 import 'package:studyking/features/subjects/services/topic_ordering.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show sourceArtifactServiceProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show topicDependencyRepositoryProvider;
 import 'package:studyking/core/widgets/widgets.dart';
@@ -438,6 +440,24 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       // The topic is gone even if the dependency cleanup below fails and
       // early-returns, so drop its cached title first.
       ref.invalidate(topicTitlesProvider);
+
+      // #1201: the learning materials generated for this topic must not
+      // outlive it. The topic record is already gone, so a cascade failure
+      // is logged and surfaced but does not abort the rest of the cleanup.
+      final artifactsDeleted = await ref
+          .read(sourceArtifactServiceProvider)
+          .deleteForTopic(topic.id);
+      if (artifactsDeleted.isFailure) {
+        _logger.w(
+            'Failed to delete generated artifacts for topic ${topic.id}: ${artifactsDeleted.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+      }
 
       final depRepo = ref.read(topicDependencyRepositoryProvider);
 
