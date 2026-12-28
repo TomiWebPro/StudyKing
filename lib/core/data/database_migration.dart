@@ -1,4 +1,5 @@
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
+import 'package:studyking/features/settings/services/user_profile_schema_migration.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -67,6 +68,14 @@ class DatabaseMigration {
           }
         case 3:
           await _rekeyMasteryRows();
+          // Persist the documented defaults for profile fields added after
+          // a record was written (#2267). Corrupt records stay untouched and
+          // surface as Result.failure at the repository boundary.
+          final backfilled =
+              await UserProfileSchemaMigration.backfillMissingFields();
+          if (backfilled.isFailure) {
+            throw StateError(backfilled.error ?? 'Profile migration failed');
+          }
         default:
           throw StateError('Missing database migration $step');
       }

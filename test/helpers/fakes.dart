@@ -692,6 +692,9 @@ class FakePlanContextRepository extends PlanContextRepository {}
 class FakeStudentIdService extends StudentIdService {
   String _studentId = 'test-student';
   bool initCalled = false;
+  bool shouldFail = false;
+
+  void setShouldFail(bool value) => shouldFail = value;
 
   @override
   Future<Result<void>> init() async {
@@ -700,7 +703,9 @@ class FakeStudentIdService extends StudentIdService {
   }
 
   @override
-  Result<String> getStudentId() => Result.success(_studentId);
+  Result<String> getStudentId() => shouldFail
+      ? Result.failure('student id unavailable')
+      : Result.success(_studentId);
 
   /// Synchronous test seed for the fake identity; production callers must
   /// await the async [setStudentId] persistence path (#588).

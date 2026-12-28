@@ -674,7 +674,82 @@ void main() {
       expect(restored.status, SessionStatus.planned);
     });
 
-    test('reading a record with an out-of-range type index falls back', () {
+    test('reading a record with an out-of-range type index falls back to practice', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final now = DateTime(2025, 6, 15);
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(21);
+      writer.writeByte(0); writer.write('bad-type');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(null);
+      // Out-of-range index, e.g. a value written by a newer enum.
+      writer.writeByte(4); writer.write(99);
+      writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+      writer.writeByte(6); writer.write(null);
+      writer.writeByte(7); writer.write(null);
+      writer.writeByte(8); writer.write(0);
+      writer.writeByte(9); writer.write(0);
+      writer.writeByte(10); writer.write(0);
+      writer.writeByte(11); writer.write(false);
+      writer.writeByte(12); writer.write(null);
+      writer.writeByte(13); writer.write(null);
+      writer.writeByte(14); writer.write(null);
+      writer.writeByte(15); writer.write(null);
+      writer.writeByte(16); writer.write(now.millisecondsSinceEpoch);
+      writer.writeByte(17); writer.write(null);
+      writer.writeByte(18); writer.write(true);
+      writer.writeByte(19); writer.write(null);
+      writer.writeByte(20); writer.write(0);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.type, SessionType.practice);
+      expect(restored.id, 'bad-type');
+    });
+
+    test('reading a record with a missing type index falls back to practice', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final now = DateTime(2025, 6, 15);
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(20);
+      writer.writeByte(0); writer.write('missing-type');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(null);
+      writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+      writer.writeByte(6); writer.write(null);
+      writer.writeByte(7); writer.write(null);
+      writer.writeByte(8); writer.write(0);
+      writer.writeByte(9); writer.write(0);
+      writer.writeByte(10); writer.write(0);
+      writer.writeByte(11); writer.write(false);
+      writer.writeByte(12); writer.write(null);
+      writer.writeByte(13); writer.write(null);
+      writer.writeByte(14); writer.write(null);
+      writer.writeByte(15); writer.write(null);
+      writer.writeByte(16); writer.write(now.millisecondsSinceEpoch);
+      writer.writeByte(17); writer.write(null);
+      writer.writeByte(18); writer.write(true);
+      writer.writeByte(19); writer.write(null);
+      writer.writeByte(20); writer.write(0);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.type, SessionType.practice);
+    });
+
+    test('reading a minimal legacy record with an out-of-range type index falls back', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
         ..registerAdapter(SessionAdapter());
