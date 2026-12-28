@@ -44,6 +44,19 @@ class _FakeCacheBox implements Box<dynamic> {
   }
 
   @override
+  Iterable<dynamic> get keys => store.keys;
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    for (final key in keys) {
+      store.remove(key);
+    }
+  }
+
+  @override
+  int get length => store.length;
+
+  @override
   Future<void> close() async {
     closed = true;
   }
@@ -115,6 +128,26 @@ void main() {
         metadata: const PageMetadata(),
       ));
       // With a zero ttl the entry is immediately expired.
+      expect(await cache.get('u'), isNull);
+    });
+
+    test('put evicts the soonest-expiring entries over the budget (#2591)',
+        () async {
+      final cache = InMemoryScrapeCache(maxEntries: 2);
+      ScrapedPage page(String c) =>
+          ScrapedPage(content: c, metadata: const PageMetadata());
+      await cache.put('a', page('a'));
+      await cache.put('b', page('b'));
+      await cache.put('c', page('c'));
+
+      expect(await cache.get('a'), isNull);
+      expect((await cache.get('b'))?.content, 'b');
+      expect((await cache.get('c'))?.content, 'c');
+    });
+
+    test('a zero entry cap disables writes (#2591)', () async {
+      final cache = InMemoryScrapeCache(maxEntries: 0);
+      await cache.put('u', _page);
       expect(await cache.get('u'), isNull);
     });
   });
@@ -212,6 +245,50 @@ void main() {
       };
 
       expect(await cache.get('u'), isNull);
+      expect(box.store.containsKey('u'), isFalse);
+    });
+
+    test('put prunes expired entries for other URLs (#2591)', () async {
+      final box = _FakeCacheBox();
+      final cache = HiveScrapeCache(openBox: (_) async => box);
+      final past = DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      box.store['old'] = {'expiresAt': past, 'content': 'x'};
+
+      await cache.put('new-url', _page);
+
+      expect(box.store.containsKey('old'), isFalse);
+      expect(box.store.containsKey('new-url'), isTrue);
+    });
+
+    test('put evicts the soonest-expiring entries over the budget (#2591)',
+        () async {
+      final box = _FakeCacheBox();
+      final cache =
+          HiveScrapeCache(maxEntries: 2, openBox: (_) async => box);
+      Map<String, dynamic> entry(int expiresAtMs) => {
+            'expiresAt': expiresAtMs,
+            'content': 'x',
+            'metadata': const PageMetadata().toMap(),
+          };
+      final now = DateTime.now().millisecondsSinceEpoch;
+      box.store['a'] = entry(now + 1000);
+      box.store['b'] = entry(now + 2000);
+
+      await cache.put('c', _page);
+
+      expect(box.store.containsKey('a'), isFalse);
+      expect(box.store.containsKey('b'), isTrue);
+      expect(box.store.containsKey('c'), isTrue);
+      expect(box.length, 2);
+    });
+
+    test('a zero entry cap disables writes (#2591)', () async {
+      final box = _FakeCacheBox();
+      final cache =
+          HiveScrapeCache(maxEntries: 0, openBox: (_) async => box);
+      await cache.put('u', _page);
       expect(box.store.containsKey('u'), isFalse);
     });
 
