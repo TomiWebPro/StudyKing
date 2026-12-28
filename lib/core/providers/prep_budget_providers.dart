@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -160,62 +161,57 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     state = state.copyWith();
   }
 
-  /// Applies [updated] optimistically, persists it, and reverts on failure
-  /// (issue #1557).
+  /// Persists [updated] and only then publishes it as [state] (#2430).
   ///
-  /// A failed save must never leave the toggle showing a value that was not
-  /// persisted; the previous budget is restored and [saveError] (mirrored to
-  /// [prepBudgetSaveErrorProvider]) is set so Settings can show the failure.
-  /// Edits are ignored while a load is in flight: the late load result would
-  /// silently overwrite them, and saving the fail-closed placeholder would
-  /// clobber the persisted budget.
-  Future<void> _persist(PrepBudget updated, String failureMessage) async {
+  /// The state is never assigned optimistically: a failed save leaves the
+  /// visible budget at its last persisted value, mirrors the error to
+  /// [saveError] for the Settings banner (#1557) and returns the failure to
+  /// the caller. Edits are ignored while a load is in flight: the late load
+  /// result would silently overwrite them, and saving the fail-closed
+  /// placeholder would clobber the persisted budget.
+  Future<Result<void>> _persist(PrepBudget updated, String what) async {
     if (_isLoading) {
-      _logger.w('$failureMessage: edit ignored while the prep budget is loading');
-      return;
+      _logger.w('$what: edit ignored while the prep budget is loading');
+      return Result.failure('$what: still loading');
     }
-    final previous = state;
-    state = updated;
     final result = await _repository.save(updated);
-    if (!mounted) return;
+    if (!mounted) return result;
     if (result.isFailure) {
-      if (identical(state, updated)) {
-        state = previous;
-      } else {
-        // A newer value replaced the optimistic one meanwhile (e.g. a
-        // completed reload); keep it but still notify so the error surfaces.
-        state = state.copyWith();
-      }
-      _logger.w('$failureMessage: ${result.error}');
-      _setSaveError(result.error ?? failureMessage);
-    } else {
-      _setSaveError(null);
+      _logger.w('Failed to persist $what: ${result.error}');
+      _setSaveError(result.error ?? 'Failed to persist $what');
+      // Notify watchers so the error surfaces even when the controller was
+      // constructed without an error callback (same trick as _failLoad).
+      state = state.copyWith();
+      return result;
     }
+    _setSaveError(null);
+    state = updated;
+    return Result.success(null);
   }
 
   /// Toggles the "Prepare while I'm away" master switch.
-  Future<void> setEnabled(bool value) =>
-      _persist(state.copyWith(enabled: value), 'Failed to persist prep budget');
+  Future<Result<void>> setEnabled(bool value) =>
+      _persist(state.copyWith(enabled: value), 'prep budget');
 
   /// Sets an absolute token cap for [category], clamped to the partition
   /// room left by the other categories so the caps always sum to at most
   /// [PrepBudget.referenceTotalTokens] (issue #1041).
-  Future<void> setCategoryCap(PrepCategory category, int tokens) async {
+  Future<Result<void>> setCategoryCap(PrepCategory category, int tokens) {
     final room = state.roomForCategory(category);
     final clamped = tokens < 0 ? 0 : (tokens > room ? room : tokens);
     final updated = state.copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? clamped : (state.caps[c] ?? 0),
     });
-    return _persist(updated, 'Failed to persist prep budget');
+    return _persist(updated, 'prep budget');
   }
 
   /// Sets a category cap from a percentage of [PrepBudget.referenceTotalTokens].
-  Future<void> setCategoryPercent(PrepCategory category, int percent) =>
+  Future<Result<void>> setCategoryPercent(PrepCategory category, int percent) =>
       setCategoryCap(category, (percent.clamp(0, 100) / 100 * PrepBudget.referenceTotalTokens).round());
 
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
-  Future<void> setQuietHours({int? startHour, int? endHour}) {
+  Future<Result<void>> setQuietHours({int? startHour, int? endHour}) {
     // Build directly rather than via copyWith: the ?? cascade in copyWith
     // treats an explicit null as "keep current value", so passing null here
     // (i.e. clearing quiet hours) would be silently ignored. Constructing the
@@ -228,13 +224,13 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
       disabledSubjects: Set<String>.of(state.disabledSubjects),
       window: state.window,
     );
-    return _persist(updated, 'Failed to persist quiet hours');
+    return _persist(updated, 'quiet hours');
   }
 
   /// Toggles per-subject preparation opt-in (vision §4.2 "per-syllabus opt-in").
   /// When [enabled] is false the subject is added to the disabled set;
   /// when true it is removed.
-  Future<void> setSubjectPrepEnabled(String subjectId, bool enabled) {
+  Future<Result<void>> setSubjectPrepEnabled(String subjectId, bool enabled) {
     final current = Set<String>.of(state.disabledSubjects);
     if (enabled) {
       current.remove(subjectId);
@@ -243,7 +239,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     }
     return _persist(
       state.copyWith(disabledSubjects: current),
-      'Failed to persist subject prep preference',
+      'subject prep preference',
     );
   }
 }

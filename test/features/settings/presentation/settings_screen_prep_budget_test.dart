@@ -120,8 +120,9 @@ void main() {
       );
     });
 
-    // Issue #1557: the switch must never show a value that was not persisted.
-    testWidgets('failed save reverts the master toggle and shows an error', (
+    // Issue #1557/#2430: a failed save keeps the visible value unchanged
+    // (no optimistic publish) and surfaces the failure.
+    testWidgets('failed save keeps the switch unchanged and shows an error', (
       tester,
     ) async {
       final fakePrepRepo = FakePrepBudgetRepository();
@@ -139,12 +140,14 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
+      expect(fakePrepRepo.saveCallCount, 1);
+      expect(fakePrepRepo.current.enabled, isTrue);
       expect(
         tester.widget<SwitchListTile>(toggle).value,
         isTrue,
-        reason: 'a failed save must revert the optimistic toggle',
+        reason: 'a failed save must not publish the unpersisted value',
       );
-      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(find.byType(SnackBar), findsOneWidget);
       expect(
         find.byIcon(Icons.error_outline),
         findsWidgets,
