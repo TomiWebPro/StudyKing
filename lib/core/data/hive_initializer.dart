@@ -627,7 +627,25 @@ class HiveInitializer {
     if (phase == _phaseStaged) {
       phase = await _finishMigration<T>(name, staging, manifest, cipher);
     }
-    if (await Hive.boxExists(staging)) {
+    var keepStagingThisRun = false;
+    if (phase == _phaseEncrypted &&
+        !await Hive.boxExists(name) &&
+        await Hive.boxExists(staging)) {
+      // The manifest says the migration finished (phase 2) but the canonical
+      // box is gone while the staging copy still holds the only data.
+      // Deleting staging here would silently continue with an empty box
+      // (#2394): restore from it instead, reusing the quarantine-aware
+      // migration finish so unreadable records are preserved, not lost.
+      _logger.w(
+        'Canonical box $name is missing but its staging copy exists; '
+        'restoring from staging instead of discarding it',
+      );
+      phase = await _finishMigration<T>(name, staging, manifest, cipher);
+      // Keep the staging copy for this run: the next successful open
+      // deletes it once the restored box is on disk.
+      keepStagingThisRun = true;
+    }
+    if (!keepStagingThisRun && await Hive.boxExists(staging)) {
       await Hive.deleteBoxFromDisk(staging);
     }
     if (phase == _phaseMigrationFailed) return _open<T>(name, null);
