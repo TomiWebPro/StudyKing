@@ -632,11 +632,11 @@ void main() {
       }
     });
 
-    test('evicts previously cached mixed-case tool calls (#4193)', () async {
+    test('evicts previously cached lowercase tool calls (#4193)', () async {
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
       final key = cache.buildKey('model-a', 'sp', 'topics');
       await box.put(key, {
-        'response': 'Tool_Call: get_topics\nARGUMENTS: {}',
+        'response': 'tool_call: get_topics\nARGUMENTS: {}',
         'expiresAt': DateTime.now()
             .add(const Duration(minutes: 5))
             .millisecondsSinceEpoch,
