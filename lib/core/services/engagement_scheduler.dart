@@ -1292,7 +1292,7 @@ class EngagementScheduler {
       // without a hard-coded mentor band that could collide with another
       // producer's range.
       for (var index = 0; index < nudges.length; index++) {
-        final message = nudges[index];
+        final message = nudges[index].message;
         final notifResult = await _notificationService.showMentorMessage(
           id: await _nextNotificationId(),
           title: _l10n.mentorCheckIn,

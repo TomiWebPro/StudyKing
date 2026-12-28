@@ -479,6 +479,7 @@ Widget buildMentorTestApp({
   FakeMasteryGraphService? masteryGraph,
   FakeProgressTracker? progressTracker,
   EngagementNudgeRepository? nudgeRepo,
+  SessionRepository? sessionRepository,
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
@@ -507,7 +508,9 @@ Widget buildMentorTestApp({
       mentorEngagementNudgeRepoProvider.overrideWithValue(
         nudgeRepo ?? FakeNudgeRepo(),
       ),
-      mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
+      mentorSessionRepositoryProvider.overrideWithValue(
+        sessionRepository ?? FakeSessionRepo(),
+      ),
       masteryGraphServiceProvider.overrideWithValue(
         masteryGraph ?? FakeMasteryGraphService(),
       ),

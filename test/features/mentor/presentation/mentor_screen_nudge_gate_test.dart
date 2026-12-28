@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show SettingsController;
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -63,7 +64,7 @@ class _NudgeMentorService extends MentorService {
   }
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges({
     bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     wellbeingCalls++;
@@ -76,7 +77,10 @@ class _NudgeMentorService extends MentorService {
     if (isNudgeEnabled != null && !isNudgeEnabled(record)) {
       return Result.success([]);
     }
-    return Result.success(wellbeingMessages);
+    return Result.success([
+      for (var i = 0; i < wellbeingMessages.length; i++)
+        (id: 'wellbeing-$i', message: wellbeingMessages[i]),
+    ]);
   }
 }
 
