@@ -179,6 +179,7 @@ void main() {
     test('backupBoxDbVersion', () => expect(l10n.backupBoxDbVersion, 'DB Version'));
     test('backupBoxEngagementNudges', () => expect(l10n.backupBoxEngagementNudges, 'Engagement Nudges'));
     test('backupBoxExamResults', () => expect(l10n.backupBoxExamResults, 'Exam Results'));
+    test('backupBoxFlashcardReviewStates', () => expect(l10n.backupBoxFlashcardReviewStates, 'Flashcard review progress'));
     test('backupBoxFlashcards', () => expect(l10n.backupBoxFlashcards, 'Flashcards'));
     test('backupBoxFocusSessions', () => expect(l10n.backupBoxFocusSessions, 'Focus Sessions'));
     test('backupBoxIdleTasks', () => expect(l10n.backupBoxIdleTasks, 'Idle Tasks'));
@@ -2470,6 +2471,7 @@ void main() {
     test('backupBoxDbVersion', () => expect(l10n.backupBoxDbVersion, 'Versión de la BD'));
     test('backupBoxEngagementNudges', () => expect(l10n.backupBoxEngagementNudges, 'Notificaciones de compromiso'));
     test('backupBoxExamResults', () => expect(l10n.backupBoxExamResults, 'Resultados de examen'));
+    test('backupBoxFlashcardReviewStates', () => expect(l10n.backupBoxFlashcardReviewStates, 'Progreso de repaso de tarjetas'));
     test('backupBoxFlashcards', () => expect(l10n.backupBoxFlashcards, 'Tarjetas de repaso'));
     test('backupBoxFocusSessions', () => expect(l10n.backupBoxFocusSessions, 'Sesiones de enfoque'));
     test('backupBoxIdleTasks', () => expect(l10n.backupBoxIdleTasks, 'Tareas en segundo plano'));

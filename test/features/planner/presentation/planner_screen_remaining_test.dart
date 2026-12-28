@@ -25,16 +25,22 @@ class _TopicRepoWithTopics extends FakeTopicRepository {
 
 /// Confirms the workload warning when the requested plan triggers it.
 Future<void> acceptFeasibilityWarning(WidgetTester tester) async {
-  for (var i = 0; i < 20; i++) {
-    await tester.pump(const Duration(milliseconds: 50));
+  for (var i = 0; i < 30; i++) {
+    // Zero-length pumps first: a plan that needs no warning must still be
+    // caught while it is generating.
+    await tester.pump(i < 8 ? Duration.zero : const Duration(milliseconds: 50));
     final anyway = find.text('Generate anyway');
     if (anyway.evaluate().isNotEmpty) {
       await tester.tap(anyway);
       await tester.pump();
       return;
     }
-    // Generation already started, so no warning is coming.
-    if (find.byType(LinearProgressIndicator).evaluate().isNotEmpty) return;
+    // The button also spins while the topics load, so only give up once
+    // the warning has had time to open.
+    if (i == 7 &&
+        find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+      return;
+    }
   }
 }
 

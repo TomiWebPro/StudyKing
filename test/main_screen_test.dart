@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show flashcardDueCountProvider;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2167,6 +2169,11 @@ void main() {
             studentIdService: _StubStudentIdService(),
             databaseService: databaseService,
             onStudentIdProviderRead: () => studentIdProviderReads++,
+            // The dashboard's due-card count is per student and reads the
+            // provider for its own reasons; this test is about the check.
+            extraOverrides: [
+              flashcardDueCountProvider.overrideWith((ref) async => 0),
+            ],
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,

@@ -2112,6 +2112,7 @@
   "backupBoxBulkIngestionJobs": "Massenimport",
   "backupBoxConceptMaps": "Konzeptkarten",
   "backupBoxFlashcards": "Lernkarten",
+  "backupBoxFlashcardReviewStates": "Lernfortschritt der Karten",
   "backupBoxIdleTasks": "Leerlaufaufgaben",
   "backupBoxLearningPreferences": "Lernpräferenzen",
   "backupBoxLessonFeedback": "Lektionsfeedback",

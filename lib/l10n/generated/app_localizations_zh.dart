@@ -5368,6 +5368,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupBoxFlashcards => '抽认卡';
 
   @override
+  String get backupBoxFlashcardReviewStates => '抽认卡复习进度';
+
+  @override
   String get backupBoxIdleTasks => '空闲任务';
 
   @override

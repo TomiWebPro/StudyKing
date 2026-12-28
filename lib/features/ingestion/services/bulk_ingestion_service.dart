@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show File;
 
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
@@ -382,7 +383,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       return File(file.filePath).lengthSync();
     } catch (e) {
       _logger.w(
-        'Could not determine size of ${file.filePath}; '
+        'Could not determine size of ${redactPath(file.filePath)}; '
         'using the default token estimate',
         e,
       );

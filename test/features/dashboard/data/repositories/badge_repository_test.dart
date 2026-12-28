@@ -195,7 +195,7 @@ void main() {
   test('init converts open failure to Result.failure (#529)', () async {
     final result = await _UnavailableBadges().init();
     expect(result.isFailure, isTrue);
-    expect(result.failure?.technicalDetail, contains('unavailable'));
+    expect(result.error, contains('unavailable'));
   });
 
   group('BadgeRepository (attached to fake box)', () {

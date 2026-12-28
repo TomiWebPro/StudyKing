@@ -97,6 +97,10 @@ class ContentHashFileReader {
 }
 
 class ContentPipeline {
+  /// A classifier confidence as stored data and log text, never shown as is.
+  static String _confidenceText(double confidence) =>
+      confidence.toStringAsFixed(2);
+
   final LlmService _llmService;
   final JevDocumentService? _jev;
   final SourceRepository _sourceRepository;
@@ -1168,7 +1172,7 @@ class ContentPipeline {
               : '';
           final conf = multi.confidences[primary];
           matchedTopicConfidence = conf != null
-              ? conf.toStringAsFixed(2)
+              ? _confidenceText(conf)
               : '';
           matchedClassifier = multi.classifier;
           _logger.d(
@@ -1201,7 +1205,7 @@ class ContentPipeline {
             );
             if (fallbackId.isNotEmpty) {
               matchedTopicIds = [fallbackId];
-              matchedTopicConfidence = single.confidence.toStringAsFixed(2);
+              matchedTopicConfidence = _confidenceText(single.confidence);
               matchedClassifier = single.classifier;
             }
           }
@@ -1227,7 +1231,7 @@ class ContentPipeline {
           if (matchedTopicId.isNotEmpty) {
             matchedTopicIds = [matchedTopicId];
             matchedTopicConfidence =
-                classificationResult.confidence.toStringAsFixed(2);
+                _confidenceText(classificationResult.confidence);
             matchedClassifier = classificationResult.classifier;
           }
         }
@@ -1996,6 +2000,8 @@ class ContentPipeline {
       return Result.failure('Source has no content to reprocess');
     }
     final oldIds = oldQuestionIds ?? List<String>.from(source.generatedQuestionIds);
+    final appOwnedPath =
+        hasExtractedText ? null : await _appOwnedPath(textToProcess);
     return processFullPipeline(
       title: source.title,
       content: textToProcess,
@@ -2025,7 +2031,23 @@ class ContentPipeline {
       existingSourceId: source.id,
       oldQuestionIds: oldIds,
       keepOldQuestions: keepOldQuestions,
+      pickedFilePath: appOwnedPath,
     );
+  }
+
+  /// The path behind [content] when it is the copy this app made of a picked
+  /// file (#2471), so a source saved without processing can be processed
+  /// later. Every other `file://` string stays untrusted (#3496).
+  Future<String?> _appOwnedPath(String content) async {
+    if (kIsWeb || !content.startsWith('file://')) return null;
+    final path = content.substring('file://'.length);
+    try {
+      final directory = await _sourceFilesDirectory();
+      return p.isWithin(directory.path, path) ? path : null;
+    } catch (e) {
+      _logger.w('Failed to resolve the app-owned sources directory', e);
+      return null;
+    }
   }
 
   /// Validating stage (#2746): re-reads every persisted question and keeps
@@ -2608,7 +2630,7 @@ class ContentPipeline {
       _logger.w('Subject auto-detect found no match; keeping explicit subject');
       return '';
     }
-    return result.data ?? '';
+    return result.data!;
   }
 
   /// Matches candidate topics against a classifier answer by exact normalized
@@ -2724,7 +2746,7 @@ class ContentPipeline {
         _logger.w('Failed to load subjects for auto-detect', result.error);
         return const [];
       }
-      return result.data ?? const [];
+      return result.data!;
     } catch (e) {
       _logger.w('Failed to load subjects for auto-detect', e);
       return const [];

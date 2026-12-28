@@ -236,7 +236,7 @@ class NotificationService {
           return Result.failure('notification permission denied');
         }
         _logger.w('Notification plugin initialization failed');
-        throw StateError('Notification plugin initialization failed');
+        return Result.failure('Notification plugin initialization failed');
       }
 
       await _createNotificationChannels();
@@ -1041,7 +1041,10 @@ class NotificationService {
           payload: 'lesson_reminder_$sessionId',
         );
       } catch (e) {
-        if (platformSupport != NotificationPlatformSupport.inAppOnly) rethrow;
+        if (platformSupport != NotificationPlatformSupport.inAppOnly) {
+          _logger.w('Failed to schedule lesson reminder $sessionId', e);
+          return Result.failure(e.toString());
+        }
         // Linux cannot schedule with the OS; keep the reminder working
         // through an in-app timer while the process runs (#312).
         _logger.w(

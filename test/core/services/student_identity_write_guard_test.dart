@@ -31,7 +31,7 @@ void main() {
     for (final entity in Directory('lib').listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
       final matches = pattern.allMatches(entity.readAsStringSync()).length;
-      if (matches > 0) counts[entity.path] = matches;
+      if (matches > 0) counts[entity.path.replaceAll(r'\', '/')] = matches;
     }
 
     expect(

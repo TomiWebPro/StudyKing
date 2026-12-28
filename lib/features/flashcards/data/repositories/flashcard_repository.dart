@@ -111,7 +111,7 @@ class FlashcardRepository extends Repository<Flashcard> {
       );
     }
     final states =
-        statesResult.data ?? const <String, FlashcardReviewState>{};
+        statesResult.data!;
     final all = allResult.data ?? const <Flashcard>[];
     final due = all.where((f) {
       if (subjectId != null && f.subjectId != subjectId) return false;

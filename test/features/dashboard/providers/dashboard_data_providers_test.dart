@@ -796,14 +796,16 @@ void main() {
       expect(result, isNull);
     });
 
-    test('returns null when the session read fails', () async {
+    test('reports a failed session read instead of an empty day', () async {
       final sessionRepo =
           _FakeSessionRepo(returnFailureOnGetByDate: true);
       final container = _createContainer(sessionRepo: sessionRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardFocusStatsProvider('s1').future);
-      expect(result, isNull);
+      await expectLater(
+        container.read(dashboardFocusStatsProvider('s1').future),
+        throwsA(isA<StateError>()),
+      );
     });
 
     test('only counts sessions of the given studentId', () async {

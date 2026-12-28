@@ -5639,6 +5639,8 @@ void main() {
         HiveBoxNames.webScraperCache:
             'temporary page text, cleared on sign-out',
         HiveBoxNames.sessionDrafts: 'in-progress drafts, not backed up',
+        HiveBoxNames.restoreJournal:
+            'crash-recovery state of a restore, never study data',
       };
       addTearDown(HiveInitializer.closeAll);
       await HiveInitializer.initialize();

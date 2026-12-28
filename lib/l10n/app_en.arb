@@ -7190,6 +7190,10 @@
   "@backupBoxFlashcards": {
     "description": "Backup box display name for flashcards"
   },
+  "backupBoxFlashcardReviewStates": "Flashcard review progress",
+  "@backupBoxFlashcardReviewStates": {
+    "description": "Backup section holding each student's flashcard review schedule"
+  },
   "backupBoxIdleTasks": "Idle Tasks",
   "@backupBoxIdleTasks": {
     "description": "Backup box display name for idle background tasks"

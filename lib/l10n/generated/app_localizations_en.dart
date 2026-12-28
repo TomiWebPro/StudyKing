@@ -5606,6 +5606,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backupBoxFlashcards => 'Flashcards';
 
   @override
+  String get backupBoxFlashcardReviewStates => 'Flashcard review progress';
+
+  @override
   String get backupBoxIdleTasks => 'Idle Tasks';
 
   @override

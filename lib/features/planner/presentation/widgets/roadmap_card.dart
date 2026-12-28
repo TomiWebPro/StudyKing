@@ -103,7 +103,7 @@ class _RoadmapCardState extends ConsumerState<RoadmapCard> {
     }
     if (!mounted) return;
     final titles = <String, String>{
-      for (final topic in allResult.data ?? [])
+      for (final topic in allResult.data!)
         if (ids.contains(topic.id)) topic.id: topic.title,
     };
     setState(() {

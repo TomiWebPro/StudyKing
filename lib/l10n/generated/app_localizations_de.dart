@@ -5642,6 +5642,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get backupBoxFlashcards => 'Lernkarten';
 
   @override
+  String get backupBoxFlashcardReviewStates => 'Lernfortschritt der Karten';
+
+  @override
   String get backupBoxIdleTasks => 'Leerlaufaufgaben';
 
   @override

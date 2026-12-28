@@ -228,6 +228,11 @@ void main() {
         // Intentional cross-feature imports accepted by the current architecture.
         'lib/features/ingestion/providers/ingestion_providers.dart',
         'lib/features/ingestion/services/content_pipeline.dart',
+        // Deleting a source removes the study guides, flashcards and concept
+        // maps generated from it, which the flashcards feature stores (#1201).
+        'lib/features/ingestion/services/source_artifact_service.dart',
+        // Milestone cards show the titles of the topics they cover.
+        'lib/features/planner/presentation/widgets/roadmap_card.dart',
         // Shared LLM question decoder (#2156): validates through the question
         // feature's shared validator, the same intentional dependency as
         // content_pipeline.dart above.
@@ -433,9 +438,6 @@ void main() {
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
-        // LLM chat service prices usage via the settings-owned UsageRecord
-        // cost helper (#2729).
-        'lib/core/services/llm/llm_chat_service.dart',
       ];
 
       /// Number of feature imports in [relativeFile], counted with the same
@@ -918,7 +920,7 @@ void main() {
           'addSystemMessage',
         ]) {
           expect(
-            RegExp('@useResult\\s+Future<Result<void>>\\s+$method\\b')
+            RegExp('@useResult\\s+Future<Result<\\w+>>\\s+$method\\b')
                 .hasMatch(content),
             isTrue,
             reason: '$method returns a Result that must not be discarded '

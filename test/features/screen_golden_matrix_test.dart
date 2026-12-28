@@ -564,6 +564,14 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   Future<Result<List<Flashcard>>> getAll() async => Result.success(_cards);
 
   @override
+  Future<Result<List<Flashcard>>> getDueForReview({
+    required String studentId,
+    String? subjectId,
+    String? topicId,
+    DateTime? asOf,
+  }) async => Result.success(_cards);
+
+  @override
   Future<Result<void>> save(String key, Flashcard item) async =>
       Result.success(null);
 

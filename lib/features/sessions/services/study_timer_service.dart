@@ -470,7 +470,7 @@ class StudyTimerService {
         _logger.w('getRestorableSession failed', result.error);
         return Result.failure(result.error);
       }
-      final restorable = (result.data ?? const <Session>[])
+      final restorable = result.data!
           .where((s) =>
               s.type == SessionType.focus &&
               s.status == SessionStatus.inProgress &&

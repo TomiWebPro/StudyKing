@@ -402,7 +402,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         _logger.w('Failed to load concept maps for ${widget.sourceId}: ${mapsResult.error}');
         return const [];
       }
-      final maps = mapsResult.data ?? const <ConceptMap>[];
+      final maps = mapsResult.data!;
       maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return maps.take(3).toList();
     } catch (e) {
@@ -1607,7 +1607,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     // cascade below still removes whatever is on disk.
     final artifactsResult =
         await _artifactService.snapshotForSource(widget.sourceId);
-    final artifacts = artifactsResult.data ?? const GeneratedArtifacts();
+    final artifacts = artifactsResult.isSuccess
+        ? artifactsResult.data!
+        : const GeneratedArtifacts();
     if (artifactsResult.isFailure) {
       _logger.w(
         'Failed to snapshot generated artifacts for ${widget.sourceId}',

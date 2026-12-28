@@ -358,7 +358,7 @@ class MentorWellbeingService {
       );
       return null;
     }
-    return (result.data ?? 0) ~/ msPerMinute;
+    return result.data! ~/ msPerMinute;
   }
 
   Future<Result<int>> _getConsecutiveStudyDays() async {

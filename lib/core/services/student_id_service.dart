@@ -82,7 +82,7 @@ class StudentIdService {
   /// an identity (#2208).
   ///
   /// Unlike [getStudentId], which callers too often collapsed with
-  /// `.data ?? ''` into an empty owner, this never returns an empty id: an
+  /// a failed read into an empty owner, this never returns an empty id: an
   /// unavailable id store or an empty id is an explicit [Result] failure
   /// the caller must handle by aborting the write and surfacing the error.
   Result<String> requireStudentId() {

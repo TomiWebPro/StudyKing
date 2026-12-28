@@ -1010,7 +1010,10 @@ void main() {
             w.child is AnimatedBuilder,
       );
       expect(waveformFinder, findsNothing);
-      expect(find.text('Simulated start failure'), findsOneWidget);
+      expect(
+        find.text('Could not start listening. Please try again.'),
+        findsOneWidget,
+      );
       expect(find.byIcon(Icons.mic_none), findsOneWidget);
     });
 

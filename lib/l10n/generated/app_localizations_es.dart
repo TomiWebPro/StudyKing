@@ -5672,6 +5672,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxFlashcards => 'Tarjetas de repaso';
 
   @override
+  String get backupBoxFlashcardReviewStates => 'Progreso de repaso de tarjetas';
+
+  @override
   String get backupBoxIdleTasks => 'Tareas en segundo plano';
 
   @override

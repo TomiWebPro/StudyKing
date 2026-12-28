@@ -344,7 +344,9 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       // Snapshot the generated learning materials too so Undo can restore
       // them (#1201). A failed snapshot must not block the source delete.
       final artifactsResult = await _artifactService.snapshotForSource(source.id);
-      final artifacts = artifactsResult.data ?? const GeneratedArtifacts();
+      final artifacts = artifactsResult.isSuccess
+        ? artifactsResult.data!
+        : const GeneratedArtifacts();
       if (artifactsResult.isFailure) {
         _logger.w('Failed to snapshot generated artifacts for ${source.id}',
             artifactsResult.error);

@@ -2112,6 +2112,7 @@
   "backupBoxBulkIngestionJobs": "批量导入",
   "backupBoxConceptMaps": "概念图",
   "backupBoxFlashcards": "抽认卡",
+  "backupBoxFlashcardReviewStates": "抽认卡复习进度",
   "backupBoxIdleTasks": "空闲任务",
   "backupBoxLearningPreferences": "学习偏好",
   "backupBoxLessonFeedback": "课程反馈",

@@ -2832,7 +2832,13 @@ void main() {
         await tester.tap(find.byTooltip('Refresh available models'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Base URL required for custom provider'), findsOneWidget);
+        expect(
+          find.text(
+            'Enter the API base URL for the Custom provider before loading '
+            'models.',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Something went wrong'), findsNothing);
       });
 
@@ -2850,8 +2856,8 @@ void main() {
 
         expect(
           find.text(
-            'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on '
-            'localhost or a private IP address.',
+            'The provider endpoint is invalid or insecure. Use an https:// '
+            'URL, or a localhost address for Ollama.',
           ),
           findsOneWidget,
         );

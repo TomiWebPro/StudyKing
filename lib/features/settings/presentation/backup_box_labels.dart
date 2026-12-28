@@ -21,6 +21,8 @@ Map<String, String> backupBoxDisplayNames(AppLocalizations l10n) => {
       HiveBoxNames.engagementNudges: l10n.backupBoxEngagementNudges,
       HiveBoxNames.examResults: l10n.backupBoxExamResults,
       HiveBoxNames.flashcards: l10n.backupBoxFlashcards,
+      HiveBoxNames.flashcardReviewStates:
+          l10n.backupBoxFlashcardReviewStates,
       HiveBoxNames.focusSessions: l10n.backupBoxFocusSessions,
       HiveBoxNames.idleTasks: l10n.backupBoxIdleTasks,
       HiveBoxNames.learningPlans: l10n.backupBoxLearningPlans,

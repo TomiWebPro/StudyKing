@@ -7072,6 +7072,10 @@
   "backupBoxBulkIngestionJobs": "Ingesta masiva",
   "backupBoxConceptMaps": "Mapas conceptuales",
   "backupBoxFlashcards": "Tarjetas de repaso",
+  "backupBoxFlashcardReviewStates": "Progreso de repaso de tarjetas",
+  "@backupBoxFlashcardReviewStates": {
+    "description": "Backup section holding each student's flashcard review schedule"
+  },
   "backupBoxIdleTasks": "Tareas en segundo plano",
   "backupBoxLearningPreferences": "Preferencias de aprendizaje",
   "backupBoxLessonFeedback": "Comentarios de lecciones",

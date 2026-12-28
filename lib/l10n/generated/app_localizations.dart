@@ -9152,6 +9152,12 @@ abstract class AppLocalizations {
   /// **'Flashcards'**
   String get backupBoxFlashcards;
 
+  /// Backup section holding each student's flashcard review schedule
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcard review progress'**
+  String get backupBoxFlashcardReviewStates;
+
   /// Backup box display name for idle background tasks
   ///
   /// In en, this message translates to:
