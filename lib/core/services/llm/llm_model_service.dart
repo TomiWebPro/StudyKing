@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:http/http.dart' as http;
+import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/bounded_body_stream.dart';
 import '../../../core/utils/logger.dart';
+import '../../../l10n/generated/app_localizations.dart';
 import 'llm_provider_profile.dart';
 import '../../../core/utils/no_redirect_http_client.dart';
 import '../../../core/utils/string_extensions.dart';
@@ -377,6 +380,7 @@ class ModelListingService {
   final Duration _requestTimeout;
   final LlmProvider? _provider;
   bool _disposed = false;
+  final String _localeName;
   static final Logger _logger = const Logger('ModelListingService');
 
   ModelListingService({
@@ -385,11 +389,16 @@ class ModelListingService {
     http.Client? httpClient,
     Duration requestTimeout = Timeouts.apiCall,
     LlmProvider? provider,
+    String localeName = 'en',
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
         _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
         _requestTimeout = requestTimeout,
-        _provider = provider;
+        _provider = provider,
+        _localeName = localeName;
+
+  AppLocalizations get _l10n =>
+      lookupAppLocalizations(AppLocale.fromLocale(Locale(_localeName)).locale);
 
   /// Closes the underlying [http.Client] and releases its connection pool
   /// (#1421). Idempotent: [fetchAvailableModels] disposes the client when the

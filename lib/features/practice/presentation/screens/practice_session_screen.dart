@@ -1708,7 +1708,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
+        SnackBar(content: Text(l10n.voiceStartFailed)),
       );
       return;
     }

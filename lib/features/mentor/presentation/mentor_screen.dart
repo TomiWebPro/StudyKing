@@ -984,7 +984,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           if (voiceResult.isFailure) {
             showAppSnackBar(
               context,
-              voiceResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed,
+              l10n.voiceStartFailed,
               kind: AppSnackBarKind.error,
             );
             return;

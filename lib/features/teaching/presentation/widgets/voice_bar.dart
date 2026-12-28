@@ -109,7 +109,8 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
-            listenResult.error ?? l10n?.voiceListeningFailed ?? 'Failed to start listening',
+            l10n?.voiceStartFailed ??
+                'Could not start listening. Please try again.',
           ),
         ),
       );

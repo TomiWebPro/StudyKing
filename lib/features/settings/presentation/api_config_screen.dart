@@ -571,6 +571,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         baseUrl: requestBaseUrl,
         httpClient: client,
         provider: requestProvider,
+        localeName: AppLocalizations.of(context)!.localeName,
       );
       final fetchFuture = service.fetchAvailableModels();
       final result = silent
