@@ -618,6 +618,10 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
 /// needs providers should get a fixture instead.
 const widgetGoldenExemptions = <String, String>{
   'widgets.dart': 'Barrel file: it only re-exports other widgets.',
+  'responsive_header_extent.dart':
+      'Non-renderable measurement utility: only static layout helpers '
+      '(ResponsiveHeaderExtent) and the HeaderMetaItem data class, no widget '
+      'to render; covered by responsive_header_extent_test.dart.',
 };
 
 /// Files covered by at least one entry (registry or exemption).
