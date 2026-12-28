@@ -91,6 +91,13 @@ class TokenPricingConfig {
     );
   }
 
+  /// Pricing for inference that costs the student nothing (local providers).
+  static const TokenPricingConfig free = TokenPricingConfig(
+    cachedInputCostPerToken: 0,
+    inputCostPerToken: 0,
+    outputCostPerToken: 0,
+  );
+
   double calculateTotalCost(
     int inputTokens,
     int outputTokens,

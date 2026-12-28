@@ -313,13 +313,24 @@ class AiModel {
 /// Call this with the listing the app actually fetched: a configured model is
 /// then billed at its real rate instead of the meter's default fallback, so a
 /// cheap and a flagship model no longer cost the same for equal tokens.
-/// Models without a published price keep the documented default.
+/// Models without a published price keep the documented default, except
+/// local (Ollama) models: inference on the student's own hardware costs
+/// nothing, so they register at the free rate (#2424).
 /// Returns the number of models registered.
 int registerCatalogPricing(Iterable<AiModel> models) {
   var registered = 0;
   for (final model in models) {
     final pricing = model.pricing;
-    if (pricing == null) continue;
+    if (pricing == null) {
+      if (model.provider == 'Ollama') {
+        TokenPricingConfig.registerModelPricing(
+          model.id,
+          (_) => TokenPricingConfig.free,
+        );
+        registered++;
+      }
+      continue;
+    }
     TokenPricingConfig.registerModelPricing(model.id, (_) => pricing);
     registered++;
   }
