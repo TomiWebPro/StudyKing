@@ -48,7 +48,6 @@ class SessionMigrationService {
     var skippedInvalid = 0;
     final collisions = <String>[];
     final skippedKeys = <String>[];
-    final skippedKeys = <String>[];
     for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
       final box = await HiveInitializer.box<String>(source);
       final partial = await _move(

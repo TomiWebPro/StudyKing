@@ -195,7 +195,7 @@ void main() {
     testWidgets('revealing the answer moves focus onto it (#3805)', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
       );

@@ -518,6 +518,7 @@ void main() {
               studentId: 'student-a',
               cardId: 'fc_$i',
               nextReview: DateTime(2020, 1, i + 1),
+              updatedAt: DateTime(2020, 1, i + 1),
             ),
           );
         }
