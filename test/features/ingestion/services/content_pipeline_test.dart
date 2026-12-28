@@ -835,6 +835,7 @@ class FakeFlashcardGenerator extends FlashcardGenerator {
     required String modelId,
     String localeName = 'en',
     int maxCards = 20,
+    int maxContentChars = 8000,
   }) async {
     input = content;
     calls++;
