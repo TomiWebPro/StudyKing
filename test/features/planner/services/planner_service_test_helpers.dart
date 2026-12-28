@@ -435,6 +435,7 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     return _generate(subjectId, topicId, topicTitle, localeName, feature);
   }
@@ -448,9 +449,9 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async =>
-      Result.failure('Lesson generation from source not stubbed');
-}
+      Result.failure('Lesson generation from source not stubbed');}
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};

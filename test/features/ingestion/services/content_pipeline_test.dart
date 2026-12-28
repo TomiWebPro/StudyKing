@@ -814,6 +814,7 @@ class FakeLessonAgentService extends LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     generateFromSourceCalls++;
     lastSourceContent = sourceContent;
@@ -7789,6 +7790,7 @@ class CapturingLessonAgentService extends FakeLessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     capturedSourceContent = sourceContent;
     return Result.failure('captured for the prompt-bound assertion');

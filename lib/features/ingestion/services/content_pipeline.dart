@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_storage_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/utils/classifier_choice.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -21,6 +22,7 @@ import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/features/ingestion/data/models/generated_question.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
@@ -708,6 +710,7 @@ class ContentPipeline {
               content: content,
               subjectId: subjectId,
               topicId: topicId,
+              topicIds: topicId.isNotEmpty ? [topicId] : const [],
               syllabusId: syllabusId,
               sourceUrl: sourceUrl,
               studentId: studentId,
@@ -932,13 +935,37 @@ class ContentPipeline {
       // single artefact record the ambiguity instead of guessing.
       var multiTopicSyllabus = false;
 
+      // Subject auto-detect: when the source has no subject yet, infer it
+      // from the content so topic auto-creation has a parent subject and
+      // downstream question/lesson generation is correctly scoped. The
+      // classifier picks a candidate key from a structured choice list; no
+      // prose is scraped for a subject name.
+      var effectiveSubjectId = updated.subjectId;
+      if (effectiveSubjectId.isEmpty) {
+        final detected = await _autoDetectSubjectId(
+          textToClassify,
+          classificationModelId,
+        );
+        if (detected.isNotEmpty) {
+          effectiveSubjectId = detected;
+          updated = updated.copyWith(subjectId: effectiveSubjectId);
+          final subjectSave = await _saveSource(updated);
+          if (subjectSave.isFailure) {
+            return Result.failure(subjectSave.error);
+          }
+          _logger.d(
+            'Stage 2 pre-step: subject auto-detected as $effectiveSubjectId',
+          );
+        }
+      }
+
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       final wantsSyllabusExtraction =
           type == SourceType.syllabus || syllabusMode;
       // #3982: a syllabus-marked upload without a subject can never reach the
       // syllabus extraction branch (it requires a subject), so record the
       // skip on the source instead of finishing silently.
-      if (wantsSyllabusExtraction && subjectId.isEmpty) {
+      if (wantsSyllabusExtraction && effectiveSubjectId.isEmpty) {
         _logger.w(
           'Syllabus topic extraction requested for source ${updated.id} '
           'without a subject; recording skip',
@@ -956,13 +983,13 @@ class ContentPipeline {
       // UploadScreen may pass the subject's existing topic titles, which
       // would otherwise make the syllabus branch unreachable.
       final isSyllabusExtraction =
-          subjectId.isNotEmpty && wantsSyllabusExtraction;
+          effectiveSubjectId.isNotEmpty && wantsSyllabusExtraction;
       // #3946: with a subject but no stored topics, classification never ran
       // and every generated question persisted unlinked. Propose topics from
       // the first study chunks and classify against them instead.
       if (!isSyllabusExtraction &&
           effectiveTopics.isEmpty &&
-          subjectId.isNotEmpty) {
+          effectiveSubjectId.isNotEmpty) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         final suggestionContent = chunks
             .take(3)
@@ -1000,53 +1027,124 @@ class ContentPipeline {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
-        // One classification path for every source size: the processor
-        // canonicalizes each classifier answer before voting and reports one
-        // confidence meaning plus the classifier provenance, so the stored
-        // topicConfidence is comparable whether Jev, the LLM or both answered
-        // (#3304).
-        final classificationResult = await _chunkedProcessor.classifyChunks(
-          chunks: chunks,
-          possibleTopics: effectiveTopics,
-          modelId: classificationModelId,
-          subjectId: subjectId,
-        );
-        if (runToken.isCancelled) return await _cancelledRunResult(updated);
-        studyChunks = classificationResult.studyChunks ?? chunks;
-        // Per-chunk answers resolved to topic ids against the topics the
-        // classification actually ran with (#2232), so a question generated
-        // from a chunk inherits that chunk's topic.
-        chunkTopicIds = await _resolveChunkTopics(
-          classificationResult.chunkTopics,
-          effectiveTopics,
-          subjectId,
-        );
-        var matchedTopicId = await _resolveClassifiedTopic(
-          classificationResult.topicId,
-          effectiveTopics,
-          subjectId,
-        );
+        // The processor canonicalizes each classifier answer before voting
+        // and reports one confidence meaning plus the classifier provenance,
+        // so the stored topicConfidence is comparable whether Jev, the LLM or
+        // both answered (#3304). Multi-chunk sources additionally keep every
+        // topic with chunk support instead of winner-takes-all.
+        List<String> matchedTopicIds = const [];
+        var matchedTopicConfidence = '';
+        var matchedClassifier = '';
+        if (chunks.length > 1) {
+          final multi = await _chunkedProcessor.classifyChunksMulti(
+            chunks: chunks,
+            possibleTopics: effectiveTopics,
+            modelId: classificationModelId,
+            subjectId: effectiveSubjectId,
+          );
+          if (runToken.isCancelled) return await _cancelledRunResult(updated);
+          studyChunks = multi.studyChunks ?? studyChunks;
+          chunkTopicIds = await _resolveChunkTopics(
+            multi.chunkTopics,
+            effectiveTopics,
+            effectiveSubjectId,
+          );
+          matchedTopicIds = await resolveClassifiedTopics(
+            topicNames: multi.topicNames,
+            possibleTopics: effectiveTopics,
+            subjectId: effectiveSubjectId,
+          );
+          final primary = multi.topicNames.isNotEmpty
+              ? multi.topicNames.first
+              : '';
+          final conf = multi.confidences[primary];
+          matchedTopicConfidence = conf != null
+              ? conf.toStringAsFixed(2)
+              : '';
+          matchedClassifier = multi.classifier;
+          _logger.d(
+            'Chunked multi-classification: topics="${multi.topicNames.join(', ')}" '
+            'primary="$primary" confidence=$matchedTopicConfidence',
+          );
+          // Back-compat fallback: if the multi path yields nothing (e.g. no
+          // chunk votes), fall back to the single winner so legacy single-topic
+          // callers still link the best guess instead of nothing.
+          if (matchedTopicIds.isEmpty) {
+            final single = await _chunkedProcessor.classifyChunks(
+              chunks: chunks,
+              possibleTopics: effectiveTopics,
+              modelId: classificationModelId,
+              subjectId: effectiveSubjectId,
+            );
+            if (runToken.isCancelled) {
+              return await _cancelledRunResult(updated);
+            }
+            studyChunks = single.studyChunks ?? studyChunks;
+            chunkTopicIds = await _resolveChunkTopics(
+              single.chunkTopics,
+              effectiveTopics,
+              effectiveSubjectId,
+            );
+            final fallbackId = await _resolveClassifiedTopic(
+              single.topicId,
+              effectiveTopics,
+              effectiveSubjectId,
+            );
+            if (fallbackId.isNotEmpty) {
+              matchedTopicIds = [fallbackId];
+              matchedTopicConfidence = single.confidence.toStringAsFixed(2);
+              matchedClassifier = single.classifier;
+            }
+          }
+        } else {
+          final classificationResult = await _chunkedProcessor.classifyChunks(
+            chunks: chunks,
+            possibleTopics: effectiveTopics,
+            modelId: classificationModelId,
+            subjectId: effectiveSubjectId,
+          );
+          if (runToken.isCancelled) return await _cancelledRunResult(updated);
+          studyChunks = classificationResult.studyChunks ?? chunks;
+          chunkTopicIds = await _resolveChunkTopics(
+            classificationResult.chunkTopics,
+            effectiveTopics,
+            effectiveSubjectId,
+          );
+          final matchedTopicId = await _resolveClassifiedTopic(
+            classificationResult.topicId,
+            effectiveTopics,
+            effectiveSubjectId,
+          );
+          if (matchedTopicId.isNotEmpty) {
+            matchedTopicIds = [matchedTopicId];
+            matchedTopicConfidence =
+                classificationResult.confidence.toStringAsFixed(2);
+            matchedClassifier = classificationResult.classifier;
+          }
+        }
         // #3946: the classifier may decline to pick a proposed topic; the
         // first proposal is still the model's own answer for this content,
         // so link it instead of finishing unlinked.
-        if (matchedTopicId.isEmpty && suggestedTopics.isNotEmpty) {
-          matchedTopicId = await _findOrCreateTopicId(
+        if (matchedTopicIds.isEmpty && suggestedTopics.isNotEmpty) {
+          final matchedTopicId = await _findOrCreateTopicId(
             suggestedTopics.first,
-            subjectId,
+            effectiveSubjectId,
             'Auto-created from content topic suggestion',
           );
-          if (matchedTopicId.isNotEmpty) {
+            if (matchedTopicId.isNotEmpty) {
+            matchedTopicIds = [matchedTopicId];
             _logger.d(
               'Classifier chose no topic; linked first suggested topic '
               '"${suggestedTopics.first}"',
             );
           }
         }
-        if (matchedTopicId.isNotEmpty) {
+        if (matchedTopicIds.isNotEmpty) {
           updated = updated.copyWith(
-            topicId: matchedTopicId,
-            topicConfidence: classificationResult.confidence.toStringAsFixed(2),
-            topicClassifier: classificationResult.classifier,
+            topicId: matchedTopicIds.first,
+            topicIds: matchedTopicIds,
+            topicConfidence: matchedTopicConfidence,
+            topicClassifier: matchedClassifier,
           );
           final topicSave = await _saveSource(updated);
           if (topicSave.isFailure) {
@@ -1054,15 +1152,15 @@ class ContentPipeline {
           }
         }
         _logger.d(
-          'Classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)} classifier=${classificationResult.classifier}',
+          'Classification: topics=${matchedTopicIds.length} primary="${matchedTopicIds.isNotEmpty ? matchedTopicIds.first : ''}" confidence=$matchedTopicConfidence classifier=$matchedClassifier',
         );
-        _logger.d('Stage 2 complete: topic classified');
+        _logger.d('Stage 2 complete: ${matchedTopicIds.length} topic(s) classified');
       } else if (isSyllabusExtraction) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final topicsResult = await _extractTopicsFromSyllabus(
           textToClassify,
-          subjectId,
+          effectiveSubjectId,
           classificationModelId,
         );
         if (topicsResult.isFailure) {
@@ -1096,6 +1194,12 @@ class ContentPipeline {
             'syllabusTopicIds',
             extractedTopicIds,
           );
+          // PR #141: also persist explicit topicIds/syllabusTopicIds fields
+          // (master #3502 stores ids in extractionMeta; keep both in sync).
+          next = next.copyWith(
+            topicIds: extractedTopicIds,
+            syllabusTopicIds: extractedTopicIds,
+          );
           if (extractedTopics.length == 1) {
             next = next.copyWith(topicId: extractedTopics.single.id);
           } else {
@@ -1108,7 +1212,7 @@ class ContentPipeline {
               chunks,
               extractedTopics,
               classificationModelId,
-              subjectId,
+              effectiveSubjectId,
             );
             if (runToken.isCancelled) {
               return await _cancelledRunResult(updated);
@@ -1153,7 +1257,7 @@ class ContentPipeline {
           chunks: chunks,
           possibleTopics: const [],
           modelId: classificationModelId,
-          subjectId: subjectId,
+          subjectId: effectiveSubjectId,
         );
         if (runToken.isCancelled) return await _cancelledRunResult(updated);
         studyChunks = screened.studyChunks ?? chunks;
@@ -1194,7 +1298,11 @@ class ContentPipeline {
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
             chunks: studyChunks,
-            subjectId: subjectId,
+            // The subject the source was actually filed under: the
+            // auto-detected one when no subject was preselected. Question
+            // generation must be scoped like the topic/syllabus stages, or
+            // the questions vanish from subject-filtered views.
+            subjectId: effectiveSubjectId,
             topicId: updated.topicId,
             chunkTopicIds: chunkTopicIds,
             sourceId: sourceId,
@@ -1206,7 +1314,7 @@ class ContentPipeline {
         } else {
           questionIds = await _generateQuestions(
             textToClassify,
-            subjectId,
+            effectiveSubjectId,
             updated.topicId,
             sourceId,
             studentId,
@@ -1459,6 +1567,7 @@ class ContentPipeline {
             // drop the only trace of a figure from a long source (#3987).
             sourceContent: _withFigureIndex(boundedLessonText, figures),
             localeName: _localeName,
+            sourceId: sourceId,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
             // #825/#2743: a failed lesson (LLM failure, empty blocks, or a
@@ -2242,6 +2351,175 @@ class ContentPipeline {
     return resolved;
   }
 
+  /// Multi-topic assignment: resolves every classifier-provided topic name to
+  /// a persisted topic id (reusing existing topics, auto-creating missing ones
+  /// under [subjectId]). Each name goes through [_resolveClassifiedTopic], so
+  /// only exact candidate-key equality (then token-boundary matching against
+  /// stored titles) decides a match - never substring containment. Topics
+  /// whose create fails are skipped so no phantom ids are returned. Order
+  /// follows [topicNames].
+  Future<List<String>> resolveClassifiedTopics({
+    required List<String> topicNames,
+    required List<String> possibleTopics,
+    required String subjectId,
+  }) async {
+    if (topicNames.isEmpty) return const [];
+    try {
+      final topicsResult = await _topicRepository.getAll();
+      if (topicsResult.isFailure) {
+        _logger.w(
+          'Failed to load topics for multi-topic resolve',
+          topicsResult.error,
+        );
+        return const [];
+      }
+    } catch (e) {
+      _logger.w('Failed to load topics for multi-topic resolve', e);
+      return const [];
+    }
+    final ids = <String>[];
+    for (final name in topicNames) {
+      final id = await _resolveClassifiedTopic(name, possibleTopics, subjectId);
+      if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
+    }
+    return ids;
+  }
+
+  Future<String> _autoDetectSubjectId(
+    String text,
+    String classificationModelId,
+  ) async {
+    final result = await detectSubject(
+      text: text,
+      classificationModelId: classificationModelId,
+    );
+    if (result.isFailure) {
+      _logger.w('Subject auto-detect found no match; keeping explicit subject');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
+  /// Matches candidate topics against a classifier answer by exact normalized
+  /// equality, falling back to whole-token matching for legacy stored titles
+  /// ([matchesTopicTitle]). Raw substring containment is never used: a short
+  /// needle would match everywhere and first-in-list would win by accident
+  /// (#3304, architect substring-classification-candidates direction).
+  static List<String> matchTopicNames(
+    String response,
+    List<String> possibleTopics,
+  ) {
+    final answer = response.normalized;
+    if (answer.isEmpty || possibleTopics.isEmpty) return const [];
+    final matched = <String>[];
+    for (final topic in possibleTopics) {
+      final candidate = topic.normalized;
+      if (candidate.isEmpty) continue;
+      if (candidate == answer || matchesTopicTitle(response, topic)) {
+        matched.add(topic);
+      }
+    }
+    return matched;
+  }
+
+  /// Pure subject matcher: returns the id of the first subject whose
+  /// normalized name or code equals [text] or occurs in it as whole tokens.
+  /// Returns '' when nothing matches. Pure helper for unit tests.
+  static String matchSubjectId(String text, List<Subject> subjects) {
+    final needle = text.normalized;
+    if (needle.isEmpty || subjects.isEmpty) return '';
+    for (final subject in subjects) {
+      final name = subject.name.normalized;
+      if (name.isNotEmpty &&
+          (name == needle || matchesTopicTitle(text, subject.name))) {
+        return subject.id;
+      }
+      final code = (subject.code ?? '').normalized;
+      if (code.isNotEmpty &&
+          (code == needle || matchesTopicTitle(text, subject.code ?? ''))) {
+        return subject.id;
+      }
+    }
+    return '';
+  }
+
+  /// Auto-detects the subject for [text]: whole-token keyword matching
+  /// against known subjects first, then one structured LLM choice over the
+  /// candidate list (the model picks a candidate key; prose is never scraped
+  /// for a subject name). Returns a [Result] with the subject id or a failure
+  /// (never throws). The caller keeps the explicit subject when detection
+  /// fails.
+  Future<Result<String>> detectSubject({
+    required String text,
+    List<Subject>? subjects,
+    String? classificationModelId,
+  }) async {
+    try {
+      final known = subjects ?? await _loadAllSubjects();
+      if (known.isEmpty) {
+        return Result.failure('No subjects available for auto-detect');
+      }
+      final keywordHit = matchSubjectId(text, known);
+      if (keywordHit.isNotEmpty) return Result.success(keywordHit);
+      final modelId = classificationModelId ?? '';
+      if (modelId.isEmpty) {
+        return Result.failure(
+          'No subject keyword match and no model for LLM fallback',
+        );
+      }
+      final criteria = {
+        for (final (index, subject) in known.indexed) 's$index': subject.name,
+        'unsure': 'No listed subject clearly matches the content.',
+      };
+      final excerpt = text.length > 2000 ? text.substring(0, 2000) : text;
+      final l10n = lookupAppLocalizations(Locale(_localeName));
+      final prompt = l10n.classifyUserPrompt(
+        criteria.entries
+            .map((entry) => '${entry.key}: ${entry.value}')
+            .join('\n'),
+        excerpt,
+      );
+      final chatResult = await _llmService.chat(
+        message: prompt,
+        modelId: modelId,
+        systemPrompt: l10n.classifySystemPrompt,
+        feature: _feature,
+        taskType: _feature,
+      );
+      if (chatResult.isFailure) {
+        _logger.w('Subject auto-detect LLM fallback failed', chatResult.error);
+        return Result.failure(chatResult.error ?? 'Subject LLM fallback failed');
+      }
+      final choice = parseClassifierResponse(
+        chatResult.data ?? '',
+        criteria,
+      );
+      if (choice == null) {
+        return Result.failure('LLM subject pick was not a valid candidate');
+      }
+      final index = int.parse(choice.key.substring(1));
+      return Result.success(known[index].id);
+    } catch (e) {
+      _logger.w('Subject auto-detect failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  Future<List<Subject>> _loadAllSubjects() async {
+    try {
+      await _subjectRepository.init();
+      final result = await _subjectRepository.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects for auto-detect', result.error);
+        return const [];
+      }
+      return result.data ?? const [];
+    } catch (e) {
+      _logger.w('Failed to load subjects for auto-detect', e);
+      return const [];
+    }
+  }
+
   Future<List<String>> _generateQuestionsChunked({
     required List<SourceChunk> chunks,
     required String subjectId,
@@ -2563,7 +2841,11 @@ class ContentPipeline {
           subjectId: subjectId,
           title: name,
           description: 'Auto-created from syllabus upload',
-          syllabusText: '',
+          // Syllabus edge: stamp the syllabus excerpt onto the topic so
+          // the topic can be traced back to its syllabus source.
+          syllabusText: content.length > 500
+              ? content.substring(0, 500)
+              : content,
         );
         final createResult = await _topicRepository.create(topic);
         if (createResult.isFailure) {
