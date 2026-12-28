@@ -206,7 +206,7 @@ class _EmptyDashboardChecklistState
                     !item.completed && item.hint != null && isFirstIncomplete;
 
                 return Semantics(
-                  button: true,
+                  button: !item.completed,
                   child: InkWell(
                     onTap: item.completed ? null : item.onTap,
                     borderRadius: AppRadius.circularMd,
