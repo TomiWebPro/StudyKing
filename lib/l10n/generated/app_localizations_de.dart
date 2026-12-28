@@ -989,6 +989,9 @@ class AppLocalizationsDe extends AppLocalizations {
       'Verbindungsproblem – richte in den Einstellungen einen KI-Anbieter ein';
 
   @override
+  String get mentorNudgesUnavailable => 'Hinweise nicht verfügbar';
+
+  @override
   String tutorInitFailed(String error) {
     return 'Tutor konnte nicht gestartet werden: $error. Richte in den Einstellungen deinen KI-Anbieter ein oder versuche es erneut.';
   }

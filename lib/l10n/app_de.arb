@@ -252,6 +252,7 @@
   "mentorInitFailed": "Mentor konnte nicht gestartet werden: {error}. Richte in den Einstellungen deinen KI-Anbieter ein oder versuche es erneut.",
   "contentPipelineNotAvailable": "Inhaltsverarbeitung nicht verfügbar",
   "mentorInitFailedHint": "Verbindungsproblem – richte in den Einstellungen einen KI-Anbieter ein",
+  "mentorNudgesUnavailable": "Hinweise nicht verfügbar",
   "tutorInitFailed": "Tutor konnte nicht gestartet werden: {error}. Richte in den Einstellungen deinen KI-Anbieter ein oder versuche es erneut.",
   "goBack": "Zurück",
   "tapToRefreshSection": "Tippen, um diesen Bereich zu aktualisieren",

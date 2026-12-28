@@ -45,6 +45,39 @@ class PlanProposal {
   PlanProposal({this.days = 30, this.goal, this.subjectId});
 }
 
+/// Per-subsystem outcome of [MentorService.initialize].
+///
+/// Chat only needs conversation memory. Nudges and long-term memory are
+/// auxiliary: when either fails the mentor degrades instead of being
+/// disabled, and [isDegraded] lets the UI say so explicitly instead of
+/// silently pretending the subsystem works (#2560).
+class MentorInitStatus {
+  final bool memoryReady;
+  final bool nudgesAvailable;
+  final bool longTermMemoryAvailable;
+
+  const MentorInitStatus({
+    this.memoryReady = true,
+    this.nudgesAvailable = true,
+    this.longTermMemoryAvailable = true,
+  });
+
+  /// True when at least one auxiliary subsystem failed to initialize.
+  bool get isDegraded => !nudgesAvailable || !longTermMemoryAvailable;
+
+  /// Unavailable subsystem names, in a stable order, for logs.
+  List<String> get unavailableSubsystems => [
+        if (!memoryReady) 'memory',
+        if (!nudgesAvailable) 'nudges',
+        if (!longTermMemoryAvailable) 'long-term memory',
+      ];
+
+  @override
+  String toString() =>
+      'MentorInitStatus(memoryReady: $memoryReady, nudgesAvailable: '
+      '$nudgesAvailable, longTermMemoryAvailable: $longTermMemoryAvailable)';
+}
+
 class MentorService {
   static final _logger = const Logger('MentorService');
 
@@ -179,30 +212,48 @@ class MentorService {
   void clearPendingPlan() => _pendingPlan = null;
   void clearPendingReschedule() => _pendingRescheduleSessionId = null;
 
-  Future<Result<void>> initialize() async {
+  /// Initializes the mentor's subsystems independently (#2560).
+  ///
+  /// Conversation memory is required for chat and still fails the whole
+  /// initialization. The nudge repository and long-term memory are auxiliary:
+  /// each failure is logged and reported in the returned [MentorInitStatus]
+  /// so the UI can degrade visibly instead of disabling the chat.
+  Future<Result<MentorInitStatus>> initialize() async {
     final memoryResult = await Result.capture(
       () => _memory.loadFromRepository(),
-      context: 'MentorService.initialize memory',
+      context: 'MentorService.initialize.memory',
     );
     if (memoryResult.isFailure) {
-      _logger.w('MentorService.initialize failed: ${memoryResult.error}');
-      return memoryResult;
-    }
-    final nudgeInitResult = await _nudgeRepo.init();
-    if (nudgeInitResult.isFailure) {
       _logger.w(
-        'EngagementNudgeRepository init failed during MentorService.initialize',
-        nudgeInitResult.error,
+        'MentorService.initialize: conversation memory unavailable: '
+        '${memoryResult.error}',
       );
-      return nudgeInitResult;
+      return Result.failure(memoryResult.error);
     }
+
+    final nudgeResult = await Result.capture(
+      () => _nudgeRepo.init(),
+      context: 'MentorService.initialize.nudges',
+    );
+    final nudgeInit = nudgeResult.data;
+    final nudgesAvailable = nudgeResult.isSuccess && nudgeInit != null && nudgeInit.isSuccess;
+    if (!nudgesAvailable) {
+      _logger.w(
+        'MentorService.initialize: nudge repository unavailable, mentor '
+        'continues without nudges: ${nudgeResult.error ?? nudgeInit?.error}',
+      );
+    }
+
+    var longTermMemoryAvailable = true;
     final ltmInitResult = await _longTermMemory?.init();
     if (ltmInitResult != null && ltmInitResult.isFailure) {
+      longTermMemoryAvailable = false;
       _logger.w(
-        'LongTermMemory.init failed during MentorService.initialize',
-        ltmInitResult.error,
+        'MentorService.initialize: long-term memory unavailable, mentor '
+        'continues without it: ${ltmInitResult.error}',
       );
     }
+
     // The agent's own memory store backs the wellbeing/profile reads in
     // MentorContextBuilder, so it must be open before the first chat turn
     // (issue #2436: initMemory had no production caller). This await also
@@ -213,7 +264,18 @@ class MentorService {
     } catch (e) {
       _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
     }
-    return Result.success(null);
+
+    final status = MentorInitStatus(
+      nudgesAvailable: nudgesAvailable,
+      longTermMemoryAvailable: longTermMemoryAvailable,
+    );
+    if (status.isDegraded) {
+      _logger.w(
+        'MentorService.initialize: mentor degraded; unavailable subsystems: '
+        '${status.unavailableSubsystems.join(', ')}',
+      );
+    }
+    return Result.success(status);
   }
 
   Future<Result<bool>> hasMeaningfulData() async {

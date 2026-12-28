@@ -947,6 +947,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mentorInitFailedHint => '连接出现问题：请在“设置”中配置 AI 服务商';
 
   @override
+  String get mentorNudgesUnavailable => '提醒不可用';
+
+  @override
   String tutorInitFailed(String error) {
     return '家教初始化失败：$error。请前往“设置”配置 AI 服务商，或重试。';
   }

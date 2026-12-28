@@ -252,6 +252,7 @@
   "mentorInitFailed": "导师初始化失败：{error}。请前往“设置”配置 AI 服务商，或重试。",
   "contentPipelineNotAvailable": "内容处理流程不可用",
   "mentorInitFailedHint": "连接出现问题：请在“设置”中配置 AI 服务商",
+  "mentorNudgesUnavailable": "提醒不可用",
   "tutorInitFailed": "家教初始化失败：{error}。请前往“设置”配置 AI 服务商，或重试。",
   "goBack": "返回",
   "tapToRefreshSection": "点按刷新这一部分",
