@@ -22,6 +22,14 @@ void main() {
         timestamp: DateTime(2026, 1, 1),
       );
 
+  // The box also holds the lifetime/window aggregate entries (master);
+  // record keys are everything else.
+  Set<dynamic> recordKeys(Box<dynamic> box) => box.keys.toSet()
+    ..removeAll({
+      LlmUsageMeter.lifetimeAggregatesKey,
+      LlmUsageMeter.windowAggregatesKey,
+    });
+
   setUp(() async {
     final box = await Hive.openBox<dynamic>(HiveBoxNames.llmUsageRecords);
     await box.clear();
@@ -49,7 +57,7 @@ void main() {
     );
     await meter.persistenceComplete;
 
-    expect(box.keys.toSet(), {'new-1'},
+    expect(recordKeys(box), {'new-1'},
         reason: 'the next save must not resurrect the cleared records');
   });
 
@@ -71,7 +79,7 @@ void main() {
     expect(cleared.isSuccess, isTrue);
     await meter.persistenceComplete;
 
-    expect(box.keys.toSet(), isEmpty,
+    expect(recordKeys(box), isEmpty,
         reason: 'the queued save must finish before the clear, not after');
   });
 
@@ -103,7 +111,7 @@ void main() {
     );
     await meter.persistenceComplete;
 
-    expect(box.keys.toSet(), {'restored-1', 'new-1'},
+    expect(recordKeys(box), {'restored-1', 'new-1'},
         reason: 'the save after a restore must not drop restored records');
   });
 }

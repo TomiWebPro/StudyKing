@@ -145,9 +145,6 @@ class DataBackupService {
   /// services (some are expensive and most call sites never mutate boxes).
   final List<BoxMemoryOwner> Function() _boxOwners;
 
-  DataBackupService({List<BoxMemoryOwner> Function()? boxOwners})
-      : _boxOwners = boxOwners ?? (() => const <BoxMemoryOwner>[]);
-
   /// Magic of the current encrypted envelope (SKB4). The header records the
   /// KDF id and iteration count so they can evolve without breaking old
   /// backups (#1486).
@@ -203,7 +200,9 @@ class DataBackupService {
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
     PlanContextRepository? planContextRepository,
-  }) : _planContextRepository =
+    List<BoxMemoryOwner> Function()? boxOwners,
+  }) : _boxOwners = boxOwners ?? (() => const <BoxMemoryOwner>[]),
+       _planContextRepository =
            planContextRepository ?? PlanContextRepository(),
        assert(
          maxCompressedBackupBytes > 0,
