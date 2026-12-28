@@ -1128,6 +1128,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   if (_throttleWasActive)
                     Semantics(
                       liveRegion: true,
+                      excludeSemantics: true,
                       label: l10n.pleaseWait,
                       child: _buildInlineStatusBand(
                         bandKey: const ValueKey('mentorThrottleBand'),

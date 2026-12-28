@@ -1498,6 +1498,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
+                    excludeSemantics: true,
                     label: l10n.pleaseWait,
                     child: Container(
                       width: double.infinity,
