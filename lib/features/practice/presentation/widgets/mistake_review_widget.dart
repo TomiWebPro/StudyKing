@@ -88,9 +88,13 @@ class MistakeReviewWidget extends StatelessWidget {
               children: [
                 Icon(Icons.refresh, color: Theme.of(context).colorScheme.error),
                 const SizedBox(width: 8),
-                Text(
-                  l10n.reviewMistakes,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+                Expanded(
+                  child: Text(
+                    l10n.reviewMistakes,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -331,25 +335,20 @@ class _MistakeCard extends StatelessWidget {
         : isIncorrect
             ? Theme.of(context).colorScheme.error
             : null;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: 8,
       children: [
-        IntrinsicWidth(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            value,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: color,
-              fontWeight: color != null ? AppWeight.title : null,
-            ),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: color,
+            fontWeight: color != null ? AppWeight.title : null,
           ),
         ),
       ],
