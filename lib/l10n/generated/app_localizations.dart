@@ -12985,6 +12985,7 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Move down'**
   String get moveTopicDown;
+
   /// Snackbar shown at startup when an interrupted backup restore could not be rolled forward or its session migration failed
   ///
   /// In en, this message translates to:

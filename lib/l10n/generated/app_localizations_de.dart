@@ -8141,6 +8141,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get moveTopicDown => 'Nach unten';
 
   @override
+  String get restoreRecoveryIncomplete =>
+      'An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.';
+
+  @override
   String insertMathSymbol(String name) {
     return '$name einfügen';
   }
