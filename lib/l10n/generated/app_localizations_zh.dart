@@ -3487,6 +3487,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pdfNoBadges => '还没有获得徽章，继续学习吧！';
 
   @override
+  String pdfSomeDataUnavailable(String sections) {
+    return 'Some data could not be loaded and is shown as zero or empty: $sections';
+  }
+
+  @override
   String pdfTotalAttemptsRecorded(int count) {
     return '记录的作答总次数：$count';
   }

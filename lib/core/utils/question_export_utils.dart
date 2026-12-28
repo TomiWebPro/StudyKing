@@ -45,6 +45,27 @@ class QuestionExportUtils {
   static const csvMimeType = 'text/csv';
   static const jsonMimeType = 'application/json';
 
+  /// Per-process sequence so two exports started in the same millisecond
+  /// still get distinct file names.
+  static int _exportSequence = 0;
+
+  /// A collision-free on-disk name for an export (#2206).
+  ///
+  /// Exports are written to shared temporary storage and a share sheet may
+  /// still be reading the previous file when the next export starts, so a
+  /// fixed name silently overwrites data that is still in use. The UTC
+  /// timestamp plus [_exportSequence] makes every export its own file.
+  static String _uniqueFileName(String baseName) {
+    final dot = baseName.lastIndexOf('.');
+    final stem = dot <= 0 ? baseName : baseName.substring(0, dot);
+    final extension = dot <= 0 ? '' : baseName.substring(dot);
+    final stamp = DateTime.now()
+        .toUtc()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[^0-9]'), '');
+    return '${stem}_${stamp}_${_exportSequence++}$extension';
+  }
+
   static String _csvHeader() {
     return 'id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson';
   }
@@ -142,13 +163,14 @@ class QuestionExportUtils {
     }
     try {
       final dir = directory ?? await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
+      final uniqueName = _uniqueFileName(fileName);
+      final file = File('${dir.path}/$uniqueName');
       await file.writeAsBytes(bytes);
       _logger.i(
-        'Exported $questionCount questions to $fileName: ${redactPath(file.path)}',
+        'Exported $questionCount questions to $uniqueName: ${redactPath(file.path)}',
       );
       return Result.success(QuestionExportFile(
-        fileName: fileName,
+        fileName: uniqueName,
         mimeType: mimeType,
         bytes: bytes,
         path: file.path,
