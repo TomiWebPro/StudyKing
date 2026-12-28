@@ -357,16 +357,35 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    // A retry of a turn that never got a reply is already stored (#3674).
-    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
-    final unanswered = turns.isNotEmpty &&
-        turns.last.role == MessageRole.student &&
-        turns.last.content == safeMessage;
-    if (!unanswered) {
-      await _memory
-          .addUserMessage(safeMessage)
-          .logFailure(_logger, 'Failed to persist mentor message');
+    // A retry of a turn that never got a reply is already stored (#3674):
+    // reuse that stored message as the current turn instead of persisting a
+    // second copy. Otherwise persist the (redacted) turn exactly once.
+    final historyBeforeTurn = _memory.getHistory();
+    final turns = historyBeforeTurn.where((m) => m.role != MessageRole.system);
+    final unansweredTurn = turns.isNotEmpty &&
+            turns.last.role == MessageRole.student &&
+            turns.last.content == safeMessage
+        ? turns.last
+        : null;
+    ConversationMessage? userTurn = unansweredTurn;
+    if (userTurn == null) {
+      final userTurnResult = await _memory.addUserTurn(safeMessage);
+      if (userTurnResult.isFailure) {
+        _logger.w('Failed to persist mentor message: ${userTurnResult.error}');
+      }
+      userTurn = userTurnResult.data;
     }
+    // One turn-assembly rule (#2252): every request history below excludes
+    // exactly the current turn by identity - never by content equality -
+    // while later system messages (tool results, reschedule notices) still
+    // reach the model.
+    final requestHistory = userTurn != null
+        ? ConversationMemory.historyForRequest(
+            _memory,
+            currentTurn: userTurn,
+          )
+        : ConversationMemory.fromConversationMessages(_memory.getHistory());
+
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -390,12 +409,10 @@ class MentorService {
       // (tool proposals are confirmed in-chat), so appending both would
       // contradict the agent rules below.
       final systemPrompt = '${_mentorSystemPrompt(includeSchedulingConfirmation: false)}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
-      // Canonical converter: student→user, tutor/mentor→assistant,
-      // system→system (tool results, reschedule notices, compression
-      // summaries), and streaming placeholders are skipped (#1744).
-      final history = ConversationMemory.fromConversationMessages(
-        _memory.getHistory(),
-      );
+      // requestHistory (above) uses the canonical converter: student→user,
+      // tutor/mentor→assistant, system→system (tool results, reschedule
+      // notices, compression summaries), streaming placeholders skipped
+      // (#1744), with the current turn excluded by identity (#2252).
 
       // Stream the agent's reply progressively so the UI shows a live,
       // word-by-word response while tool calls are executing (vision
@@ -405,7 +422,7 @@ class MentorService {
         message: safeMessage,
         systemPrompt: systemPrompt,
         feature: 'mentor',
-        history: history,
+        history: requestHistory,
         onToolCall: (call) async {
           // Tool results are persisted to conversation memory: redact any key
           // material so secrets never reach long-term storage outside the
@@ -466,7 +483,7 @@ class MentorService {
       await for (final chunk in _llmService.chatStream(
         message: fullPrompt,
         modelId: _modelId,
-        memory: _memory,
+        history: requestHistory,
         systemPrompt: _mentorSystemPrompt(),
         // Non-agent fallback path: attribute mentor turns so usage is not
         // hidden under 'unknown' in the task-manager portal (Vision §0).

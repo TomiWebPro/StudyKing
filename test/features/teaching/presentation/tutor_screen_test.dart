@@ -28,10 +28,14 @@ import 'package:studyking/core/widgets/screen_app_bar.dart' show AppBarAction;
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
+import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/features/teaching/presentation/widgets/lesson_progress_bar.dart';
+import 'package:studyking/features/teaching/providers/teaching_providers.dart' show clockProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
@@ -1162,6 +1166,19 @@ class _FakeCapGuard extends StudyCapGuard {
   }
 }
 
+/// Hand-written mutable [Clock]: tests advance it explicitly so active and
+/// suspended lesson time can be simulated deterministically (#2464).
+class _MutableClock implements Clock {
+  DateTime nowTime;
+
+  _MutableClock(this.nowTime);
+
+  @override
+  DateTime now() => nowTime;
+
+  void advance(Duration duration) => nowTime = nowTime.add(duration);
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
@@ -1170,7 +1187,9 @@ Widget _wrapApp(
   List<Override> extraOverrides = const [],
   VoiceService? voiceService,
   StudyCapGuard? capGuard,
-  LessonFeedbackRepository? feedbackRepo,}) {
+  LessonFeedbackRepository? feedbackRepo,
+  Clock? clock,
+}) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
@@ -1181,7 +1200,9 @@ Widget _wrapApp(
       if (feedbackRepo != null)
         lessonFeedbackRepositoryProvider.overrideWithValue(feedbackRepo),
       studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
-      ...extraOverrides,    ],
+      ...extraOverrides,
+      if (clock != null) clockProvider.overrideWithValue(clock),
+    ],
     child: MaterialApp(
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1429,6 +1450,90 @@ void main() {
         },
       );
     }
+
+    testWidgets('suspended time does not consume the lesson hour (#2464)',
+        (tester) async {
+      final clock = _MutableClock(DateTime(2026, 1, 1, 9));
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          durationMinutes: 45,
+          tutorService: _FakeTutorService(),
+        ),
+        clock: clock,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      LessonProgressBar progress() => tester.widget<LessonProgressBar>(
+            find.byType(LessonProgressBar),
+          );
+      expect(progress().elapsedMinutes, equals(0));
+
+      // The app is suspended for 20 wall-clock minutes.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      var suspended = true;
+      addTearDown(() {
+        if (!suspended) return;
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      });
+      clock.advance(const Duration(minutes: 20));
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        progress().elapsedMinutes,
+        equals(0),
+        reason: 'suspended time must not count toward the class hour',
+      );
+
+      // Back in the foreground: the next active minute counts.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      suspended = false;
+      clock.advance(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      expect(progress().elapsedMinutes, equals(1));
+    });
+
+    testWidgets('closing transition fires at the requested active duration',
+        (tester) async {
+      final clock = _MutableClock(DateTime(2026, 1, 1, 9));
+      final service = _FakeTutorService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          durationMinutes: 2,
+          tutorService: service,
+        ),
+        clock: clock,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      clock.advance(const Duration(minutes: 2));
+      await tester.pump(const Duration(minutes: 2));
+
+      expect(service.lastManager, isNotNull);
+      expect(service.lastManager!.phase, equals(ConversationPhase.closing));
+
+      // Let the closing grace period finish so no timer stays pending.
+      await tester.pump(const Duration(minutes: 3));
+      await tester.pumpAndSettle();
+      expect(service.endLessonCalls, greaterThanOrEqualTo(1));
+    });
 
     testWidgets('renders chat messages from manager', (tester) async {
       await tester.pumpWidget(_wrapApp(
@@ -2184,6 +2289,7 @@ void main() {
     );
 
     testWidgets('shows lesson time ended text when duration expires', (tester) async {
+      final clock = _MutableClock(DateTime(2026, 1, 1, 9));
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
           topicId: '',
@@ -2192,12 +2298,17 @@ void main() {
           durationMinutes: 45,
           tutorService: _FakeTutorService(),
         ),
+        clock: clock,
       ));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(seconds: 2));
 
-      await tester.pump(const Duration(minutes: 46));
+      // 46 active minutes: one tick per minute, each driven by the clock.
+      for (var i = 0; i < 46; i++) {
+        clock.advance(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1));
+      }
 
       expect(
         find.text("Lesson time has ended. Click 'End Lesson' to finish."),
@@ -2210,6 +2321,7 @@ void main() {
       '(#2794)',
       (tester) async {
         final tutorService = _FakeTutorService();
+        final clock = _MutableClock(DateTime(2026, 1, 1, 9));
         await tester.pumpWidget(_wrapApp(
           TutorScreen(
             topicId: '',
@@ -2218,12 +2330,14 @@ void main() {
             durationMinutes: 1,
             tutorService: tutorService,
           ),
+          clock: clock,
         ));
         await tester.pump();
         await tester.pump(const Duration(seconds: 2));
         await tester.pump(const Duration(seconds: 2));
 
         // Duration elapses: entering the closing phase arms the grace timer.
+        clock.advance(const Duration(minutes: 1));
         await tester.pump(const Duration(minutes: 1));
         expect(tutorService.endLessonCalls, 0);
 
@@ -2252,6 +2366,9 @@ void main() {
         // periodic timer kept running it would re-arm the grace timer and
         // auto-retry `endLesson` a second time.
         final tutorService = _FakeTutorService(endLessonFailures: 1);
+        // Elapsed minutes derive from the injected clock (#2464), so the
+        // fake clock advances with the fake timer.
+        final clock = _MutableClock(DateTime(2026, 1, 1, 9));
         await tester.pumpWidget(_wrapApp(
           TutorScreen(
             topicId: '',
@@ -2260,11 +2377,13 @@ void main() {
             durationMinutes: 1,
             tutorService: tutorService,
           ),
+          clock: clock,
         ));
         await tester.pump();
         await tester.pump(const Duration(seconds: 2));
         await tester.pump(const Duration(seconds: 2));
 
+        clock.advance(const Duration(minutes: 1));
         await tester.pump(const Duration(minutes: 1)); // closing begins
         await tester.pump(const Duration(minutes: 3)); // grace fires
         await tester.pump();
