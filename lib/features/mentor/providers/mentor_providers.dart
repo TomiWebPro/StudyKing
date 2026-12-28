@@ -16,7 +16,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, readinessScorerProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show sourceRepositoryProvider;
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, studentAvailabilityRepositoryProvider;
 
 /// The mentor shares the one tracker built by [studyProgressTrackerProvider]
 /// (core) instead of hand-wiring another copy (#833, #1743).
@@ -90,5 +90,6 @@ final mentorServiceProvider = Provider.family<MentorService, String>((ref, stude
     readinessScorer: ref.watch(readinessScorerProvider),
     lessonRecapRepository: ref.watch(mentorLessonRecapRepositoryProvider),
     learningAnalyticsService: ref.watch(learningMethodAnalyticsServiceProvider),
+    availabilityRepository: ref.watch(studentAvailabilityRepositoryProvider),
   );
 });

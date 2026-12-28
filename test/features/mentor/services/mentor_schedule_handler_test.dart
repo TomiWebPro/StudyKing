@@ -12,7 +12,9 @@ import 'package:studyking/core/services/conversation_memory.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
@@ -125,6 +127,25 @@ class _FakeTopicRepo extends TopicRepository {
   Future<Result<List<Topic>>> getAll() async => Result.success(_topics);
 }
 
+class _FakeAvailabilityRepo extends StudentAvailabilityRepository {
+  StudentAvailabilityModel? _model;
+  bool _readShouldFail = false;
+
+  void setModel(StudentAvailabilityModel? model) => _model = model;
+  void setReadShouldFail(bool v) => _readShouldFail = v;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(
+    String studentId,
+  ) async =>
+      _readShouldFail
+          ? Result.failure('availability read failed')
+          : Result.success(_model);
+}
+
 class _FakePendingActionRepo extends PendingActionRepository {
   final List<PendingActionModel> _actions = [];
   Result<void>? _createResult;
@@ -171,6 +192,7 @@ MentorScheduleHandler _createHandler({
   PendingActionRepository? pendingActionRepo,
   ConversationMemory? memory,
   String localeName = 'en',
+  StudentAvailabilityRepository? availabilityRepository,
 }) {
   final db = database ?? DatabaseService(
     topicRepository: TopicRepository(),
@@ -188,6 +210,7 @@ MentorScheduleHandler _createHandler({
     pendingActionRepo: pendingActionRepo ?? _FakePendingActionRepo(),
     localeName: localeName,
     memory: memory ?? ConversationMemory(),
+    availabilityRepository: availabilityRepository,
   );
 }
 
@@ -216,32 +239,161 @@ void main() {
 
   group('MentorScheduleHandler', () {
     group('extractScheduleProposal', () {
-      test('creates valid proposal with given topic and duration', () {
+      test('creates valid proposal with given topic and duration', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Algebra', 60);
+        final proposal = await handler.extractScheduleProposal('Algebra', 60);
         expect(proposal.topicTitle, equals('Algebra'));
         expect(proposal.durationMinutes, equals(60));
         expect(proposal.proposedTime.isAfter(DateTime.now()), isTrue);
       });
 
-      test('uses default duration when extracted duration is zero', () {
+      test('uses default duration when extracted duration is zero', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Algebra', 0);
+        final proposal = await handler.extractScheduleProposal('Algebra', 0);
         expect(proposal.topicTitle, equals('Algebra'));
         expect(proposal.durationMinutes, equals(30));
       });
 
-      test('uses default duration when extracted duration is negative', () {
+      test('uses default duration when extracted duration is negative', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Algebra', -10);
+        final proposal = await handler.extractScheduleProposal('Algebra', -10);
         expect(proposal.durationMinutes, equals(30));
       });
 
-      test('rounds proposed time to next hour', () {
+      test('rounds proposed time to next hour', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 45);
+        final proposal = await handler.extractScheduleProposal('Math', 45);
         expect(proposal.proposedTime.minute, equals(0));
         expect(proposal.proposedTime.second, equals(0));
+      });
+    });
+
+    group('availability', () {
+      test('proposal skips blackout days and clamps to preferred hours',
+          () async {
+        final now = DateTime.now();
+        final availability = _FakeAvailabilityRepo()
+          ..setModel(StudentAvailabilityModel(
+            studentId: 'test-student',
+            preferredStartHour: 9,
+            preferredEndHour: 21,
+            blackoutDates: [now],
+          ));
+        final handler =
+            _createHandler(availabilityRepository: availability);
+
+        final proposal = await handler.extractScheduleProposal('Algebra', 60);
+
+        final model = (await availability.getByStudent('test-student')).data!;
+        expect(model.isAvailableOn(proposal.proposedTime), isTrue,
+            reason: 'a blackout date must never be proposed');
+        expect(proposal.proposedTime.hour, greaterThanOrEqualTo(9));
+        expect(proposal.proposedTime.hour, lessThanOrEqualTo(20),
+            reason: 'the lesson must end by preferredEndHour');
+      });
+
+      test('proposal skips a day that already has the max sessions', () async {
+        final now = DateTime.now();
+        final bookedDay = DateTime(now.year, now.month, now.day);
+        final planner = _FakePlannerService()
+          ..setScheduledLessons([
+            Session(
+              id: 'booked',
+              studentId: 'test-student',
+              startTime: DateTime(
+                bookedDay.year,
+                bookedDay.month,
+                bookedDay.day,
+                10,
+              ),
+              plannedDurationMinutes: 30,
+            ),
+          ]);
+        final availability = _FakeAvailabilityRepo()
+          ..setModel(StudentAvailabilityModel(
+            studentId: 'test-student',
+            preferredStartHour: 0,
+            preferredEndHour: 24,
+            maxSessionsPerDay: 1,
+          ));
+        final handler = _createHandler(
+          plannerService: planner,
+          availabilityRepository: availability,
+        );
+
+        final proposal = await handler.extractScheduleProposal('Algebra', 30);
+
+        expect(
+          proposal.proposedTime.year == bookedDay.year &&
+              proposal.proposedTime.month == bookedDay.month &&
+              proposal.proposedTime.day == bookedDay.day,
+          isFalse,
+          reason: 'the daily session cap must push the proposal to another day',
+        );
+      });
+
+      test('confirm refuses a time outside availability and books nothing',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService();
+        final availability = _FakeAvailabilityRepo()
+          ..setModel(StudentAvailabilityModel(
+            studentId: 'test-student',
+            preferredStartHour: 9,
+            preferredEndHour: 21,
+            blackoutDates: [now],
+          ));
+        final topicRepo = _FakeTopicRepo()
+          ..setTopics([
+            Topic(
+                id: 't1',
+                title: 'Algebra',
+                subjectId: 's1',
+                description: 'd',
+                syllabusText: 'Algebra'),
+          ]);
+        final db = DatabaseService(
+          topicRepository: topicRepo,
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: _FakeTutorSessionRepo(),
+        );
+        final handler = _createHandler(
+          database: db,
+          plannerService: planner,
+          availabilityRepository: availability,
+        );
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra',
+          topicId: 't1',
+          subjectId: 's1',
+          proposedTime: DateTime(now.year, now.month, now.day, 10),
+          durationMinutes: 30,
+        );
+
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, 0,
+            reason: 'an unavailable time must never be booked');
+        expect(result.error, contains('Next available slot'));
+      });
+
+      test('a failed availability read degrades to the previous behaviour',
+          () async {
+        final availability = _FakeAvailabilityRepo()
+          ..setReadShouldFail(true);
+        final handler =
+            _createHandler(availabilityRepository: availability);
+
+        final proposal = await handler.extractScheduleProposal('Algebra', 30);
+
+        expect(proposal.topicTitle, equals('Algebra'));
+        expect(proposal.proposedTime.minute, equals(0));
       });
     });
 
@@ -1059,9 +1211,9 @@ void main() {
     });
 
     group('default schedule duration from Hive', () {
-      test('uses default 30 minutes when Hive box is not open', () {
+      test('uses default 30 minutes when Hive box is not open', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 0);
+        final proposal = await handler.extractScheduleProposal('Math', 0);
         expect(proposal.durationMinutes, equals(30));
       });
 
@@ -1071,7 +1223,7 @@ void main() {
         await box.put('settings', {'sessionDurationMinutes': 45});
 
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 0);
+        final proposal = await handler.extractScheduleProposal('Math', 0);
         expect(proposal.durationMinutes, equals(45));
 
         await box.clear();
@@ -1084,7 +1236,7 @@ void main() {
         await box.put('settings', {'sessionDurationMinutes': 500});
 
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 0);
+        final proposal = await handler.extractScheduleProposal('Math', 0);
         expect(proposal.durationMinutes, equals(30));
 
         await box.clear();
@@ -1097,7 +1249,7 @@ void main() {
         await box.put('settings', {'sessionDurationMinutes': 0});
 
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 0);
+        final proposal = await handler.extractScheduleProposal('Math', 0);
         expect(proposal.durationMinutes, equals(30));
 
         await box.clear();
@@ -1106,7 +1258,7 @@ void main() {
 
       test('recovers from Hive read error gracefully', () async {
         final handler = _createHandler();
-        final proposal = handler.extractScheduleProposal('Math', 0);
+        final proposal = await handler.extractScheduleProposal('Math', 0);
         expect(proposal.durationMinutes, equals(30));
       });
     });

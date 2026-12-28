@@ -43,6 +43,19 @@ import '../../../helpers/visual_goldens.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 final _l10n = AppLocalizationsEn();
+/// The workload-feasibility dialog (#1477) may appear for the deliberately
+/// unrealistic form inputs these tests use; confirm it so generation runs.
+Future<void> _confirmFeasibilityDialogIfShown(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (tester.any(find.text(_l10n.generateAnyway))) {
+      await tester.tap(find.text(_l10n.generateAnyway));
+      await tester.pump();
+      return;
+    }
+  }
+}
+
 
 class _FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -754,6 +767,7 @@ void main() {
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
@@ -787,6 +801,7 @@ void main() {
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
@@ -818,6 +833,7 @@ void main() {
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
@@ -848,6 +864,8 @@ void main() {
 
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pump();
+
+        await _confirmFeasibilityDialogIfShown(tester);
 
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -906,6 +924,7 @@ void main() {
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         await tester.pump();
 
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -1139,6 +1158,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         await tester.pumpAndSettle();
 
         expect(find.byType(SnackBar), findsOneWidget);
@@ -2275,6 +2295,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
@@ -2314,6 +2335,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pump();
 
         await tester.tap(find.text(_l10n.generatePlan));
+        await _confirmFeasibilityDialogIfShown(tester);
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
