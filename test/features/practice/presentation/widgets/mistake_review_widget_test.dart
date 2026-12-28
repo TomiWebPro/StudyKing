@@ -67,6 +67,26 @@ MistakeEntry _createMistake({
 }
 
 void main() {
+  testWidgets('review sheet fits a phone at double text scale', (tester) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(_buildTestApp(const SizedBox()));
+    await tester.pumpAndSettle();
+    MistakeReviewWidget.show(
+      tester.element(find.byType(Scaffold)),
+      mistakes: [_createMistake(), _createMistake(questionText: '3+3?')],
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final title = tester.getRect(find.text('Review Mistakes'));
+    expect(title.right, lessThanOrEqualTo(375));
+  });
+
   group('MistakeReviewWidget', () {
     testWidgets('shows empty state when no mistakes', (tester) async {
       _sizeView(tester);
