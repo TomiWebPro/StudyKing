@@ -836,6 +836,25 @@ class _FlakySubjectRepository extends SubjectRepository {
     return Result.success(List.from(subjects));
   }
 }
+/// Text theme with a distinct sentinel size per style, so a label using the
+/// theme style (#1443) is distinguishable from one with a hardcoded size.
+ThemeData _sentinelTextTheme() {
+  final base = ThemeData.light();
+  return base.copyWith(
+    textTheme: base.textTheme.copyWith(
+      labelSmall: base.textTheme.labelSmall!.copyWith(fontSize: 21),
+      labelMedium: base.textTheme.labelMedium!.copyWith(fontSize: 22),
+      titleMedium: base.textTheme.titleMedium!.copyWith(fontSize: 23),
+      bodySmall: base.textTheme.bodySmall!.copyWith(fontSize: 24),
+    ),
+  );
+}
+
+Finder _labelWithFontSize(String label, double fontSize) =>
+    find.byWidgetPredicate(
+      (w) => w is Text && w.data == label && w.style?.fontSize == fontSize,
+    );
+
 void main() {
   setUp(() async {
     _now;
@@ -2557,6 +2576,120 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
+    testWidgets('topic breakdown attaches each topic mastery delta (#1432)',
+        (tester) async {
+      Question optionQuestion({
+        required String id,
+        required String topicId,
+        required List<String> options,
+      }) {
+        return Question(
+          id: id,
+          text: 'Question $id',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: topicId,
+          options: options,
+          markscheme: Markscheme(questionId: id, correctAnswer: options.first),
+          createdAt: _now,
+          updatedAt: _now,
+        );
+      }
+
+      final weakTopics = [
+        MasteryState(
+          studentId: 'test-student',
+          topicId: 't1',
+          accuracy: 0.5,
+          lastAttempt: _now,
+          lastUpdated: _now,
+        ),
+        MasteryState(
+          studentId: 'test-student',
+          topicId: 't2',
+          accuracy: 0.4,
+          lastAttempt: _now,
+          lastUpdated: _now,
+        ),
+      ];
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _MutableMasteryGraphService(weakTopics),
+        focusPracticeService: _FakeFocusPracticeService([
+          optionQuestion(id: 'q1', topicId: 't1', options: const ['Four', 'Five']),
+          optionQuestion(id: 'q2', topicId: 't2', options: const ['Paris', 'Rome']),
+        ]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      // Start inline practice from the subject sheet.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      // First question belongs to t1, then advance.
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Second question belongs to t2, then finish.
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // After practice t1 improved 0.5 -> 0.8; t2 is unchanged at 0.4.
+      weakTopics
+        ..clear()
+        ..add(MasteryState(
+          studentId: 'test-student',
+          topicId: 't1',
+          accuracy: 0.8,
+          lastAttempt: _now,
+          lastUpdated: _now,
+        ))
+        ..add(MasteryState(
+          studentId: 'test-student',
+          topicId: 't2',
+          accuracy: 0.4,
+          lastAttempt: _now,
+          lastUpdated: _now,
+        ));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      final session = latest.data!.data!;
+      expect(session.topicBreakdown['t1']!.masteryDelta, closeTo(0.3, 1e-9));
+      expect(session.topicBreakdown['t2']!.masteryDelta, closeTo(0.0, 1e-9));
+
+      // The card renders the delta for the changed topic only.
+      expect(find.text('+30.0%'), findsOneWidget);
+      expect(find.text('+0.0%'), findsNothing);
+    });
+
     testWidgets('mastery delta includes a topic that improved out of the weak list (#2645)',
         (tester) async {
       final masteryGraph = _MutableMasteryGraphService([halfAccuracyTopic()]);
@@ -3211,6 +3344,53 @@ void main() {
 
       expect(flaky.initCalls, 2);
       expect(find.text('Focus session storage is unavailable'), findsNothing);
+    });
+  });
+  group('FocusTimerScreen - labels follow the theme text styles (#1443)', () {
+    testWidgets('hub action labels scale with the theme', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FakeSpacedRepetitionService([
+          _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        ]),
+        theme: _sentinelTextTheme(),
+      ));
+
+      // A hardcoded TextStyle(fontSize: 13) would not pick up the theme size.
+      expect(_labelWithFontSize('Spaced Repetition', 22), findsOneWidget);
+      expect(_labelWithFontSize('Weak Areas', 22), findsOneWidget);
+      expect(_labelWithFontSize('Review due questions', 22), findsOneWidget);
+    });
+
+    testWidgets('due-counts retry label scales with the theme', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _ThrowingSpacedRepetitionService(),
+        theme: _sentinelTextTheme(),
+      ));
+
+      expect(_labelWithFontSize('Retry', 21), findsOneWidget);
+    });
+
+    testWidgets('timer labels scale with the theme', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        theme: _sentinelTextTheme(),
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(_labelWithFontSize('Focus for 25 minutes', 23), findsOneWidget);
+      expect(
+        _labelWithFontSize(
+            'Add a subject to track focus by subject.', 24),
+        findsOneWidget,
+      );
     });
   });
 }
