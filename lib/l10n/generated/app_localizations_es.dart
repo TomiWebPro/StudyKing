@@ -1311,6 +1311,15 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get importSectionUnavailable =>
+      'No compatible o no disponible en este dispositivo';
+
+  @override
+  String importNoSupportedBoxes(String boxes) {
+    return 'No se puede restaurar nada de esta copia: estas secciones no son compatibles o no están disponibles en este dispositivo: $boxes';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'No se pudieron borrar los datos de estudio: $error';
   }

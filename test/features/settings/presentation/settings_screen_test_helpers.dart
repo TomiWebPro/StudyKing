@@ -781,6 +781,7 @@ class _FakeHttpClient implements HttpClient {
     this.hang = false,
     this.throwsError = false,
     this.responseProvider,
+    this.gate,
   });
   final int statusCode;
   final String body;
@@ -792,17 +793,21 @@ class _FakeHttpClient implements HttpClient {
   /// not consume an entry before any HTTP call is actually made.
   final MapEntry<int, String> Function()? responseProvider;
 
-  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
+  /// When set, the response waits for it, so a test can hold a request in
+  /// flight and assert the UI's loading state deterministically.
+  final Completer<void>? gate;
+
+  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) async {
     if (hang) return Completer<HttpClientResponse>().future;
+    final gate = this.gate;
+    if (gate != null) await gate.future;
     final provided = responseProvider?.call();
     final status = provided?.key ?? statusCode;
     final responseBody = provided?.value ?? body;
-    return Future.value(
-      _FakeHttpClientResponse(
-        status,
-        utf8.encode(responseBody),
-        _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
-      ),
+    return _FakeHttpClientResponse(
+      status,
+      utf8.encode(responseBody),
+      _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
     );
   }
 
@@ -914,15 +919,23 @@ class FakeSettingsHttpOverride extends HttpOverrides {
   final String responseBody;
   final bool throwsError;
 
+  /// When set, the fake response waits for it before completing.
+  final Completer<void>? gate;
+
   FakeSettingsHttpOverride({
     required this.responseStatusCode,
     required this.responseBody,
     this.throwsError = false,
+    this.gate,
   });
 
   @override
-  HttpClient createHttpClient(SecurityContext? context) =>
-      _FakeHttpClient(responseStatusCode, responseBody, throwsError: throwsError);
+  HttpClient createHttpClient(SecurityContext? context) => _FakeHttpClient(
+        responseStatusCode,
+        responseBody,
+        throwsError: throwsError,
+        gate: gate,
+      );
 }
 
 class TimeoutSettingsHttpOverride extends HttpOverrides {

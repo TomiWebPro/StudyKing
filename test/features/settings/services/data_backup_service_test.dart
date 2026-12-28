@@ -3336,6 +3336,27 @@ void main() {
           },
         );
       });
+
+      test('rejects an empty student id remap instead of rewriting keys (#330)',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'keep', '_backupValue': 'value'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: (previousId: 'old-student', currentId: ''),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('student id remap'));
+        expect(sessions.get('keep'), isNull,
+            reason: 'an invalid remap must abort before any write');
+      });
     });
 
     group('concurrent writes and duplicate keys (#1483, #1485)', () {

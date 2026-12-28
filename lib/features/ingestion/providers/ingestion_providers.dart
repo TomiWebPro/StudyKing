@@ -5,8 +5,8 @@ import 'package:hive/hive.dart' show Box;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
-import 'package:studyking/core/providers/app_providers.dart'
-    show localeProvider;
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
@@ -17,6 +17,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
         modelRouterProvider,
         embeddingServiceProvider,
         llmTaskManagerProvider;
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/utils/clock.dart';
 export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
@@ -242,6 +243,14 @@ final bulkIngestionServiceProvider = ChangeNotifierProvider<BulkIngestionService
   // box-open outcome is exposed on the service (`persistenceInitResult`)
   // instead; the upload screen shows a retryable warning on failure.
   service.init();
+  BoxOwnerRegistry.register(
+    HiveBoxNames.bulkIngestionJobs,
+    service,
+    service.reloadFromBox,
+  );
+  ref.onDispose(
+    () => BoxOwnerRegistry.unregister(HiveBoxNames.bulkIngestionJobs, service),
+  );
   return service;
 });
 
