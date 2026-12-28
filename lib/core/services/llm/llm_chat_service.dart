@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
@@ -2851,7 +2852,7 @@ class LlmService {
     final outputTokens =
         _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
-        partialContent.length ~/ 4;
+        TokenEstimator.estimateText(partialContent);
     _recordCompletion(
       taskId: taskId,
       feature: feature,
@@ -2884,7 +2885,7 @@ class LlmService {
         _tokenCount(usage?['prompt_tokens']) ??
         _estimateInputTokens(message, systemPrompt);
     final outputTokens =
-        _tokenCount(usage?['completion_tokens']) ?? partialContent.length ~/ 4;
+        _tokenCount(usage?['completion_tokens']) ?? TokenEstimator.estimateText(partialContent);
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
@@ -3291,7 +3292,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateText(fullContent),
       );
       _recordCompletion(
         taskId: taskId,
@@ -3479,7 +3480,7 @@ class LlmService {
             _tokenCount(data['prompt_eval_count']) ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            _tokenCount(data['eval_count']) ?? (content?.length ?? 0) ~/ 4;
+            _tokenCount(data['eval_count']) ?? TokenEstimator.estimateText(content ?? '');
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -3685,7 +3686,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateText(fullContent),
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
       );
@@ -3790,7 +3791,7 @@ class LlmService {
     List<Map<String, dynamic>>? messages,
   }) {
     if (messages == null || messages.isEmpty) {
-      return (systemPrompt.length + message.length) ~/ 4;
+      return TokenEstimator.estimateText(systemPrompt + message);
     }
     var chars = 0;
     var imageTokens = 0;
@@ -3881,7 +3882,7 @@ class LlmService {
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).
-      estimatedOutput: content.length ~/ 4,
+      estimatedOutput: TokenEstimator.estimateText(content),
     );
     // _recordCompletion now notifies token-usage listeners internally, so
     // we no longer call config.onTokenUsage here — that would double-count on

@@ -1,4 +1,5 @@
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/llm_json.dart';
@@ -124,6 +125,9 @@ class ConceptMapGenerator {
         nodes: mergedNodes,
         edges: mergedEdges,
         createdAt: DateTime.now(),
+        // #2529: mark LLM-created maps as AI-generated (validation
+        // defaults to pending) until a human/validator reviews them.
+        generatedBy: GeneratedBy.ai,
       );
 
       final saveResult = await _repository.create(map);

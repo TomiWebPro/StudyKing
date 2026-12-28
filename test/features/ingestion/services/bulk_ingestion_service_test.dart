@@ -1154,6 +1154,26 @@ void main() {
         );
       });
 
+      test('estimate scales with source size and save-only reserves zero '
+          '(#2594)', () {
+        final small =
+            BulkIngestionService.estimateIngestion(sourceChars: 10000);
+        final large =
+            BulkIngestionService.estimateIngestion(sourceChars: 250000);
+        expect(large.total, greaterThan(small.total));
+
+        // A no-LLM save-only job must not reserve anything.
+        final saveOnly = BulkIngestionService.estimateIngestion(
+          sourceChars: 250000,
+          fullPipeline: false,
+        );
+        expect(saveOnly.total, 0);
+
+        // The 250k-char ceiling is ~84 chunks; the old fixed 10k/2k
+        // reservation covered none of them.
+        expect(large.input, greaterThan(10000));
+      });
+
       test('passes subjectId for per-subject opt-in enforcement', () async {
         await service.enqueueBulk(
           files: [

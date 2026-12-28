@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 
 import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 
@@ -35,6 +37,12 @@ class BulkUploadFile {
   /// extracted text is still treated as a syllabus (#2605).
   final bool syllabusMode;
 
+  /// Approximate source length in characters, used by the shared
+  /// [TokenEstimator] to reserve a realistic prep budget for this file
+  /// (#2594). When 0, the service stats the file on disk and the estimator
+  /// falls back to its representative default if that fails.
+  final int sourceChars;
+
   const BulkUploadFile({
     required this.filePath,
     required this.fileName,
@@ -47,6 +55,7 @@ class BulkUploadFile {
     this.generateFlashcards = false,
     this.fullPipeline = true,
     this.syllabusMode = false,
+    this.sourceChars = 0,
   });
 }
 
@@ -97,6 +106,11 @@ class BulkIngestionJob {
   final String summarizationModelId;
   final String generationModelId;
   final List<String> possibleTopics;
+
+  /// Source length in characters captured at enqueue time so retries keep
+  /// the same prep-budget estimate (#2594). 0 for jobs persisted before the
+  /// field existed.
+  final int sourceChars;
   final DateTime createdAt;
 
   /// Pipeline stage (extracting, classifying, ...) reported by the
@@ -139,6 +153,7 @@ class BulkIngestionJob {
     this.fullPipeline = true,
     this.syllabusMode = false,
     this.possibleTopics = const [],
+    this.sourceChars = 0,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -165,6 +180,7 @@ class BulkIngestionJob {
         'summarizationModelId': summarizationModelId,
         'generationModelId': generationModelId,
         'possibleTopics': possibleTopics,
+        'sourceChars': sourceChars,
         'createdAt': createdAt.toIso8601String(),
         'processingStage': processingStage?.name,
         'description': description,
@@ -201,6 +217,9 @@ class BulkIngestionJob {
               ?.map((e) => e as String)
               .toList() ??
           const [],
+      // Jobs persisted before #2594 have no source size; 0 lets the shared
+      // estimator fall back to its representative default.
+      sourceChars: (json['sourceChars'] as num?)?.toInt() ?? 0,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
     // Mutable pipeline state is restored via cascade (the constructor only
@@ -312,13 +331,58 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
-  /// Pre-run token estimates stamped on every enqueued `pdf_ingestion`
-  /// idle task so the executor's prep-budget gate can check the category
-  /// cap before work starts (issue #884). Aligned with
-  /// `IngestPdfToKbTool`'s estimates (10k input / 2k output) for the same
-  /// pipeline work.
-  static const int estimatedIngestionInputTokens = 10000;
-  static const int estimatedIngestionOutputTokens = 2000;
+  /// Pre-run token estimates stamped on enqueued `pdf_ingestion` idle
+  /// tasks so the executor's prep-budget gate can check the category cap
+  /// before work starts (issue #884). The numbers come from the shared
+  /// [TokenEstimator] (#2594) instead of a private constant: every file
+  /// used to reserve the same 10k/2k regardless of size or stages.
+  ///
+  /// These getters keep the representative-source view for callers that
+  /// have no file at hand; [estimateForJob] is what enqueueing uses.
+  static int get estimatedIngestionInputTokens =>
+      estimateIngestion(sourceChars: 0).input;
+  static int get estimatedIngestionOutputTokens =>
+      estimateIngestion(sourceChars: 0).output;
+
+  /// Worst-case LLM cost of processing one bulk job, from the shared
+  /// estimator (#2594). The save-only path makes no LLM call, so it
+  /// reserves nothing.
+  static TokenEstimate estimateIngestion({
+    required int sourceChars,
+    bool fullPipeline = true,
+    bool generateQuestions = false,
+  }) {
+    if (!fullPipeline) return TokenEstimate.zero;
+    return TokenEstimator.ingestion(
+      sourceChars > 0 ? sourceChars : TokenEstimator.defaultSourceChars,
+      generateQuestions: generateQuestions,
+    );
+  }
+
+  /// Estimate for an already-created [job] (enqueue, retries, manual retry).
+  static TokenEstimate estimateForJob(BulkIngestionJob job) =>
+      estimateIngestion(
+        sourceChars: job.sourceChars,
+        fullPipeline: job.fullPipeline,
+        generateQuestions: job.generateQuestions,
+      );
+
+  /// Source length in characters for [file]: the caller-supplied value
+  /// when present, otherwise the on-disk byte length as a conservative
+  /// upper bound. Returns 0 when the file cannot be read.
+  int _sourceCharsFor(BulkUploadFile file) {
+    if (file.sourceChars > 0) return file.sourceChars;
+    try {
+      return File(file.filePath).lengthSync();
+    } catch (e) {
+      _logger.w(
+        'Could not determine size of ${file.filePath}; '
+        'using the default token estimate',
+        e,
+      );
+      return 0;
+    }
+  }
 
   final List<BulkIngestionJob> _jobs = [];
 
@@ -675,6 +739,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
         summarizationModelId: summarizationModelId,
         generationModelId: generationModelId,
         possibleTopics: possibleTopics,
+        sourceChars: _sourceCharsFor(file),
       );
       _jobs.add(job);
       created.add(job);
@@ -687,6 +752,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
+      final estimate = estimateForJob(job);
       final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
@@ -694,8 +760,8 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
         feature: PrepCategory.pdfIngestion.taskTypeKey,
         taskType: PrepCategory.pdfIngestion.taskTypeKey,
         subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-        estimatedInputTokens: estimatedIngestionInputTokens,
-        estimatedOutputTokens: estimatedIngestionOutputTokens,
+        estimatedInputTokens: estimate.input,
+        estimatedOutputTokens: estimate.output,
         jobId: job.id,
       );
       if (enqueued.isFailure) {
@@ -887,6 +953,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   }
 
   Future<void> _enqueueRetry(BulkIngestionJob job) async {
+    final estimate = estimateForJob(job);
     await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
@@ -894,8 +961,8 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       feature: PrepCategory.pdfIngestion.taskTypeKey,
       taskType: PrepCategory.pdfIngestion.taskTypeKey,
       subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-      estimatedInputTokens: estimatedIngestionInputTokens,
-      estimatedOutputTokens: estimatedIngestionOutputTokens,
+      estimatedInputTokens: estimate.input,
+      estimatedOutputTokens: estimate.output,
       jobId: job.id,
     );
   }
