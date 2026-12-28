@@ -724,91 +724,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _showDeleteConfirmation(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () async {
-              // Match the confirmation copy: purge the same data the
-              // sign-out flow purges (study data, secure API keys, the
-              // settings box) plus the profile, before reporting success.
-              final settingsRepository = ref.read(settingsRepositoryProvider);
-              final backupService = ref.read(dataBackupServiceProvider);
-              // The auto-backup file is an unencrypted copy of the profile
-              // and study data, and the settings box cleared below holds the
-              // only pointer to it: remove it first. This is best-effort; a
-              // failure is logged and must not abort the rest of the purge.
-              final backupPurge = await backupService.deleteAutoBackupFile();
-              if (backupPurge.isFailure) {
-                _logger.w(
-                  'Delete account purge could not remove the auto-backup file: '
-                  '${backupPurge.error}',
-                );
-              }
-              final purgeSteps = <String, Future<Result<void>> Function()>{
-                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-                // The auto-backup generations are a readable copy of the study
-                // data, so they are deleted with it (#3715).
-                'backup files': () =>
-                    ref.read(dataBackupServiceProvider).purgeBackupFiles(),
-                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-                'settings': settingsRepository.clearSettings,
-                'profile': settingsRepository.clearProfile,
-                // The student id must not survive deletion (#1481): keeping it
-                // makes a restored pre-deletion backup look like the current
-                // account and get silently merged.
-                'student identity': () => ref.read(studentIdServiceProvider).reset(),
-                // Last: this closes Hive and deletes its key, so every
-                // box-backed step above must finish first (#1184).
-                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
-              };
-              for (final step in purgeSteps.entries) {
-                final result = await step.value();
-                if (result.isFailure) {
-                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
-                  if (!context.mounted) return;
-                  // Keep the dialog open so the user can retry or cancel.
-                  showAppSnackBar(
-                    context,
-                    l10n.somethingWentWrong,
-                    kind: AppSnackBarKind.error,
-                  );
-                  return;
-                }
-              }
-              // Drop the cached id so every reader sees the freshly minted one.
-              ref.invalidate(studentIdProvider);
-              if (!context.mounted) return;
-              // Clear cached credentials and account-scoped providers after the purge.
-              resetAccountScopedState(
-                ref,
-                currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
-              );
-              // The purge just closed Hive and deleted its data key, so no
-              // box-backed screen can work anymore. Replace the whole stack
-              // (dialog included) with the restart-required surface instead
-              // of returning to the Dashboard (#3340).
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute<void>(
-                  builder: (_) => const RestartRequiredScreen(),
-                ),
-
-                (route) => false,
-              );
-            },
-            style: AppTheme.destructiveButtonStyle(context),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      // Dismissing the dialog mid-purge used to close it while the purge kept
+      // running, losing the success/error feedback (#2378). The dialog now
+      // owns the purge and cannot be dismissed while it is in flight.
+      barrierDismissible: false,
+      builder: (context) => const _DeleteAccountDialog(),
     );
   }
 
@@ -867,6 +789,128 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Confirmation dialog for the delete-account flow.
+///
+/// Owns the purge so its outcome cannot be lost: the dialog is not
+/// barrier-dismissible, the back gesture cannot pop it while the purge is
+/// running ([PopScope]), and both buttons are disabled meanwhile (#2378).
+/// On failure it stays open so the user can retry or cancel; on success it
+/// replaces the stack with the restart-required surface (#3340).
+class _DeleteAccountDialog extends ConsumerStatefulWidget {
+  const _DeleteAccountDialog();
+
+  @override
+  ConsumerState<_DeleteAccountDialog> createState() =>
+      _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
+  static final Logger _logger = const Logger('DeleteAccountDialog');
+
+  bool _purging = false;
+
+  Future<void> _purge() async {
+    final l10n = AppLocalizations.of(context)!;
+    // Captured before any await: looking these up through a deactivated
+    // context would throw.
+    final navigator = Navigator.of(context);
+
+    setState(() => _purging = true);
+    try {
+      // Match the confirmation copy: purge the same data the sign-out flow
+      // purges (study data, secure API keys, the settings box) plus the
+      // profile, before reporting success.
+      final settingsRepository = ref.read(settingsRepositoryProvider);
+      // The auto-backup file is an unencrypted copy of the profile and study
+      // data, and the settings box cleared below holds the only pointer to
+      // it: remove it first. Best-effort; a failure is logged and must not
+      // abort the rest of the purge.
+      final backupPurge =
+          await ref.read(dataBackupServiceProvider).deleteAutoBackupFile();
+      if (backupPurge.isFailure) {
+        _logger.w(
+          'Delete account purge could not remove the auto-backup file: '
+          '${backupPurge.error}',
+        );
+      }
+      final purgeSteps = <String, Future<Result<void>> Function()>{
+        'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+        // The auto-backup generations are a readable copy of the study
+        // data, so they are deleted with it (#3715).
+        'backup files': () =>
+            ref.read(dataBackupServiceProvider).purgeBackupFiles(),
+        'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+        'settings': settingsRepository.clearSettings,
+        'profile': settingsRepository.clearProfile,
+        // The student id must not survive deletion (#1481): keeping it
+        // makes a restored pre-deletion backup look like the current
+        // account and get silently merged.
+        'student identity': () => ref.read(studentIdServiceProvider).reset(),
+        // Last: this closes Hive and deletes its key, so every
+        // box-backed step above must finish first (#1184).
+        'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
+      };
+      for (final step in purgeSteps.entries) {
+        final result = await step.value();
+        if (result.isFailure) {
+          _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+          if (!mounted) return;
+          // Keep the dialog open so the user can retry or cancel.
+          showAppSnackBar(
+            context,
+            l10n.somethingWentWrong,
+            kind: AppSnackBarKind.error,
+          );
+          return;
+        }
+      }
+      if (!mounted) return;
+      // Drop the cached id so every reader sees the freshly minted one.
+      ref.invalidate(studentIdProvider);
+      // Clear cached credentials and account-scoped providers after the purge.
+      resetAccountScopedState(
+        ref,
+        currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+      );
+      // The purge just closed Hive and deleted its data key, so no
+      // box-backed screen can work anymore. Replace the whole stack
+      // (dialog included) with the restart-required surface instead
+      // of returning to the Dashboard (#3340).
+      navigator.pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => const RestartRequiredScreen(),
+        ),
+        (route) => false,
+      );
+    } finally {
+      if (mounted) setState(() => _purging = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return PopScope(
+      canPop: !_purging,
+      child: AlertDialog(
+        title: Text(l10n.deleteAccount),
+        content: Text(l10n.deleteAccountConfirmation),
+        actions: [
+          TextButton(
+            onPressed: _purging ? null : () => Navigator.pop(context),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: _purging ? null : _purge,
+            style: AppTheme.destructiveButtonStyle(context),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
     );
   }
 }
