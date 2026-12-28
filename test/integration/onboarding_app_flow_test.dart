@@ -207,6 +207,8 @@ void main() {
       await tester.pumpWidget(_buildTestApp(service: service));
       await tester.pump();
 
+      await navigateToLastPage(tester);
+      await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
 
@@ -222,10 +224,11 @@ void main() {
       await tester.pumpWidget(_buildTestApp(service: service));
       await tester.pump();
 
+      await navigateToLastPage(tester);
+      await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
 
-      await navigateToLastPage(tester);
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
 

@@ -232,6 +232,8 @@ void main() {
 
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
       await tester.pump();
+      await navigateToLastPage(tester);
+      await tester.pump();
 
       final data = tester
           .getSemantics(find.byType(CheckboxListTile))
@@ -317,14 +319,20 @@ void main() {
       expect(find.byIcon(Icons.rocket_launch), findsOneWidget);
     });
 
-    testWidgets('shows dont-show-again checkbox', (tester) async {
+    testWidgets('dont-show-again checkbox only renders on the last page',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      expect(find.text("Don't show again"), findsNothing);
+      await navigateToLastPage(tester);
       await tester.pump();
       expect(find.text("Don't show again"), findsOneWidget);
     });
 
-    testWidgets('checkbox starts unchecked', (tester) async {
+    testWidgets('checkbox starts unchecked on the last page', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       final checkbox = tester.widget<CheckboxListTile>(
         find.byType(CheckboxListTile),
@@ -334,6 +342,8 @@ void main() {
 
     testWidgets('checkbox toggles to checked on tap', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
@@ -346,6 +356,8 @@ void main() {
     testWidgets('checkbox toggles back to unchecked on double tap',
         (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
@@ -605,9 +617,9 @@ void main() {
           tester,
           OnboardingDialog(service: svc),
         );
-        await tester.tap(find.text("Don't show again"));
-        await tester.pump();
         await navigateToLastPage(tester);
+        await tester.pump();
+        await tester.tap(find.text("Don't show again"));
         await tester.pump();
         await tester.tap(find.text('Get Started'));
         await tester.pump();
@@ -1232,9 +1244,9 @@ void main() {
           _buildTestApp(OnboardingDialog(service: service)),
         );
         await tester.pump();
-        await tester.tap(find.text("Don't show again"));
-        await tester.pump();
         await navigateToLastPage(tester);
+        await tester.pump();
+        await tester.tap(find.text("Don't show again"));
         await tester.pump();
         await tester.tap(find.text('Get Started'));
         await tester.pump();
@@ -1263,6 +1275,8 @@ void main() {
       await tester.pumpWidget(
         _buildTestApp(OnboardingDialog(service: service)),
       );
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
