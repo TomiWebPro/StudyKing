@@ -2174,6 +2174,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'Queued at $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Ende: $time';
   }
@@ -7802,6 +7807,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String prepBudgetBarDetail(String cost, String remaining) {
     return '$cost · $remaining Tokens übrig';
+  }
+
+  @override
+  String prepBudgetLoadError(String error) {
+    return 'Couldn\'t load your preparation budget: $error';
   }
 
   @override

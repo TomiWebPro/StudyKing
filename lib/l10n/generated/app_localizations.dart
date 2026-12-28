@@ -12500,6 +12500,12 @@ abstract class AppLocalizations {
   /// **'{cost} · {remaining} tokens remaining'**
   String prepBudgetBarDetail(String cost, String remaining);
 
+  /// Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your preparation budget: {error}'**
+  String prepBudgetLoadError(String error);
+
   /// Warning shown when a preparation budget category has reached or exceeded its token cap
   ///
   /// In en, this message translates to:

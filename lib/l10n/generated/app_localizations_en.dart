@@ -7766,6 +7766,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String prepBudgetLoadError(String error) {
+    return 'Couldn\'t load your preparation budget: $error';
+  }
+
+  @override
   String get prepBudgetOverBudget => 'Over budget';
 
   @override
