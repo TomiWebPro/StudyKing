@@ -36,16 +36,24 @@ class SourceRepository extends Repository<Source> {
   Future<Result<void>> _ensureReady() => ensureOpen();
 
   Future<Result<void>> create(Source source) async {
-    final ready = await _ensureReady();
-    if (ready.isFailure) {
-      _logger.w('Failed to open sources box for create ${source.id}', ready.error);
-      return Result.failure(ready.error);
+    // A public Result-returning method must never leak a box-open
+    // exception (AGENTS.md); convert any unexpected throw here like the
+    // sibling read methods do (#2413).
+    try {
+      final ready = await _ensureReady();
+      if (ready.isFailure) {
+        _logger.w('Failed to open sources box for create ${source.id}', ready.error);
+        return Result.failure(ready.error);
+      }
+      final result = await save(source.id, source);
+      if (result.isFailure) {
+        _logger.w('Failed to create source ${source.id}', result.error);
+      }
+      return result;
+    } catch (e, stack) {
+      _logger.w('Failed to create source ${source.id}', e, stack);
+      return Result.failure(e.toString());
     }
-    final result = await save(source.id, source);
-    if (result.isFailure) {
-      _logger.w('Failed to create source ${source.id}', result.error);
-    }
-    return result;
   }
 
   /// Deletes [key] and the chunk vectors stored for it.

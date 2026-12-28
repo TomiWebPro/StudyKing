@@ -91,6 +91,17 @@ void main() {
       );
     });
 
+    test('web scraper cache is cleared with study data but not backed up', () {
+      expect(
+        HiveBoxNames.allStudyDataBoxes,
+        contains(HiveBoxNames.webScraperCache),
+      );
+      expect(
+        HiveBoxNames.allBackupBoxes,
+        isNot(contains(HiveBoxNames.webScraperCache)),
+      );
+    });
+
     // The constructor is private (`HiveBoxNames._()`), which the compiler
     // enforces: no runtime assertion can prove it without mirrors.
   });

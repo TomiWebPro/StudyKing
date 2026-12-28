@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 enum SessionType { practice, focus, tutoring, manual }
 enum SessionStatus { planned, inProgress, completed, cancelled }
@@ -188,6 +189,38 @@ class Session {
     'reminderScheduled': reminderScheduled,
   };
 
+  /// Status for records written before the status field existed (Hive field
+  /// 20 / JSON `status`): infer it from the legacy completion markers instead
+  /// of reporting finished history as `planned`.
+  static SessionStatus legacyStatus({
+    required bool completed,
+    DateTime? endTime,
+  }) {
+    if (completed) return SessionStatus.completed;
+    if (endTime != null) return SessionStatus.inProgress;
+    return SessionStatus.planned;
+  }
+
+  static SessionStatus _readStatus(Map<String, dynamic> json) {
+    final name = json['status'];
+    if (name is String) {
+      for (final status in SessionStatus.values) {
+        if (status.name == name) return status;
+      }
+    }
+    return legacyStatus(
+      completed: json['completed'] as bool? ?? false,
+      // Same tolerant parse as the endTime field above: a malformed date must
+      // not abort a restore (#1845).
+      endTime: json['endTime'] != null
+          ? _parseJsonDate(
+              json['endTime'],
+              DateTime.fromMillisecondsSinceEpoch(0),
+            )
+          : null,
+    );
+  }
+
   factory Session.fromJson(Map<String, dynamic> json) => Session(
     // A persisted record may be missing or have mistyped required fields;
     // restore must not abort because one session row is malformed (#1845).
@@ -214,12 +247,11 @@ class Session {
     completed: json['completed'] ?? false,
     sourceId: json['sourceId'],
     tutorSessionId: json['tutorSessionId'],
-    status: json['status'] != null
-        ? SessionStatus.values.firstWhere(
-            (e) => e.name == json['status'],
-            orElse: () => SessionStatus.planned)
-        : SessionStatus.planned,
-    sourceIds: json['sourceIds'] != null ? List<String>.from(json['sourceIds']) : [],
+    status: _readStatus(json),
+    sourceIds: AdapterDecodeUtils.filterTypedList<String>(
+      json['sourceIds'],
+      context: 'Session.sourceIds',
+    ),
     lessonIds: json['lessonIds'] != null ? List<String>.from(json['lessonIds']) : [],
     lessonReady: json['lessonReady'] as bool? ?? true,
     tags: json['tags'] != null ? List<String>.from(json['tags']) : [],
