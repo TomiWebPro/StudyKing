@@ -101,6 +101,31 @@ class _SeededPlannerNotifier extends PlannerNotifier {
 }
 
 void main() {
+  testWidgets('missed lesson count wraps at double text size', (tester) async {
+    final lessons = List.generate(
+      12,
+      (i) => Session(
+        id: 'missed-$i',
+        studentId: 'student-1',
+        topicId: 'topic-$i',
+        startTime: DateTime(2026, 12, 10, 9),
+      ),
+    );
+    await tester.pumpWidget(buildApp(
+      const MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: SizedBox(
+          width: 351,
+          child: SingleChildScrollView(child: MissedLessonsSection()),
+        ),
+      ),
+      state: PlannerState(missedLessons: lessons),
+    ));
+    final header = find.textContaining('(12)');
+    expect(tester.getSize(header).width, lessThan(351));
+    expect(tester.takeException(), isNull);
+  });
+
   group('MissedLessonsSection', () {
     testWidgets('shows all caught up when no missed lessons', (tester) async {
       await tester.pumpWidget(buildApp(const MissedLessonsSection()));
