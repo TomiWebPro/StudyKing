@@ -24,11 +24,11 @@ All work (find, claim, fix, close) happens there with `gh`:
   #205–304 (label `migrated-local`; the 24 that were claimed locally also
   carry the `claimed` label and a claim comment naming the previous owner).
   The local `issues/open/*.md` files were then deleted. Do not recreate them.
-- `issues/closed/` (827 files) was NOT migrated: it stays on disk purely as
+- `issues/closed/` was NOT migrated: it stays on disk purely as
   a pre-migration archive. It is not a source of truth, nothing new may be
   added to it, and finders must dedupe against GitHub (open + closed), not
   against this folder.
-- `claim.py` and `issue_loop.py` in this directory are deprecated leftovers
-  of the old local protocol. Do not use them.
+- The retired local claim script, issue loop and service have been removed.
+  Attach visual evidence to GitHub issues. Keep generated files under `build/`.
 - Stray finder logs (`issues/find-*.md`, root `finder_*.md`) were removed
   as cleanup on 2026-12-14.

@@ -64,9 +64,9 @@ class ImageComparisonResult {
   /// ```dart
   /// final result = await compareImages(expected, actual);
   /// if (!result.matches) {
-  ///   await savePng(expected, 'issues/open/visual-foo_expected.png');
-  ///   await savePng(actual, 'issues/open/visual-foo_actual.png');
-  ///   await result.saveDiff('issues/open/visual-foo_diff.png');
+  ///   await savePng(expected, 'build/visual-issues/visual-foo_expected.png');
+  ///   await savePng(actual, 'build/visual-issues/visual-foo_actual.png');
+  ///   await result.saveDiff('build/visual-issues/visual-foo_diff.png');
   /// }
   /// ```
   Future<String> saveDiff(String path) => savePng(diffPng, path);
@@ -105,9 +105,9 @@ class ImageComparisonResult {
 /// final result = await compareImages(expected, actual);
 /// if (!result.matches) {
 ///   // Persist expected / actual / diff PNGs to attach to the issue.
-///   await savePng(expected, 'issues/open/my_issue_expected.png');
-///   await savePng(actual, 'issues/open/my_issue_actual.png');
-///   await result.saveDiff('issues/open/my_issue_diff.png');
+///   await savePng(expected, 'build/visual-issues/my_issue_expected.png');
+///   await savePng(actual, 'build/visual-issues/my_issue_actual.png');
+///   await result.saveDiff('build/visual-issues/my_issue_diff.png');
 /// }
 /// ```
 ///
