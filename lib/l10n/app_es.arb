@@ -10415,6 +10415,7 @@
   "reorderTopic": "Reordenar tema",
   "moveTopicUp": "Mover hacia arriba",
   "moveTopicDown": "Mover hacia abajo",
+  "restoreRecoveryIncomplete": "No se pudo completar una restauración interrumpida. Es posible que falten algunos datos: restaure su última copia de seguridad desde Ajustes si es necesario.",
   "insertMathSymbol": "Insertar {name}",
   "@insertMathSymbol": {
     "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",

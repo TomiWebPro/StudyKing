@@ -250,6 +250,7 @@ class HiveInitializer {
     visit<dynamic>(HiveBoxNames.idleTasks);
     visit<dynamic>(HiveBoxNames.bulkIngestionJobs);
     visit<dynamic>(HiveBoxNames.chunkEmbeddings);
+    visit<dynamic>(HiveBoxNames.restoreJournal);
   }
 
   static final _types = _schema();

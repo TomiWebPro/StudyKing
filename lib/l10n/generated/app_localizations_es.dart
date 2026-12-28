@@ -8528,6 +8528,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get moveTopicDown => 'Mover hacia abajo';
 
   @override
+  String get restoreRecoveryIncomplete =>
+      'No se pudo completar una restauración interrumpida. Es posible que falten algunos datos: restaure su última copia de seguridad desde Ajustes si es necesario.';
+
+  @override
   String insertMathSymbol(String name) {
     return 'Insertar $name';
   }
