@@ -9,6 +9,7 @@ class GridPainter extends CustomPainter {
   final double originY;
   final double pixelsPerUnit;
 
+  final TextScaler textScaler;
   final TextDirection textDirection;
 
   GridPainter({
@@ -18,6 +19,7 @@ class GridPainter extends CustomPainter {
     this.originX = 0,
     this.originY = 0,
     this.pixelsPerUnit = 20,
+    this.textScaler = TextScaler.noScaling,
     this.textDirection = TextDirection.ltr,
   });
 
@@ -56,36 +58,48 @@ class GridPainter extends CustomPainter {
 
     final labelStyle = TextStyle(color: axisColor, fontSize: 10);
 
+    // Leave room for signed labels without changing the grid or tick spacing.
+    final font = textScaler.scale(10);
+    final stride = (font * 1.5 / step).ceil().clamp(1, 10);
     const int maxLabel = 10;
     for (int i = 1; i <= maxLabel; i++) {
+      final showLabel = i % stride == 0;
       final xPos = ox + i * pixelsPerUnit;
       final yPos = oy - i * pixelsPerUnit;
       if (xPos < size.width - 5) {
         _drawTick(canvas, Offset(xPos, oy), Offset(xPos, oy + 4), gridPaint);
-        _drawLabel(canvas, Offset(xPos, oy + 6), '$i', labelStyle);
+        if (showLabel) {
+          _drawLabel(canvas, Offset(xPos, oy + 5 + font / 2), '$i', labelStyle);
+        }
       }
       if (xPos > 5 && ox > 5) {
         final negXPos = ox - i * pixelsPerUnit;
         if (negXPos > 5) {
           _drawTick(canvas, Offset(negXPos, oy), Offset(negXPos, oy + 4), gridPaint);
-          _drawLabel(canvas, Offset(negXPos, oy + 6), '-$i', labelStyle);
+          if (showLabel) {
+            _drawLabel(canvas, Offset(negXPos, oy + 5 + font / 2), '-$i', labelStyle);
+          }
         }
       }
       if (yPos > 5) {
         _drawTick(canvas, Offset(ox, yPos), Offset(ox - 4, yPos), gridPaint);
-        _drawLabel(canvas, Offset(ox - 20, yPos), '$i', labelStyle);
+        if (showLabel) {
+          _drawLabel(canvas, Offset(ox - 20, yPos), '$i', labelStyle);
+        }
       }
       if (yPos < size.height - 5 && oy < size.height - 5) {
         final negYPos = oy + i * pixelsPerUnit;
         if (negYPos < size.height - 5) {
           _drawTick(canvas, Offset(ox, negYPos), Offset(ox - 4, negYPos), gridPaint);
-          _drawLabel(canvas, Offset(ox - 24, negYPos), '-$i', labelStyle);
+          if (showLabel) {
+            _drawLabel(canvas, Offset(ox - 6 - font, negYPos), '-$i', labelStyle);
+          }
         }
       }
     }
 
-    _drawLabel(canvas, Offset(size.width - 4, oy - 14), 'x', labelStyle);
-    _drawLabel(canvas, Offset(ox + 6, 2), 'y', labelStyle);
+    _drawLabel(canvas, Offset(size.width - font / 2, oy - font), 'x', labelStyle);
+    _drawLabel(canvas, Offset(ox + font, font / 2), 'y', labelStyle);
   }
 
   void _drawArrow(Canvas canvas, Offset from, Offset to, Paint paint) {
@@ -112,6 +126,7 @@ class GridPainter extends CustomPainter {
   void _drawLabel(Canvas canvas, Offset pos, String text, TextStyle style) {
     final textPainter = TextPainter(
       text: TextSpan(text: text, style: style),
+      textScaler: textScaler,
       textDirection: textDirection,
     )..layout();
     textPainter.paint(canvas, pos - Offset(textPainter.width / 2, textPainter.height / 2));
@@ -125,5 +140,6 @@ class GridPainter extends CustomPainter {
       oldDelegate.originX != originX ||
       oldDelegate.originY != originY ||
       oldDelegate.pixelsPerUnit != pixelsPerUnit ||
+      oldDelegate.textScaler != textScaler ||
       oldDelegate.textDirection != textDirection;
 }

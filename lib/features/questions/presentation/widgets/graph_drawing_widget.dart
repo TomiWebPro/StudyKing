@@ -422,6 +422,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       child: CustomPaint(
         size: Size.infinite,
         painter: GridPainter(
+          textScaler: MediaQuery.textScalerOf(context),
           gridColor: Theme.of(context).colorScheme.outlineVariant,
           showAxes: true,
           axisColor: Theme.of(context).colorScheme.onSurface,
