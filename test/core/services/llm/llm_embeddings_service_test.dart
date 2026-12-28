@@ -221,6 +221,32 @@ void main() {
         expect(result.data, [1.0, 2.0, 3.0]);
       });
 
+      test('strips a trailing slash from the Ollama baseUrl', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'my-ollama.local');
+          expect(request.url.path, '/api/embeddings');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.5]}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: '',
+          provider: LlmProvider.ollama,
+          baseUrl: 'https://my-ollama.local/',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'T', modelId: 'm');
+        expect(result.isSuccess, isTrue);
+      });
+
       test('uses custom baseUrl for Ollama', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {
@@ -386,6 +412,32 @@ void main() {
         expect(result.data, [0.1, 0.2]);
       });
 
+      test('strips a trailing slash from the OpenAI baseUrl', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'my-openai.local');
+          expect(request.url.path, '/v1/embeddings');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.9]}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: 'key',
+          provider: LlmProvider.openAI,
+          baseUrl: 'https://my-openai.local/v1/',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'T', modelId: 'm');
+        expect(result.isSuccess, isTrue);
+      });
+
       test('uses custom baseUrl for OpenAI', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {
@@ -485,6 +537,32 @@ void main() {
     });
 
     group('OpenRouter with custom baseUrl', () {
+      test('strips a trailing slash from the OpenRouter baseUrl', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'custom-openrouter.local');
+          expect(request.url.path, '/api/v1/embeddings');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.3]}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: 'key',
+          provider: LlmProvider.openRouter,
+          baseUrl: 'https://custom-openrouter.local/api/v1/',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+        expect(result.isSuccess, isTrue);
+      });
+
       test('uses custom baseUrl for OpenRouter', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {

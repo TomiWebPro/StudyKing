@@ -302,7 +302,7 @@ class LlmProviderProfile {
       apiKeyHint: (l10n) => l10n.apiKeyHintCustom,
       keyDescription: (l10n) => l10n.customEndpointKeyDescription,
       setupGuide: (l10n) => l10n.apiBaseUrlDescription,
-      parseModel: AiModel.fromOpenAI,
+      parseModel: AiModel.fromCustom,
     ),
   };
 

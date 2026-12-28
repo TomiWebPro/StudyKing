@@ -139,14 +139,22 @@ class AiModel {
   }
 
   factory AiModel.fromOpenRouter(dynamic data) {
-    String? id = data['id'] as String?;
-    String? name = data['name'] as String?;
-    dynamic providers = data['providers'] as Map?;
-    String? provider = providers?.values.isNotEmpty == true 
-        ? providers?.values.first['id'] as String?
-        : null;
-    String? contextLength = data['context_length']?.toString();
-    final pricing = _parsePricing(data['pricing']);
+    // Parse defensively (#1425): one malformed record (numeric pricing,
+    // non-map provider values, non-string id, ...) must never abort the
+    // whole catalog, so no field is read with a hard cast.
+    final map = data is Map ? data : const <dynamic, dynamic>{};
+    String? id = map['id']?.toString();
+    String? name = map['name']?.toString();
+    final providers = map['providers'];
+    String? provider;
+    if (providers is Map && providers.values.isNotEmpty) {
+      final firstProvider = providers.values.first;
+      if (firstProvider is Map) {
+        provider = firstProvider['id']?.toString();
+      }
+    }
+    String? contextLength = map['context_length']?.toString();
+    final pricing = _parsePricing(map['pricing']);
 
     id ??= 'unknown';
     final identity = ModelIdentity.parse(id);
@@ -168,7 +176,7 @@ class AiModel {
       vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
-      supportsVision: _parseSupportsVision(data),
+      supportsVision: _parseSupportsVision(map),
       isChatCapable: isChatCapableId(id),
     );
   }
@@ -291,6 +299,12 @@ class AiModel {
 
   factory AiModel.fromOpenCodeGo(dynamic data) =>
       AiModel.fromOpenAICompatible(data, provider: 'OpenCode Go');
+
+  /// Custom OpenAI-compatible endpoints are labelled `Custom`, not `OpenAI`:
+  /// the gateway is the user's own host, and showing OpenAI mislabels it in
+  /// the model picker exactly when the custom key is in use (#1427).
+  factory AiModel.fromCustom(dynamic data) =>
+      AiModel.fromOpenAICompatible(data, provider: 'Custom');
 }
 
 /// Registers every model's catalog price in [TokenPricingConfig], the single
@@ -334,6 +348,7 @@ class ModelListingService {
   final http.Client _httpClient;
   final Duration _requestTimeout;
   final LlmProvider? _provider;
+  bool _disposed = false;
   static final Logger _logger = const Logger('ModelListingService');
 
   ModelListingService({
@@ -348,6 +363,16 @@ class ModelListingService {
         _requestTimeout = requestTimeout,
         _provider = provider;
 
+  /// Closes the underlying [http.Client] and releases its connection pool
+  /// (#1421). Idempotent: [fetchAvailableModels] disposes the client when the
+  /// listing ends, and callers dispose again from their timeout handler so an
+  /// abandoned request is actually aborted.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _httpClient.close();
+  }
+
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
     final profile = activeProvider.profile;
@@ -355,10 +380,13 @@ class ModelListingService {
     // send the request: fail without performing any HTTP call so the custom
     // key is never transmitted to another provider's host.
     if (profile.requiresExplicitBaseUrl && _baseUrl.trim().isEmpty) {
+      dispose();
       return Result.failure('Base URL required for custom provider');
     }
     // Resolve once so the URL validated by the guard below is exactly the
-    // URL requested.
+    // URL requested. Base URLs are normalized here (trailing slashes
+    // stripped via LlmProviderProfile.normalizeBaseUrl), so endpoints
+    // appended below never produce a double slash (#1426).
     final requestBaseUrl = profile.normalizeBaseUrl(_baseUrl);
     try {
       if (!profile.isEndpointAllowed(requestBaseUrl)) {        return Result.failure('Insecure or invalid provider endpoint');
@@ -374,6 +402,10 @@ class ModelListingService {
     } catch (e) {
       _logger.w('Error fetching models', e);
       return Result.failure(e.toString(), errorKind: classifyResultError(e));
+    } finally {
+      // Every outcome (success, guard rejection, error) releases the client;
+      // on timeout the caller's dispose aborts the still-pending request.
+      dispose();
     }
   }
 
@@ -426,7 +458,21 @@ class ModelListingService {
             errorKind: ResultErrorKind.malformedResponse);
       }
       final filtered = filter == null ? models : models.where(filter);
-      return Result.success(filtered.map(parse).toList());
+      final parsed = <AiModel>[];
+      for (final model in filtered) {
+        // Skip one malformed record instead of losing the whole catalog
+        // (#1425); valid records around it are still returned.
+        if (model is! Map) {
+          _logger.w('Skipping malformed $providerName model record: $model');
+          continue;
+        }
+        try {
+          parsed.add(parse(model));
+        } catch (e) {
+          _logger.w('Skipping malformed $providerName model record: $e');
+        }
+      }
+      return Result.success(parsed);
     } catch (e) {
       _logger.w('Malformed $providerName models response', e);
       return Result.failure('Malformed $providerName models response: $e',
