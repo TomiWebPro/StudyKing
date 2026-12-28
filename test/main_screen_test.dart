@@ -2377,7 +2377,7 @@ void main() {
         expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
-          find.widgetWithText(FilledButton, l10n.discardAndExit),
+          find.widgetWithText(TextButton, l10n.discardAndExit),
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -2438,7 +2438,7 @@ void main() {
         expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
 
         await tester.tap(
-          find.widgetWithText(FilledButton, l10n.discardAndExit),
+          find.widgetWithText(TextButton, l10n.discardAndExit),
         );
         await tester.pumpAndSettle();
 

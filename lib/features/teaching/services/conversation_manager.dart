@@ -340,6 +340,7 @@ class ConversationManager {
     this.onExerciseBufferOverflow,
     ConversationIntentResolver? intentResolver,
     String? intentModelId,
+    DateTime? sessionStartedAt,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -358,7 +359,9 @@ class ConversationManager {
               // tutor turn does not spend a full tutor-model call on it.
               modelId: intentModelId ?? modelId,
             ),
-        sessionStartTime = (clock ?? SystemClock()).now(),
+        // A resumed lesson keeps the original start time so the lesson
+        // countdown and elapsed-time attribution survive the restart (#3495).
+        sessionStartTime = sessionStartedAt ?? (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
         _memory = ConversationMemory(
           maxTurns: 30,
@@ -1727,17 +1730,23 @@ class ConversationManager {
     }
   }
 
-  TutorSession toSession() {
+  /// Snapshot of the lesson as a [TutorSession].
+  ///
+  /// [status] `inProgress` produces a checkpoint row (no end time) that can
+  /// be resumed after a restart; the default `completed` row is what
+  /// `endLesson` persists (#3495).
+  TutorSession toSession({SessionStatus status = SessionStatus.completed}) {
     final msgCount = _memory.getHistory().length;
+    final inProgress = status == SessionStatus.inProgress;
     return TutorSession(
       id: sessionId,
       studentId: studentId,
       subjectId: subjectId,
       topicId: topicId,
       topicTitle: topicTitle,
-      status: SessionStatus.completed,
+      status: status,
       startTime: sessionStartTime,
-      endTime: _clock.now(),
+      endTime: inProgress ? null : _clock.now(),
       // endLesson/cancelActiveSession save this over the start record, so it
       // must keep the requested class length instead of the 45-min model
       // default (#1202).
@@ -1751,7 +1760,18 @@ class ConversationManager {
       tutorNotes: 'Adaptive pace: ${formatDecimal(adaptivePace, 'en', minFractionDigits: 1, maxFractionDigits: 1)}x',
       lessonPlanJson: lessonPlan?.toJsonString() ?? '{}',
       totalTokensUsed: totalTokensUsed,
+      evaluatedExercisesJson: jsonEncode(
+        _evaluatedExercises.map((exercise) => exercise.toJson()).toList(),
+      ),
     );
+  }
+
+  /// Rehydrates the exercises answered before a restart so the resumed
+  /// lesson's `endLesson` still records their mastery/SM-2 attempts (#3495).
+  void restoreEvaluatedExercises(List<EvaluatedExercise> exercises) {
+    _evaluatedExercises
+      ..clear()
+      ..addAll(exercises.take(_maxRecordedExercises));
   }
 
   void _logTransition(ConversationPhase from, ConversationPhase to, String reason) {
