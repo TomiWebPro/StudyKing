@@ -454,6 +454,10 @@ Widget _buildTestApp({
 }) {
   return ProviderScope(
     overrides: [
+      // The checklist awaits dashboardInitProvider (#2632); the real init
+      // opens Hive boxes whose IO never completes under fake async.
+      // Tests may replace it via extraOverrides.
+      dashboardInitProvider.overrideWith((ref) => Future.value()),
       ...extraOverrides,
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
