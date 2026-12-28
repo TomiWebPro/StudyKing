@@ -310,8 +310,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final planResult = await _service.loadExistingPlan();
       if (planResult.isFailure) {
         // A failed read is an error, not the first-run "no plan" state
-        // (#526): surface it so the screen shows a retry instead of an
-        // empty planner.
+        // (#526, #2551): surface it so the screen shows a retry instead of
+        // leaving stale plan state behind with no error.
         _logger.w('Failed to load existing plan', planResult.error);
         state = state.copyWith(error: 'failedToLoadPlan');
         return;
@@ -326,6 +326,29 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
+      if (recordsResult.isFailure) {
+        // A failed adherence read is not "no records": annotating from an
+        // empty list would silently wipe every completion checkmark. Keep
+        // the annotations already shown for matching calendar days, show
+        // the plan, and surface the error instead of lying (#2551).
+        _logger.w('Failed to load adherence records', recordsResult.error);
+        final knownCompletion = <DateTime, bool>{
+          for (final day in state.plan?.dailyPlans ?? const <DailyPlan>[])
+            day.date.dateOnly: day.isCompleted,
+        };
+        final keptPlans = plan.dailyPlans
+            .map((day) => day.copyWith(
+                  isCompleted:
+                      knownCompletion[day.date.dateOnly] ?? day.isCompleted,
+                ))
+            .toList();
+        state = state.copyWith(
+          plan: plan.copyWith(dailyPlans: keptPlans),
+          error: 'failedToLoadPlan',
+        );
+        return;
+      }
+
       final records = recordsResult.data ?? [];
       // A day can hold several adherence records (one per session).
       // Decide completion from that day's mean score through the

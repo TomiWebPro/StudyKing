@@ -137,6 +137,18 @@ class _ControlledTopicRepository extends TopicRepository {
   }
 }
 
+class _RecoveringPlannerService extends _FakePlannerService {
+  bool failLoadPlan = true;
+  int loadCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadCalls++;
+    if (failLoadPlan) return Result.failure('plan read failed');
+    return Result.success(null);
+  }
+}
+
 Widget buildApp(
   Widget widget, {
   Future<List<Subject>> Function()? subjects,
@@ -640,6 +652,27 @@ void main() {
       expect(topics.calls, 2);
       expect(planner.generateCalls, 1);
       expect(find.text('Failed to load topics'), findsNothing);
+    });
+    testWidgets('a failed plan load shows a retryable error', (tester) async {
+      final service = _RecoveringPlannerService();
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), plannerService: service),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(StudyPlanTab)),
+      );
+
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+      expect(find.text('Could not load the planner.'), findsOneWidget);
+
+      service.failLoadPlan = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load the planner.'), findsNothing);
+      expect(service.loadCalls, 2);
     });
   });
 
