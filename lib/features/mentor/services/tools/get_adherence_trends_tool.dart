@@ -170,6 +170,23 @@ class GetAdherenceTrendsTool extends AgentTool {
       ).toList(),
     );
 
+    // Every record was off-plan or had no planned workload (#2629): no day
+    // carries adherence, so there is nothing to score - reporting the whole
+    // window as missed would penalize study the plan never covered.
+    if (studiedDays.isEmpty) {
+      return {
+        'averageAdherence': 0.0,
+        'trend': 'insufficient_data',
+        'lowAdherenceDays': <String>[],
+        'missedDays': 0,
+        'totalDays': 0,
+        'activeDays': 0,
+        'perDayBreakdown': <Map<String, dynamic>>[],
+        'weeklyAdherence': <double>[],
+        'recommendation': 'No adherence data available for the past $days days.',
+      };
+    }
+
     // Expand the studied days to the full window through the canonical
     // aggregator (#521): unstudied calendar days become missed days with a
     // zero score, so the average, trend and missed count describe the whole
