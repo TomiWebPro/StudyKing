@@ -924,6 +924,16 @@ class EngagementScheduler {
       _initResult = success;
       return success;
     } catch (e) {
+      // A step after the timers are armed (e.g. proactive-lesson arming)
+      // can still throw: cancel any timer this partial attempt armed so a
+      // failed init leaves no checks running, and the retry starts from a
+      // clean slate (#2269).
+      _dailyTimer?.cancel();
+      _dailyTimer = null;
+      _eveningTimer?.cancel();
+      _eveningTimer = null;
+      _lessonCheckTimer?.cancel();
+      _lessonCheckTimer = null;
       _logger.w('EngagementScheduler.init failed: $e');
       final failure = Result<void>.failure(e.toString());
       _initResult = failure;

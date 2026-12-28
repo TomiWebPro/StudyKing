@@ -241,6 +241,42 @@ class _ThrowOnceAdherenceRepo extends PlanAdherenceRepository {
   }
 }
 
+/// Nudge repository whose first [init] throws and whose later calls
+/// succeed, used to verify a failed scheduler init can be retried
+/// instead of being stuck marked-initialized (#2269).
+class _ThrowOnceInitNudgeRepository extends EngagementNudgeRepository {
+  int initAttempts = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initAttempts++;
+    if (initAttempts == 1) {
+      throw StateError('simulated nudge repository init failure');
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> create(EngagementNudgeModel model) async =>
+      Result.success(null);
+}
+
+/// Adherence repository whose first [init] reports failure and whose
+/// later calls succeed, used to verify the scheduler propagates the
+/// adherence init [Result] and can be retried (#2269).
+class _FailOnceInitAdherenceRepository extends PlanAdherenceRepository {
+  int initAttempts = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initAttempts++;
+    if (initAttempts == 1) {
+      return Result.failure('simulated adherence repository init failure');
+    }
+    return Result.success(null);
+  }
+}
+
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool failConsecutiveLow = false;
@@ -1408,6 +1444,74 @@ void main() {
         expect(adherence.initCalls, 2);
         expect(s.isInitialized, isTrue);
         s.dispose();
+      });
+
+      // #2269: the same retry contract for the other two repository
+      // failure shapes (throwing nudge init, failed adherence Result).
+      test('a throwing nudge init fails init and can be retried (#2269)',
+          () async {
+        final flakyNudgeRepo = _ThrowOnceInitNudgeRepository();
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: flakyNudgeRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        addTearDown(s.dispose);
+
+        final first = await s.init();
+        expect(first.isFailure, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 1);
+        expect(s.isInitialized, isFalse);
+        expect(s.hasActiveTimers, isFalse);
+
+        final second = await s.init();
+        expect(second.isSuccess, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 2);
+        expect(s.isInitialized, isTrue);
+
+        // A completed init is not repeated.
+        final third = await s.init();
+        expect(third.isSuccess, isTrue);
+        expect(flakyNudgeRepo.initAttempts, 2);
+      });
+
+      test('a failed adherence init Result fails init and can be retried '
+          '(#2269)', () async {
+        final flakyAdherenceRepo = _FailOnceInitAdherenceRepository();
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: flakyAdherenceRepo,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        addTearDown(s.dispose);
+
+        final first = await s.init();
+        expect(first.isFailure, isTrue);
+        expect(flakyAdherenceRepo.initAttempts, 1);
+        expect(s.isInitialized, isFalse);
+
+        final second = await s.init();
+        expect(second.isSuccess, isTrue);
+        expect(flakyAdherenceRepo.initAttempts, 2);
+        expect(s.isInitialized, isTrue);
       });
     });
 
