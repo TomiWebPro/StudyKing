@@ -1943,10 +1943,25 @@ void main() {
           instrumentation: FakeInstrumentationService(),
           topicRepo: FakeTopicRepository(),
           sourceRepo: sourceRepo,
-          dashboardInit: (ref) {
-            initBuilds++;
-            return Future.value();
-          },
+          // Stub the unrelated refresh-wait providers (same set as the
+          // sibling #353 refresh test): their real implementations await
+          // Hive boxes this harness never opens, so the refresh future
+          // would never complete. The real source-count provider and the
+          // counting init below are what this test exercises (#2632).
+          refreshOverrides: [
+            dashboardInitProvider.overrideWith((_) async {
+              initBuilds++;
+            }),
+            dashboardUpcomingLessonsProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardWeakTopicsProvider('student-1')
+                .overrideWith((_) async => const []),
+            flashcardDueCountProvider.overrideWith((_) async => 0),
+            lessonsNeedingReviewProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardLastFocusSessionProvider('student-1')
+                .overrideWith((_) async => null),
+          ],
         ));
         await tester.pumpAndSettle();
 
