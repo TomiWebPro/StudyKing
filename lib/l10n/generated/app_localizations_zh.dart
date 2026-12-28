@@ -7611,6 +7611,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get prepDeferredBudget => '已暂停：此分类的准备预算已用完';
 
   @override
+  String get prepDeferredToolRequested =>
+      'Paused — the preparation tool asked to wait';
+
+  @override
   String get prepTryNow => '立即尝试';
 
   @override
