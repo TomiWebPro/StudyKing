@@ -316,6 +316,17 @@ class HiveInitializer {
   @visibleForTesting
   static Future<void> Function(Box<int> manifest)? migrationPhaseTwoFlushForTest;
 
+  /// Boxes whose corrupt trailing frame had to be dropped by crash
+  /// recovery in this process (#1459). Recovery keeps the complete
+  /// records, so startup proceeds normally, but a recovered box was
+  /// corrupt: schema validation must still report it as invalid instead
+  /// of passing on the repaired open alone (#795).
+  static final Set<String> _recoveredBoxes = <String>{};
+
+  /// Whether [name] was opened through crash recovery in this process.
+  static bool wasRecovered(String name) =>
+      _recoveredBoxes.contains(name.toLowerCase());
+
   /// Opens a data or staging box whose key the manifest has already
   /// validated.
   ///
@@ -339,7 +350,9 @@ class HiveInitializer {
         'recovery (the incomplete frame is dropped, earlier records kept)',
         e,
       );
-      return _open<T>(name, encryptionCipher, crashRecovery: true);
+      final box = await _open<T>(name, encryptionCipher, crashRecovery: true);
+      _recoveredBoxes.add(name.toLowerCase());
+      return box;
     }
   }
 
@@ -936,6 +949,7 @@ class HiveInitializer {
   }
 
   static Future<void> _initialize() async {
+    _recoveredBoxes.clear();
     registerAdapters();
     final opens = <String, Future<dynamic> Function()>{};
     visitBoxes(<T>(String name) {
@@ -1103,6 +1117,7 @@ class HiveInitializer {
     } finally {
       _unlocking = null;
       _opening.clear();
+      _recoveredBoxes.clear();
     }
     if (failure != null) {
       Error.throwWithStackTrace(failure, failureStack ?? StackTrace.current);
