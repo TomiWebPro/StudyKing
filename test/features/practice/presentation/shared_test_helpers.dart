@@ -149,13 +149,6 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
           questionRepo: FakeQuestionRepository(Result.success([])),
           attemptRepo: FakeAttemptRepository(),
         );
-  final updateCalls = <UpdateNextReviewCall>[];
-
-  @override
-  Future<Result<void>> updateNextReviewDate(String questionId, double masteryLevel) async {
-    updateCalls.add(UpdateNextReviewCall(questionId, masteryLevel));
-    return Result.success(null);
-  }
 
   @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
@@ -310,12 +303,6 @@ class FakeVoiceService extends VoiceService {
   bool get isListening => false;
   @override
   Stream<String> get transcribedText => const Stream.empty();
-}
-
-class UpdateNextReviewCall {
-  final String questionId;
-  final double masteryLevel;
-  UpdateNextReviewCall(this.questionId, this.masteryLevel);
 }
 
 Question question({

@@ -12,7 +12,6 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -427,7 +426,6 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
       : super(
           questionRepo: QuestionRepository(),
           attemptRepo: _FakeAttemptRepo(),
-          srEngine: _FakeSpacedRepetitionEngine(),
         );
 
   @override
@@ -468,24 +466,6 @@ class _FakeSubjectRepo extends SubjectRepository {
     if (_throwOnGetAll) throw Exception('getAll error');
     if (failGetAll) return Result.failure('getAll failed');
     return Result.success(_subjects);
-  }
-}
-
-class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-    Duration? minInterval,
-    Duration? maxInterval,
-    double? minEaseFactor,
-  }) {
-    return SM2Result(
-      nextReview: DateTime.now(),
-      updatedData: currentData ?? const QuestionSRData(),
-    );
   }
 }
 

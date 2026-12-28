@@ -18,6 +18,8 @@ import 'package:studyking/core/providers/llm_providers.dart'
         embeddingServiceProvider,
         llmTaskManagerProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/utils/clock.dart';
+export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -41,6 +43,10 @@ import 'package:studyking/features/ingestion/services/source_artifact_service.da
 
 export 'package:studyking/core/providers/llm_providers.dart'
     show whisperAsrEngineProvider;
+/// Clock used by the ingestion UI (e.g. the upload processing stopwatch) so
+/// elapsed-time behaviour is driven by an injectable time source in tests,
+/// following the same per-feature [Clock] pattern as practice/planner/teaching.
+final ingestionClockProvider = Provider<Clock>((ref) => SystemClock());
 
 final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final llmService = ref.watch(llmServiceProvider);
