@@ -552,9 +552,13 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _showSuggestions = true;
       _hasInteracted = false;
     });
-    // Clear the memory actually in use: an injected memory lives on
-    // widget.memory, and _memory stays null in that case.
-    (widget.memory ?? _memory)?.clear();
+    // An injected memory is the one actually in use and can only be cleared.
+    // The screen's own instance is dropped instead: an in-flight compression
+    // from the previous answer can still insert its summary after a clear,
+    // re-priming the freshly reset conversation. The next send gets a
+    // brand-new memory (#1367).
+    widget.memory?.clear();
+    _memory = null;
   }
 
   @override

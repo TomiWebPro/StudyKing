@@ -53,7 +53,8 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   Future<void> _toggleListening() async {
     if (!widget.isEnabled) return;
     if (widget.controller.isListening) {
-      widget.controller.stopListening();
+      await widget.controller.stopListening();
+      if (!mounted) return;
       _waveController.stop();
       // The review is persistent: only an explicit Send or Cancel ends it
       // (WCAG 2.2.1 timing adjustable). Reduce motion only disables the
@@ -61,47 +62,68 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       if (_currentTranscription.isNotEmpty) {
         _announceSettledTranscription();
         setState(() => _showReviewOverlay = true);
+      } else {
+        // Rebuild so the mic icon/waveform reflect the stopped state
+        // immediately (the controller is not a Listenable here) (#1356).
+        setState(() {});
       }
-    } else {
-      // Restarting the mic while a review is pending dismisses the review
-      // but keeps the transcription for the next take (#2795).
-      if (_showReviewOverlay) {
-        setState(() => _showReviewOverlay = false);
+      return;
+    }
+
+    // Restarting the mic while a review is pending dismisses the review
+    // but keeps the transcription for the next take (#2795).
+    if (_showReviewOverlay) {
+      setState(() => _showReviewOverlay = false);
+    }
+    final granted = await widget.controller.requestPermission();
+    if (!granted) {
+      if (mounted) {
+        _showPermissionDeniedDialog();
       }
-      final granted = await widget.controller.requestPermission();
-      if (!granted) {
-        if (mounted) {
-          _showPermissionDeniedDialog();
-        }
-        return;
-      }
-      if (!widget.controller.isAvailable) {
-        if (mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!.micPermissionDenied),
-              action: SnackBarAction(
-                label: AppLocalizations.of(context)!.retry,
-                onPressed: _toggleListening,
-              ),
-            ),
-          );
-        }
-        return;
-      }
-      if (!mounted) return;
-      final l10n = AppLocalizations.of(context);
-      final localeName = l10n?.localeName ?? 'en';
-      final listenResult = await widget.controller.startListening(localeName: localeName);
-      if (listenResult.isFailure && mounted) {
+      return;
+    }
+    if (!widget.controller.isAvailable) {
+      if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.micPermissionDenied),
+            action: SnackBarAction(
+              label: AppLocalizations.of(context)!.retry,
+              onPressed: _toggleListening,
+            ),
+          ),
         );
       }
-      if (!widget.reduceMotion) {
-        _waveController.repeat();
-      }
+      return;
     }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    final localeName = l10n?.localeName ?? 'en';
+    final listenResult =
+        await widget.controller.startListening(localeName: localeName);
+    // The widget may have been disposed while the permission prompt or
+    // the platform start call was in flight; never touch the ticker or
+    // context after that (#1356).
+    if (!mounted) return;
+    if (listenResult.isFailure) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            listenResult.error ?? l10n?.voiceListeningFailed ?? 'Failed to start listening',
+          ),
+        ),
+      );
+      // Refresh the icon state even on failure (the service may have
+      // already reset isListening); never start the waveform ticker.
+      setState(() {});
+      return;
+    }
+    if (!widget.reduceMotion) {
+      _waveController.repeat();
+    }
+    // Rebuild so the listening icon/tint/waveform appear right after
+    // the tap, without waiting for a transcription event (#1356).
+    setState(() {});
   }
 
   void _showPermissionDeniedDialog() {
