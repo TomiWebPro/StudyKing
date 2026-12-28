@@ -1139,6 +1139,50 @@ void main() {
       }
     });
 
+    // #2780: cap pruning must not evict a terminal child of a still-running
+    // aggregated parent - portal totals count the children mid-run, so an
+    // evicted child would silently drop its spend. Ownership is explicit
+    // (parentTaskId) or the attribution stamp (sessionId == parent id).
+    test('task cap protects children of a running parent (#2780)', () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'prep', modelId: 'm');
+      local.startTask(parent);
+      final explicitChild = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        parentTaskId: parent,
+      );
+      local.completeTask(explicitChild, tokensUsed: 120, estimatedCost: 0.02);
+      final attributedChild = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        sessionId: parent,
+      );
+      local.completeTask(attributedChild, tokensUsed: 30, estimatedCost: 0.005);
+
+      for (var i = 0; i < 1005; i++) {
+        final id = local.createTask(feature: 'f$i', modelId: 'm');
+        local.completeTask(id);
+      }
+
+      // Both children survive while the parent runs; unrelated terminal
+      // tasks still prune so the list returns to the cap.
+      expect(local.tasks.any((t) => t.id == explicitChild), isTrue,
+          reason: 'explicitly linked child must survive mid-run pruning');
+      expect(local.tasks.any((t) => t.id == attributedChild), isTrue,
+          reason: 'attribution-stamped child must survive mid-run pruning');
+      expect(local.tasks.length, lessThanOrEqualTo(1000));
+
+      // Once the parent is terminal the protection lapses and the cap
+      // bounds the list again.
+      local.completeTask(parent, tokensUsed: 150, estimatedCost: 0.025);
+      for (var i = 0; i < 10; i++) {
+        final id = local.createTask(feature: 'g$i', modelId: 'm');
+        local.completeTask(id);
+      }
+      expect(local.tasks.length, lessThanOrEqualTo(1000));
+    });
+
     // #1039: lifecycle calls for an unknown id must log a warning
     // instead of returning silently (logger output goes to debugPrint).
     test('lifecycle calls for unknown task id log a warning', () {

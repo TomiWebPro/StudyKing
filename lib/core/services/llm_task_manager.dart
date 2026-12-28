@@ -478,6 +478,16 @@ class LlmTaskManager with InitGate {
   /// terminal tasks (done/failed/cancelled) are pruned, oldest first;
   /// running/queued tasks are never evicted (#1039), so the list may
   /// legitimately exceed the cap while many tasks are in flight.
+  ///
+  /// A terminal child of a still-running aggregated parent is also
+  /// protected (#2780): portal totals count the children while the parent
+  /// runs, so evicting a finished child mid-run would silently drop its
+  /// spend from both the totals and the parent's end-of-run attribution
+  /// sweep. Once the parent is terminal its children prune normally, so
+  /// the cap still bounds memory when no parent is running. Ownership is
+  /// explicit lineage ([LlmTask.parentTaskId]) or the prep attribution
+  /// stamp (`sessionId == parent.id`, #575/#2003) — never guessed from
+  /// time windows or matching sums.
   static const int _maxTasks = 1000;
 
   static bool _isTerminal(LlmTaskStatus status) =>
@@ -485,11 +495,25 @@ class LlmTaskManager with InitGate {
       status == LlmTaskStatus.failed ||
       status == LlmTaskStatus.cancelled;
 
+  /// Whether [task] belongs to a parent that is still in flight: the
+  /// explicit [LlmTask.parentTaskId] when set, else the attribution stamp
+  /// [LlmTask.sessionId] naming the parent task (#2780). A sessionId that
+  /// names no live task (e.g. a lesson session) never protects.
+  bool _belongsToRunningParent(LlmTask task) {
+    final ownerId = task.parentTaskId ?? task.sessionId;
+    if (ownerId == null || ownerId == task.id) return false;
+    return _tasks.any(
+      (t) => t.id == ownerId && !_isTerminal(t.status),
+    );
+  }
+
   void _pruneTasksOverCap() {
     while (_tasks.length > _maxTasks) {
-      // _tasks is append-ordered, so the first terminal entry is the
-      // oldest terminal task.
-      final idx = _tasks.indexWhere((t) => _isTerminal(t.status));
+      // _tasks is append-ordered, so the first prunable entry is the
+      // oldest terminal task not owned by a running parent (#2780).
+      final idx = _tasks.indexWhere(
+        (t) => _isTerminal(t.status) && !_belongsToRunningParent(t),
+      );
       if (idx == -1) return;
       _tasks.removeAt(idx);
     }

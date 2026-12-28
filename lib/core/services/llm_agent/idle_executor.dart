@@ -1177,7 +1177,7 @@ class IdleExecutor with InitGate {
         );
         continue;
       }
-      await _executeTask(candidate);
+      await _executeTask(candidate, rearm: onlyTaskId == null);
       return;
     }
   }
@@ -1189,7 +1189,11 @@ class IdleExecutor with InitGate {
   Future<void> retryTaskNow(String taskId) =>
       _tryExecuteNext(onlyTaskId: taskId);
 
-  Future<void> _executeTask(IdleTask next) async {
+  Future<void> _executeTask(IdleTask next, {bool rearm = true}) async {
+    // #2782: whether THIS run ended in a deferral (a task that asked to be
+    // retried later, e.g. the deferrable marker). The finally block re-arms
+    // the backlog only after real work; a deferral must wait for the poll.
+    var deferredThisRun = false;
     // Atomic check-and-reserve (issue #1933): the estimate stays reserved
     // while the task runs, so a concurrent prep task metering the same
     // LlmUsageMeter cannot pass the cap check before this one records its
@@ -1316,6 +1320,7 @@ class IdleExecutor with InitGate {
           _logger.d(
             'Deferring idle task "${next.description}" (deferrable result)',
           );
+          deferredThisRun = true;
           next.error = null;
           // Charge whatever this attempt spent before the deferral (#2211):
           // otherwise repeated retries re-spend with nothing attributed and
@@ -1393,6 +1398,16 @@ class IdleExecutor with InitGate {
       _isExecuting = false;
       _notify();
       unawaited(_persist());
+      // #2782: drain a runnable backlog instead of waiting for the next 30 s
+      // poll tick. _isExecuting already enforces one concurrent run, so the
+      // re-armed call runs strictly after this one. A targeted try-now
+      // (#2006) never re-arms - it must run only the tapped card - and a
+      // deferral (or a gate deferral on the next task) returns without
+      // re-arming, so deferred work still waits for the poll instead of
+      // busy-looping.
+      if (rearm && !deferredThisRun && !_disposed) {
+        unawaited(_tryExecuteNext());
+      }
     }
   }
 

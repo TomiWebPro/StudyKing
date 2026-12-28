@@ -615,6 +615,98 @@ void main() {
       executor.dispose();
     });
 
+    // #2782: a runnable backlog must drain immediately instead of waiting
+    // for the next 30 s polling tick, while gate-deferred work still waits.
+    group('IdleExecutor backlog draining (#2782)', () {
+      test('a burst of runnable tasks drains without a timer tick', () async {
+        final executor = IdleExecutor();
+        final firstRun = Completer<void>();
+        var ran = 0;
+
+        await executor.enqueue('first', () async {
+          ran++;
+          await firstRun.future;
+        });
+        await executor.enqueue('second', () async {
+          ran++;
+        });
+
+        // The second task cannot start while the first is still running.
+        expect(ran, 1);
+
+        firstRun.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(ran, 2,
+            reason: 'the backlog must drain on completion, not on a timer tick');
+        expect(executor.hasPendingTasks, isFalse);
+
+        executor.dispose();
+      });
+
+      test('a gate-deferred task waits for the next poll instead of retrying',
+          () async {
+        var defer = true;
+        var gateChecks = 0;
+        final executor = IdleExecutor(
+          shouldDeferForQuietHours: (_) {
+            gateChecks++;
+            return defer;
+          },
+        );
+
+        var ran = false;
+        await executor.enqueue('deferred', () async {
+          ran = true;
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        expect(ran, isFalse);
+        expect(gateChecks, 1,
+            reason: 'a deferral must not re-arm the backlog (no busy loop)');
+        expect(executor.queue.single.deferredReason,
+            PrepDeferralReason.quietHours);
+
+        // The next poll re-evaluates the gate.
+        defer = false;
+        await executor.processNext();
+        expect(ran, isTrue);
+
+        executor.dispose();
+      });
+
+      test('a deferrable task result does not re-arm into a tight retry loop',
+          () async {
+        final executor = IdleExecutor();
+        var runs = 0;
+
+        await executor.enqueuePrepTool(
+          'deferrable prep job',
+          () async {
+            runs++;
+            // A second immediate run would report success, so a busy loop
+            // fails the runs == 1 assertion below instead of hanging.
+            if (runs == 1) {
+              return {'success': false, 'deferrable': true};
+            }
+            return {'success': true};
+          },
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(runs, 1, reason: 'a deferral must wait for the next poll');
+        expect(executor.hasPendingTasks, isTrue);
+
+        executor.dispose();
+      });
+    });
+
     test('an exception in the task body is terminal, not retried forever', () async {
       final executor = IdleExecutor();
 
