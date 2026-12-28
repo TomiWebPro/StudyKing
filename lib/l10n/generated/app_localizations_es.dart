@@ -2183,6 +2183,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'En cola desde $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Finalizado: $time';
   }
@@ -7858,6 +7863,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String prepBudgetBarDetail(String cost, String remaining) {
     return '$cost · quedan $remaining tokens';
+  }
+
+  @override
+  String prepBudgetLoadError(String error) {
+    return 'No se pudo cargar tu presupuesto de preparación: $error';
   }
 
   @override

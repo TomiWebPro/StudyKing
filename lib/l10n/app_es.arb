@@ -2642,6 +2642,15 @@
       }
     }
   },
+  "queuedAtLabel": "En cola desde {time}",
+  "@queuedAtLabel": {
+    "description": "Label showing when a queued task was created (it has not started yet)",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "endedLabel": "Finalizado: {time}",
   "@endedLabel": {
     "description": "Label showing end time",
@@ -9709,6 +9718,15 @@
         "type": "String"
       },
       "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetLoadError": "No se pudo cargar tu presupuesto de preparación: {error}",
+  "@prepBudgetLoadError": {
+    "description": "Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds",
+    "placeholders": {
+      "error": {
         "type": "String"
       }
     }

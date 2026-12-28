@@ -2091,6 +2091,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'Queued at $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return '结束：$time';
   }
@@ -7410,6 +7415,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String prepBudgetBarDetail(String cost, String remaining) {
     return '$cost · 剩余 $remaining 个 token';
+  }
+
+  @override
+  String prepBudgetLoadError(String error) {
+    return 'Couldn\'t load your preparation budget: $error';
   }
 
   @override

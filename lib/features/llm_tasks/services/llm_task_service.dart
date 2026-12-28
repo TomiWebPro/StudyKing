@@ -25,7 +25,7 @@ class LlmTaskService {
   }
 
   List<LlmTask> getTasksBySession(String sessionId) {
-    return _manager.tasks.where((t) => t.sessionId == sessionId).toList();
+    return _manager.tasks.where((t) => t.teachingSessionId == sessionId).toList();
   }
 
   List<LlmTask> getFilteredTasks({String? feature, LlmTaskStatus? status, String? taskType, String? sessionId}) {
@@ -40,7 +40,7 @@ class LlmTaskService {
       tasks = tasks.where((t) => t.taskType == taskType).toList();
     }
     if (sessionId != null) {
-      tasks = tasks.where((t) => t.sessionId == sessionId).toList();
+      tasks = tasks.where((t) => t.teachingSessionId == sessionId).toList();
     }
     return tasks;
   }
