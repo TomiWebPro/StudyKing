@@ -6370,6 +6370,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get timerOnlyDescription => '计时器模式是安静的专注计时。题目和练习在“练习”标签页中。';
 
   @override
+  String get resumeFocusSessionTitle => 'Resume focus session?';
+
+  @override
+  String get resumeFocusSessionBody =>
+      'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.';
+
+  @override
+  String get dismissSessionKeepTime => 'Dismiss and keep time';
+
+  @override
   String get generateLessonFromContent => '根据这份资料生成课程';
 
   @override

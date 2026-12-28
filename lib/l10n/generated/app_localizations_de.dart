@@ -6692,6 +6692,16 @@ class AppLocalizationsDe extends AppLocalizations {
       'Der Timer misst still deine Fokuszeit. Fragen und Übungen findest du im Tab „Üben“.';
 
   @override
+  String get resumeFocusSessionTitle => 'Resume focus session?';
+
+  @override
+  String get resumeFocusSessionBody =>
+      'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.';
+
+  @override
+  String get dismissSessionKeepTime => 'Dismiss and keep time';
+
+  @override
   String get generateLessonFromContent =>
       'Lektion aus diesem Material erstellen';
 
