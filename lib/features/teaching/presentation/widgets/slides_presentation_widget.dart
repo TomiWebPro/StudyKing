@@ -119,31 +119,31 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
       _currentIndex = index;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_pageController.hasClients) {
-        _pageController.animateToPage(
-          index,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-        );
-      }
+      if (mounted && _pageController.hasClients) _showPage(index);
     });
+  }
+
+  void _showPage(int index) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(index);
+      return;
+    }
+    unawaited(_pageController.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    ));
   }
 
   void _goToNextSlide() {
     if (_currentIndex < widget.blocks.length - 1) {
-      _pageController.nextPage(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
+      _showPage(_currentIndex + 1);
     }
   }
 
   void _goToPreviousSlide() {
     if (_currentIndex > 0) {
-      _pageController.previousPage(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
+      _showPage(_currentIndex - 1);
     }
   }
 
