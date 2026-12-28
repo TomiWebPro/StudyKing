@@ -105,7 +105,7 @@ void main() {
       final restored = SettingsBox.fromJson({});
 
       expect(restored.srMinIntervalDays, 1);
-      expect(restored.srMaxIntervalDays, 365);
+      expect(restored.srMaxIntervalDays, 200);
       expect(restored.srDailyReviewLimit, 0);
       expect(restored.dailyCapMinutes, 0);
       expect(restored.autoBackupIntervalDays, 0);

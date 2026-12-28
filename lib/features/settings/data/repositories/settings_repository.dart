@@ -261,8 +261,13 @@ class SettingsRepository {
     var migrated = false;
     final migratedRawKeys = <String>[];
     legacyKeys.forEach((rawKey, typedKey) {
-      if (map.containsKey(typedKey)) return;
       final value = box.get(rawKey);
+      if (map.containsKey(typedKey)) {
+        // Typed value already in the record wins; the raw key is a stale
+        // shadow and is dropped below (#2773).
+        if (value is num) migratedRawKeys.add(rawKey);
+        return;
+      }
       if (value is num) {
         map[typedKey] =
             typedKey == 'srMinEaseFactor' ? value.toDouble() : value.toInt();
@@ -270,9 +275,9 @@ class SettingsRepository {
         migratedRawKeys.add(rawKey);
       }
     });
-    if (!migrated) return;
+    if (!migrated && migratedRawKeys.isEmpty) return;
     try {
-      await box.put(_settingsKey, map);
+      if (migrated) await box.put(_settingsKey, map);
       // The record is now the single source (#2773): drop migrated raw
       // keys so a stale raw value can never shadow the typed record.
       for (final rawKey in migratedRawKeys) {
@@ -281,7 +286,7 @@ class SettingsRepository {
     } catch (e) {
       // The migrated values are still returned in-memory; the next read
       // retries the persist.
-      _logger.w('Failed to persist migrated raw settings keys', e);
+        _logger.w('Failed to persist migrated raw settings keys', e);
     }
   }
   /// Runs the plaintext-credential migration against [box] so a test can
@@ -649,6 +654,18 @@ class SettingsRepository {
       );
       await _writeSettings(box, legacy);
       await box.delete('llmProvider');
+      // The typed record now owns the legacy raw SR/focus keys (#2773):
+      // drop them so they cannot shadow the record on a later read.
+      for (final rawKey in const [
+        'srMinIntervalDays',
+        'srMaxIntervalDays',
+        'srDailyReviewLimit',
+        'srMinEaseFactor',
+        'dailyCapMinutes',
+        'autoBackupIntervalDays',
+      ]) {
+        if (box.containsKey(rawKey)) await box.delete(rawKey);
+      }
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);

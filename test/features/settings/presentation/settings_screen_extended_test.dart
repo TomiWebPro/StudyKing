@@ -463,7 +463,7 @@ void main() {
     testWidgets('shows default SR max interval label', (tester) async {
       await pumpWithSettings(tester);
 
-      expect(find.text('365 days'), findsOneWidget);
+      expect(find.text('200 days'), findsOneWidget);
     });
 
     testWidgets('shows no limit for daily review by default', (tester) async {

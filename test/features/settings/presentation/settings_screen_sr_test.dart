@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
-import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'settings_screen_test_helpers.dart';
 
 // Adapted to master's closure-wired providers: SR bounds are read live

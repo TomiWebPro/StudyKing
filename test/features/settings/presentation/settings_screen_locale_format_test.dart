@@ -27,7 +27,7 @@ void main() {
       await scrollToWidget(tester, find.text('Intervalo mínimo'));
 
       expect(find.text('1 día'), findsWidgets);
-      expect(find.text('365 días'), findsWidgets);
+      expect(find.text('200 días'), findsWidgets);
       expect(find.text('1 Days'), findsNothing);
     });
 
@@ -53,7 +53,7 @@ void main() {
       await scrollToWidget(tester, find.text('Min interval'));
 
       expect(find.text('1 day'), findsWidgets);
-      expect(find.text('365 days'), findsWidgets);
+      expect(find.text('200 days'), findsWidgets);
     });
 
     testWidgets('es hour picker renders 24h labels', (tester) async {

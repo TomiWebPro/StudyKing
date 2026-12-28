@@ -193,6 +193,7 @@ class _SpyEngine extends SpacedRepetitionEngine {
   int? lastGrade;
   Duration? lastMinInterval;
   Duration? lastMaxInterval;
+  double? lastMinEaseFactor;
 
   @override
   SM2Result scheduleReview({
@@ -202,12 +203,14 @@ class _SpyEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     scheduleCalled = true;
     lastQuestionId = questionId;
     lastGrade = grade;
     lastMinInterval = minInterval;
     lastMaxInterval = maxInterval;
+    lastMinEaseFactor = minEaseFactor;
     return super.scheduleReview(
       questionId: questionId,
       grade: grade,
@@ -215,6 +218,7 @@ class _SpyEngine extends SpacedRepetitionEngine {
       now: now,
       minInterval: minInterval,
       maxInterval: maxInterval,
+      minEaseFactor: minEaseFactor,
     );
   }
 }
@@ -284,7 +288,8 @@ void main() {
       // No settings box is open in this test, so the engine receives the
       // SrConfig defaults; with a box open it receives the stored values.
       expect(spyEngine.lastMinInterval, const Duration(days: 1));
-      expect(spyEngine.lastMaxInterval, const Duration(days: 365));
+      expect(spyEngine.lastMaxInterval, const Duration(days: 200));
+      expect(spyEngine.lastMinEaseFactor, 1.3);
     });
 
     test('returns a failure when the question does not exist', () async {

@@ -315,6 +315,7 @@ class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     return SM2Result(
       nextReview: _kFixedDate,
