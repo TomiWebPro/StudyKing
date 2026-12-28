@@ -689,8 +689,23 @@ void main() {
         // API-key page content scrolls).
         await tester.ensureVisible(expander);
         await tester.pumpAndSettle();
+        void checkDisclosure(bool expanded) {
+          expect(
+            tester.getSemantics(find.text('What is an API key?')),
+            containsSemantics(
+              label: 'What is an API key?',
+              isButton: true,
+              hasTapAction: true,
+              hasExpandedState: true,
+              isExpanded: expanded,
+            ),
+          );
+        }
+
+        checkDisclosure(false);
         await tester.tap(expander);
         await tester.pump();
+        checkDisclosure(true);
         expect(find.byIcon(Icons.expand_less), findsOneWidget);
       },
     );
