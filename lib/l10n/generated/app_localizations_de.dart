@@ -8115,6 +8115,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get restoreBackup => 'Sicherung wiederherstellen';
 
   @override
+  String get noLocalBackupsFound =>
+      'Auf diesem Gerät wurden keine automatischen Sicherungen gefunden.';
+
+  @override
+  String get latestBackupLabel => 'Neueste';
+
+  @override
+  String get browseFiles => 'Dateien durchsuchen';
+
+  @override
   String get reorderTopic => 'Thema verschieben';
 
   @override

@@ -46,6 +46,9 @@ void main() {
       locale: locale,
       openBackupImport: true,
     );
+    final browse = locale.languageCode == 'es' ? 'Explorar archivos' : 'Browse files';
+    await tester.tap(find.text(browse));
+    await tester.pumpAndSettle();
   }
 
   testWidgets('an invalid backup format shows the localized en message', (
