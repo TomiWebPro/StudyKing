@@ -100,8 +100,8 @@ class ThrowingOpenSourceRepository extends SourceRepository {
   final List<String> savedKeys = [];
 
   @override
-  Future<void> openBox(String boxName) async {
-    throw HiveError('simulated open failure for $boxName');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('simulated open failure for $boxName');
   }
 
   @override
