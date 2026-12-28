@@ -140,6 +140,7 @@ class SingleAnswerWidget extends StatelessWidget {
                           child: RichContentRenderer(
                             content: option,
                             textStyle: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: AppWeight.title,
                               color: isIncorrect
                                   ? theme.colorScheme.onErrorContainer
                                   : null,
