@@ -62,6 +62,18 @@ void main() {
       expect(data.easeFactor, SpacedRepetitionEngine.minEaseFactor);
     });
 
+    test('ease factor floors at a caller-supplied minEaseFactor (#2773)', () {
+      const data = QuestionSRData(easeFactor: 1.4);
+      final result = engine.scheduleReview(
+        questionId: 'q1',
+        grade: 3,
+        currentData: data,
+        now: now,
+        minEaseFactor: 2.0,
+      );
+      expect(result.updatedData.easeFactor, 2.0);
+    });
+
     test('correct reviews grow the interval via SM-2 after the second repetition',
         () {
       final first = engine.scheduleReview(
