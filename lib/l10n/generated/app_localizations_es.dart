@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -900,6 +901,40 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea eliminar su cuenta? Esta acción no se puede deshacer y eliminará permanentemente todos sus datos de estudio.';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Eliminación parcial. Ya se eliminó: $deleted. Aún queda: $remaining. Reintente para eliminar el resto.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'No se eliminó nada. Aún queda: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notificaciones';
+
+  @override
+  String get purgeStepStudyData => 'datos de estudio';
+
+  @override
+  String get purgeStepApiKeys => 'claves de API';
+
+  @override
+  String get purgeStepSettings => 'configuración';
+
+  @override
+  String get purgeStepProfile => 'perfil';
+
+  @override
+  String get purgeStepBackupFiles => 'archivos de respaldo';
+
+  @override
+  String get purgeStepStudentIdentity => 'identidad del estudiante';
+
+  @override
+  String get purgeStepStorageKey => 'clave de almacenamiento';
+
+  @override
   String get save => 'Guardar';
 
   @override
@@ -1190,8 +1225,7 @@ class AppLocalizationsEs extends AppLocalizations {
       other:
           'Se recuperaron $count registros; el resto permanece en cuarentena.',
       one: 'Se recuperó 1 registro; el resto permanece en cuarentena.',
-      zero:
-          'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
+      zero: 'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
     );
     return '$_temp0';
   }
@@ -4092,8 +4126,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one:
-          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4790,8 +4823,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one:
-          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4803,8 +4835,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one:
-          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }

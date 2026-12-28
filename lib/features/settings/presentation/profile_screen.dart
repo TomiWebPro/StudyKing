@@ -12,17 +12,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        settingsRepositoryProvider,
+        localeProvider,
+        settingsProvider,
+        notificationServiceProvider;
+
 import '../data/models/settings_update.dart';
+
 import 'package:studyking/core/errors/result.dart' show Result;
-import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
-import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
+import 'package:studyking/core/providers/secure_api_key_provider.dart'
+    show secureApiKeyServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdProvider, studentIdServiceProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart'
+    show dataBackupServiceProvider;
+
 import '../data/models/user_profile_model.dart';
 import 'llm_config_reset.dart';
+
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
 import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/string_extensions.dart';
+
 import 'package:studyking/core/widgets/widgets.dart';
 
 extension _AppLocaleLabel on AppLocale {
@@ -121,7 +135,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (settingsResult.isSuccess && settingsResult.data != null) {
         effectiveNotifications = settingsResult.data!.studyRemindersEnabled;
       } else {
-        _logger.w('Error loading settings for notifications switch: ${settingsResult.error}');
+        _logger.w(
+          'Error loading settings for notifications switch: ${settingsResult.error}',
+        );
         effectiveNotifications = profile?.notificationsEnabled ?? true;
       }
       if (profile != null && mounted) {
@@ -130,9 +146,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         final requestedLanguage = profile.language.normalized.isNotEmpty
             ? profile.language.normalized
             : ref.read(localeProvider).languageCode;
-        final effectiveLanguage = AppLocale.values.any(
-          (l) => l.locale.languageCode == requestedLanguage,
-        )
+        final effectiveLanguage =
+            AppLocale.values.any(
+              (l) => l.locale.languageCode == requestedLanguage,
+            )
             ? requestedLanguage
             : 'en';
         setState(() {
@@ -210,17 +227,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     localeNotifier.state = Locale(value);
     try {
       final repository = ref.read(settingsRepositoryProvider);
-      final fallback = _loadedProfile ?? UserProfile(id: _profileId, name: _nameController.text.trim());
+      final fallback =
+          _loadedProfile ??
+          UserProfile(id: _profileId, name: _nameController.text.trim());
       // Merges onto the profile as stored when the write runs, so a full
       // save that is queued earlier is not overwritten by this snapshot.
-      final result = await repository.updateProfileLanguage(value, fallback: fallback);
+      final result = await repository.updateProfileLanguage(
+        value,
+        fallback: fallback,
+      );
       if (result.isFailure) {
         _logger.w('Error persisting language: ${result.error}');
         localeNotifier.state = Locale(previousLanguage);
         if (!mounted) return;
         setState(() => _language = previousLanguage);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
         );
         return;
       }
@@ -232,7 +256,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (!mounted) return;
       setState(() => _language = previousLanguage);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+        ),
       );
     } finally {
       if (mounted) setState(() => _isSavingLanguage = false);
@@ -261,9 +287,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (_notificationsEnabled != _persistedNotificationsEnabled) {
         final updateResult = await ref
             .read(settingsProvider.notifier)
-            .updateSettings(SettingsUpdate(studyRemindersEnabled: _notificationsEnabled));
+            .updateSettings(
+              SettingsUpdate(studyRemindersEnabled: _notificationsEnabled),
+            );
         if (updateResult.isFailure) {
-          _logger.w('Error saving notifications setting: ${updateResult.error}');
+          _logger.w(
+            'Error saving notifications setting: ${updateResult.error}',
+          );
           if (mounted) {
             showAppSnackBar(
               context,
@@ -281,7 +311,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       // instead of being dropped by a freshly built record. Built
       // explicitly rather than via copyWith because copyWith cannot
       // clear the nullable edited fields (learningGoal/avatarIcon).
-      final base = _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
+      final base =
+          _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
       final trimmedGoal = _learningGoalController.text.trim();
       final profile = UserProfile(
         id: base.id,
@@ -358,7 +389,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     'Icons.work': Icons.work,
   };
 
-  static IconData _iconForKey(String iconKey) => _avatarOptions[iconKey] ?? Icons.person;
+  static IconData _iconForKey(String iconKey) =>
+      _avatarOptions[iconKey] ?? Icons.person;
 
   void _pickAvatar() {
     final l10n = AppLocalizations.of(context)!;
@@ -367,15 +399,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: SingleChildScrollView(
-          padding: ResponsiveUtils.screenPadding(context).copyWith(top: 24, bottom: 24),
+          padding: ResponsiveUtils.screenPadding(context)
+              .copyWith(top: 24, bottom: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 l10n.chooseAvatar,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: AppWeight.emphasis,
-                ),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: AppWeight.emphasis),
               ),
               const SizedBox(height: 24),
               Wrap(
@@ -383,7 +415,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 spacing: _avatarOptionSpacing,
                 runSpacing: _avatarOptionSpacing,
                 children: [
-                  for (final iconKey in _avatarOptions.keys) _buildAvatarChoice(iconKey),
+                  for (final iconKey in _avatarOptions.keys)
+                    _buildAvatarChoice(iconKey),
                 ],
               ),
               const SizedBox(height: 16),
@@ -433,7 +466,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Icon(
                 icon,
                 size: 32,
-                color: isSelected ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+                color: isSelected
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurfaceVariant,
               ),
               if (isSelected)
                 Positioned(
@@ -445,11 +480,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       color: colorScheme.onPrimary,
                       border: Border.all(color: primary, width: 2),
                     ),
-                    child: Icon(
-                      Icons.check,
-                      size: 16,
-                      color: primary,
-                    ),
+                    child: Icon(Icons.check, size: 16, color: primary),
                   ),
                 ),
             ],
@@ -493,7 +524,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     super.dispose();
   }
 
-  IconData _getIconFromAvatar() => _iconForKey(_avatarIconKey ?? 'Icons.person');
+  IconData _getIconFromAvatar() =>
+      _iconForKey(_avatarIconKey ?? 'Icons.person');
 
   @override
   Widget build(BuildContext context) {
@@ -521,7 +553,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
+              Icon(
+                Icons.error_outline,
+                size: 64,
+                color: Theme.of(context).colorScheme.error,
+              ),
               const SizedBox(height: 16),
               Text(
                 l10n.somethingWentWrong,
@@ -532,7 +568,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
                   _errorIsLocalized ? l10n.somethingWentWrong : _error!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -582,7 +620,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     height: 100,
                     decoration: _avatarPlate(
                       24,
-                      Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                      Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.1),
                     ),
                     child: _avatarIconKey != null
                         ? Icon(
@@ -593,7 +632,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         : Icon(
                             Icons.person,
                             size: 50,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                           ),
                   ),
                 ),
@@ -643,9 +684,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   children: [
                     Text(
                       l10n.accountInformation,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: AppWeight.emphasis,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: AppWeight.emphasis),
                     ),
                     const SizedBox(height: 16),
                     Semantics(
@@ -655,9 +695,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         title: Text(l10n.language),
                         subtitle: Text(
                           AppLocale.values
-                              .where((l) => l.locale.languageCode == _language)
-                              .firstOrNull
-                              ?.displayName ?? _language),
+                                  .where(
+                                    (l) => l.locale.languageCode == _language,
+                                  )
+                                  .firstOrNull
+                                  ?.displayName ??
+                              _language,
+                        ),
                         trailing: DropdownButton<String>(
                           // Keep master's #209 sanitized value/items; keep the
                           // PR's #418 persist-immediately handler (the locale
@@ -697,18 +741,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 padding: ResponsiveUtils.cardPadding(context),
                 child: Row(
                   children: [
-                    Icon(Icons.warning, color: Theme.of(context).colorScheme.onErrorContainer),
+                    Icon(
+                      Icons.warning,
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Text(
                         l10n.deleteAccountWarning,
-                         style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
                       ),
                     ),
                     TextButton(
                       onPressed: () => _showDeleteConfirmation(context),
                       style: TextButton.styleFrom(
-                         foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+                        foregroundColor: Theme.of(context)
+                            .colorScheme
+                            .onErrorContainer,
                       ),
                       child: Text(l10n.delete),
                     ),
@@ -745,7 +796,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }) {
     final theme = Theme.of(context);
     final hintStyle = theme.textTheme.bodyLarge?.copyWith(
-      color: theme.inputDecorationTheme.hintStyle?.color ??
+      color:
+          theme.inputDecorationTheme.hintStyle?.color ??
           theme.colorScheme.onSurfaceVariant,
     );
     return Column(
@@ -755,16 +807,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           children: [
             Text(
               label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontWeight: AppWeight.emphasis,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             if (required) ...[
               const SizedBox(width: 4),
-               Semantics(
-                 label: AppLocalizations.of(context)!.requiredField,
-                  child: Text(AppLocalizations.of(context)!.requiredFieldIndicator, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-               ),
+              Semantics(
+                label: AppLocalizations.of(context)!.requiredField,
+                child: Text(
+                  AppLocalizations.of(context)!.requiredFieldIndicator,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
             ],
           ],
         ),
@@ -780,9 +834,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             inputFormatters: inputFormatters,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
-              hint: ExcludeSemantics(
-                child: Text(hintText, style: hintStyle),
-              ),
+              hint: ExcludeSemantics(child: Text(hintText, style: hintStyle)),
               border: const OutlineInputBorder(),
               prefixIcon: Icon(prefixIcon),
             ),
@@ -811,7 +863,76 @@ class _DeleteAccountDialog extends ConsumerStatefulWidget {
 class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
   static final Logger _logger = const Logger('DeleteAccountDialog');
 
+  static const _steps = <String>[
+    'notifications',
+    'studyData',
+    'backupFiles',
+    'apiKeys',
+    'settings',
+    'profile',
+    'studentIdentity',
+    'storageKey',
+  ];
+
   bool _purging = false;
+
+  /// Steps still to run. A retry repeats only what failed: re-running a
+  /// destructive step that already succeeded would be pointless at best.
+  List<String> _pendingSteps = _steps;
+  final List<String> _deletedSteps = <String>[];
+  String? _report;
+
+  Future<Result<void>> _runStep(String step) async {
+    final settings = ref.read(settingsRepositoryProvider);
+    return switch (step) {
+      'notifications' =>
+        await ref.read(notificationServiceProvider).cancelAll(),
+      'studyData' =>
+        await ref.read(dataBackupServiceProvider).clearStudyData(),
+      // The auto-backup generations are a readable copy of the study data,
+      // so they are deleted with it (#3715).
+      'backupFiles' =>
+        await ref.read(dataBackupServiceProvider).purgeBackupFiles(),
+      'apiKeys' => await ref.read(secureApiKeyServiceProvider).clearAll(),
+      'settings' => await settings.clearSettings(),
+      'profile' => await settings.clearProfile(),
+      // The student id must not survive deletion (#1481): keeping it makes a
+      // restored pre-deletion backup look like the current account and get
+      // silently merged.
+      'studentIdentity' => await ref.read(studentIdServiceProvider).reset(),
+      // Last: this closes Hive and deletes its key, so every box-backed
+      // step above must finish first (#1184).
+      _ => await ref.read(dataBackupServiceProvider).clearStorageKey(),
+    };
+  }
+
+  String _stepLabel(AppLocalizations l10n, String step) => switch (step) {
+    'notifications' => l10n.purgeStepNotifications,
+    'studyData' => l10n.purgeStepStudyData,
+    'backupFiles' => l10n.purgeStepBackupFiles,
+    'apiKeys' => l10n.purgeStepApiKeys,
+    'settings' => l10n.purgeStepSettings,
+    'profile' => l10n.purgeStepProfile,
+    'studentIdentity' => l10n.purgeStepStudentIdentity,
+    'storageKey' => l10n.purgeStepStorageKey,
+    _ => step,
+  };
+
+  /// Identity steps and the storage key wait while an earlier step has
+  /// failed: deleting the profile while study data could not be purged would
+  /// orphan the data behind a deleted account (#1816), and the storage key
+  /// closes Hive (#1184).
+  bool _isBlocked(String step, List<String> remaining) {
+    if (step == 'storageKey' || step == 'studentIdentity') {
+      return remaining.isNotEmpty;
+    }
+    if (step == 'profile') {
+      return remaining.any(
+        (failed) => failed != 'profile' && failed != 'storageKey',
+      );
+    }
+    return false;
+  }
 
   Future<void> _purge() async {
     final l10n = AppLocalizations.of(context)!;
@@ -821,65 +942,64 @@ class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
 
     setState(() => _purging = true);
     try {
-      // Match the confirmation copy: purge the same data the sign-out flow
-      // purges (study data, secure API keys, the settings box) plus the
-      // profile, before reporting success.
-      final settingsRepository = ref.read(settingsRepositoryProvider);
-      // The auto-backup file is an unencrypted copy of the profile and study
-      // data, and the settings box cleared below holds the only pointer to
-      // it: remove it first. Best-effort; a failure is logged and must not
-      // abort the rest of the purge.
-      final backupPurge =
-          await ref.read(dataBackupServiceProvider).deleteAutoBackupFile();
-      if (backupPurge.isFailure) {
-        _logger.w(
-          'Delete account purge could not remove the auto-backup file: '
-          '${backupPurge.error}',
-        );
-      }
-      final purgeSteps = <String, Future<Result<void>> Function()>{
-        'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-        // The auto-backup generations are a readable copy of the study
-        // data, so they are deleted with it (#3715).
-        'backup files': () =>
-            ref.read(dataBackupServiceProvider).purgeBackupFiles(),
-        'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-        'settings': settingsRepository.clearSettings,
-        'profile': settingsRepository.clearProfile,
-        // The student id must not survive deletion (#1481): keeping it
-        // makes a restored pre-deletion backup look like the current
-        // account and get silently merged.
-        'student identity': () => ref.read(studentIdServiceProvider).reset(),
-        // Last: this closes Hive and deletes its key, so every
-        // box-backed step above must finish first (#1184).
-        'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
-      };
-      for (final step in purgeSteps.entries) {
-        final result = await step.value();
-        if (result.isFailure) {
-          _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
-          if (!mounted) return;
-          // Keep the dialog open so the user can retry or cancel.
-          showAppSnackBar(
-            context,
-            l10n.somethingWentWrong,
-            kind: AppSnackBarKind.error,
+      if (_pendingSteps.contains('settings')) {
+        // The auto-backup file is an unencrypted copy of the profile and
+        // study data, and the settings box cleared below holds the only
+        // pointer to it: remove it first. Best-effort; a failure is logged
+        // and must not abort the rest of the purge (#2209).
+        final backupPurge =
+            await ref.read(dataBackupServiceProvider).deleteAutoBackupFile();
+        if (backupPurge.isFailure) {
+          _logger.w(
+            'Delete account purge could not remove the auto-backup file: '
+            '${backupPurge.error}',
           );
-          return;
         }
       }
+      final remaining = <String>[];
+      for (final step in _pendingSteps) {
+        if (_isBlocked(step, remaining)) {
+          remaining.add(step);
+          continue;
+        }
+        final result = await _runStep(step);
+        if (!mounted) return;
+        if (result.isFailure) {
+          _logger.w('Delete account purge failed at $step: ${result.error}');
+          remaining.add(step);
+        } else if (!_deletedSteps.contains(step)) {
+          _deletedSteps.add(step);
+        }
+      }
+      _pendingSteps = remaining;
       if (!mounted) return;
+      if (remaining.isNotEmpty) {
+        // Keep the dialog open so the user can retry or cancel.
+        final left = remaining.map((s) => _stepLabel(l10n, s)).join(', ');
+        setState(() {
+          _report = _deletedSteps.isEmpty
+              ? l10n.deleteAccountPurgeFailed(left)
+              : l10n.deleteAccountPurgeIncomplete(
+                  _deletedSteps.map((s) => _stepLabel(l10n, s)).join(', '),
+                  left,
+                );
+        });
+        return;
+      }
       // Drop the cached id so every reader sees the freshly minted one.
       ref.invalidate(studentIdProvider);
-      // Clear cached credentials and account-scoped providers after the purge.
+      // Clear cached credentials and account-scoped providers after the purge
+      // (also invalidates settingsProvider and resets the live LLM config,
+      // #1375/#2639/#1837).
       resetAccountScopedState(
         ref,
-        currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+        currentStudentId:
+            ref.read(studentIdServiceProvider).getStudentId().data ?? '',
       );
-      // The purge just closed Hive and deleted its data key, so no
-      // box-backed screen can work anymore. Replace the whole stack
-      // (dialog included) with the restart-required surface instead
-      // of returning to the Dashboard (#3340).
+      // The purge just closed Hive and deleted its data key, so no box-backed
+      // screen can work anymore. Replace the whole stack (dialog included)
+      // with the restart-required surface instead of returning to the
+      // Dashboard (#3340).
       navigator.pushAndRemoveUntil(
         MaterialPageRoute<void>(
           builder: (_) => const RestartRequiredScreen(),
@@ -897,8 +1017,22 @@ class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
     return PopScope(
       canPop: !_purging,
       child: AlertDialog(
+        scrollable: true,
         title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.deleteAccountConfirmation),
+            if (_report != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _report!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: _purging ? null : () => Navigator.pop(context),

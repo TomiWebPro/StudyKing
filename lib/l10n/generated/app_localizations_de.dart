@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -895,6 +896,40 @@ class AppLocalizationsDe extends AppLocalizations {
       'Möchtest du dein Konto wirklich löschen? Das lässt sich nicht rückgängig machen, und alle deine Lerndaten werden endgültig gelöscht.';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Partially deleted. Already deleted: $deleted. Still present: $remaining. Retry to delete the rest.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'Nothing was deleted. Still present: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notifications';
+
+  @override
+  String get purgeStepStudyData => 'study data';
+
+  @override
+  String get purgeStepApiKeys => 'API keys';
+
+  @override
+  String get purgeStepSettings => 'settings';
+
+  @override
+  String get purgeStepProfile => 'profile';
+
+  @override
+  String get purgeStepBackupFiles => 'backup files';
+
+  @override
+  String get purgeStepStudentIdentity => 'student identity';
+
+  @override
+  String get purgeStepStorageKey => 'storage key';
+
+  @override
   String get save => 'Speichern';
 
   @override
@@ -1169,8 +1204,7 @@ class AppLocalizationsDe extends AppLocalizations {
       locale: localeName,
       other:
           '$count Datensätze wurden sicher in der verschlüsselten Quarantäne aufbewahrt.',
-      one:
-          '1 Datensatz wurde sicher in der verschlüsselten Quarantäne aufbewahrt.',
+      one: '1 Datensatz wurde sicher in der verschlüsselten Quarantäne aufbewahrt.',
     );
     return '$_temp0';
   }
@@ -1188,8 +1222,7 @@ class AppLocalizationsDe extends AppLocalizations {
           '$count Datensätze wurden wiederhergestellt; der Rest bleibt in Quarantäne.',
       one:
           '1 Datensatz wurde wiederhergestellt; der Rest bleibt in Quarantäne.',
-      zero:
-          'Die Datensätze konnten noch nicht wiederhergestellt werden und bleiben in Quarantäne.',
+      zero: 'Die Datensätze konnten noch nicht wiederhergestellt werden und bleiben in Quarantäne.',
     );
     return '$_temp0';
   }
@@ -4756,8 +4789,7 @@ class AppLocalizationsDe extends AppLocalizations {
       locale: localeName,
       other:
           'Du hast $count-mal spät in der Nacht gelernt. Ausruhen gehört zum Lernen dazu!',
-      one:
-          'Du hast einmal spät in der Nacht gelernt. Ausruhen gehört zum Lernen dazu!',
+      one: 'Du hast einmal spät in der Nacht gelernt. Ausruhen gehört zum Lernen dazu!',
     );
     return '$_temp0';
   }
