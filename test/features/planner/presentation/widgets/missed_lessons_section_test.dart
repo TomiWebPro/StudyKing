@@ -12,9 +12,50 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/presentation/widgets/missed_lessons_section.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/services/syllabus_resolver.dart';
+import '../../../../helpers/fakes.dart';
+
+MasteryGraphService _fakeMasteryGraphService() => MasteryGraphService(
+      masteryStateRepo: FakeMasteryStateRepository(),
+      questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+      topicDependencyRepo: FakeTopicDependencyRepository(),
+      questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+    );
+
+SyllabusResolver _fakeSyllabusResolver() => SyllabusResolver(
+      topicRepository: FakeTopicRepository(),
+      masteryRepository: FakeMasteryGraphRepository(),
+      questionRepository: FakeQuestionRepository(),
+    );
 
 class FakePlannerService extends PlannerService {
-  FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+  FakePlannerService()
+      : super(
+          planRepo: FakePlanRepository(),
+          masteryService: _fakeMasteryGraphService(),
+          topicRepository: FakeTopicRepository(),
+          roadmapRepo: FakeRoadmapRepository(),
+          planService: PersonalLearningPlanService(
+            masteryService: _fakeMasteryGraphService(),
+            repository: FakeMasteryGraphRepository(),
+            topicRepository: FakeTopicRepository(),
+            planRepository: FakePlanRepository(),
+            adherenceRepository: FakePlanAdherenceRepository(),
+            roadmapRepository: FakeRoadmapRepository(),
+            questionRepository: FakeQuestionRepository(),
+            syllabusResolver: _fakeSyllabusResolver(),
+          ),
+          sessionRepo: FakeSessionRepository(),
+          pendingActionRepo: FakePendingActionRepository(),
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          syllabusResolver: _fakeSyllabusResolver(),
+          adherenceRepo: FakePlanAdherenceRepository(),
+          planContextRepo: FakePlanContextRepository(),
+          lessonAgentService: null,
+          localeName: 'en',
+        );
 
   /// Lessons the fake reports as missed; a successful dismiss removes one.
   List<Session> missed = [];
