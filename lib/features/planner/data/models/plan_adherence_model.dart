@@ -56,6 +56,7 @@ class PlanAdherenceModel extends HiveObject {
   /// falling back to both.
   Set<AdherenceDimension> get effectiveReportedDimensions =>
       reportedDimensions ?? AdherenceDimension.values.toSet();
+
   /// True when the record was written for a day with no planned workload
   /// (outside the plan's dates, or a rest day). Off-plan records are kept for
   /// audit, but they carry no adherence: they must never contribute to
@@ -96,22 +97,6 @@ class PlanAdherenceModel extends HiveObject {
     this.isOffPlan = false,
   });
 
-  /// Whether this record represents real planned work and may be counted.
-  bool get countsTowardAdherence => !isOffPlan;
-
-  /// Whether this record may feed an adherence average or streak.
-  ///
-  /// [countsTowardAdherence] drops off-plan rows. The pre-#520 scorer also
-  /// rated a day with no planned work as perfectly adhered (1.0), and rows
-  /// written before [isOffPlan] existed cannot be flagged: that 0/0 row
-  /// scored 1.0 is the legacy artifact #2629 inflated averages and streaks
-  /// with. No current writer can produce it - 0/0 is flagged off-plan before
-  /// write - while a 0/0 row carrying a real (low) score stays an evaluated
-  /// day for streak semantics (#351/#1338).
-  bool get countsForAdherenceStats =>
-      countsTowardAdherence &&
-      !(plannedQuestions == 0 && plannedMinutes == 0 && adherenceScore >= 1.0);
-
   Map<String, dynamic> toJson() => {
     'id': id,
     'studentId': studentId,
@@ -127,26 +112,29 @@ class PlanAdherenceModel extends HiveObject {
     'isOffPlan': isOffPlan,
   };
 
-  factory PlanAdherenceModel.fromJson(Map<String, dynamic> json) => PlanAdherenceModel(
-    id: json['id'],
-    studentId: json['studentId'],
-    date: DateTime.parse(json['date']),
-    plannedQuestions: json['plannedQuestions'] ?? 0,
-    actualQuestions: json['actualQuestions'] ?? 0,
-    plannedMinutes: json['plannedMinutes'] ?? 0,
-    actualMinutes: json['actualMinutes'] ?? 0,
-    adherenceScore: (json['adherenceScore'] ?? 0.0).toDouble(),
-    planId: json['planId'],
-    metadata: json['metadata'] != null ? Map<String, dynamic>.from(json['metadata']) : null,
-    reportedDimensions: json['reportedDimensions'] is List
-        ? {
-            for (final name in json['reportedDimensions'] as List)
-              for (final dimension in AdherenceDimension.values)
-                if (dimension.name == name.toString()) dimension,
-          }
-        : null,
-    isOffPlan: json['isOffPlan'] ?? false,
-  );
+  factory PlanAdherenceModel.fromJson(Map<String, dynamic> json) =>
+      PlanAdherenceModel(
+        id: json['id'],
+        studentId: json['studentId'],
+        date: DateTime.parse(json['date']),
+        plannedQuestions: json['plannedQuestions'] ?? 0,
+        actualQuestions: json['actualQuestions'] ?? 0,
+        plannedMinutes: json['plannedMinutes'] ?? 0,
+        actualMinutes: json['actualMinutes'] ?? 0,
+        adherenceScore: (json['adherenceScore'] ?? 0.0).toDouble(),
+        planId: json['planId'],
+        metadata: json['metadata'] != null
+            ? Map<String, dynamic>.from(json['metadata'])
+            : null,
+        reportedDimensions: json['reportedDimensions'] is List
+            ? {
+                for (final name in json['reportedDimensions'] as List)
+                  for (final dimension in AdherenceDimension.values)
+                    if (dimension.name == name.toString()) dimension,
+              }
+            : null,
+        isOffPlan: json['isOffPlan'] ?? false,
+      );
 
   PlanAdherenceModel copyWith({
     String? id,
