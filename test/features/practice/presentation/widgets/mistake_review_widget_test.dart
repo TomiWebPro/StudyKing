@@ -76,7 +76,7 @@ void main() {
 
     await tester.pumpWidget(_buildTestApp(const SizedBox()));
     await tester.pumpAndSettle();
-    MistakeReviewWidget.show(
+    final sheetClosed = MistakeReviewWidget.show(
       tester.element(find.byType(Scaffold)),
       mistakes: [_createMistake(), _createMistake(questionText: '3+3?')],
     );
@@ -85,6 +85,10 @@ void main() {
     expect(tester.takeException(), isNull);
     final title = tester.getRect(find.text('Review Mistakes'));
     expect(title.right, lessThanOrEqualTo(375));
+
+    Navigator.of(tester.element(find.byType(MistakeReviewWidget))).pop();
+    await tester.pumpAndSettle();
+    await sheetClosed;
   });
 
   group('MistakeReviewWidget', () {
