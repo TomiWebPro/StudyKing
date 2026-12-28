@@ -229,6 +229,21 @@ class _FailingInitAdherenceRepo extends PlanAdherenceRepository {
       Result.failure('simulated adherence box open failure');
 }
 
+/// Nudge repository whose first [init] fails and whose later calls succeed,
+/// used to verify a failed attempt is not cached (#659, #315).
+class _FailOnceNudgeRepo extends EngagementNudgeRepository {
+  int initCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (initCalls == 1) {
+      return Result.failure('simulated transient nudge failure');
+    }
+    return Result.success(null);
+  }
+}
+
 /// Adherence repository whose first [init] throws and whose later calls
 /// succeed, used to verify that a failed attempt is cleared and the next
 /// [EngagementScheduler.init] runs the full sequence again (#315).
@@ -1399,12 +1414,12 @@ void main() {
         s.dispose();
       });
 
-      test('a failed nudge box open is reported as an init failure', () async {
-        final s = EngagementScheduler(
+      EngagementScheduler schedulerWithNudge(EngagementNudgeRepository nudge) {
+        return EngagementScheduler(
           tracker: _FakeTracker(),
           masteryService: _FakeMasteryForScheduler(),
           notificationService: _FakeNotificationService(),
-          nudgeRepository: _FailingInitNudgeRepo(),
+          nudgeRepository: nudge,
           adherenceRepository: _FakeAdherenceRepo(),
           sessionRepository: _FakeSessionRepo(),
           config: const EngagementSchedulerConfig(
@@ -1414,12 +1429,33 @@ void main() {
           ),
           l10n: lookupAppLocalizations(const Locale('en')),
         );
+      }
+
+      test('a failed nudge box open is reported as an init failure', () async {
+        final s = schedulerWithNudge(_FailingInitNudgeRepo());
 
         final result = await s.init();
 
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated nudge box open failure'));
         expect(s.isInitialized, isFalse);
+        s.dispose();
+      });
+
+      test('a failed nudge init is not cached and is retried (#659, #315)',
+          () async {
+        final nudge = _FailOnceNudgeRepo();
+        final s = schedulerWithNudge(nudge);
+
+        final first = await s.init();
+        expect(first.isFailure, isTrue);
+        expect(nudge.initCalls, 1);
+        expect(s.isInitialized, isFalse);
+
+        final second = await s.init();
+        expect(second.isSuccess, isTrue);
+        expect(nudge.initCalls, 2);
+        expect(s.isInitialized, isTrue);
         s.dispose();
       });
     });

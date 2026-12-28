@@ -10,13 +10,11 @@ class FlashcardRepository extends Repository<Flashcard> {
   FlashcardRepository() : super(boxName: HiveBoxNames.flashcards);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.flashcards);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize flashcards box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.flashcards);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize flashcards box', result.error);
     }
+    return result;
   }
 
   Future<Result<void>> create(Flashcard flashcard) async {

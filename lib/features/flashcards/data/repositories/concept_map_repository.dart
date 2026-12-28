@@ -10,13 +10,11 @@ class ConceptMapRepository extends Repository<ConceptMap> {
   ConceptMapRepository() : super(boxName: HiveBoxNames.conceptMaps);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.conceptMaps);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize ${HiveBoxNames.conceptMaps} box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.conceptMaps);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize ${HiveBoxNames.conceptMaps} box', result.error);
     }
+    return result;
   }
 
   Future<Result<void>> create(ConceptMap map) async {

@@ -24,9 +24,7 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   static void clearInProcessClaims() => _claimsInProcess.clear();
 
   Future<Result<void>> init() async {
-    final openResult = await Result.capture(() async {
-      await openBox(HiveBoxNames.pendingActions);
-    }, context: 'PendingActionRepository.init');
+    final openResult = await openBox(HiveBoxNames.pendingActions);
     if (openResult.isFailure) return openResult;
     return resetStaleExecutingActions();
   }

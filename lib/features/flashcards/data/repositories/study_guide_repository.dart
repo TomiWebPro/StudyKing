@@ -10,13 +10,11 @@ class StudyGuideRepository extends Repository<StudyGuide> {
   StudyGuideRepository() : super(boxName: HiveBoxNames.studyGuides);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.studyGuides);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize ${HiveBoxNames.studyGuides} box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.studyGuides);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize ${HiveBoxNames.studyGuides} box', result.error);
     }
+    return result;
   }
 
   Future<Result<void>> create(StudyGuide guide) async {

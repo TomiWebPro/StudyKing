@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 
@@ -170,7 +171,8 @@ BadgeModel createTestBadge({
 
 class _UnavailableBadges extends BadgeRepository {
   @override
-  Future<void> openBox(String boxName) async => throw HiveError('unavailable');
+  Future<Result<void>> openBox(String boxName) async =>
+      Result.failure('Failed to open box "$boxName": unavailable');
 }
 
 void main() {

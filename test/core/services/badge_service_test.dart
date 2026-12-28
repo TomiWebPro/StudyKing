@@ -65,7 +65,7 @@ class _FakeBadgeRepository implements BadgeRepository {
   }
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<BadgeModel> box) {}

@@ -39,10 +39,7 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   Future<void> _writeQueue = Future<void>.value();
 
   Future<Result<void>> init() async {
-    final result = await Result.capture(
-      () => openBox(HiveBoxNames.engagementNudges),
-      context: 'EngagementNudgeRepository.init',
-    );
+    final result = await openBox(HiveBoxNames.engagementNudges);
     if (result.isFailure) {
       _logger.w('Failed to initialize engagement nudges box', result.error);
     }

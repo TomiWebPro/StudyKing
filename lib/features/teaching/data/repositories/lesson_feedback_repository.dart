@@ -14,23 +14,22 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
         super(boxName: HiveBoxNames.lessonFeedback);
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.lessonFeedback);
-    }, context: 'LessonFeedbackRepository.init');
+    return openBox(HiveBoxNames.lessonFeedback);
   }
 
   Future<Result<void>> saveFeedback(LessonFeedbackModel feedback) async {
     try {
       if (!isOpen) {
         _logger.w('lessonFeedback box not open; attempting lazy open');
-        final initResult = await init();
-        if (initResult.isFailure) {
+        final openResult = await openBox(HiveBoxNames.lessonFeedback);
+        if (openResult.isFailure) {
           _logger.w(
             'Failed to initialize lessonFeedback box',
-            initResult.error,
+            openResult.error,
           );
           return Result.failure(
-            'Failed to save lesson feedback: ${initResult.error}',
+            'Failed to save lesson feedback: ${openResult.error}',
+            errorKind: openResult.errorKind,
           );
         }
       }

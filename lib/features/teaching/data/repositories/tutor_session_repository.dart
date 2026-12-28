@@ -18,10 +18,7 @@ class TutorSessionRepository extends Repository<TutorSession> {
         super(boxName: HiveBoxNames.tutorSessions);
 
   Future<Result<void>> init() async {
-    final result = await Result.capture(
-      () => openBox(HiveBoxNames.tutorSessions),
-      context: 'TutorSessionRepository.init',
-    );
+    final result = await openBox(HiveBoxNames.tutorSessions);
     if (result.isFailure) {
       _logger.w('Failed to initialize tutor sessions box', result.error);
     }

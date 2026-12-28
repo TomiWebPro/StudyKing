@@ -20,9 +20,7 @@ class QuestionRepository extends Repository<Question>
   static final SerializedWriteQueue _variantWrites = SerializedWriteQueue();
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.questions);
-    }, context: 'QuestionRepository.init');
+    return openBox(HiveBoxNames.questions);
   }
 
   /// Every write goes through here, so a verification can never outlive the
