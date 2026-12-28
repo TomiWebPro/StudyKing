@@ -1390,7 +1390,7 @@ class PersonalLearningPlanService {
       final unresolvedTopics = <PlannedTopic>[];
       final seenTopicIds = <String>{};
       for (final day in plan.dailyPlans) {
-        if (day.isCompleted || !day.date.dateOnly.isBefore(today)) continue;
+        if (!day.date.dateOnly.isBefore(today)) continue;
         for (final topic in day.priorityTopics) {
           if (seenTopicIds.add(topic.topicId)) unresolvedTopics.add(topic);
         }
