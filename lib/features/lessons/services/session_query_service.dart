@@ -63,7 +63,9 @@ class SessionQueryService {
   Future<Result<double>> getCompletionRate(String studentId) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
+    final lessons = lessonsResult.data!
+        .where(SessionRepository.sessionCountsForCompletion)
+        .toList();
     if (lessons.isEmpty) return Result.success(0.0);
     final completed = lessons.where((s) => s.completed).length;
     return Result.success(completed / lessons.length);
@@ -90,7 +92,9 @@ class SessionQueryService {
     final result = await getLessonsForStudent(studentId);
     if (result.isFailure) return Result.failure(result.error);
     final lessons = result.data!;
-    final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
+    final subjectLessons = lessons
+        .where((s) => s.subjectId == subjectId)
+        .where(SessionRepository.sessionCountsForCompletion);
     final completed = subjectLessons.where((s) => s.completed).length;
     final total = subjectLessons.length;
     final remaining = total - completed;
@@ -105,7 +109,8 @@ class SessionQueryService {
     final subjectLessons = <String, List<Session>>{};
 
     for (final lesson in lessons) {
-      if (lesson.subjectId != null) {
+      if (lesson.subjectId != null &&
+          SessionRepository.sessionCountsForCompletion(lesson)) {
         subjectLessons.putIfAbsent(lesson.subjectId!, () => []);
         subjectLessons[lesson.subjectId!]!.add(lesson);
       }
@@ -126,7 +131,9 @@ class SessionQueryService {
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final now = DateTime.now();
     final lessons = lessonsResult.data!
-        .where((s) => !s.startTime.isAfter(now))
+        .where((s) =>
+            !s.startTime.isAfter(now) &&
+            SessionRepository.sessionCountsForCompletion(s))
         .toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
@@ -139,7 +146,7 @@ class SessionQueryService {
     return Result.success(result.data!
         .where((s) =>
             SessionRepository.isLessonSession(s) &&
-            s.status != SessionStatus.cancelled &&
+            SessionRepository.sessionCountsForCompletion(s) &&
             !SessionRepository.sessionActuallyHappened(s) &&
             s.startTime.isAfter(now) && s.endTime == null)
         .toList()

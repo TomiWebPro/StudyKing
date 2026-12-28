@@ -177,6 +177,18 @@ class SessionRepository extends Repository<Session> {
   /// window-credit rules so there is exactly one.
   static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
+  /// Whether [s] counts as a lesson in completion/progress denominators.
+  ///
+  /// Answers a different question than [sessionActuallyHappened]: a lesson
+  /// assigned to the student still counts before it is held (it is
+  /// "remaining"), and a held one counts as completed. A cancelled lesson
+  /// never counts - it cannot complete and cannot remain - even when some
+  /// time was recorded before the cancellation; that time is still credited
+  /// by the study-time folds ([creditedStudyDurationMs]) which is why the two
+  /// predicates must not be conflated (#1692).
+  static bool sessionCountsForCompletion(Session s) =>
+      s.status != SessionStatus.cancelled;
+
   /// Lesson identity is independent of whether the session has started.
   /// A non-tutoring session can still carry explicit lesson links (#1518).
   static bool isLessonSession(Session s) =>
