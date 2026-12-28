@@ -82,25 +82,41 @@ class UsageRecord {
     String modelId = '',
     DateTime? timestamp,
   }) {
-    final pricing =
-        TokenPricingConfig.pricingFor(modelId, timestamp ?? DateTime.now()) ??
-            const TokenPricingConfig();
-    return pricing.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+    // Cached tokens are a subset of the input tokens: bill them at the
+    // cached rate and the rest at the input rate, never twice (#1674).
+    return TokenPricingConfig.costForModel(
+      modelId,
+      timestamp ?? DateTime.now(),
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cachedInputTokens: cachedTokensCost,
+    );
   }
 
-  String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
+  String priceDisplayWithLocale(String localeName) => formatCurrency(
+    totalCost,
+    localeName,
+    minFractionDigits: 4,
+    maxFractionDigits: 4,
+  );
 
   String get tokenDisplay => '($inputTokens in / $outputTokens out)';
 
   /// Cost per token, guarded against zero-token records (0/0 would be NaN).
   double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split('T')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  String formattedTextWithLocale(String localeName) =>
+      '${timestamp.toIso8601String().split('T')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
     timestamp.toIso8601String().split('T')[0],
     priceDisplayWithLocale(l10n.localeName),
-    formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
+    formatDecimal(
+      costPerToken,
+      l10n.localeName,
+      minFractionDigits: 10,
+      maxFractionDigits: 10,
+    ),
   );
 
   @override

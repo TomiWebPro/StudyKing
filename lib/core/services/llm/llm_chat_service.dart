@@ -18,7 +18,6 @@ import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
-import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_provider_profile.dart';
 export 'llm_provider_profile.dart'
     show LlmProvider, LlmProviderProfile, LlmProviderProfileX, LlmWireProtocol;
@@ -2713,6 +2712,7 @@ class LlmService {
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
+    int cachedInputTokens = 0,
     double estimatedCost = 0.0,
     String modelId = '',
   }) {
@@ -2720,8 +2720,13 @@ class LlmService {
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0,
-            modelId: modelId);
+        : TokenPricingConfig.costForModel(
+            modelId,
+            DateTime.now(),
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cachedInputTokens: cachedInputTokens,
+          );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2739,6 +2744,7 @@ class LlmService {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedInputTokens = 0,
     int? tokensUsed,
     String? taskType,
     String? sessionId,
@@ -2749,6 +2755,7 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
       modelId: modelId,
     );
     _usageMeter?.recordUsage(
@@ -2759,6 +2766,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2824,6 +2832,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
       success: false,
@@ -2858,6 +2867,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
@@ -3263,6 +3273,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: _cachedTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3658,6 +3669,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: _cachedTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3796,6 +3808,11 @@ class LlmService {
   static int? _tokenCount(Object? raw) =>
       raw is num && raw.isFinite && raw >= 0 ? raw.toInt() : null;
 
+  /// Cached prompt tokens reported in a provider usage block (a subset of
+  /// the prompt tokens, billed at the cached-input rate, #1674).
+  static int _cachedTokens(Map<String, dynamic>? usage) =>
+      _tokenCount(usage?['cached_tokens']) ?? 0;
+
   /// The transport cache for a call, or null. Agent turns may execute tools
   /// (#2749), and the cache cannot tell a usable grade from a review-only
   /// reply, so evaluations always ask again (#3937).
@@ -3849,6 +3866,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
     );
