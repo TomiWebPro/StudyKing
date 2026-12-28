@@ -1,10 +1,12 @@
 import 'dart:async' show Completer;
 import 'dart:convert';
-import 'dart:io' show File;
+import 'dart:io' show Directory, File;
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:path/path.dart' as p;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_storage_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/topic_title_matcher.dart';
@@ -115,6 +117,12 @@ class ContentPipeline {
   final ContentHashFileReader _contentHashFileReader;
   final String _localeName;
   final String _feature;
+
+  /// Resolves the app-owned directory a picked file is copied into before its
+  /// path is persisted as source content (#2471). Injectable so tests never
+  /// touch path_provider.
+  final Future<Directory> Function() _sourceFilesDirectory;
+
   static final Logger _logger = const Logger('ContentPipeline');
 
   AppLocalizations get _l10n => lookupAppLocalizations(Locale(_localeName));
@@ -139,6 +147,7 @@ class ContentPipeline {
     AsrEngine? asrEngine,
     String feature = 'pdf_ingestion',
     SemanticChunkIndex? semanticIndex,
+    Future<Directory> Function()? sourceFilesDirectory,
   })  : _llmService = llmService,
         _jev = jev,
         _sourceRepository = sourceRepository,
@@ -163,7 +172,12 @@ class ContentPipeline {
         _contentHashFileReader =
             contentHashFileReader ?? const ContentHashFileReader(),
         _localeName = localeName,
-        _feature = feature;
+        _feature = feature,
+        _sourceFilesDirectory =
+            sourceFilesDirectory ?? _defaultSourceFilesDirectory;
+
+  static Future<Directory> _defaultSourceFilesDirectory() async =>
+      Directory(await StorageConfig.sourcesDirectoryPath());
 
   /// Token of the run currently executing, if any (#484). Used to scope
   /// cancellation to the run in flight instead of a flag shared by all runs.
@@ -263,7 +277,11 @@ class ContentPipeline {
     String language = '',
   }) async {
     try {
-      final contentHash = await _computeContentHash(content);
+      // #2471: a picked file arrives as a `file://` cache path on
+      // Android/iOS. Copy it into app-owned storage first so the saved
+      // source never references a path that disappears with the cache.
+      final durableContent = await _durableSourceContent(content);
+      final contentHash = await _computeContentHash(durableContent);
       final duplicatesResult =
           await _findDuplicatesByHash(contentHash, studentId);
       if (duplicatesResult.isFailure) {
@@ -285,7 +303,7 @@ class ContentPipeline {
         id: IdGenerator.generate('src'),
         title: title,
         type: type,
-        content: content,
+        content: durableContent,
         subjectId: subjectId,
         topicId: topicId,
         syllabusId: syllabusId,
@@ -308,6 +326,33 @@ class ContentPipeline {
       _logger.w('Failed to save source', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Returns [content] as a durable value for [Source.content] (#2471).
+  ///
+  /// When [content] is a `file://` URI for a local file, the file is copied
+  /// into the app-owned sources directory and the copy's URI is returned, so
+  /// a saved source keeps working after the picker cache is evicted. Pasted
+  /// text, URLs, and paths already inside the app-owned directory are
+  /// returned unchanged. A missing source file is left as-is (extraction
+  /// reports it explicitly); a copy failure propagates to [processUpload],
+  /// which fails instead of silently persisting a cache path.
+  Future<String> _durableSourceContent(String content) async {
+    if (kIsWeb || !content.startsWith('file://')) return content;
+    final path = content.substring('file://'.length);
+    final file = File(path);
+    if (!await file.exists()) return content;
+    final directory = await _sourceFilesDirectory();
+    if (p.isWithin(directory.path, path)) return content;
+    // Deterministic name from the bytes keeps duplicate detection working:
+    // re-picking the same file maps to the same durable path (and hash).
+    // Streamed digest, never buffering the whole upload (#3402).
+    final digest = (await sha256.bind(file.openRead()).first).toString();
+    final target = File(p.join(directory.path, '$digest${p.extension(path)}'));
+    if (!await target.exists()) {
+      await file.copy(target.path);
+    }
+    return 'file://${target.path}';
   }
 
   /// Hashes the material a source actually represents (#1313).
