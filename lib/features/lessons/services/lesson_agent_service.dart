@@ -11,6 +11,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
+import 'package:studyking/features/lessons/data/lesson_block_decoder.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -208,7 +209,13 @@ class LessonAgentService {
       return Result.failure(result.error ?? 'LLM lesson generation failed');
     }
 
-    final blocks = _parseBlocks(result.data!, subjectId);
+    final blocksResult = _parseBlocks(result.data!, subjectId);
+    if (blocksResult.isFailure) {
+      _logger.w('LLM lesson generation failed: ${blocksResult.error}');
+      return Result.failure(
+          blocksResult.error ?? 'LLM lesson generation failed');
+    }
+    final blocks = blocksResult.data!;
     if (blocks.isEmpty) {
       _logger.w('LLM lesson generation produced no blocks');
       return Result.failure('LLM lesson generation produced no blocks');
@@ -217,7 +224,7 @@ class LessonAgentService {
     return Result.success(blocks);
   }
 
-  List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
+  Result<List<LessonBlock>> _parseBlocks(String llmResponse, String subjectId) {
     // Shared envelope decoder (architect redirect on #2540): unwraps an outer
     // fence without truncating inner ones, and a wrongly shaped wrapper is a
     // failure instead of a silent empty list.
@@ -240,7 +247,7 @@ class LessonAgentService {
           'LLM lesson JSON has an unexpected shape, not using it as text: '
           '${itemsResult.error}',
         );
-        return const <LessonBlock>[];
+        return Result.success(const <LessonBlock>[]);
       }
       _logger.w(
         'Failed to parse LLM lesson blocks, trying text fallback: '
@@ -249,14 +256,14 @@ class LessonAgentService {
       return _parseBlocksFromText(llmResponse, subjectId);
     }
 
-    final blocksResult = LlmJson.mapItems<LessonBlock>(
+    final blocksResult = LessonBlockDecoder.decodeItems(
       itemsResult.data!,
-      context: 'LessonAgentService',
-      parse: (item) => _parseBlock(item, subjectId),
+      subjectId: subjectId,
     );
-    // All items malformed means no blocks: the caller reports generation
-    // failure instead of text-parsing the raw JSON as prose.
-    return blocksResult.data ?? const <LessonBlock>[];
+    // All items malformed is a decoder failure: propagate it so the caller
+    // reports generation failure instead of text-parsing the raw JSON as
+    // prose (or masking the failure as an empty success, §536).
+    return blocksResult;
   }
 
   /// One anchored block-marker match, reused for both detection and
@@ -293,8 +300,9 @@ class LessonAgentService {
     return null;
   }
 
-  List<LessonBlock> _parseBlocksFromText(String text, String subjectId) {
-    final blocks = <LessonBlock>[];
+  Result<List<LessonBlock>> _parseBlocksFromText(
+      String text, String subjectId) {
+    final rawBlocks = <Map<String, dynamic>>[];
     final lines = text.split('\n');
     var order = 0;
     final buffer = StringBuffer();
@@ -308,14 +316,11 @@ class LessonAgentService {
       final content = buffer.toString().trim();
       buffer.clear();
       if (currentType == null || content.isEmpty) return;
-      blocks.add(LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: currentType,
-        content: content,
-        order: order++,
-      ));
+      rawBlocks.add({
+        'type': currentType.name,
+        'content': content,
+        'order': order++,
+      });
     }
 
     // Fence-only lines are markdown delimiters, not content: gluing them to
@@ -340,73 +345,17 @@ class LessonAgentService {
         buffer.writeln(line);
       }
     }
-
     flush();
-    return blocks;
-  }
 
-  /// LLM JSON field types vary (`123` vs `"123"`, `"2"` vs `2`); each field is
-  /// coerced so one badly typed value does not discard the whole block
-  /// (#2540), matching the slide parser's policy (#709).
-  LessonBlock? _parseBlock(dynamic item, String subjectId) {
-    try {
-      if (item is! Map<String, dynamic>) {
-        _logger.w('Skipping malformed lesson block: $item');
-        return null;
-      }
-      final typeStr = _coerceText(item['type']) ?? 'text';
-      final type = LessonBlockType.values.firstWhere(
-        (t) => t.name == typeStr.normalized,
-        orElse: () => LessonBlockType.text,
-      );
-      return LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: type,
-        content: _coerceText(item['content']) ?? '',
-        order: _coerceOrder(item['order']) ?? 0,
-        answerKey: _coerceText(item['answerKey']) ?? '',
-        options: _coerceOptions(item['options']),
-      );
-    } catch (e) {
-      _logger.w('Skipping malformed lesson block', e);
-      return null;
-    }
-  }
-
-  /// Coerces the LLM `options` field into a list of choice labels.
-  ///
-  /// The prompt asks for a JSON array; a bare string is tolerated as a
-  /// single option so a badly typed field does not silently turn a
-  /// multiple-choice quiz into a short-answer one. Anything else means the
-  /// producer declared no options, which the UI treats as authoritative
-  /// (no dash-line guessing).
-  static List<String> _coerceOptions(dynamic value) {
-    if (value is List) {
-      return value
-          .map((option) => option?.toString().trim() ?? '')
-          .where((option) => option.isNotEmpty)
-          .toList();
-    }
-    if (value is String && value.trim().isNotEmpty) {
-      return [value.trim()];
-    }
-    return const [];
-  }
-
-  static String? _coerceText(dynamic value) {
-    if (value == null) return null;
-    return value is String ? value : value.toString();
-  }
-
-  static int? _coerceOrder(dynamic value) {
-    if (value is num) return value.isFinite ? value.toInt() : null;
-    if (value is String) {
-      final parsed = int.tryParse(value) ?? double.tryParse(value);
-      if (parsed is num && parsed.isFinite) return parsed.toInt();
-    }
-    return null;
+    // Both decode paths share the same tolerant field coercion, so a text
+    // block can never carry fields the JSON path would have rejected.
+    final decoded = LessonBlockDecoder.decodeItems(
+      rawBlocks,
+      subjectId: subjectId,
+    );
+    // Propagate a decoder failure (§536) instead of masking it as an
+    // empty success; callers turn an empty success into a failure too.
+    return decoded;
   }
 
   String _buildLessonPrompt(String topicTitle, String localeName) {
@@ -463,7 +412,14 @@ class LessonAgentService {
         return Result.failure(result.error ?? 'LLM lesson generation failed');
       }
 
-      final blocks = _parseBlocks(result.data!, subjectId);
+      final blocksResult = _parseBlocks(result.data!, subjectId);
+      if (blocksResult.isFailure) {
+        _logger.w(
+            'LLM lesson generation from source failed: ${blocksResult.error}');
+        return Result.failure(
+            blocksResult.error ?? 'LLM lesson generation from source failed');
+      }
+      final blocks = blocksResult.data!;
       if (blocks.isEmpty) {
         _logger.w('LLM lesson generation from source produced no blocks');
         return Result.failure('LLM lesson generation produced no blocks');

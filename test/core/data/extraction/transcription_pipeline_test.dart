@@ -288,7 +288,8 @@ void main() {
       final result = outcome.data!;
 
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      // Every endpoint 404s: an outage, not a caption-less video (#1402).
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -342,9 +343,9 @@ void main() {
         rawContent: 'https://www.YouTube.com/watch?v=abc123',
       ));
 
-      // The transcript path converges on youtube_no_transcript; the download
+      // The transcript path ran (and reports the outage); the download
       // path would have returned pipeline_no_handler (no ASR/LLM configured).
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -380,7 +381,7 @@ void main() {
         rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
       ));
 
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -769,14 +770,14 @@ void main() {
       expect(outcome.isSuccess, isTrue);
       final result = outcome.data!;
 
-      // Caption-less video: empty result, no hallucinated LLM transcript.
+      // No captions available: empty result, no hallucinated LLM transcript.
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       // The LLM is never consulted for video URLs.
       expect(chatCalls, 0);
-      // A single extractor pass queries the transcript API twice
-      // (its two endpoint attempts) and never fetches the unused watch
-      // page (#378). A duplicate fallback call would double these counts.
+      // A single extractor pass queries the transcript API twice (its two
+      // endpoint attempts) and never fetches the unused watch page
+      // (#378, #1402). A duplicate fallback call would double these counts.
       final transcriptApiCalls = requestedUris
           .where((uri) => uri.host == 'youtubetranscript.com')
           .length;
@@ -2764,12 +2765,14 @@ void main() {
       );
       final pipeline = TranscriptionPipeline(extractor: extractor);
       // YouTube without transcript is an expected sentinel, not a failure.
+      // Every endpoint 404s here, so under #1402 this is the fetch-failure
+      // sentinel rather than "no captions" — still a successful outcome.
       final outcome = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
       expect(outcome.isSuccess, isTrue);
       expect(outcome.data, isNotNull);
-      expect(outcome.data!.extractionMethod, 'youtube_no_transcript');
+      expect(outcome.data!.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
   });
