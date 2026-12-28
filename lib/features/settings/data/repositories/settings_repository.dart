@@ -34,8 +34,7 @@ class SettingsRepository {
   static const String _settingsKey = 'settings';
 
   static bool _isSecretKey(dynamic key) =>
-      key is String &&
-      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+      SecureApiKeyService.isLegacySecretKey(key);
 
   /// Serializes every write to the settings box (the settings map and the
   /// auxiliary top-level keys) so overlapping read-modify-write calls cannot
@@ -82,6 +81,24 @@ class SettingsRepository {
     final message = 'Corrupt setting "$key": expected $T, got ${raw.runtimeType}';
     _logger.w(message);
     return Result.failure(message);
+  }
+
+  /// A stored [SettingsBox] object means the credential migration has not
+  /// completed yet (e.g. secure storage was unavailable at init). Rewriting
+  /// the settings map would silently drop the API keys embedded in it, so
+  /// writers must refuse until the migration has run (#556). Writers call
+  /// [_retryCredentialMigration] first; the guard only fires when that
+  /// retry still could not convert the record (master's #1839 merge path
+  /// for raw-map records is unaffected).
+  Result<void> _guardUnmigratedLegacyRecord(Box<dynamic> box) {
+    if (box.get(_settingsKey) is SettingsBox) {
+      _logger.w(
+        'Settings are pending legacy credential migration; refusing to '
+        'overwrite',
+      );
+      return Result.failure('Settings are pending legacy credential migration');
+    }
+    return Result.success(null);
   }
 
   Future<Result<void>> init() async {
@@ -198,8 +215,7 @@ class SettingsRepository {
     final stored = box.get(_settingsKey);
     final pending = box.keys.any(_isSecretKey) ||
         (stored is Map && stored.keys.any(_isSecretKey)) ||
-        (stored is SettingsBox &&
-            (stored.apiKey.isNotEmpty || stored.backupApiKey.isNotEmpty));
+        stored is SettingsBox;
     if (!pending) return;
     final retried = await _migrateCredentials(box);
     if (retried.isFailure) {
@@ -306,6 +322,8 @@ class SettingsRepository {
         // settings map; retry it and merge instead of replacing the map, or a
         // provider switch erases every un-migrated key (#1839).
         await _retryCredentialMigration(box);
+        final guard = _guardUnmigratedLegacyRecord(box);
+        if (guard.isFailure) return guard;
         await _writeSettings(
           box,
           currentResult.data!.copyWith(llmProviderName: provider.name),
@@ -535,6 +553,13 @@ class SettingsRepository {
         await _adoptLegacyRawKeys(box, map);
         return Result.success(SettingsBox.fromJson(map));
       }
+      if (stored is SettingsBox) {
+        // A failed credential migration leaves the legacy object in the box
+        // (#556): return its persisted values without rebuilding defaults
+        // over it. The next init()/writer retry re-runs the migration into
+        // secure storage.
+        return Result.success(SettingsBox.fromJson(stored.toJson()));
+      }
 
       final legacy = SettingsBox(
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
@@ -608,6 +633,8 @@ class SettingsRepository {
         if (currentResult.isFailure) return Result.failure(currentResult.error);
 
         await _retryCredentialMigration(box);
+        final guard = _guardUnmigratedLegacyRecord(box);
+        if (guard.isFailure) return guard;
 
         // One mapping for persistence and controller state (#2679): master's
         // explicit copyWith list is fully covered by SettingsUpdate.applyTo,
@@ -760,6 +787,8 @@ class SettingsRepository {
         if (currentResult.isFailure) return Result.failure(currentResult.error);
 
         await _retryCredentialMigration(box);
+        final guard = _guardUnmigratedLegacyRecord(box);
+        if (guard.isFailure) return guard;
 
         final updated = currentResult.data!.copyWith(
           totalSessionCount: sessionCount,
