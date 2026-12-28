@@ -2183,11 +2183,12 @@ void main() {
         containsAll(<String>['physics', 'math']),
       );
 
-      // The follow-up turn must SEE the skipped call in its history.
+      // The follow-up turn must SEE both executed calls in its history
+      // (recorded as tool_call JSON, not raw TOOL_CALL: text).
       final historyText =
           fakeLlm.historyCalls[1].map((m) => m['content']).join('\n');
-      expect(historyText, contains('TOOL_CALL: searchQuestions'));
-      expect(historyText, contains('"topic": "math"'));
+      expect(historyText, contains('"tool_call":"searchQuestions"'));
+      expect(historyText, contains('math'));
     });
 
     test('runStream: second call is executed and never leaks',
@@ -2213,7 +2214,8 @@ void main() {
 
       final historyText =
           fakeLlm.historyCalls[1].map((m) => m['content']).join('\n');
-      expect(historyText, contains('"topic": "math"'),
+      expect(historyText, contains('"tool_call":"searchQuestions"'));
+      expect(historyText, contains('math'),
           reason: 'the second call must reach the model as a tool result, '
               'not be discarded');
     });
