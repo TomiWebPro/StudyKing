@@ -28,6 +28,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
+import '../../../core/utils/plan_text.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/time_utils.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -965,10 +966,10 @@ class PlannerService {
 
         milestones.add(MilestoneModel(
           id: const Uuid().v4(),
-          title: l10n.weekNumber(i + 1),
+          title: PlanText.weekNumber(i + 1),
           description: subjectId != null
-              ? l10n.syllabusTopics(milestoneTopics.length)
-              : l10n.milestoneForWeek(i + 1),
+              ? PlanText.syllabusTopics(milestoneTopics.length)
+              : PlanText.milestoneForWeek(i + 1),
           deadline: addCalendarDays(
             now,
             ((i + 1) * days / numMilestones).round(),
@@ -976,7 +977,7 @@ class PlannerService {
           order: i + 1,
           topicsCovered: milestoneTopics,
           assessmentCriteria: subjectId != null
-              ? [l10n.masteryRequirement]
+              ? [PlanText.masteryRequirement()]
               : [],
         ));
       }
@@ -1121,15 +1122,15 @@ class PlannerService {
       );
       milestones.add(MilestoneModel(
         id: previous?.id ?? const Uuid().v4(),
-        title: l10n.weekNumber(i + 1),
+        title: PlanText.weekNumber(i + 1),
         description: subjectId != null
-            ? l10n.syllabusTopics(milestoneTopics.length)
-            : l10n.milestoneForWeek(i + 1),
+            ? PlanText.syllabusTopics(milestoneTopics.length)
+            : PlanText.milestoneForWeek(i + 1),
         deadline: addCalendarDays(now, ((i + 1) * days / count).round()),
         order: i + 1,
         topicsCovered: milestoneTopics,
         assessmentCriteria: previous?.assessmentCriteria ??
-            (subjectId != null ? [l10n.masteryRequirement] : const <String>[]),
+            (subjectId != null ? [PlanText.masteryRequirement()] : const <String>[]),
         isCompleted: previous?.isCompleted ?? false,
         progress: previous?.progress ?? 0.0,
       ));
@@ -3213,7 +3214,7 @@ class PlannerService {
   /// mutating anything.
   Future<Result<bool>> markRestDay(
     DateTime date, {
-    required AppLocalizations l10n,
+    AppLocalizations? l10n,
     List<String>? confirmedLessonIds,
   }) async {
     try {
@@ -3297,7 +3298,7 @@ class PlannerService {
         return Result.success(false);
       }
 
-      final restFocus = l10n.planFocusRestAndReview;
+      final restFocus = PlanText.planFocusRestAndReview();
       final updatedPlans = freshPlan.dailyPlans.map((d) {
         if (d.date.dateOnly == target) {
           return d.copyWith(

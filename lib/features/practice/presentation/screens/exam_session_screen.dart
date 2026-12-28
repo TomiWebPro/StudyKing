@@ -1356,7 +1356,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: (_easyCount + _mediumCount + _hardCount) > _questionCount
                   ? Theme.of(context).colorScheme.error
-                  : Theme.of(context).colorScheme.onSurfaceVariant),
+                  : Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: AppWeight.medium),
         ),
         if (_easyCount + _mediumCount + _hardCount == 0)
           Padding(
@@ -1457,6 +1458,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
               child: Text(
                 formatDecimal(c.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, fontWeight: AppWeight.title),
               ),
             ),
             selected: _questionCount == c,
