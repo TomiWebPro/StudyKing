@@ -5,6 +5,15 @@ import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Renders a whole-number count with the locale's grouping/decimal
+/// separators (e.g. `1.234` in `es`) instead of raw `$int` interpolation.
+String _count(int value, AppLocalizations l10n) => formatDecimal(
+  value.toDouble(),
+  l10n.localeName,
+  minFractionDigits: 0,
+  maxFractionDigits: 0,
+);
+
 class PracticePerformanceCard extends StatelessWidget {
   final FocusSession session;
   final bool compact;
@@ -69,7 +78,7 @@ class PracticePerformanceCard extends StatelessWidget {
                   Expanded(
                     child: ChartLegendEntry.compact(
                       label:
-                          '${tp.correct}/${tp.total} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+                          '${_count(tp.correct, l10n)}/${_count(tp.total, l10n)} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
                       color: color,
                     ),
                   ),
@@ -120,7 +129,7 @@ class PracticePerformanceCard extends StatelessWidget {
         Expanded(
           child: _miniMetric(context,
             icon: Icons.quiz_outlined,
-            value: '${session.questionsAnswered}',
+            value: _count(session.questionsAnswered, l10n),
             label: l10n.questionsLabel,
             color: cs.secondary,
           ),
@@ -129,7 +138,7 @@ class PracticePerformanceCard extends StatelessWidget {
         Expanded(
           child: _miniMetric(context,
             icon: Icons.check_circle_outline,
-            value: '${session.correctAnswers}/${session.questionsAnswered}',
+            value: '${_count(session.correctAnswers, l10n)}/${_count(session.questionsAnswered, l10n)}',
             label: l10n.correct,
             color: accuracyPercent >= 80 ? cs.primary : cs.error,
           ),
@@ -159,7 +168,7 @@ class PracticePerformanceCard extends StatelessWidget {
               constraints: BoxConstraints(minWidth: narrow ? (constraints.maxWidth - 12) / 2 : 140),
               child: MetricCard(
                 icon: Icons.quiz_outlined,
-                value: '${session.questionsAnswered}',
+                value: _count(session.questionsAnswered, l10n),
                 label: l10n.questionsLabel,
                 accent: cs.secondary,
               ),
@@ -168,7 +177,7 @@ class PracticePerformanceCard extends StatelessWidget {
               constraints: BoxConstraints(minWidth: narrow ? (constraints.maxWidth - 12) / 2 : 140),
               child: MetricCard(
                 icon: Icons.check_circle_outline,
-                value: '${session.correctAnswers}/${session.questionsAnswered}',
+                value: '${_count(session.correctAnswers, l10n)}/${_count(session.questionsAnswered, l10n)}',
                 label: l10n.correct,
                 accent: accuracyPercent >= 80 ? cs.primary : cs.error,
               ),
