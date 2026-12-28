@@ -8133,6 +8133,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
+  String get notificationActionOpen => 'Open';
+
+  @override
   String get failedToLoadQuestions => 'Could not load questions.';
 
   @override

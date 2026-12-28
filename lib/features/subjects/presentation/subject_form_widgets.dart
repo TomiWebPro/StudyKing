@@ -248,7 +248,7 @@ class SubjectColorSelector extends StatelessWidget {
                             color: Theme.of(context).colorScheme.onSurface,
                             fontWeight: isSelected
                                 ? AppWeight.emphasis
-                                : AppWeight.regular,
+                                : AppWeight.medium,
                           ),
                         ),
                       ],

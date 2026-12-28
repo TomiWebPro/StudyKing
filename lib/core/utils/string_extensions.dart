@@ -1,5 +1,19 @@
+import 'package:characters/characters.dart';
+
 extension StringExtension on String {
   String get normalized => trim().toLowerCase();
+
+  /// Truncates to at most [maxLength] grapheme clusters, appending [suffix]
+  /// only when something was cut.
+  ///
+  /// Unlike [String.substring] this never splits a UTF-16 surrogate pair, an
+  /// emoji ZWJ sequence, a flag or a letter plus its combining marks, so the
+  /// shortened text cannot turn into mojibake (#318).
+  String truncateGraphemes(int maxLength, {String suffix = '...'}) {
+    final clusters = characters;
+    if (clusters.length <= maxLength) return this;
+    return '${clusters.take(maxLength)}$suffix';
+  }
 
   /// Search only. Fold common Latin accents, including decomposed input,
   /// without changing identifiers, stored text or answer comparisons.
