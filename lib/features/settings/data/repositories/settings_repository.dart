@@ -254,25 +254,41 @@ class SettingsRepository {
       'srMinIntervalDays': 'srMinIntervalDays',
       'srMaxIntervalDays': 'srMaxIntervalDays',
       'srDailyReviewLimit': 'srDailyReviewLimit',
+      'srMinEaseFactor': 'srMinEaseFactor',
       'dailyCapMinutes': 'dailyCapMinutes',
       'autoBackupIntervalDays': 'autoBackupIntervalDays',
     };
     var migrated = false;
+    final migratedRawKeys = <String>[];
     legacyKeys.forEach((rawKey, typedKey) {
-      if (map.containsKey(typedKey)) return;
       final value = box.get(rawKey);
+      if (map.containsKey(typedKey)) {
+        // Typed value already in the record wins; an SR raw key is a stale
+        // shadow and is dropped below (#2773). Non-SR auxiliary keys
+        // (dailyCapMinutes, autoBackupIntervalDays) stay readable through
+        // readAuxiliaryValue, so they are left in place.
+        if (value is num && rawKey.startsWith('sr')) migratedRawKeys.add(rawKey);
+        return;
+      }
       if (value is num) {
-        map[typedKey] = value.toInt();
+        map[typedKey] =
+            typedKey == 'srMinEaseFactor' ? value.toDouble() : value.toInt();
         migrated = true;
+        if (rawKey.startsWith('sr')) migratedRawKeys.add(rawKey);
       }
     });
-    if (!migrated) return;
+    if (!migrated && migratedRawKeys.isEmpty) return;
     try {
-      await box.put(_settingsKey, map);
+      if (migrated) await box.put(_settingsKey, map);
+      // The record is now the single source (#2773): drop migrated raw
+      // keys so a stale raw value can never shadow the typed record.
+      for (final rawKey in migratedRawKeys) {
+        await box.delete(rawKey);
+      }
     } catch (e) {
       // The migrated values are still returned in-memory; the next read
       // retries the persist.
-      _logger.w('Failed to persist migrated raw settings keys', e);
+        _logger.w('Failed to persist migrated raw settings keys', e);
     }
   }
   /// Runs the plaintext-credential migration against [box] so a test can
@@ -632,12 +648,25 @@ class SettingsRepository {
             SrConfig.defaultMaxIntervalDays,
         srDailyReviewLimit: (box.get('srDailyReviewLimit') as num?)?.toInt() ??
             SrConfig.defaultDailyReviewLimit,
+        srMinEaseFactor: (box.get('srMinEaseFactor') as num?)?.toDouble() ??
+            SrConfig.defaultMinEaseFactor,
         dailyCapMinutes: (box.get('dailyCapMinutes') as num?)?.toInt() ?? 0,
         autoBackupIntervalDays:
             (box.get('autoBackupIntervalDays') as num?)?.toInt() ?? 0,
       );
       await _writeSettings(box, legacy);
       await box.delete('llmProvider');
+      // The typed record now owns the legacy raw SR keys (#2773): drop
+      // them so they cannot shadow the record on a later read. Non-SR
+      // auxiliary keys stay readable through readAuxiliaryValue.
+      for (final rawKey in const [
+        'srMinIntervalDays',
+        'srMaxIntervalDays',
+        'srDailyReviewLimit',
+        'srMinEaseFactor',
+      ]) {
+        if (box.containsKey(rawKey)) await box.delete(rawKey);
+      }
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);

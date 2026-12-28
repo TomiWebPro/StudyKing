@@ -168,6 +168,12 @@ class SettingsBox {
   @HiveField(40)
   late int autoBackupIntervalDays;
 
+  /// Configurable SM-2 ease-factor floor (#2773). Id 41: ids 36-40 are
+  /// taken on current master (SR intervals/daily limit, daily cap,
+  /// auto-backup), so the PR's original 39 could not be reused.
+  @HiveField(41)
+  late double srMinEaseFactor;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -210,6 +216,7 @@ class SettingsBox {
     this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
     this.dailyCapMinutes = 0,
     this.autoBackupIntervalDays = 0,
+    this.srMinEaseFactor = SrConfig.defaultMinEaseFactor,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -370,6 +377,7 @@ class SettingsBox {
       'srDailyReviewLimit': srDailyReviewLimit,
       'dailyCapMinutes': dailyCapMinutes,
       'autoBackupIntervalDays': autoBackupIntervalDays,
+      'srMinEaseFactor': srMinEaseFactor,
     };
   }
 
@@ -486,6 +494,8 @@ class SettingsBox {
       dailyCapMinutes: (json['dailyCapMinutes'] as num?)?.toInt() ?? 0,
       autoBackupIntervalDays:
           (json['autoBackupIntervalDays'] as num?)?.toInt() ?? 0,
+      srMinEaseFactor: (json['srMinEaseFactor'] as num?)?.toDouble() ??
+          SrConfig.defaultMinEaseFactor,
     );
   }
 
@@ -555,6 +565,7 @@ class SettingsBox {
     take<int>(38, 'srDailyReviewLimit', (v) => decoded.srDailyReviewLimit = v);
     take<int>(39, 'dailyCapMinutes', (v) => decoded.dailyCapMinutes = v);
     take<int>(40, 'autoBackupIntervalDays', (v) => decoded.autoBackupIntervalDays = v);
+    take<double>(41, 'srMinEaseFactor', (v) => decoded.srMinEaseFactor = v);
 
     if (problems.isNotEmpty) {
       return Result.failure('SettingsBox.fromLegacyFields: ${problems.join('; ')}');
@@ -604,6 +615,7 @@ class SettingsBox {
     int? srDailyReviewLimit,
     int? dailyCapMinutes,
     int? autoBackupIntervalDays,
+    double? srMinEaseFactor,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -649,6 +661,7 @@ class SettingsBox {
       dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
       autoBackupIntervalDays:
           autoBackupIntervalDays ?? this.autoBackupIntervalDays,
+      srMinEaseFactor: srMinEaseFactor ?? this.srMinEaseFactor,
     );
   }
 

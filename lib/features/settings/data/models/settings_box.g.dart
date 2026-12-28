@@ -58,13 +58,14 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       srDailyReviewLimit: fields[38] as int? ?? SrConfig.defaultDailyReviewLimit,
       dailyCapMinutes: fields[39] as int? ?? 0,
       autoBackupIntervalDays: fields[40] as int? ?? 0,
+      srMinEaseFactor: fields[41] as double? ?? SrConfig.defaultMinEaseFactor,
     );
   }
 
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(39)
+      ..writeByte(40)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
@@ -142,7 +143,9 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       ..writeByte(39)
       ..write(obj.dailyCapMinutes)
       ..writeByte(40)
-      ..write(obj.autoBackupIntervalDays);
+      ..write(obj.autoBackupIntervalDays)
+      ..writeByte(41)
+      ..write(obj.srMinEaseFactor);
   }
 
   @override

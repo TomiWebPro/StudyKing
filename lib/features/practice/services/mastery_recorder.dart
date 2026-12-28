@@ -86,6 +86,7 @@ class MasteryRecorder {
   final StudentIdService? _studentIdService;
   final int Function() _minIntervalDays;
   final int Function() _maxIntervalDays;
+  final double Function() _minEaseFactor;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -96,11 +97,14 @@ class MasteryRecorder {
     StudentIdService? studentIdService,
     int Function()? minIntervalDays,
     int Function()? maxIntervalDays,
+    double Function()? minEaseFactor,
   })  : _masteryGraphService = masteryGraphService,
         _minIntervalDays =
             minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
         _maxIntervalDays =
             maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
+        _minEaseFactor =
+            minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor),
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
@@ -346,6 +350,7 @@ class MasteryRecorder {
         now: now,
         minInterval: Duration(days: _minIntervalDays()),
         maxInterval: Duration(days: _maxIntervalDays()),
+        minEaseFactor: _minEaseFactor(),
       );
     } catch (e, stackTrace) {
       _logger.w(

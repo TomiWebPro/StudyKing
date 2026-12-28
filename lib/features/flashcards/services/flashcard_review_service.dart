@@ -16,6 +16,7 @@ class FlashcardReviewService {
   final int Function() _dailyReviewLimit;
   final int Function() _minIntervalDays;
   final int Function() _maxIntervalDays;
+  final double Function() _minEaseFactor;
 
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
@@ -23,6 +24,7 @@ class FlashcardReviewService {
     int Function()? dailyReviewLimit,
     int Function()? minIntervalDays,
     int Function()? maxIntervalDays,
+    double Function()? minEaseFactor,
   }) : _flashcardRepository = flashcardRepository,
        _srEngine = srEngine ?? SpacedRepetitionEngine(),
        _dailyReviewLimit =
@@ -30,7 +32,9 @@ class FlashcardReviewService {
        _minIntervalDays =
            minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
        _maxIntervalDays =
-           maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays);
+           maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
+       _minEaseFactor =
+           minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor);
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
@@ -102,6 +106,7 @@ class FlashcardReviewService {
         currentData: srData,
         minInterval: Duration(days: _minIntervalDays()),
         maxInterval: Duration(days: _maxIntervalDays()),
+        minEaseFactor: _minEaseFactor(),
       );
 
       final updated = flashcard.copyWith(

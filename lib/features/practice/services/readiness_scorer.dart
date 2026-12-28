@@ -182,12 +182,6 @@ class ReadinessScorer {
             errorKind: topicResult.errorKind,
           );
         }
-        if (topicResult.data != null) {
-          _topicMasteryMap = {
-            for (final state in topicResult.data!) state.topicId: state,
-          };
-        }
-
         final questionResult =
             await masteryService.getAllQuestionMastery(studentId);
         if (questionResult.isFailure) {
@@ -195,6 +189,13 @@ class ReadinessScorer {
             questionResult.error ?? 'Failed to load question mastery',
             errorKind: questionResult.errorKind,
           );
+        }
+        // Swap both maps only once the whole snapshot loaded, so a reload
+        // that fails halfway still serves one consistent snapshot (#2774).
+        if (topicResult.data != null) {
+          _topicMasteryMap = {
+            for (final state in topicResult.data!) state.topicId: state,
+          };
         }
         if (questionResult.data != null) {
           _questionMasteryMap = {
@@ -230,6 +231,7 @@ class ReadinessScorer {
   Future<Result<List<ScoredQuestion>>> scoreQuestions(
     List<Question> questions,
   ) async {
+    if (questions.isEmpty) return Result.success(const []);
     final loadResult = await _ensureDataLoaded();
     if (loadResult.isFailure) {
       return Result.failure(
@@ -237,7 +239,6 @@ class ReadinessScorer {
         errorKind: loadResult.errorKind,
       );
     }
-    if (questions.isEmpty) return Result.success([]);
 
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = _wrongQuestionIds;

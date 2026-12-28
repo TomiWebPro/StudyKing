@@ -21,10 +21,20 @@ class SrConfig {
   static const int defaultMinIntervalDays = 1;
 
   /// Default maximum interval in days (clamped by settings).
-  static const int defaultMaxIntervalDays = 365;
+  /// Matches the engine's long-standing 200-day cap so the settings
+  /// default and the scheduling default cannot drift apart (#2773).
+  static const int defaultMaxIntervalDays = 200;
 
   /// Default daily review limit (0 = unlimited).
   static const int defaultDailyReviewLimit = 0;
+
+  /// [defaultMinIntervalDays] as a [Duration], for const defaults.
+  static const Duration defaultMinInterval =
+      Duration(days: defaultMinIntervalDays);
+
+  /// [defaultMaxIntervalDays] as a [Duration], for const defaults.
+  static const Duration defaultMaxInterval =
+      Duration(days: defaultMaxIntervalDays);
 
   /// Hive settings box keys for SR configuration.
   static const String keyMinIntervalDays = 'srMinIntervalDays';

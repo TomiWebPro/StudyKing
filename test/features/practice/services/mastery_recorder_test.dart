@@ -77,6 +77,7 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
   String? lastQuestionId;
   Duration? lastMinInterval;
   Duration? lastMaxInterval;
+  double? lastMinEaseFactor;
 
   @override
   SM2Result scheduleReview({
@@ -86,11 +87,13 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     scheduleReviewCallCount++;
     lastQuestionId = questionId;
     lastMinInterval = minInterval;
     lastMaxInterval = maxInterval;
+    lastMinEaseFactor = minEaseFactor;
     return SM2Result(
       nextReview: DateTime.now().add(const Duration(days: 1)),
       updatedData: QuestionSRData(
@@ -1766,6 +1769,7 @@ class _FakeSrEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     scheduleReviewCallCount++;
     final reviewTime = now ?? DateTime.now();

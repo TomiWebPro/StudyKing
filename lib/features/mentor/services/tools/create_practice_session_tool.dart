@@ -319,10 +319,11 @@ class CreatePracticeSessionTool extends AgentTool {
 
     final scoredResult = await _scorer.scoreQuestions(weakQuestions);
     if (scoredResult.isFailure) {
-      _logger.w('Failed to score weak-area questions', scoredResult.error);
+      _logger.w('Readiness scoring failed (weak-area)', scoredResult.error);
       return {
         'success': false,
-        'error': scoredResult.error ?? 'Failed to score questions',
+        'error':
+            'Could not load mastery data to order weak-area questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
@@ -382,10 +383,11 @@ class CreatePracticeSessionTool extends AgentTool {
 
     final scoredResult = await _scorer.scoreQuestions(topicQuestions);
     if (scoredResult.isFailure) {
-      _logger.w('Failed to score topic questions', scoredResult.error);
+      _logger.w('Readiness scoring failed (topic)', scoredResult.error);
       return {
         'success': false,
-        'error': scoredResult.error ?? 'Failed to score questions',
+        'error':
+            'Could not load mastery data to order topic questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
@@ -459,10 +461,11 @@ class CreatePracticeSessionTool extends AgentTool {
 
     final scoredResult = await _scorer.scoreQuestions(atRiskQuestions);
     if (scoredResult.isFailure) {
-      _logger.w('Failed to score at-risk questions', scoredResult.error);
+      _logger.w('Readiness scoring failed (at-risk)', scoredResult.error);
       return {
         'success': false,
-        'error': scoredResult.error ?? 'Failed to score questions',
+        'error':
+            'Could not load mastery data to order at-risk questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
