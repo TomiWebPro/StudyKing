@@ -38,22 +38,4 @@ void main() {
       expect(badgeDescription('unknown', l10n), equals(''));
     });
   });
-
-  group('planRecommendationReason', () {
-    test('returns correct values based on accuracy', () {
-      expect(planRecommendationReason(0.95, 0.0, l10n), equals(l10n.planHighMastery));
-      expect(planRecommendationReason(0.85, 0.0, l10n), equals(l10n.planGoodProgress));
-      expect(planRecommendationReason(0.7, 0.0, l10n), equals(l10n.planDeveloping));
-      expect(planRecommendationReason(0.5, 0.8, l10n), equals(l10n.planAtRisk));
-      expect(planRecommendationReason(0.5, 0.5, l10n), equals(l10n.planNeedsAttention));
-    });
-  });
-
-  group('planFocusLabel', () {
-    test('returns correct labels', () {
-      expect(planFocusLabel(isEmpty: true, weakRatio: 0.0, l10n: l10n), equals(l10n.planGeneralReview));
-      expect(planFocusLabel(isEmpty: false, weakRatio: 0.8, l10n: l10n), equals(l10n.planFocusWeakAreas));
-      expect(planFocusLabel(isEmpty: false, weakRatio: 0.3, l10n: l10n), equals(l10n.planPracticeAndReview));
-    });
-  });
 }

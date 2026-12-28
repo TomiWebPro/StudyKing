@@ -834,6 +834,34 @@ void main() {
         expect(result.data, contains('Learn Algebra'));
       });
 
+      test('resolves persisted milestone text before building mentor context', () async {
+        final planner = _FakePlannerService();
+        planner.setRoadmaps([
+          RoadmapModel(
+            id: 'rm-locale',
+            studentId: 'test-student',
+            goal: 'Algebra',
+            createdAt: DateTime.now(),
+            status: 'active',
+            milestones: [
+              MilestoneModel(
+                id: 'm-locale',
+                title: '@plan:weekNumber:1',
+                deadline: DateTime.now().add(const Duration(days: 7)),
+                isCompleted: false,
+              ),
+            ],
+          ),
+        ]);
+        final result = await _createBuilder(
+          plannerService: planner,
+          localeName: 'es',
+        ).buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Semana 1'));
+        expect(result.data, isNot(contains('@plan:')));
+      });
+
       test('includes pending actions when present', () async {
         final planner = _FakePlannerService();
         planner.setPendingActions([

@@ -2150,6 +2150,7 @@
   "noLocalBackupsFound": "此设备上没有找到自动备份。",
   "latestBackupLabel": "最新",
   "browseFiles": "浏览文件",
+  "notificationActionOpen": "打开",
   "toolScheduleRestDayResultWithLessons": "已将 {date} 设为休息日；已取消 {count} 节课程。",
   "toolScheduleRestDayLessonsUnreadable": "无法检查当天预订的课程，因此未进行任何更改。",
   "pipelineErrorQuestionGenerationWithoutTopic": "{count} 个生成的问题在保存时没有主题；这些问题不会更新主题掌握度。"
