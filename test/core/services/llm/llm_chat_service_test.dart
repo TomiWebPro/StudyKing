@@ -2777,7 +2777,7 @@ void main() {
       });
 
       group('subscription cancellation (#1414)', () {
-        Future<void> expectConsumerCancelMeters({
+        Future<LlmUsageMeter> expectConsumerCancelMeters({
           required LlmProvider provider,
           required String firstLine,
         }) async {
@@ -2828,10 +2828,12 @@ void main() {
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
           expect(client.streamCancelled, isTrue);
+          return usageMeter;
         }
 
-        test('OpenRouter stream cancelled by the consumer is metered once', () {
-          return expectConsumerCancelMeters(
+        test('OpenRouter stream cancelled by the consumer is metered once',
+            () async {
+          final meter = await expectConsumerCancelMeters(
             provider: LlmProvider.openRouter,
             firstLine:
                 'data: ${jsonEncode({
@@ -2842,10 +2844,16 @@ void main() {
                   ],
                 })}\n',
           );
+          expect(meter.getRecords(), hasLength(1),
+              reason: 'consumer cancellation meters partial output once');
+          expect(meter.getRecords().first.feature, 'cancel-by-consumer');
+          expect(meter.getRecords().first.success, isFalse);
+          expect(meter.getRecords().first.outputTokens, greaterThan(0));
         });
 
-        test('Ollama stream cancelled by the consumer is metered once', () {
-          return expectConsumerCancelMeters(
+        test('Ollama stream cancelled by the consumer is metered once',
+            () async {
+          final meter = await expectConsumerCancelMeters(
             provider: LlmProvider.ollama,
             firstLine:
                 '${jsonEncode({
@@ -2853,10 +2861,16 @@ void main() {
                   "done": false,
                 })}\n',
           );
+          expect(meter.getRecords(), hasLength(1),
+              reason: 'consumer cancellation meters partial output once');
+          expect(meter.getRecords().first.feature, 'cancel-by-consumer');
+          expect(meter.getRecords().first.success, isFalse);
+          expect(meter.getRecords().first.outputTokens, greaterThan(0));
         });
 
-        test('OpenAI stream cancelled by the consumer is metered once', () {
-          return expectConsumerCancelMeters(
+        test('OpenAI stream cancelled by the consumer is metered once',
+            () async {
+          final meter = await expectConsumerCancelMeters(
             provider: LlmProvider.openAI,
             firstLine:
                 'data: ${jsonEncode({
@@ -2867,6 +2881,11 @@ void main() {
                   ],
                 })}\n',
           );
+          expect(meter.getRecords(), hasLength(1),
+              reason: 'consumer cancellation meters partial output once');
+          expect(meter.getRecords().first.feature, 'cancel-by-consumer');
+          expect(meter.getRecords().first.success, isFalse);
+          expect(meter.getRecords().first.outputTokens, greaterThan(0));
         });
       });
 
