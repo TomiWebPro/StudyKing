@@ -671,13 +671,13 @@ class _RecordingLtm extends LongTermMemory {
   final List<List<Map<String, String>>> conversations = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<String> buildMemoryContext(String studentId) async => '';
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -692,7 +692,7 @@ class _RecordingLtm extends LongTermMemory {
     conversations.add(
       conversationMessages.map(Map<String, String>.from).toList(),
     );
-    return 'recorded summary';
+    return Result.success('recorded summary');
   }
 }
 
