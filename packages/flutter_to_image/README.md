@@ -226,9 +226,9 @@ The returned `ImageComparisonResult` carries:
 final result = await compareImages(expectedPng, actualPng, tolerance: 0.05);
 if (!result.matches) {
   // Persist the expected, actual, and diff PNGs to attach to an issue.
-  await savePng(expectedPng, 'issues/open/my_issue_expected.png');
-  await savePng(actualPng, 'issues/open/my_issue_actual.png');
-  await result.saveDiff('issues/open/my_issue_diff.png');
+  await savePng(expectedPng, 'build/visual-issues/my_issue_expected.png');
+  await savePng(actualPng, 'build/visual-issues/my_issue_actual.png');
+  await result.saveDiff('build/visual-issues/my_issue_diff.png');
   print('${result.differingPixels} pixels differ (${result.percentDifferent}%)');
 }
 ```

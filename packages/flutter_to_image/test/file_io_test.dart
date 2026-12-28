@@ -41,7 +41,7 @@ void main() {
     });
 
     test('creates nested parent directories recursively', () async {
-      final path = '${tmpRoot.path}/issues/open/visual-foo_diff.png';
+      final path = '${tmpRoot.path}/build/visual-issues/visual-foo_diff.png';
       await savePng(_pngLikeBytes, path);
 
       expect(File(path).existsSync(), isTrue);
