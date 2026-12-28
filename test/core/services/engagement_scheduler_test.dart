@@ -1120,6 +1120,43 @@ class _DelayedDailyReminderNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub whose init is denied until released, used to
+/// verify a denied permission is not cached as an applied reminder spec.
+class _DeniedInitNotificationService extends NotificationService {
+  bool denied = true;
+  final List<({int id, int hour, int minute, String? payload})>
+      dailyReminders = [];
+  int initCount = 0;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    initCount++;
+    return denied
+        ? Result.failure('notification permission denied')
+        : Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+    tz.Location? location,
+  }) async {
+    dailyReminders.add(
+      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
+    );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    return Result.success(null);
+  }
+}
+
 /// Clock stub returning a fixed instant, used to pin the
 /// scheduler's day-count arithmetic to dates around a DST
 /// transition without depending on the test process timezone.
@@ -4725,6 +4762,37 @@ void main() {
         expect(notif.dailyReminders.single.hour, 7);
         expect(notif.dailyReminders.single.minute, 30);
         expect(notif.cancelledIds, isEmpty);
+      });
+
+      test('a denied notification permission is not cached as an applied spec',
+          () async {
+        final notif = _DeniedInitNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 30,
+        );
+
+        await scheduler.updateSettings(settings);
+
+        // The daily-reminder sync and the wellbeing sync both init on
+        // master's scheduler, so assert the denial was attempted and
+        // nothing was armed rather than an exact init count.
+        expect(notif.initCount, greaterThanOrEqualTo(1));
+        final initCountAfterDenial = notif.initCount;
+        expect(notif.dailyReminders, isEmpty);
+
+        // Once the OS grant exists, the unchanged spec must be retried
+        // instead of being treated as already applied.
+        notif.denied = false;
+        await scheduler.updateSettings(settings);
+
+        expect(notif.initCount, greaterThan(initCountAfterDenial));
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.hour, 7);
+        expect(notif.dailyReminders.single.minute, 30);
       });
 
       test('a failed arm is retried on the next update with an unchanged spec',

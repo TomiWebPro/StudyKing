@@ -24,6 +24,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -89,12 +90,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// (#2391).
   bool _importInProgress = false;
 
+  /// OS notification permission as last read from the platform:
+  /// `null` means the platform has no permission API (or it is unknown),
+  /// `false` means the system blocks every notification regardless of the
+  /// persisted toggles below.
+  bool? _notificationsAllowed;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_refreshNotificationPermission());
     if (widget.openBackupImport) {
       // Route argument from the post-reset restore entry (#3403): the
       // chooser needs a mounted context and an inherited navigator, so
@@ -102,6 +110,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_offerLocalBackups());
       });
+    }
+  }
+
+  /// Re-reads the OS notification permission so the reminder section can
+  /// warn when system settings block every notification the toggles
+  /// pretend to enable (#1444).
+  Future<void> _refreshNotificationPermission() async {
+    final NotificationService notificationService;
+    try {
+      notificationService = ref.read(notificationServiceProvider);
+    } on StateError catch (e) {
+      // A route-only harness can mount this screen without a ProviderScope;
+      // build() already renders its error state there, so skip the refresh
+      // instead of leaking an unhandled async error into that test.
+      _logger.w('Skipped notification permission refresh without a ProviderScope', e);
+      return;
+    }
+    final permissionResult = await notificationService.checkPermissions();
+    if (!mounted) return;
+    if (permissionResult.isFailure) {
+      _logger.w(
+        'Failed to check notification permission',
+        permissionResult.error,
+      );
+      return;
+    }
+    final allowed = permissionResult.data;
+    if (allowed != _notificationsAllowed) {
+      setState(() => _notificationsAllowed = allowed);
     }
   }
 
@@ -426,8 +463,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 value: settings.studyRemindersEnabled,
                 onChanged: (value) async {
                   await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
+                  if (!value || !mounted) return;
+                  // The toggles only persist a preference; the OS grant is
+                  // what actually decides delivery. Ask for it when the
+                  // student enables reminders and reflect the answer (#1444).
+                  final requestResult =
+                      await ref.read(notificationServiceProvider).requestPermissions();
+                  if (!mounted) return;
+                  if (requestResult.isFailure) {
+                    _logger.w(
+                      'Failed to request notification permission',
+                      requestResult.error,
+                    );
+                  }
+                  await _refreshNotificationPermission();
                 },
               ),
+              if (_notificationsAllowed == false)
+                ListTile(
+                  leading: Icon(
+                    Icons.notifications_off,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(l10n.notificationsBlockedBySystem),
+                  subtitle: Text(l10n.notificationsBlockedBySystemHint),
+                ),
               if (settings.studyRemindersEnabled) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.alarm),
@@ -1203,6 +1263,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.somethingWentWrong)),
       );
+      // A denied OS permission leaves init failed; re-read it so the
+      // blocked-notifications warning can appear (#1444).
+      await _refreshNotificationPermission();
       return;
     }
 
@@ -2696,7 +2759,8 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         _models = items;
         _isLoading = false;
       });
-    } on TimeoutException {
+    } on TimeoutException catch (timeout) {
+      _logger.w('Timed out loading model list', timeout);
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
         setState(() {

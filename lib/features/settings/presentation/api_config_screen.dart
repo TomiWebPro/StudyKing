@@ -384,7 +384,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   /// Persists the outcome of a connection test so the Settings health tile can
   /// show the real latency or the failure reason instead of always claiming a
   /// 0ms success (#1372). A null [latencyMs]/[error] keeps the previous value.
-  Future<void> _recordConnectionTestResult({int? latencyMs, String? error}) async {
+  /// Returns whether the outcome was persisted. Callers on the success
+  /// path must not report a successful connection when the persist
+  /// failed, or the student is told the connection works while the
+  /// health tile still shows the previous state (#1699).
+  Future<bool> _recordConnectionTestResult({int? latencyMs, String? error}) async {
     try {
       final result = await ref.read(settingsProvider.notifier).updateSettings(
             SettingsUpdate(
@@ -394,9 +398,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           );
       if (result.isFailure) {
         _logger.w('Failed to record connection test result', result.error);
+        return false;
       }
+      return true;
     } catch (e) {
       _logger.w('Failed to record connection test result', e);
+      return false;
     }
   }
 
@@ -471,8 +478,18 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         final latencyMs = result.data!;
         // Store the measured latency; '' clears a previous failure so the
         // health tile flips back to the success state.
-        await _recordConnectionTestResult(latencyMs: latencyMs);
+        final persisted =
+            await _recordConnectionTestResult(latencyMs: latencyMs);
         if (!mounted) return;
+        if (!persisted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: errorColor,
+            ),
+          );
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionSuccessful(latencyMs)),
