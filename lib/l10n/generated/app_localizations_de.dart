@@ -1821,6 +1821,14 @@ class AppLocalizationsDe extends AppLocalizations {
   String get apiKeysSavedSuccessfully => 'API-Schlüssel gespeichert';
 
   @override
+  String get modelsBaseUrlRequired =>
+      'Enter the API base URL for the Custom provider before loading models.';
+
+  @override
+  String get modelsInsecureEndpoint =>
+      'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.';
+
+  @override
   String get unableToSaveApiConfig =>
       'API-Konfiguration konnte nicht gespeichert werden. Bitte versuche es erneut.';
 

@@ -34,6 +34,21 @@ import 'package:studyking/core/providers/llm_agent_providers.dart'
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 
+/// Why loading the model list failed, so the UI can show an actionable
+/// message instead of collapsing every failure into a generic one (#1491).
+enum ModelLoadErrorKind { baseUrlRequired, insecureEndpoint, unknown }
+
+ModelLoadErrorKind classifyModelLoadError(String? error) {
+  switch (error) {
+    case ModelListingService.baseUrlRequiredError:
+      return ModelLoadErrorKind.baseUrlRequired;
+    case ModelListingService.insecureEndpointError:
+      return ModelLoadErrorKind.insecureEndpoint;
+    default:
+      return ModelLoadErrorKind.unknown;
+  }
+}
+
 class ApiConfigScreen extends ConsumerStatefulWidget {
   const ApiConfigScreen({super.key});
 
@@ -256,16 +271,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // ignoring it made the screen report success and pop even though
       // nothing was persisted (#1373). Only mutate the in-memory providers
       // after every write succeeds, so a persistence failure never leaves
-      // providers showing unsaved values.
+      // providers showing unsaved values. An empty key field means "nothing
+      // entered", not "delete the stored key" (#1490): saving with a
+      // keyless provider selected must not erase the stored cloud key, so
+      // empty keys are passed as null (no touch) and skipped below.
       final settingsSaved =
           await settingsNotifier.updateSettings(
                 SettingsUpdate(
-                  apiKey: apiKey,
+                  apiKey: apiKey.isEmpty ? null : apiKey,
                   apiBaseUrl: baseUrl,
                   selectedModel: model,
                   llmProviderName: provider.name,
                   backupLlmProviderName: backupProvider.name,
-                  backupApiKey: backupApiKey,
+                  backupApiKey: backupApiKey.isEmpty ? null : backupApiKey,
                   backupBaseUrl: backupBaseUrl,
                   backupModel: backupModel,
                 ),
@@ -280,27 +298,33 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // storage (Hive record + default service), but the per-provider
       // service-scoped keys are written by the switch controller, and the
       // Jev classifier key lives outside the repository, so both are saved
-      // here - still before any in-memory provider is mutated.
+      // here - still before any in-memory provider is mutated. Empty keys
+      // are skipped (#1490): persistKey would write the empty string,
+      // which deletes the stored credential.
       final switchController = ref.read(providerSwitchControllerProvider);
-      final apiKeySaved = await switchController.persistKey(
-        provider: provider,
-        backup: false,
-        key: apiKey,
-      );
-      if (apiKeySaved.isFailure) {
-        _logger.w('Failed to save API key', apiKeySaved.error);
-        showSaveError();
-        return;
+      if (apiKey.isNotEmpty) {
+        final apiKeySaved = await switchController.persistKey(
+          provider: provider,
+          backup: false,
+          key: apiKey,
+        );
+        if (apiKeySaved.isFailure) {
+          _logger.w('Failed to save API key', apiKeySaved.error);
+          showSaveError();
+          return;
+        }
       }
-      final backupKeySaved = await switchController.persistKey(
-        provider: backupProvider,
-        backup: true,
-        key: backupApiKey,
-      );
-      if (backupKeySaved.isFailure) {
-        _logger.w('Failed to save backup API key', backupKeySaved.error);
-        showSaveError();
-        return;
+      if (backupApiKey.isNotEmpty) {
+        final backupKeySaved = await switchController.persistKey(
+          provider: backupProvider,
+          backup: true,
+          key: backupApiKey,
+        );
+        if (backupKeySaved.isFailure) {
+          _logger.w('Failed to save backup API key', backupKeySaved.error);
+          showSaveError();
+          return;
+        }
       }
 
       if (jevApiKey != _initialJevApiKey) {
@@ -316,13 +340,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
       // Mirror into the live providers only after every write succeeded, so a
       // failed save cannot leave the UI (or llmServiceProvider) on values that
-      // were never persisted.
-      ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
+      // were never persisted. Empty key fields leave the live credential
+      // untouched (#1490).
+      if (apiKey.isNotEmpty) {
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
+      }
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = provider;
       ref.read(selectedModelProvider.notifier).state = model;
       ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
-      ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
+      if (backupApiKey.isNotEmpty) {
+        ref.read(backupApiKeyProvider.notifier).state =
+            ApiCredential(backupApiKey);
+      }
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
 
@@ -548,9 +578,21 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           : await fetchFuture.timeout(Timeouts.apiCall);
       if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
+        final kind = classifyModelLoadError(result.error);
+        // Keep the underlying reason in the logs: the UI text is localized,
+        // the raw error is what makes a failure diagnosable (#1491).
+        _logger.w('Failed to load models (${kind.name}): ${result.error}');
         if (!silent && mounted) {
-          setState(() =>
-              _modelLoadError = AppLocalizations.of(context)!.somethingWentWrong);
+          setState(() {
+            _modelLoadError = switch (kind) {
+              ModelLoadErrorKind.baseUrlRequired =>
+                AppLocalizations.of(context)!.modelsBaseUrlRequired,
+              ModelLoadErrorKind.insecureEndpoint =>
+                AppLocalizations.of(context)!.modelsInsecureEndpoint,
+              ModelLoadErrorKind.unknown =>
+                AppLocalizations.of(context)!.somethingWentWrong,
+            };
+          });
         }
         return;
       }

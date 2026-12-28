@@ -604,6 +604,18 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(controller.currentState.ocrMode, equals('fast'));
       });
+
+      test('persists the selected LLM provider into settings state (#1545)',
+          () async {
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.llmProviderName, equals('ollama'),
+            reason: 'startup restores the provider from this field');
+      });
+
     });
 
     group('saveApiKey', () {
