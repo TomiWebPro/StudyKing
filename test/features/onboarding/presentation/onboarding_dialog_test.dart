@@ -692,7 +692,7 @@ void main() {
         void checkDisclosure(bool expanded) {
           expect(
             tester.getSemantics(find.text('What is an API key?')),
-            containsSemantics(
+            isSemantics(
               label: 'What is an API key?',
               isButton: true,
               hasTapAction: true,
