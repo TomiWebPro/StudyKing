@@ -1604,6 +1604,11 @@ class LlmService {
           // Propagate the listener registries for the fallback call.
           _inheritListenersForBackup(backupService);
           backupService.setStudentId(_studentId);
+          // #1413: pass the feature unchanged to the backup call. A
+          // ' (fallback)' suffix missed the exact-match TTL registry (backup
+          // answers got the 10-minute default instead of the feature TTL) and
+          // split spend into a separate meter bucket; the provider/model
+          // already identify the fallback request.
           return await backupCall(
             backupService,
             message: message,
@@ -1611,7 +1616,7 @@ class LlmService {
             systemPrompt: systemPrompt,
             memory: memory,
             history: history,
-            feature: '$feature (fallback)',
+            feature: feature,
             taskType: taskType,
             sessionId: sessionId,
             imageDataUrl: imageDataUrl,
