@@ -818,5 +818,23 @@ void main() {
       );
       expect(eval.isMatch('London'), isFalse);
     });
+
+    // Master deliberately keeps strict restore parsing here: a corrupt
+    // evaluationType must fail loudly rather than silently become
+    // exactMatch grading (see QuestionEvaluation.fromJson docs). The
+    // restore boundary logs and skips the record in merge mode.
+    test('fromJson throws for a corrupt evaluationType (#565)', () {
+      for (final corrupt in [999, -1, 'x', null]) {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': 'q1',
+            'correctAnswer': 'Paris',
+            'evaluationType': corrupt,
+          }),
+          throwsFormatException,
+          reason: 'evaluationType=$corrupt',
+        );
+      }
+    });
   });
 }

@@ -49,6 +49,8 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       totalMessages: fields[15] as int? ?? 0,
       totalTokensUsed: fields[16] as int? ?? 0,
       lessonId: fields[17] as String?,
+      startTimeIsUtc: fields[18] as bool?,
+      endTimeIsUtc: fields[19] as bool?,
     );
   }
 
@@ -94,8 +96,8 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
     writer.writeByte(17);
     writer.write(obj.lessonId);
     writer.writeByte(18);
-    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
+    writer.write(obj.startTimeIsUtc);
     writer.writeByte(19);
-    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
+    writer.write(obj.endTimeIsUtc);
   }
 }

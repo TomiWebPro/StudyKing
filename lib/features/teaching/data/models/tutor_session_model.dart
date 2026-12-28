@@ -58,6 +58,18 @@ class TutorSession extends HiveObject {
   @HiveField(17)
   final String? lessonId;
 
+  /// Whether [startTime] was persisted as a UTC instant (adapter field 18).
+  ///
+  /// [startTime] itself keeps `DateTime.isUtc`; this mirror exists so the
+  /// annotated schema matches the adapter frame. Without it a regenerated
+  /// adapter drops the flag and reinterprets UTC epochs as local time (#569).
+  @HiveField(18, defaultValue: false)
+  final bool startTimeIsUtc;
+
+  /// Whether [endTime] was persisted as a UTC instant (adapter field 19).
+  @HiveField(19, defaultValue: false)
+  final bool endTimeIsUtc;
+
   TutorSession({
     required this.id,
     required this.studentId,
@@ -77,7 +89,10 @@ class TutorSession extends HiveObject {
     this.totalMessages = 0,
     this.totalTokensUsed = 0,
     this.lessonId,
-  });
+    bool? startTimeIsUtc,
+    bool? endTimeIsUtc,
+  })  : startTimeIsUtc = startTimeIsUtc ?? startTime.isUtc,
+        endTimeIsUtc = endTimeIsUtc ?? endTime?.isUtc ?? false;
 
   double get accuracy =>
       questionsAsked > 0 ? questionsCorrect / questionsAsked : 0.0;
@@ -146,6 +161,9 @@ class TutorSession extends HiveObject {
       totalMessages: totalMessages ?? this.totalMessages,
       totalTokensUsed: totalTokensUsed ?? this.totalTokensUsed,
       lessonId: clearLessonId ? null : (lessonId ?? this.lessonId),
+      startTimeIsUtc:
+          startTime == null ? startTimeIsUtc : startTime.isUtc,
+      endTimeIsUtc: endTime == null ? endTimeIsUtc : endTime.isUtc,
     );
   }
 
