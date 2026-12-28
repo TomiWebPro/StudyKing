@@ -90,6 +90,12 @@ class _FakeSessionRepository extends SessionRepository {
     sessions.add(session);
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    sessions.removeWhere((s) => s.id == key);
+    return Result.success(null);
+  }
 }
 
 /// Hand-written fake whose [save] future only completes when the test
@@ -1315,7 +1321,11 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
 
-      expect(repo.sessions.length, 0);
+      // Only the in-progress placeholder persisted at Start (#2570); the
+      // invalid dialog input finalized nothing.
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.inProgress);
+      expect(repo.sessions.single.completed, isFalse);
       expect(find.text('Session Complete'), findsOneWidget);
     });
 
@@ -1427,16 +1437,17 @@ void main() {
       expect(endButton.onPressed, isNull);
 
       // A second tap while saving does nothing: no new dialog, no new save.
+      // (Call 1 is the Start placeholder, call 2 the gated final save.)
       await tester.tap(find.widgetWithText(ElevatedButton, 'End'),
           warnIfMissed: false);
       await tester.pump();
       expect(find.text('Session Complete'), findsNothing);
-      expect(repo.saveCalls, 1);
+      expect(repo.saveCalls, 2);
 
       repo.saveGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(repo.saveCalls, 1);
+      expect(repo.saveCalls, 2);
       expect(repo.sessions, hasLength(1));
       expect(repo.sessions.single.questionsAnswered, 5);
       expect(repo.sessions.single.correctAnswers, 2);
@@ -1462,8 +1473,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Session Complete'), findsNothing);
-      expect(repo.sessions, isEmpty);
-      expect(repo.saveCalls, 0);
+      // Only the Start placeholder (#2570) exists; dismissing saved nothing
+      // final and tracking continues.
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.inProgress);
+      expect(repo.saveCalls, 1);
       expect(find.text('Current Session'), findsOneWidget);
       final endButton =
           tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'End'));
@@ -1552,16 +1566,20 @@ void main() {
       expect(find.text('Save and Exit'), findsOneWidget);
       expect(find.text('Discard and Exit'), findsOneWidget);
       expect(find.text('Stay'), findsOneWidget);
-      expect(repo.sessions, isEmpty);
+      // Only the Start placeholder (#2570); nothing finalized yet.
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.inProgress);
 
       await tester.tap(find.text('Stay'));
       await tester.pumpAndSettle();
 
-      // Stay leaves the route and the timer running; nothing persisted.
+      // Stay leaves the route and the timer running; only the running
+      // placeholder exists, still unfinalized.
       expect(find.text('Open Tracker'), findsNothing);
       expect(find.text('Current Session'), findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
-      expect(repo.sessions, isEmpty);
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.inProgress);
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Current Session'), findsOneWidget);
     });
@@ -1920,6 +1938,81 @@ void main() {
       } finally {
         debugPrint = original;
       }
+    });
+  });
+  group('SessionTrackerScreen - crash recovery (#2570)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
+    });
+
+    testWidgets('start persists an in-progress placeholder', (tester) async {
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+
+      expect(repo.sessions, hasLength(1));
+      final running = repo.sessions.single;
+      expect(running.type, SessionType.manual);
+      expect(running.status, SessionStatus.inProgress);
+      expect(running.completed, isFalse);
+      expect(running.endTime, isNull);
+    });
+
+    testWidgets('relaunch recovers an interrupted session into history',
+        (tester) async {
+      final start = DateTime.now().subtract(const Duration(minutes: 3));
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'interrupted-1',
+          studentId: 'test-student',
+          type: SessionType.manual,
+          startTime: start,
+          actualDurationMs: 120000,
+          status: SessionStatus.inProgress,
+        ),
+      ]);
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // The killed process' row is finalized with the checkpointed time
+      // instead of lingering as a phantom live session.
+      final recovered = repo.sessions.single;
+      expect(recovered.id, 'interrupted-1');
+      expect(recovered.status, SessionStatus.completed);
+      expect(recovered.completed, isTrue);
+      expect(recovered.actualDurationMs, 120000);
+      expect(recovered.endTime, start.add(const Duration(minutes: 2)));
+      // It is shown by the history list on relaunch.
+      expect(find.text('No sessions yet'), findsNothing);
+    });
+
+    testWidgets('ending normally keeps exactly one record', (tester) async {
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      final trackingId = repo.sessions.single.id;
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // End finalizes the placeholder (same id) instead of adding a
+      // second record for the same study period.
+      expect(repo.sessions, hasLength(1));
+      expect(repo.sessions.single.id, trackingId);
+      expect(repo.sessions.single.completed, isTrue);
+      expect(repo.sessions.single.status, SessionStatus.completed);
     });
   });
 }
