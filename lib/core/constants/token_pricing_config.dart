@@ -24,6 +24,30 @@ class TokenPricingConfig {
   static TokenPricingConfig? pricingFor(String modelId, DateTime timestamp) =>
       _modelPricing[modelId]?.call(timestamp);
 
+  /// Cost of one call on [modelId] at [timestamp].
+  ///
+  /// [cachedInputTokens] is the subset of [inputTokens] the provider served
+  /// from its prompt cache (OpenAI-style usage reporting): it is billed at the
+  /// cached-input rate and the rest at the input rate, never twice. Falls back
+  /// to [fallback] when [modelId] has no registered price. Every cost path
+  /// goes through this one resolver so the pricing owner stays singular (#1674).
+  static double costForModel(
+    String modelId,
+    DateTime timestamp, {
+    required int inputTokens,
+    required int outputTokens,
+    int cachedInputTokens = 0,
+    TokenPricingConfig fallback = const TokenPricingConfig(),
+  }) {
+    final pricing = pricingFor(modelId, timestamp) ?? fallback;
+    final cached = cachedInputTokens.clamp(0, inputTokens);
+    return pricing.calculateTotalCost(
+      inputTokens - cached,
+      outputTokens,
+      cached,
+    );
+  }
+
   /// Registers (or overwrites) the pricing of [modelId] in the single table
   /// read by [pricingFor]. Called when a model catalog or settings entry
   /// teaches the app a model's price.
@@ -53,7 +77,25 @@ class TokenPricingConfig {
     this.outputCostPerToken = 0.0000024,
   });
 
-  double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokens) {
+  /// Builds a per-token config from prices quoted per million tokens, the
+  /// unit providers and `ModelPrice` use.
+  factory TokenPricingConfig.fromPerMillionTokens({
+    required double inputPrice,
+    required double outputPrice,
+    double cachedInputPrice = 0,
+  }) {
+    return TokenPricingConfig(
+      cachedInputCostPerToken: cachedInputPrice / 1000000,
+      inputCostPerToken: inputPrice / 1000000,
+      outputCostPerToken: outputPrice / 1000000,
+    );
+  }
+
+  double calculateTotalCost(
+    int inputTokens,
+    int outputTokens,
+    int cachedTokens,
+  ) {
     final cachedInputCost = cachedTokens * cachedInputCostPerToken;
     final inputCost = inputTokens * inputCostPerToken;
     final outputCost = outputTokens * outputCostPerToken;

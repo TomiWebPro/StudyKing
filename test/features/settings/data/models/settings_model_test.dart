@@ -150,7 +150,9 @@ void main() {
           ),
         );
         final cost = UsageRecord.calculateTotalCost(10, 5, 2, modelId: 'vendor/m');
-        expect(cost, closeTo(10 * 1 + 5 * 2 + 2 * 3, 1e-12));
+        // Cached tokens are a subset of the input tokens: the 2 cached
+        // tokens bill at the cached rate instead of the input rate (#1674).
+        expect(cost, closeTo(8 * 1 + 5 * 2 + 2 * 3, 1e-12));
       });
 
       test('unknown models fall back to the documented default', () {

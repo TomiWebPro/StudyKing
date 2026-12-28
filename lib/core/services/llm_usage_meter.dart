@@ -15,6 +15,11 @@ class LlmUsageRecord {
   final String modelId;
   final int inputTokens;
   final int outputTokens;
+
+  /// Prompt tokens served from the provider's prompt cache. A subset of
+  /// [inputTokens] (OpenAI-style usage reporting), so they are billed at the
+  /// cached-input rate instead of the full input rate (#1674).
+  final int cachedInputTokens;
   final double cost;
   final DateTime timestamp;
   final bool success;
@@ -37,6 +42,7 @@ class LlmUsageRecord {
     required this.modelId,
     required this.inputTokens,
     required this.outputTokens,
+    this.cachedInputTokens = 0,
     required this.cost,
     required this.timestamp,
     this.success = true,
@@ -54,6 +60,7 @@ class LlmUsageRecord {
     String? modelId,
     int? inputTokens,
     int? outputTokens,
+    int? cachedInputTokens,
     double? cost,
     DateTime? timestamp,
     bool? success,
@@ -66,6 +73,7 @@ class LlmUsageRecord {
         modelId: modelId ?? this.modelId,
         inputTokens: inputTokens ?? this.inputTokens,
         outputTokens: outputTokens ?? this.outputTokens,
+        cachedInputTokens: cachedInputTokens ?? this.cachedInputTokens,
         cost: cost ?? this.cost,
         timestamp: timestamp ?? this.timestamp,
         success: success ?? this.success,
@@ -79,6 +87,7 @@ class LlmUsageRecord {
     'modelId': modelId,
     'inputTokens': inputTokens,
     'outputTokens': outputTokens,
+    'cachedInputTokens': cachedInputTokens,
     'cost': cost,
     'timestamp': timestamp.toIso8601String(),
     'success': success,
@@ -98,6 +107,11 @@ class LlmUsageRecord {
     modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
     inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
     outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cachedInputTokens: JsonDecode.toInt(
+      json['cachedInputTokens'],
+      'cachedInputTokens',
+      fallback: 0,
+    ),
     cost: JsonDecode.toDouble(json['cost'], 'cost'),
     timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
     success: JsonDecode.toBool(json['success'], 'success', fallback: true),
@@ -166,6 +180,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   final List<LlmUsageRecord> _records = [];
   final Map<String, int> _lifetimeTokensByTaskType = {};
   final Map<String, double> _lifetimeCostByTaskType = {};
+  final Map<String, int> _lifetimeTokensByFeature = {};
+  final Map<String, double> _lifetimeCostByFeature = {};
 
   /// Hour bucket (epoch hour) → task type → spend. Pruned to
   /// [_windowRetention]; answers every `...Since` sum without depending on
@@ -212,6 +228,10 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
         (_lifetimeTokensByTaskType[key] ?? 0) + record.totalTokens;
     _lifetimeCostByTaskType[key] =
         (_lifetimeCostByTaskType[key] ?? 0.0) + record.cost;
+    _lifetimeTokensByFeature[record.feature] =
+        (_lifetimeTokensByFeature[record.feature] ?? 0) + record.totalTokens;
+    _lifetimeCostByFeature[record.feature] =
+        (_lifetimeCostByFeature[record.feature] ?? 0.0) + record.cost;
   }
 
   void _accumulateBucket(LlmUsageRecord record) {
@@ -307,8 +327,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
 
     _lifetimeTokensByTaskType.clear();
     _lifetimeCostByTaskType.clear();
+    _lifetimeTokensByFeature.clear();
+    _lifetimeCostByFeature.clear();
     _windowBuckets.clear();
-    final restoredLifetime = _restoreLifetimeAggregates(lifetimeValue);
+    final (restoredLifetime, restoredFeature) =
+        _restoreLifetimeAggregates(lifetimeValue);
     final restoredWindow = _restoreWindowAggregates(windowValue);
     if (!restoredLifetime) {
       // Boxes written before the aggregates existed: rebuild from the
@@ -321,6 +344,19 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       // init was in flight are not in the box yet and must still count.
       for (final record in preInit) {
         _accumulateLifetime(record);
+      }
+      if (!restoredFeature) {
+        // Payload predates the per-feature maps: rebuild them from the
+        // surviving persisted records (preInit entries were just added).
+        _lifetimeTokensByFeature.clear();
+        _lifetimeCostByFeature.clear();
+        for (final record in _records) {
+          _lifetimeTokensByFeature[record.feature] =
+              (_lifetimeTokensByFeature[record.feature] ?? 0) +
+                  record.totalTokens;
+          _lifetimeCostByFeature[record.feature] =
+              (_lifetimeCostByFeature[record.feature] ?? 0.0) + record.cost;
+        }
       }
     }
     if (!restoredWindow) {
@@ -336,9 +372,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     _notifyListeners();
   }
 
-  /// Restores the lifetime totals; returns whether a valid entry existed.
-  bool _restoreLifetimeAggregates(Object? value) {
-    if (value is! Map) return false;
+  /// Restores the lifetime totals; returns `(restored, featureRestored)`:
+  /// whether a valid entry existed, and whether it carried the per-feature
+  /// maps (absent in payloads written before they existed).
+  (bool, bool) _restoreLifetimeAggregates(Object? value) {
+    if (value is! Map) return (false, false);
     final map = Map<String, dynamic>.from(value);
     final tokens = map['tokens'];
     if (tokens is Map) {
@@ -358,7 +396,25 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
         }
       }
     }
-    return true;
+    final featureTokens = map['tokensByFeature'];
+    if (featureTokens is Map) {
+      for (final entry in featureTokens.entries) {
+        final amount = (entry.value as num?)?.toInt();
+        if (amount != null) {
+          _lifetimeTokensByFeature[entry.key.toString()] = amount;
+        }
+      }
+    }
+    final featureCost = map['costByFeature'];
+    if (featureCost is Map) {
+      for (final entry in featureCost.entries) {
+        final amount = (entry.value as num?)?.toDouble();
+        if (amount != null) {
+          _lifetimeCostByFeature[entry.key.toString()] = amount;
+        }
+      }
+    }
+    return (true, map['tokensByFeature'] is Map && map['costByFeature'] is Map);
   }
 
   /// Restores the hourly window buckets; returns whether a valid entry
@@ -407,6 +463,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
         lifetimeAggregatesKey: {
           'tokens': Map<String, int>.of(_lifetimeTokensByTaskType),
           'cost': Map<String, double>.of(_lifetimeCostByTaskType),
+          'tokensByFeature': Map<String, int>.of(_lifetimeTokensByFeature),
+          'costByFeature': Map<String, double>.of(_lifetimeCostByFeature),
         },
         windowAggregatesKey: {
           for (final bucket in _windowBuckets.entries)
@@ -452,6 +510,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   Result<void> detachAfterClear() {
     _box = null;
     _records.clear();
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
+    _lifetimeTokensByFeature.clear();
+    _lifetimeCostByFeature.clear();
+    _windowBuckets.clear();
     _notifyListeners();
     return Result.success(null);
   }
@@ -462,26 +525,34 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedInputTokens = 0,
     bool success = true,
     String? taskType,
     String? sessionId,
     DateTime? timestamp,
   }) {
     final recordedAt = timestamp ?? DateTime.now();
-    final pricing =
-        TokenPricingConfig.pricingFor(modelId, recordedAt) ??
-        const TokenPricingConfig();
     // Last line of defence: a negative record would raise the remaining
-    // preparation budget above its cap (#3865).
+    // preparation budget above its cap (#3865). Cached prompt tokens are a
+    // subset of the input tokens: bill them at the cached-input rate and
+    // the rest at the input rate, never twice (#1674).
     final input = inputTokens < 0 ? 0 : inputTokens;
     final output = outputTokens < 0 ? 0 : outputTokens;
-    final cost = pricing.calculateTotalCost(input, output, 0);
+    final cached = cachedInputTokens.clamp(0, input);
+    final cost = TokenPricingConfig.costForModel(
+      modelId,
+      recordedAt,
+      inputTokens: input,
+      outputTokens: output,
+      cachedInputTokens: cached,
+    );
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
       inputTokens: input,
       outputTokens: output,
+      cachedInputTokens: cached,
       cost: cost,
       timestamp: recordedAt,
       success: success,
@@ -568,29 +639,23 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     return _records.reversed.where((r) => r.sessionId == sessionId).toList();
   }
 
-  Map<String, int> getTotalTokensPerFeature() {
-    final totals = <String, int>{};
-    for (final record in _records) {
-      totals[record.feature] = (totals[record.feature] ?? 0) + record.totalTokens;
-    }
-    return totals;
-  }
+  /// Lifetime totals per feature: they include spend from records already
+  /// evicted by the 1000-record cap (#1673), like the task-type totals.
+  Map<String, int> getTotalTokensPerFeature() =>
+      Map<String, int>.of(_lifetimeTokensByFeature);
 
-  Map<String, double> getTotalCostPerFeature() {
-    final totals = <String, double>{};
-    for (final record in _records) {
-      totals[record.feature] = (totals[record.feature] ?? 0.0) + record.cost;
-    }
-    return totals;
-  }
+  Map<String, double> getTotalCostPerFeature() =>
+      Map<String, double>.of(_lifetimeCostByFeature);
 
-  double getTotalCost() {
-    return _records.fold(0.0, (sum, r) => sum + r.cost);
-  }
+  double getTotalCost() => _lifetimeCostByTaskType.values.fold(
+    0.0,
+    (sum, cost) => sum + cost,
+  );
 
-  int getTotalTokens() {
-    return _records.fold(0, (sum, r) => sum + r.totalTokens);
-  }
+  int getTotalTokens() => _lifetimeTokensByTaskType.values.fold(
+    0,
+    (sum, tokens) => sum + tokens,
+  );
 
   /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
   ///
@@ -679,6 +744,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     _records.clear();
     _lifetimeTokensByTaskType.clear();
     _lifetimeCostByTaskType.clear();
+    _lifetimeTokensByFeature.clear();
+    _lifetimeCostByFeature.clear();
     _windowBuckets.clear();
     _persist();
     _notifyListeners();
