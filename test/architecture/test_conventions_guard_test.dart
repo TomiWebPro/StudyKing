@@ -13,6 +13,25 @@ void main() {
         .create(recursive: true);
     final script = await File('scripts/check_test_conventions.sh')
         .copy('${scripts.path}/check_test_conventions.sh');
+    // The guard delegates to the python gates (zero-expect, l10n coverage);
+    // the mirror must contain them plus minimal fixtures they scan, or the
+    // "complete" run below fails on missing files unrelated to the mirror.
+    await File('scripts/check_zero_expect_tests.py')
+        .copy('${scripts.path}/check_zero_expect_tests.py');
+    await File('scripts/l10n_test_coverage.py')
+        .copy('${scripts.path}/l10n_test_coverage.py');
+    final l10nDir = await Directory('${root.path}/lib/l10n')
+        .create(recursive: true);
+    await File('${l10nDir.path}/app_en.arb')
+        .writeAsString('{"hello": "Hello"}\n');
+    await File('${l10nDir.path}/app_es.arb')
+        .writeAsString('{"hello": "Hola"}\n');
+    final generated = await Process.run(
+      'python3',
+      ['scripts/l10n_test_coverage.py', '--write'],
+      workingDirectory: root.path,
+    );
+    expect(generated.exitCode, 0, reason: '${generated.stderr}');
     await File('${tests.path}/placeholder_test.dart').writeAsString('void main() {}\n');
     await File('${source.path}/example.dart').writeAsString('class Example {}\n');
     await File('${source.path}/example.mocks.dart').writeAsString('// generated\n');
