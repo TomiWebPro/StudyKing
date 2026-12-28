@@ -24,6 +24,10 @@ import 'package:studyking/features/quickguide/presentation/widgets/mode_navigati
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/help_dialog.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 class QuickGuideScreen extends ConsumerStatefulWidget {
   final LlmService? llmService;
@@ -634,12 +638,40 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final showModeNav =
         _showSuggestions && !_hasInteracted && widget.showModeNavigation;
     if (!showBanner && !showModeNav) return null;
+    // The mode-navigation leaf widget is pure presentation; this screen
+    // (the quick-guide composition root, already allowlisted for its
+    // cross-feature wiring) resolves the subject context it needs.
+    final primarySubject = showModeNav
+        ? (ref.watch(subjectListProvider).valueOrNull ?? const <Subject>[])
+              .firstOrNull
+        : null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (showBanner) _buildApiKeyBanner(l10n, theme),
-        if (showModeNav) const ModeNavigationWidget(),
+        if (showModeNav)
+          ModeNavigationWidget(
+            primarySubject: primarySubject,
+            loadTutorTopic: _loadTutorTopic,
+          ),
       ],
+    );
+  }
+
+  /// The first topic belonging to [subject], or null when the subject has
+  /// no topic or the topic read failed (logged, never masked as empty).
+  Future<Topic?> _loadTutorTopic(Subject subject) async {
+    final result = await ref.read(topicRepositoryProvider).getAll();
+    return result.when(
+      success: (topics) => topics
+          .where(
+            (t) => t.subjectId == subject.id || subject.topicIds.contains(t.id),
+          )
+          .firstOrNull,
+      failure: (error) {
+        _logger.w('Failed to load topics for AI Tutor', error);
+        return null;
+      },
     );
   }
 

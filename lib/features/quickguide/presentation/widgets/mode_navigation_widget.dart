@@ -1,15 +1,11 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_typography.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Quick navigation from the Quick Guide to every study mode.
@@ -17,17 +13,31 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// Practice and AI Tutor need a subject (and, for the tutor, a topic)
 /// context; when none exists they explain what to create instead of
 /// pushing a route that would land on the router's error screen (#1438).
-class ModeNavigationWidget extends ConsumerWidget {
-  const ModeNavigationWidget({super.key});
+///
+/// The subject context is injected by the host screen (the quick-guide
+/// composition root resolves the subjects feature's providers), so this
+/// leaf widget stays a pure presentation widget with no cross-feature
+/// imports.
+class ModeNavigationWidget extends StatelessWidget {
+  const ModeNavigationWidget({
+    super.key,
+    this.primarySubject,
+    required this.loadTutorTopic,
+  });
 
-  static final Logger _logger = const Logger('ModeNavigationWidget');
+  /// The first subject, used as the context for Practice / AI Tutor, or
+  /// null when the learner has no subject yet.
+  final Subject? primarySubject;
+
+  /// Resolves the topic the AI Tutor card should open for [subject], or
+  /// null when the subject has no usable topic (or it could not be loaded).
+  final Future<Topic?> Function(Subject subject) loadTutorTopic;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
-    final subjects = ref.watch(subjectListProvider).valueOrNull ?? const [];
-    final primarySubject = subjects.firstOrNull;
+    final primarySubject = this.primarySubject;
 
     return Container(
       padding: ResponsiveUtils.listPadding(context),
@@ -62,7 +72,7 @@ class ModeNavigationWidget extends ConsumerWidget {
                     title: l10n.aiTutor,
                     subtitle: l10n.interactiveConversationalLessons,
                     color: colorScheme.primary,
-                    onTap: () => _openTutor(context, ref, primarySubject),
+                    onTap: () => _openTutor(context, primarySubject),
                   ),
                   _buildModeCard(
                     context,
@@ -129,28 +139,13 @@ class ModeNavigationWidget extends ConsumerWidget {
     );
   }
 
-  Future<void> _openTutor(
-    BuildContext context,
-    WidgetRef ref,
-    Subject? subject,
-  ) async {
+  Future<void> _openTutor(BuildContext context, Subject? subject) async {
     if (subject == null) {
       _showNeedsSubjectDialog(context);
       return;
     }
-    final topicsResult = await ref.read(topicRepositoryProvider).getAll();
+    final subjectTopic = await loadTutorTopic(subject);
     if (!context.mounted) return;
-    if (topicsResult.isFailure) {
-      _logger.w('Failed to load topics for AI Tutor', topicsResult.error);
-      _showNeedsSubjectDialog(context);
-      return;
-    }
-    final topics = topicsResult.data ?? const <Topic>[];
-    final subjectTopic = topics
-        .where(
-          (t) => t.subjectId == subject.id || subject.topicIds.contains(t.id),
-        )
-        .firstOrNull;
     if (subjectTopic == null) {
       _showNeedsSubjectDialog(context);
       return;
@@ -212,9 +207,7 @@ class ModeNavigationWidget extends ConsumerWidget {
                 padding: ResponsiveUtils.cardPadding(context),
                 child: Column(
                   children: [
-                    ExcludeSemantics(
-                      child: Icon(icon, color: color, size: 28),
-                    ),
+                    ExcludeSemantics(child: Icon(icon, color: color, size: 28)),
                     const SizedBox(height: 8),
                     ExcludeSemantics(
                       child: Text(

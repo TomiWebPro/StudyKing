@@ -1,24 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
-import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class _FakeTopicRepository extends TopicRepository {
-  final Result<List<Topic>> result;
-
-  _FakeTopicRepository(this.result);
-
-  @override
-  Future<Result<List<Topic>>> getAll() async => result;
+/// Stands in for the host screen's topic loader: the first topic belonging
+/// to the subject, or null on a failed read / no matching topic.
+Future<Topic?> _loadTutorTopic(
+  Result<List<Topic>> topicsResult,
+  Subject subject,
+) async {
+  return topicsResult.when(
+    success: (topics) => topics
+        .where(
+          (t) => t.subjectId == subject.id || subject.topicIds.contains(t.id),
+        )
+        .firstOrNull,
+    failure: (_) => null,
+  );
 }
 
 Subject _subject({
@@ -87,21 +90,17 @@ Widget _buildTestApp({
   List<Subject> subjects = const [],
   Result<List<Topic>>? topics,
 }) {
-  return ProviderScope(
-    overrides: [
-      subjectListProvider.overrideWith((ref) async => subjects),
-      topicRepositoryProvider.overrideWithValue(
-        _FakeTopicRepository(topics ?? Result.success(const <Topic>[])),
-      ),
-    ],
-    child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      onGenerateRoute: _onGenerateRoute,
-      home: const Scaffold(
-        body: SingleChildScrollView(
-          child: ModeNavigationWidget(),
+  final topicsResult = topics ?? Result.success(const <Topic>[]);
+  return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
+    onGenerateRoute: _onGenerateRoute,
+    home: Scaffold(
+      body: SingleChildScrollView(
+        child: ModeNavigationWidget(
+          primarySubject: subjects.firstOrNull,
+          loadTutorTopic: (subject) => _loadTutorTopic(topicsResult, subject),
         ),
       ),
     ),
