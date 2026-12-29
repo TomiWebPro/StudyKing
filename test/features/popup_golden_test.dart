@@ -193,7 +193,7 @@ Future<void> tap(WidgetTester t, Finder target) async {
     final list = find.byWidgetPredicate(
       (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
     );
-    if (list.evaluate().isNotEmpty) {
+    if (t.any(list)) {
       await t.scrollUntilVisible(
         target,
         400,
@@ -203,7 +203,7 @@ Future<void> tap(WidgetTester t, Finder target) async {
       await settle(t);
     }
   }
-  if (target.hitTestable().evaluate().isEmpty && target.evaluate().isNotEmpty) {
+  if (!t.any(target.hitTestable()) && t.any(target)) {
     await Scrollable.ensureVisible(t.element(target.first), alignment: .5);
     await settle(t);
   }
@@ -271,7 +271,7 @@ Future<void> snap(
     'settings_sign_out',
     'tutor_canvas',
   }.contains(name.replaceFirst(RegExp(r'_(768|800)$'), ''));
-  if (find.byType(DatePickerDialog).evaluate().isNotEmpty) {
+  if (t.any(find.byType(DatePickerDialog))) {
     // Flutter's stock date grid uses seven 45.7dp columns on phones.
     for (final guideline in [
       iOSTapTargetGuideline,

@@ -185,6 +185,13 @@ void main() {
     await _open(tester, 'lesson_detail_screen', _desk);
     expect(between(), lessThan(4));
     await _open(tester, 'lesson_detail_screen', phone);
+    // On a phone they stand below the text, which the list builds only there.
+    await tester.scrollUntilVisible(
+      find.text('AI Tutor'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(between(), greaterThan(40));
   });
 
