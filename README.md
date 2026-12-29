@@ -135,6 +135,24 @@ test/          # Unit and widget tests mirroring lib/ layout
 - [AGENTS.md](AGENTS.md) — coding conventions, test placement, issue protocol
 - [agent_must_read.md](agent_must_read.md) — product vision
 
+## Acknowledgements
+
+- **[@Zyyandrop](https://github.com/Zyyandrop)** — art direction and
+  collaborative frontend work on the experimental **1999** and **2077**
+  interfaces: room perspective and lighting, the material of the 1999 buttons,
+  Simplified Chinese and German localization, and notes on rendering load across
+  devices
+  ([#4137](https://github.com/TomiWebPro/StudyKing/pull/4137),
+  [#4179](https://github.com/TomiWebPro/StudyKing/pull/4179),
+  [#4244](https://github.com/TomiWebPro/StudyKing/pull/4244),
+  [#4245](https://github.com/TomiWebPro/StudyKing/pull/4245),
+  [#4246](https://github.com/TomiWebPro/StudyKing/pull/4246)). Also bug-fix and
+  Windows test sweeps
+  ([#3293](https://github.com/TomiWebPro/StudyKing/pull/3293),
+  [`f83cbae0d`](https://github.com/TomiWebPro/StudyKing/commit/f83cbae0d)).
+  See also [Atelier Tavern](https://github.com/Zyyandrop/Atelier-Tavern), a
+  local-first AI narrative runtime with its own 1999 and 2077 looks.
+
 ## License
 
 See [LICENSE](LICENSE).
