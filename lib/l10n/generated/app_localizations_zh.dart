@@ -306,6 +306,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get availabilityEndHour => '结束';
 
   @override
+  String get decreaseDailySessionLimit => '减少每日学习次数上限';
+
+  @override
+  String get increaseDailySessionLimit => '增加每日学习次数上限';
+
+  @override
   String get availabilityMaxSessionsPerDay => '每天最多次数';
 
   @override

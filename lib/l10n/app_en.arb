@@ -330,6 +330,14 @@
   "@availabilityEndHour": {
     "description": "End-hour dropdown label"
   },
+  "decreaseDailySessionLimit": "Decrease daily session limit",
+  "@decreaseDailySessionLimit": {
+    "description": "Tooltip for decreaseDailySessionLimit in the availability editor"
+  },
+  "increaseDailySessionLimit": "Increase daily session limit",
+  "@increaseDailySessionLimit": {
+    "description": "Tooltip for increaseDailySessionLimit in the availability editor"
+  },
   "availabilityMaxSessionsPerDay": "Max sessions per day",
   "@availabilityMaxSessionsPerDay": {
     "description": "Label for the daily session cap stepper"

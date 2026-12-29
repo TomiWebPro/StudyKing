@@ -139,8 +139,17 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
                   ),
                 ),
               const Divider(),
-              Text(l10n.masteryThreshold(formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
-                style: theme.textTheme.bodyMedium),
+              Text(
+                l10n.masteryThreshold(
+                  formatDecimal(
+                    _masteryThreshold * 100,
+                    l10n.localeName,
+                    minFractionDigits: 0,
+                    maxFractionDigits: 0,
+                  ),
+                ),
+                style: theme.textTheme.bodyMedium,
+              ),
               MergeSemantics(
                 child: Semantics(
                   label: l10n.masteryThreshold(

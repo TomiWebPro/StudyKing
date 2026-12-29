@@ -302,14 +302,15 @@ Future<void> expectAccessible(
 /// solid colour dominate again.
 final double _contrastSupersampling = Platform.isWindows ? 3 : 1;
 
-/// Lays [app] out at [size] but paints it [_contrastSupersampling] times
+/// Lays [app] out at [size] but paints it [factor] times
 /// larger. Font sizes, and so the guideline's thresholds, stay the same.
-Future<void> _pumpSupersampled(
+Future<void> pumpForContrast(
   WidgetTester tester,
   Widget app,
-  Size size,
-) async {
-  tester.view.physicalSize = size * _contrastSupersampling;
+  Size size, {
+  required double factor,
+}) async {
+  tester.view.physicalSize = size * factor;
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pumpWidget(
     FittedBox(
@@ -350,7 +351,12 @@ void _accessibilityMatrix(
           if (!checkContrast) return;
           if (_contrastSupersampling > 1) {
             // Only for contrast: tap targets must be measured unscaled.
-            await _pumpSupersampled(tester, build(locale, mode, scale), size);
+            await pumpForContrast(
+              tester,
+              build(locale, mode, scale),
+              size,
+              factor: _contrastSupersampling,
+            );
           }
           await expectLater(tester, meetsGuideline(contrastGuideline));
         });
@@ -447,6 +453,12 @@ Future<void> loadScreenshotFonts() async {
       'roboto-italic.ttf',
     ]),
     _loadFont('MaterialIcons', fonts, ['materialicons-regular.otf']),
+    // The test engine otherwise draws extracted text and code as Ahem blocks.
+    _loadFont(
+      'monospace',
+      fonts.resolve('../../dart-sdk/bin/resources/devtools/assets/fonts/Roboto_Mono/'),
+      ['robotomono-regular.ttf'],
+    ),
   ]);
 }
 
@@ -495,6 +507,21 @@ Directory _findPackageRoot() {
     }
     directory = directory.parent;
   }
+}
+
+/// Keep flow and accessibility assertions running on baseline-free checkouts.
+/// Flutter resolves matchesGoldenFile relative to the test in test/features.
+Future<void> expectLocalViewport(GlobalKey boundary, String name) async {
+  final path = 'baselines/$name.png';
+  final file = File.fromUri(_packageRoot.uri.resolve('test/features/$path'));
+  if (!autoUpdateGoldenFiles && !file.existsSync()) {
+    missingGoldenBaselineSkips++;
+    // Only the pixel comparison is skipped. The widget test still runs.
+    debugPrint('[golden] No local $path, skipping pixel comparison. '
+        'Run flutter test --update-goldens to generate it.');
+    return;
+  }
+  await expectLater(find.byKey(boundary), matchesGoldenFile(path));
 }
 
 Future<void> expectVisualGolden(Uint8List png, String relativePath) async {

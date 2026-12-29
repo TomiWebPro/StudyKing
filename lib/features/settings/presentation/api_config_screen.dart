@@ -930,11 +930,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         final profile = provider.profile;
         return DropdownMenuItem(
           value: provider,
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(profile.displayName(l10n)),
-              if (profile.isRecommended) ...[
-                const SizedBox(width: 8),
+              if (profile.isRecommended)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
@@ -949,7 +951,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                     ),
                   ),
                 ),
-              ],
             ],
           ),
         );
@@ -994,6 +995,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           label: l10n.aiProvider,
           child: DropdownButtonFormField<LlmProvider>(
             initialValue: providerDropdown.value,
+            // Allow the recommendation badge to wrap at large text scales
+            // in both the closed field and the open menu.
+            isExpanded: true,
+            isDense: false,
+            itemHeight: null,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
             ),

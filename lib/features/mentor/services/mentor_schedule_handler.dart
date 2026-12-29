@@ -185,7 +185,7 @@ class MentorScheduleHandler {
       String topicTitle, int extractedDurationMinutes,
       {String? topicId, String? subjectId}) async {
     final availability = await _loadAvailability();
-    final proposedTime = DateTime.now().add(Timeouts.hour);
+    final proposedTime = _plannerService.now.add(Timeouts.hour);
     var nextHour = DateTime(
       proposedTime.year,
       proposedTime.month,
@@ -448,7 +448,7 @@ class MentorScheduleHandler {
   }
 
   DateTime _findNextFreeSlot(List<Session> existingLessons, int durationMinutes) {
-    final now = DateTime.now();
+    final now = _plannerService.now;
     var candidate = DateTime(now.year, now.month, now.day, now.hour + 1, 0);
     final sorted = List<Session>.from(existingLessons)
       ..sort((a, b) => a.startTime.compareTo(b.startTime));

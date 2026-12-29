@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
-import 'package:studyking/core/errors/result.dart';
+import '../../helpers/fake_lesson_call.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
@@ -19,43 +19,9 @@ class _FixedClock implements Clock {
   DateTime now() => fixed;
 }
 
-class _Call extends ChangeNotifier implements LiveVoice {
-  @override
-  String get name => 'Test voice';
-  @override
-  String get caption => 'Try dividing';
-  @override
-  LivePhase phase = LivePhase.ready;
-  @override
-  bool muted = false;
-  @override
-  List<SpokenTurn> get transcript => [];
-  int starts = 0;
-  @override
-  Future<Result<void>> start(LiveLesson lesson) async {
-    starts++;
-    phase = LivePhase.active;
-    notifyListeners();
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> stop() async {
-    phase = LivePhase.ended;
-    return Result.success(null);
-  }
-
-  @override
-  Result<void> toggleMute() {
-    muted = !muted;
-    notifyListeners();
-    return Result.success(null);
-  }
-}
-
 void main() {
   testWidgets('cancelling consent does not start capture', (tester) async {
-    final session = _Call();
+    final session = FakeLessonCall();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [liveVoiceFactoryProvider.overrideWithValue(() => session)],
@@ -92,7 +58,7 @@ void main() {
 
   for (final reason in ['hang-up', 'background', 'deadline']) {
     testWidgets('mute and release on $reason', (tester) async {
-      final call = _Call();
+      final call = FakeLessonCall();
       final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
       await tester.pumpWidget(
         MaterialApp(
@@ -147,7 +113,7 @@ void main() {
   testWidgets('call ends only after the clock passes the deadline', (
     tester,
   ) async {
-    final call = _Call();
+    final call = FakeLessonCall();
     final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
     await tester.pumpWidget(
       MaterialApp(

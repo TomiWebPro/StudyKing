@@ -49,7 +49,11 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
-    show questionRepositoryProvider;
+    show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import '../shared_test_helpers.dart' as practice show FakeTopicRepository;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
 import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
@@ -97,6 +101,7 @@ final List<Question> _kQuestions = [
     subjectId: '1',
     topicId: 'topic-algebra',
     topic: 'Algebra',
+    sourceIds: const ['notes'],
     markscheme: null,
     createdAt: _kFixedDate,
     updatedAt: _kFixedDate,
@@ -230,6 +235,31 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(_subjects);
+}
+
+class _PracticeSources extends SourceRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success([
+    Source(
+      id: 'notes',
+      title: 'Algebra revision notes',
+      type: SourceType.pdf,
+      subjectId: '1',
+      processingStatus: 'completed',
+      createdAt: _kFixedDate,
+    ),
+    Source(
+      id: 'handout',
+      title: 'Geometry handout',
+      type: SourceType.pdf,
+      subjectId: '1',
+      processingStatus: 'completed',
+      createdAt: _kFixedDate,
+    ),
+  ]);
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -409,40 +439,48 @@ Widget buildPracticeGolden({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
+  Widget Function(Widget)? wrapTab,
+  bool importedOnly = false,
 }) {
-  return screenGoldenApp(
-    // PracticeScreen already contains its own Scaffold.
-    ProviderScope(
-      overrides: [
-        subjectRepositoryProvider.overrideWithValue(
-          _FakeSubjectRepository(_subjects(locale)),
-        ),
-        questionRepositoryProvider.overrideWithValue(
-          _FakeQuestionRepository(_kQuestions),
-        ),
-        spacedRepetitionServiceProvider.overrideWithValue(
-          _FakeSpacedRepetitionService(_kDueCounts),
-        ),
-        attemptRepositoryProvider.overrideWithValue(
-          _FakeAttemptRepository(_kAttempts),
-        ),
-        masteryGraphServiceProvider.overrideWithValue(
-          _FakeMasteryGraphService(_kMastery),
-        ),
-        sessionRepositoryProvider.overrideWithValue(
-          _FakeSessionRepository(_kSessions),
-        ),
-        planRepositoryProvider.overrideWithValue(FakePlanRepository()),
-        studyProgressTrackerProvider.overrideWithValue(
-          _FakeStudyProgressTracker(overallStats: _kStats),
-        ),
-        studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
-      ],
-      child: const PracticeScreen(),
+  // The modal navigator must inherit the same providers as the tab.
+  return ProviderScope(
+    overrides: [
+      subjectRepositoryProvider.overrideWithValue(
+        _FakeSubjectRepository(_subjects(locale)),
+      ),
+      topicRepositoryProvider.overrideWithValue(practice.FakeTopicRepository()),
+      sourceRepositoryProvider.overrideWithValue(_PracticeSources()),
+      questionRepositoryProvider.overrideWithValue(
+        _FakeQuestionRepository(importedOnly
+            ? _kQuestions
+                .map((q) => q.copyWith(topicId: '', model: 'study-model'))
+                .toList()
+            : _kQuestions),
+      ),
+      spacedRepetitionServiceProvider.overrideWithValue(
+        _FakeSpacedRepetitionService(_kDueCounts),
+      ),
+      attemptRepositoryProvider.overrideWithValue(
+        _FakeAttemptRepository(_kAttempts),
+      ),
+      masteryGraphServiceProvider.overrideWithValue(
+        _FakeMasteryGraphService(_kMastery),
+      ),
+      sessionRepositoryProvider.overrideWithValue(
+        _FakeSessionRepository(_kSessions),
+      ),
+      planRepositoryProvider.overrideWithValue(FakePlanRepository()),
+      studyProgressTrackerProvider.overrideWithValue(
+        _FakeStudyProgressTracker(overallStats: _kStats),
+      ),
+      studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+    ],
+    child: screenGoldenApp(
+      wrapTab?.call(const PracticeScreen()) ?? const PracticeScreen(),
+      locale: locale,
+      theme: theme,
+      textScale: textScale,
     ),
-    locale: locale,
-    theme: theme,
-    textScale: textScale,
   );
 }
 

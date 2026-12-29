@@ -315,6 +315,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get availabilityEndHour => 'Ende';
 
   @override
+  String get decreaseDailySessionLimit => 'Tageslimit für Einheiten senken';
+
+  @override
+  String get increaseDailySessionLimit => 'Tageslimit für Einheiten erhöhen';
+
+  @override
   String get availabilityMaxSessionsPerDay => 'Max. Einheiten pro Tag';
 
   @override

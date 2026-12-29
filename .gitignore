@@ -124,3 +124,7 @@ __pycache__/
 # Website (Astro) build output and cache
 website/dist/
 website/.astro/
+
+# Local responsive golden fixtures and Flutter comparison output
+/test/features/baselines/
+/test/features/**/failures/
