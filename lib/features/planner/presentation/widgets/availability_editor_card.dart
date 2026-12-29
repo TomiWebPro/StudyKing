@@ -69,9 +69,10 @@ class _AvailabilityEditorCardState extends ConsumerState<AvailabilityEditorCard>
   Future<void> _edit() async {
     final l10n = AppLocalizations.of(context)!;
     final current = _availability ?? StudentAvailabilityModel(studentId: widget.studentId);
+    final clock = ref.read(clockProvider);
     final edited = await showDialog<StudentAvailabilityModel>(
       context: context,
-      builder: (ctx) => _AvailabilityEditorDialog(initial: current),
+      builder: (ctx) => _AvailabilityEditorDialog(initial: current, now: clock.now),
     );
     if (edited == null || !mounted) return;
 
@@ -158,7 +159,9 @@ class _AvailabilityEditorCardState extends ConsumerState<AvailabilityEditorCard>
 class _AvailabilityEditorDialog extends StatefulWidget {
   final StudentAvailabilityModel initial;
 
-  const _AvailabilityEditorDialog({required this.initial});
+  final DateTime Function() now;
+
+  const _AvailabilityEditorDialog({required this.initial, required this.now});
 
   @override
   State<_AvailabilityEditorDialog> createState() =>
@@ -187,10 +190,11 @@ class _AvailabilityEditorDialogState extends State<_AvailabilityEditorDialog> {
   }
 
   Future<void> _addBlackoutDate() async {
-    final now = DateTime.now();
+    final now = widget.now();
     final picked = await showDatePicker(
       context: context,
       initialDate: now,
+      currentDate: now,
       firstDate: DateTime(now.year - 1),
       lastDate: DateTime(now.year + 5),
     );
@@ -230,6 +234,8 @@ class _AvailabilityEditorDialogState extends State<_AvailabilityEditorDialog> {
 
     Widget stepper({
       required String label,
+      required String decrease,
+      required String increase,
       required int value,
       required int min,
       required int max,
@@ -241,11 +247,13 @@ class _AvailabilityEditorDialogState extends State<_AvailabilityEditorDialog> {
         children: [
           Expanded(child: Text(label)),
           IconButton(
+            tooltip: decrease,
             icon: const Icon(Icons.remove_circle_outline),
             onPressed: value > min ? () => onChanged(value - step) : null,
           ),
           Text(display?.call(value) ?? '$value'),
           IconButton(
+            tooltip: increase,
             icon: const Icon(Icons.add_circle_outline),
             onPressed: value < max ? () => onChanged(value + step) : null,
           ),
@@ -328,6 +336,8 @@ class _AvailabilityEditorDialogState extends State<_AvailabilityEditorDialog> {
                 ),
               stepper(
                 label: l10n.availabilityMaxSessionsPerDay,
+                decrease: l10n.decreaseDailySessionLimit,
+                increase: l10n.increaseDailySessionLimit,
                 value: _maxSessions,
                 min: 1,
                 max: 8,
@@ -336,6 +346,8 @@ class _AvailabilityEditorDialogState extends State<_AvailabilityEditorDialog> {
               ),
               stepper(
                 label: l10n.availabilitySessionDuration,
+                decrease: l10n.decreaseDuration,
+                increase: l10n.increaseDuration,
                 value: _durationMinutes,
                 min: 15,
                 max: 180,

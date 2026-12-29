@@ -377,7 +377,7 @@ class _SubjectSelectionScreenState
                             Text(
                               l10n.topicSubtopicsCount(topic.subtopics.length),
                               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context).colorScheme.onSurface,
                               ),
                             ),
                         ],

@@ -12,6 +12,9 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/providers/llm_providers.dart'
+    show liveVoiceFactoryProvider;
+import '../../../helpers/fake_lesson_call.dart';
 import 'package:flutter/semantics.dart' show SemanticsData;
 import 'package:flutter/services.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -233,6 +236,13 @@ class _FakeSettingsRepository extends SettingsRepository {
 }
 
 class _FakeVoiceService extends VoiceService {
+  _FakeVoiceService(this.permission);
+  final bool permission;
+
+
+  @override
+  Future<void> stopSpeaking() async {}
+
   @override
   bool get isAvailable => true;
 
@@ -250,7 +260,7 @@ class _FakeVoiceService extends VoiceService {
   Future<void> stopListening() async {}
 
   @override
-  Future<bool> requestPermission() async => true;
+  Future<bool> requestPermission() async => permission;
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +345,12 @@ class _FakeTutorService extends TutorService {
 /// `pushed: true` mirrors production, where the tutor is reached through the
 /// app router, so the AppBar back affordance and pushed title gutter are
 /// captured instead of the root-route layout.
-Widget buildTutorGolden(Locale locale, ThemeMode theme, double textScale) {
+Widget buildTutorGolden(
+  Locale locale,
+  ThemeMode theme,
+  double textScale, {
+  bool microphonePermission = true,
+}) {
   return screenGoldenApp(
     // TutorScreen already contains its own Scaffold.
     ProviderScope(
@@ -345,7 +360,12 @@ Widget buildTutorGolden(Locale locale, ThemeMode theme, double textScale) {
         settingsProvider.overrideWith(
           (ref) => SettingsController(_FakeSettingsRepository()),
         ),
-        voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+        liveVoiceFactoryProvider.overrideWithValue(
+          () => FakeLessonCall(
+            caption: 'Try dividing both sides of the equation by three.',
+          ),
+        ),
+        voiceServiceProvider.overrideWithValue(_FakeVoiceService(microphonePermission)),
         llmAgentProvider.overrideWith((ref, studentId) => null),
       ],
       child: TutorScreen(
@@ -363,7 +383,7 @@ Widget buildTutorGolden(Locale locale, ThemeMode theme, double textScale) {
   );
 }
 
-class _TutorContrastGuideline extends MinimumTextContrastGuideline {
+class TutorContrastGuideline extends MinimumTextContrastGuideline {
   static final _teachingLabels = {
     for (final locale in visualLocales)
       lookupAppLocalizations(locale).phaseTeaching,
@@ -400,22 +420,24 @@ class _TutorContrastGuideline extends MinimumTextContrastGuideline {
   }
 }
 
-void main() {
-  setUpAll(() async {
-    await loadScreenshotFonts();
-    // Widget tests disable asset fonts. Load the same math glyphs as the app.
-    final manifest =
-        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-    for (final family in manifest.cast<Map<String, dynamic>>()) {
-      final name = family['family'] as String;
-      if (!name.startsWith('packages/flutter_math_fork/')) continue;
-      final loader = FontLoader(name);
-      for (final font in family['fonts'] as List) {
-        loader.addFont(rootBundle.load(font['asset'] as String));
-      }
-      await loader.load();
+Future<void> loadTutorGoldenFonts() async {
+  await loadScreenshotFonts();
+  // Widget tests disable asset fonts. Load the same math glyphs as the app.
+  final manifest =
+      jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+  for (final family in manifest.cast<Map<String, dynamic>>()) {
+    final name = family['family'] as String;
+    if (!name.startsWith('packages/flutter_math_fork/')) continue;
+    final loader = FontLoader(name);
+    for (final font in family['fonts'] as List) {
+      loader.addFont(rootBundle.load(font['asset'] as String));
     }
-  });
+    await loader.load();
+  }
+}
+
+void main() {
+  setUpAll(loadTutorGoldenFonts);
   testWidgets('the tutor title and lesson share the form column', (
     tester,
   ) async {
@@ -491,6 +513,6 @@ void main() {
   visualMatrix(
     'tutor_screen',
     buildTutorGolden,
-    contrastGuideline: _TutorContrastGuideline(),
+    contrastGuideline: TutorContrastGuideline(),
   );
 }

@@ -41,7 +41,15 @@ class SessionTrackerScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final String? fixedStudentId;
 
-  const SessionTrackerScreen({super.key, this.sessionRepository, this.fixedStudentId});
+  /// Reference date for the seven-day analytics chart. Defaults to today.
+  final DateTime? analyticsAsOf;
+
+  const SessionTrackerScreen({
+    super.key,
+    this.sessionRepository,
+    this.fixedStudentId,
+    this.analyticsAsOf,
+  });
 
   @override
   ConsumerState<SessionTrackerScreen> createState() => _SessionTrackerScreenState();
@@ -869,6 +877,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
               const SizedBox(height: 24),
               SessionAnalyticsWidget(
+                asOf: widget.analyticsAsOf,
                 sessions: _allSessions,
                 currentStreak: _currentStreak,
                 subjectNames: {for (final s in _subjects) s.id: s.name},

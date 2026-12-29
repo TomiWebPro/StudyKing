@@ -10,6 +10,7 @@ class GridPainter extends CustomPainter {
   final double pixelsPerUnit;
 
   final TextScaler textScaler;
+  final String? fontFamily;
   final TextDirection textDirection;
 
   GridPainter({
@@ -20,6 +21,7 @@ class GridPainter extends CustomPainter {
     this.originY = 0,
     this.pixelsPerUnit = 20,
     this.textScaler = TextScaler.noScaling,
+    this.fontFamily,
     this.textDirection = TextDirection.ltr,
   });
 
@@ -56,7 +58,7 @@ class GridPainter extends CustomPainter {
     _drawArrow(canvas, Offset(ox, math.min(10.0, size.height)), Offset(ox, 0), axisPaint);
     _drawArrow(canvas, Offset(size.width - math.min(10.0, size.width), oy), Offset(size.width, oy), axisPaint);
 
-    final labelStyle = TextStyle(color: axisColor, fontSize: 10);
+    final labelStyle = TextStyle(color: axisColor, fontSize: 10, fontFamily: fontFamily);
 
     // Leave room for signed labels without changing the grid or tick spacing.
     final font = textScaler.scale(10);
@@ -141,5 +143,6 @@ class GridPainter extends CustomPainter {
       oldDelegate.originY != originY ||
       oldDelegate.pixelsPerUnit != pixelsPerUnit ||
       oldDelegate.textScaler != textScaler ||
+      oldDelegate.fontFamily != fontFamily ||
       oldDelegate.textDirection != textDirection;
 }

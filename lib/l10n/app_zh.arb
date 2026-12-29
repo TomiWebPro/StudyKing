@@ -2200,6 +2200,8 @@
   "availabilityPreferredHours": "偏好时段",
   "availabilityStartHour": "开始",
   "availabilityEndHour": "结束",
+  "decreaseDailySessionLimit": "减少每日学习次数上限",
+  "increaseDailySessionLimit": "增加每日学习次数上限",
   "availabilityMaxSessionsPerDay": "每天最多次数",
   "availabilitySessionDuration": "默认时长（分钟）",
   "availabilityBlackoutDates": "不可用日期",

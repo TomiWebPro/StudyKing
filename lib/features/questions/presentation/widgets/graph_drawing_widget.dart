@@ -166,7 +166,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                       child: Center(
                         child: Text(
                           l10n.drawYourGraphHere,
-                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
+                          style: TextStyle(backgroundColor: Theme.of(context).colorScheme.surface, color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
                         ),
                       ),
                     ),
@@ -422,6 +422,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       child: CustomPaint(
         size: Size.infinite,
         painter: GridPainter(
+          fontFamily: Theme.of(context).textTheme.bodySmall?.fontFamily,
           textScaler: MediaQuery.textScalerOf(context),
           gridColor: Theme.of(context).colorScheme.outlineVariant,
           showAxes: true,

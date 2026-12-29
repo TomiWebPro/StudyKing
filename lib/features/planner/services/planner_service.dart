@@ -96,6 +96,9 @@ class PlannerService {
   final PlannerAdvisorStrategy? advisor;
   final String? fixedStudentId;
   final Clock _clock;
+
+  /// Use the same time for a mentor's proposal and the planner's conflict checks.
+  DateTime get now => _clock.now();
   final String _localeName;
   final NotificationService? _notificationService;
 

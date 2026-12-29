@@ -24,6 +24,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart'
+    show studyTotalsProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart'
+    show dataBackupServiceProvider;
+import 'package:studyking/features/settings/services/data_backup_service.dart'
+    show BackupSnapshot, LocalBackupFile, DataBackupService, RestoreOutcome;
+import '../../settings/presentation/settings_screen_test_helpers.dart'
+    show FakeDataBackupService, ReadyStudentIdService, FakePrepBudgetRepository;
+import 'package:studyking/core/providers/prep_budget_providers.dart'
+    show prepBudgetRepositoryProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/main.dart' show StudyKingShell;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,8 +49,10 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart'
+    show ApiCredential;
 import 'package:studyking/core/providers/app_providers.dart'
-    show settingsProvider, SettingsController, engagementAdherenceRepoProvider;
+    show apiKeyProvider, settingsProvider, SettingsController, engagementAdherenceRepoProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -74,7 +87,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
-    show topicRepositoryProvider;
+    show topicRepositoryProvider, topicTitlesProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
     show subjectListProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -483,7 +496,8 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
 
 class _FakeGoldenSettingsRepository extends SettingsRepository {
   @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+  Future<Result<SettingsBox>> getSettings() async =>
+      Result.success(SettingsBox(dailyReminderEnabled: true));
 }
 
 class _SettingsGoldenPage extends StatefulWidget {
@@ -523,6 +537,10 @@ Widget buildDashboardGolden({
   bool loading = false,
   String? variant,
   String studentId = 'student-1',
+  bool partialBackup = false,
+  bool nextUp = false,
+  bool configured = false,
+  bool prepBudget = false,
 }) {
   final dark = theme == ThemeMode.dark;
   final large = variant == 'largeTargets';
@@ -538,6 +556,20 @@ Widget buildDashboardGolden({
       settingsProvider.overrideWith(
         (ref) => SettingsController(_FakeGoldenSettingsRepository()),
       ),
+      if (prepBudget)
+        prepBudgetRepositoryProvider.overrideWith((ref) => FakePrepBudgetRepository()),
+      if (configured)
+        apiKeyProvider.overrideWith((ref) => const ApiCredential('test-key')),
+      if (variant == 'restore')
+        studentIdServiceProvider.overrideWithValue(ReadyStudentIdService()),
+      dataBackupServiceProvider.overrideWithValue(_StudyBackup(partialBackup)),
+      studyTotalsProvider.overrideWith(
+        (ref) async => (
+          questions: 184,
+          sessions: 12,
+          time: const Duration(hours: 6, minutes: 25),
+        ),
+      ),
       dashboardInitProvider.overrideWith(
         (ref) => loading ? Completer<void>().future : Future.value(),
       ),
@@ -550,7 +582,9 @@ Widget buildDashboardGolden({
           studentId,
         ).overrideWith((ref) => Completer<List<SyllabusGoal>>().future),
       studentIdValueProvider.overrideWithValue(studentId),
-      if (loading) flashcardDueCountProvider.overrideWith((ref) async => 0),
+      flashcardDueCountProvider.overrideWith((ref) async => 0),
+      dashboardWeeklyFocusMsProvider.overrideWith((ref, id) async => 0),
+      dashboardQuestionPaceProvider.overrideWith((ref, id) async => {}),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       masteryGraphServiceProvider.overrideWithValue(
         FakeMasteryGraphService(
@@ -638,7 +672,38 @@ Widget buildDashboardGolden({
       focusSessionRepositoryProvider.overrideWith(
         (ref) async => FakeFocusSessionRepository(),
       ),
-      subjectListProvider.overrideWith((ref) async => <Subject>[]),
+      subjectListProvider.overrideWith((ref) async => <Subject>[
+        if (nextUp) ...[
+          Subject(id: 'math', name: 'Mathematics', createdAt: _kFixedDate),
+          Subject(id: 'physics', name: 'Physics', createdAt: _kFixedDate),
+        ],
+      ]),
+      if (nextUp) ...[
+        dashboardChecklistProgressProvider(studentId).overrideWith(
+          (ref) async => const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasQuestions: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          ),
+        ),
+        topicTitlesProvider.overrideWith((ref) async => {
+          'linear': 'Linear equations',
+          'forces': 'Forces and motion',
+        }),
+        dashboardAllMasteryProvider.overrideWith((ref, id) async => [
+          _masteryState(topicId: 'linear', accuracy: 0.4, totalAttempts: 5)
+              .copyWith(subjectId: 'math'),
+          _masteryState(topicId: 'forces', accuracy: 0.3, totalAttempts: 10)
+              .copyWith(subjectId: 'physics'),
+        ]),
+        dashboardDueReviewsProvider.overrideWith((ref, id) async =>
+            const DueReviewsData(totalDue: 7, subjectBreakdown: [
+              SubjectDueCount(subjectId: 'math', subjectName: 'Mathematics', dueCount: 5),
+              SubjectDueCount(subjectId: 'physics', subjectName: 'Physics', dueCount: 2),
+            ])),
+      ],
     ],
     child: screenGoldenApp(
       // DashboardScreen does not own a Scaffold; wrap it so AppBar/Tooltip
@@ -662,8 +727,14 @@ Widget buildDashboardGolden({
       textScale: textScale,
       themeData: themeData,
       boldText: variant == 'boldText',
-      routes: {'/settings': (_) => const _SettingsGoldenPage()},
-      initialRoute: variant == 'settings' ? '/settings' : null,
+      routes: {
+        '/settings': (_) => variant == 'restore'
+            ? const SettingsScreen(openBackupImport: true)
+            : const _SettingsGoldenPage(),
+      },
+      initialRoute: variant == 'settings' || variant == 'restore'
+          ? '/settings'
+          : null,
     ),
   );
 }
@@ -737,4 +808,63 @@ void main() {
     ],
     sweep: const [phone, landscape, desktop],
   );
+}
+
+class _StudyBackup extends FakeDataBackupService {
+  _StudyBackup(this.partial) {
+    localBackups = [
+      for (final name in ['studyking_backup.skbak', 'studyking_backup.1.skbak'])
+        LocalBackupFile(
+          path: '/docs/$name',
+          name: name,
+          modified: DateTime(2026, 1, name.contains('.1.') ? 14 : 15, 10),
+        ),
+    ];
+  }
+  final bool partial;
+  @override
+  Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
+    String filePath, {
+    String? encryptionPassword,
+  }) async {
+    if (filePath.endsWith('.1.skbak') && encryptionPassword == null) {
+      return Result.failure(DataBackupService.passwordRequired);
+    }
+    return Result.success(collectAllBoxData().data!.boxData);
+  }
+
+  @override
+  Future<Result<RestoreOutcome>> applyRestore(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required bool merge,
+    required Object? Function(String, Map<String, dynamic>) deserialize,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) async {
+    return Result.success(const RestoreOutcome(
+      appliedBoxes: 2,
+      appliedRecords: 2,
+      skippedRecords: 0,
+    ));
+  }
+
+  @override
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
+        BackupSnapshot(
+          boxData: {
+            'subjects': [
+              {'id': 'math', 'name': 'Mathematics', 'studentId': 'previous-student'},
+            ],
+            'questions': [
+              {'id': 'q1', 'subjectId': 'math', 'text': 'Solve 3x + 2 = 14.'},
+            ],
+          },
+          skippedBoxes: partial ? ['lessons'] : [],
+          unreadableRecords: partial
+              ? {
+                  'sessions': ['session-1'],
+                }
+              : {},
+        ),
+      );
 }

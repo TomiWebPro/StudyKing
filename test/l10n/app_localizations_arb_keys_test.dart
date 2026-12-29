@@ -482,6 +482,7 @@ void main() {
     test('daysAndTopics', () => expect(l10n.daysAndTopics(3, 3), isNotEmpty));
     test('daysCount', () => expect(l10n.daysCount(3), isNotEmpty));
     test('daysHelper', () => expect(l10n.daysHelper, 'Number of study days'));
+    test('decreaseDailySessionLimit', () => expect(l10n.decreaseDailySessionLimit, 'Decrease daily session limit'));
     test('decreaseDuration', () => expect(l10n.decreaseDuration, 'Decrease duration'));
     test('defaultLessonGoal', () => expect(l10n.defaultLessonGoal, 'Understand the topic'));
     test('delete', () => expect(l10n.delete, 'Delete'));
@@ -858,6 +859,7 @@ void main() {
     test('incorrectAnswerKeywords', () => expect(l10n.incorrectAnswerKeywords, 'wrong,incorrect,not sure,confused,don\'t know,don\'t understand,no,mistake,error'));
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrect'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrect'));
+    test('increaseDailySessionLimit', () => expect(l10n.increaseDailySessionLimit, 'Increase daily session limit'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Increase duration'));
     test('inlinePracticeProgress', () => expect(l10n.inlinePracticeProgress('test_current', 'test_total'), isNotEmpty));
     test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — no timer during practice'));
@@ -2771,6 +2773,7 @@ void main() {
     test('daysAndTopics', () => expect(l10n.daysAndTopics(3, 3), isNotEmpty));
     test('daysCount', () => expect(l10n.daysCount(3), isNotEmpty));
     test('daysHelper', () => expect(l10n.daysHelper, 'Número de días de estudio'));
+    test('decreaseDailySessionLimit', () => expect(l10n.decreaseDailySessionLimit, 'Reducir el límite diario de sesiones'));
     test('decreaseDuration', () => expect(l10n.decreaseDuration, 'Disminuir duración'));
     test('defaultLessonGoal', () => expect(l10n.defaultLessonGoal, 'Comprender el tema'));
     test('delete', () => expect(l10n.delete, 'Eliminar'));
@@ -3147,6 +3150,7 @@ void main() {
     test('incorrectAnswerKeywords', () => expect(l10n.incorrectAnswerKeywords, 'incorrecto,mal,no estoy seguro,confundido,no sé,no entiendo,no comprendo,error,equivocado'));
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrecto'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrectas'));
+    test('increaseDailySessionLimit', () => expect(l10n.increaseDailySessionLimit, 'Aumentar el límite diario de sesiones'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Aumentar duración'));
     test('inlinePracticeProgress', () => expect(l10n.inlinePracticeProgress('test_current', 'test_total'), isNotEmpty));
     test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica'));

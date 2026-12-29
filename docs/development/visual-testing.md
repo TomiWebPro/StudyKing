@@ -43,17 +43,83 @@ accepted criteria.
 | `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| 22 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
+| 23 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
 | 35 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
 
 The registry matrix covers every top-level screen that previously had no
-golden: `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,
+golden: `onboarding_dialog`, `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,
 `flashcard_review_screen`, `question_bank_screen`, `session_tracker_screen`,
 `session_history_screen`, `subject_selection_screen`, `subject_detail_screen`,
 `subject_stats_tab`, `llm_task_manager_screen`, `content_library_screen`, `quick_guide_screen`,
 `practice_session_screen`, `profile_screen`, `topic_detail_screen`,
 `exam_session_screen`, `source_detail_screen`, `upload_screen`,
 `lesson_detail_screen`, `api_config_screen` and `focus_timer_screen`.
+
+### Local responsive screenshots
+
+`test/features/responsive_golden_test.dart` covers all 28 feature screens,
+the populated planner calendar and subject statistics. Tab roots include the
+app shell. Each view runs the Android and iOS tap target, label and contrast
+checks and compares the whole viewport with its local PNG when available.
+
+| Viewport | Locale | Theme | Text scale |
+|---|---|---|---|
+| 375×800 | English | Light | 1× |
+| 800×375 | English | Light | 1× |
+| 768×1024 | Spanish | Dark | 1.5× |
+
+The Spanish API provider field and its open menu also run at 2× on the phone.
+`test/features/onboarding_flow_golden_test.dart` opens the modal over the
+dashboard and advances through all six pages. It checks the expanded API key
+explanation, reachable actions and return to the shell. The 320×640 Spanish
+case uses 2× text. The registry separately covers the first page.
+
+When adding a feature screen, use the file stem as the builder key in
+`responsiveScreens` or the shared registry. The coverage guard checks every
+`lib/features/**/*_screen.dart` file. Generate the baselines on Linux with
+Flutter 3.50.3, inspect the changes and keep the PNGs local.
+
+```bash
+flutter test --update-goldens test/features/responsive_golden_test.dart test/features/onboarding_flow_golden_test.dart test/features/popup_golden_test.dart
+```
+
+### Secondary pages, popups and populated flows
+
+`test/features/popup_golden_test.dart` compares the entire viewport, including
+the screen behind the popup. Each interaction starts from a fresh page. The
+test waits for a foreground route or menu and checks the expected widget for
+named popups. Time, services, study materials, scheduled lessons and backup
+data come from test fixtures. No credentials, real calls or student data are
+needed. The PNG filenames in `test/features/baselines/popups/` identify the
+screen and action.
+
+| Area | States covered |
+|---|---|
+| Startup and return | Due-review and weak-topic pickers, splash, loading, missing route, restart, startup failure, local reset, data notice, plan extension, interrupted lesson |
+| Subjects and study materials | New subject with and without seeded topics, topic editing and dependencies, session details, source filters and actions, uploaded text, interrupted upload, audio capability notice, lesson exit, flashcard answer |
+| Practice and exams | Mode and subject pickers, weak areas, sources with and without questions, spaced review, prerequisites, question editor, empty pools, unassigned topics, all question input types, drawn graph, missed questions, history, interrupted and expired drafts |
+| Planner and focus | Roadmap actions, study plan feasibility, catch-up, availability, hour and date pickers, booking, rescheduling, cancellation, running and interrupted timers, study limits |
+| Tutor and mentor | Conversation, roadmap and lesson proposals, report, call consent, active call, microphone denial, image picker, drawing canvas and lesson completion |
+| Settings and profile | Preferences, account deletion, model configuration and errors, language, avatar, analytics, backup warnings, password, section selection, overwrite, identity mismatch and restore result |
+| History and question bank | Filters, menus, creation, editing, batch deletion, malformed CSV details, import and export prompts |
+
+The phone is the default. Fifteen flows additionally run in dark mode on an
+800×375 phone and a 768×1024 tablet. Loading indicators and the running
+timer use fixed frame times. The stock Material date picker has seven
+45.7 dp day columns on phones. Calendar dialogs check the 44 dp minimum,
+labels and contrast. The remaining captures also check the Android 48 dp
+minimum. A few small text runs use 3× rasterization for the contrast check
+after measuring the controls at their actual logical size.
+
+The coverage guard scans core screen filenames and widget classes ending in
+`Dialog`, `Sheet` or `Notice`. Register the expected class in `popupWidgets`,
+add the flow and review the PNG. The onboarding suite owns `OnboardingDialog`.
+Shared N77 and R99 containers are excluded. Inline dialogs, menus and
+conditional branches need explicit cases. The guard does not enumerate every
+disabled action, service failure, or combination of popup, locale and size.
+Native file pickers, camera previews and operating system permission prompts
+are outside Flutter's widget renderer. The tests cover the in-app prompts
+around those operations with simulated files and permission results.
 
 ### Registry-driven matrix
 
@@ -70,10 +136,7 @@ fails the test instead of passing vacuously. It also re-renders one cell and
 asserts byte-identical output (determinism) and, for direction-sensitive
 screens, asserts RTL differs from LTR.
 
-Entries that hit a pre-existing layout overflow at large text scales set
-`tolerateLayoutOverflow: true` with a documented reason: the overflow is
-printed and captured in the golden (yellow/black stripes) but does not fail
-the test. Every other exception still fails.
+All current registry entries fail on layout overflow, including at 2× text.
 
 Every entry is also rendered at the narrow 320×640 phone width, at 1.0x only
 (en/es × light/dark). 320dp is the narrowest supported phone width (`xs` is
@@ -500,9 +563,7 @@ Future<String> ImageComparisonResult.saveDiff(String path)
 or an `actual` image — to `path` on disk, creating parent directories
 recursively, and returns the path. `ImageComparisonResult.saveDiff` is a
 convenience that persists the diff PNG returned by `compareImages` (delegating
-to `savePng`). Together they let an agent/loop emit the
-"expected vs actual PNG + diff" artifacts the vision calls for to attach to
-issues (see `docs/vision_next_term.md` §1.1 agent loop):
+to `savePng`). Use them to review the expected image, actual image and diff locally.
 
 ```dart
 final expected = await renderScreenToPng(...);
@@ -627,13 +688,9 @@ to generate paths — they enforce the convention for you and thread the
 
 ### Are golden PNGs tracked in git?
 
-**No.** Golden PNGs are binary test fixtures and are **not tracked** in git.
-They are listed in `test/goldens/.gitignore`.
-
-This prevents:
-- Large binary blobs bloating the repository
-- Merge conflicts on binary files
-- Stale goldens drifting out of sync
+Keep all golden images local. Git ignores responsive, onboarding and popup
+baselines under `test/features/baselines/` and matrix fixtures under
+`test/goldens/`. The screen workflow never uploads images or differences.
 
 ### Generating goldens
 
@@ -670,17 +727,16 @@ flutter test test/features/lessons/presentation/lesson_list_screen_golden_test.d
 flutter test test/features/mentor/presentation/mentor_screen_golden_test.dart
 ```
 
-If a golden file does not exist, the test **fails** (it does not auto-generate).
-Run with `--update-goldens` first.
+Run with `--update-goldens` to create missing files. Once generated, a
+pixel difference fails the local comparison.
 
 ### CI behaviour
 
-CI runs golden tests **without** `--update-goldens`. A failure means a visual
-regression was detected — the diff image is saved to the CI artifacts for
-review.
+On a clean checkout, `expectLocalViewport` reports each missing local PNG
+and skips only the pixel comparison. The same test still checks the
+interaction, layout, contrast, control labels and target sizes.
 
-Because golden PNGs are untracked, there is no baseline to compare against on
-a clean CI checkout. That skip is never silent (#656):
+For the other matrices, `expectVisualGolden` reports missing baselines (#656).
 
 - **In CI** (`CI=true`, set by GitHub Actions) `expectVisualGolden` calls
   `markTestSkipped` with the missing path and the
@@ -693,8 +749,8 @@ a clean CI checkout. That skip is never silent (#656):
 
 The registry matrix therefore also has a deterministic render/compare gate
 (`.github/workflows/screen-goldens.yml` + `scripts/check_screen_goldens.sh`):
-the matrix is rendered twice and both runs must be byte-identical, and the
-rendered PNGs are uploaded as artifacts for review. The variant-distinctness
+the matrix is rendered twice and both runs must be byte-identical.
+The runner discards the temporary images. The variant-distinctness
 and determinism assertions inside the test run in the normal `flutter test`
 job as well, so the suite can fail in CI even without committed baselines.
 
@@ -1069,7 +1125,4 @@ through `expectVisualGolden` from `test/helpers/visual_goldens.dart`.
    flutter test test/features/.../<name>_golden_test.dart --update-goldens
    ```
 2. Review the new golden PNGs visually (open them in an image viewer).
-3. If the change is intentional, commit the updated goldens.
-
-> Note: goldens are not tracked in git (see `.gitignore` above). CI
-> regenerates them via `--update-goldens` on a schedule or on demand.
+3. Keep the updated PNGs local. Commit the test and application changes only.

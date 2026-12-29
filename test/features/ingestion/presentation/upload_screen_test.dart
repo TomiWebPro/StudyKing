@@ -413,7 +413,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
 /// pipeline produces (#938) — validating, then lesson/flashcard stages
 /// reusing earlier statuses, then completed — pausing on a [Completer] gate
 /// after each emission so tests can read the progress bar between stages.
-class _DelayedPipeline extends _FakeContentPipeline {
+class DelayedUploadPipeline extends _FakeContentPipeline {
   final Completer<void> completer = Completer<void>();
 
   @override
@@ -644,6 +644,12 @@ class _FixedJobsBulkService extends BulkIngestionService {
 
   @override
   List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
+}
+
+void selectUploadFile(String name) {
+  final previous = FilePickerPlatform.instance;
+  FilePickerPlatform.instance = _FakeMultiFilePicker.named([name]);
+  addTearDown(() => FilePickerPlatform.instance = previous);
 }
 
 /// A [FilePickerPlatform] fake that returns a configurable number of files
@@ -1361,7 +1367,7 @@ void main() {
       });
 
       testWidgets('shows uploading state with spinner', (tester) async {
-        final pipeline = _DelayedPipeline();
+        final pipeline = DelayedUploadPipeline();
 
         await tester.pumpWidget(_buildWidget(pipeline: pipeline));
         await tester.pump();
@@ -2242,7 +2248,7 @@ void main() {
     group('discard mid-upload', () {
       testWidgets('discarding mid-upload does not setState after dispose',
           (tester) async {
-        final pipeline = _DelayedPipeline();
+        final pipeline = DelayedUploadPipeline();
 
         await tester.pumpWidget(_buildWidget(pipeline: pipeline));
         await tester.pump();

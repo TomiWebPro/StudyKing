@@ -28,7 +28,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
         mentorSessionRepositoryProvider,
         mentorProgressTrackerProvider;
 import 'package:studyking/features/planner/providers/planner_providers.dart'
-    show plannerServiceProvider;
+    show plannerServiceProvider, studentAvailabilityRepositoryProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, readinessScorerProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
@@ -38,6 +38,8 @@ import 'package:studyking/core/providers/llm_agent_providers.dart'
     show llmAgentProvider, longTermMemoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'mentor_screen_test_helpers.dart';
 import '../../../helpers/visual_goldens.dart';
 
@@ -58,14 +60,19 @@ Widget buildMentorGolden(
   ThemeMode theme,
   double textScale, {
   FakeLlmService? llm,
+  Clock? clock,
+  List<Topic> topics = const [],
   List<Session> lessons = const [],
   ThemeData? themeOverride,
+  Widget Function(Widget)? wrapTab,
 }) {
   return screenGoldenApp(
     // MentorScreen already contains its own Scaffold.
     ProviderScope(
       overrides: [
-        databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
+        databaseProvider.overrideWithValue(
+          fakeMentorDatabaseService(topicRepository: FakeTopicListRepo(topics)),
+        ),
         sourceRepositoryProvider.overrideWithValue(
           FakeMentorSourceRepository(),
         ),
@@ -79,8 +86,9 @@ Widget buildMentorGolden(
         settingsProvider.overrideWith(
           (ref) => SettingsController(FakeSettingsRepo()),
         ),
+        studentAvailabilityRepositoryProvider.overrideWithValue(NoAvailabilityRepo()),
         plannerServiceProvider.overrideWithValue(
-          FakePlannerService(lessons: lessons),
+          FakePlannerService(lessons: lessons, clock: clock),
         ),
         mentorEngagementNudgeRepoProvider.overrideWithValue(FakeNudgeRepo()),
         mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
@@ -98,7 +106,7 @@ Widget buildMentorGolden(
         llmAgentProvider.overrideWith((ref, studentId) => null),
         longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
       ],
-      child: const MentorScreen(),
+      child: wrapTab?.call(const MentorScreen()) ?? const MentorScreen(),
     ),
     locale: locale,
     theme: theme,

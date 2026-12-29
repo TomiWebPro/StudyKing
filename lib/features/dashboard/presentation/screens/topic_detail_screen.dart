@@ -194,8 +194,7 @@ class _TopicDetailBody extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final narrow = N77Style.maybeOf(context) != null &&
-        ResponsiveUtils.breakpointOf(context).isXs;
+    final narrow = ResponsiveUtils.breakpointOf(context).isXs;
     final level = _buildStatBox(context, l10n.masteryLevel,
         _masteryLevelLabel(l10n, state.masteryLevel),
         _levelColor(state.masteryLevel, context));

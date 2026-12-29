@@ -76,7 +76,7 @@ import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dar
 import 'package:studyking/features/ingestion/presentation/source_detail_screen.dart';
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
-    show whisperAsrEngineProvider;
+    show whisperAsrEngineProvider, bulkIngestionServiceProvider;
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -96,8 +96,12 @@ import 'package:studyking/features/dashboard/providers/dashboard_data_providers.
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart'
     show dashboardInstrumentationServiceProvider;
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show
+        examSessionServiceProvider,
+        topicDependencyRepositoryProvider,
         attemptRepositoryProvider,
         masteryGraphServiceProvider,
         masteryRecorderProvider,
@@ -106,6 +110,9 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
         readinessScorerProvider,
         spacedRepetitionServiceProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/quickguide/presentation/quick_guide_screen.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart'
@@ -142,6 +149,10 @@ import 'package:studyking/features/subjects/providers/subjects_list_provider.dar
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
+import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/services/onboarding_service.dart';
+import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
+
 import '../helpers/screen_golden_registry.dart';
 import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
@@ -171,6 +182,12 @@ class _FakeTopicRepository extends TopicRepository {
   _FakeTopicRepository(this._topics);
 
   final List<Topic> _topics;
+
+  @override
+  Future<Result<void>> saveAllWithHierarchy(List<Topic> topics) async {
+    _topics.addAll(topics);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -203,13 +220,60 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
   );
 }
 
+class _TaskHistory extends LlmTaskManager {
+  @override
+  final List<LlmTask> tasks = [
+    LlmTask(
+      id: 'notes',
+      feature: 'Generate study guide',
+      taskType: 'pdf_ingestion',
+      description: 'Forces and motion · Chapter 4',
+      modelId: 'gpt-4o-mini',
+      startTime: DateTime(2025, 1, 1, 10, 15),
+      endTime: DateTime(2025, 1, 1, 10, 16),
+      status: LlmTaskStatus.done,
+      tokensUsed: 1840,
+      estimatedCost: 0.002,
+    ),
+    LlmTask(
+      id: 'quiz',
+      feature: 'Generate questions',
+      taskType: 'tutor',
+      description: 'Linear equations',
+      modelId: 'gpt-4o-mini',
+      startTime: DateTime(2025, 1, 1, 10, 5),
+      endTime: DateTime(2025, 1, 1, 10, 6),
+      status: LlmTaskStatus.failed,
+      error: 'Connection timed out',
+    ),
+  ];
+}
+
 class _FakeSubjectRepository extends SubjectRepository {
   _FakeSubjectRepository(this._subjects);
 
   final List<Subject> _subjects;
 
   @override
+  Future<Result<void>> create(Subject subject) async {
+    _subjects.add(subject);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> put(String key, Subject item) async {
+    _subjects.removeWhere((s) => s.id == key);
+    return create(item);
+  }
+
+  @override
   Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async =>
+      Result.success(
+        const SubjectDependents(topics: 3, questions: 12, sessions: 2),
+      );
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(_subjects);
@@ -235,6 +299,10 @@ class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
 
   @override
+  Future<Result<Session?>> get(String key) async =>
+      Result.success(_sessions.where((s) => s.id == key).firstOrNull);
+
+  @override
   Future<Result<List<Session>>> getAll() async =>
       Result.success(List.of(_sessions));
 
@@ -255,6 +323,15 @@ class _FakeQuestionRepository extends QuestionRepository {
   _FakeQuestionRepository([this._questions = const []]);
 
   final List<Question> _questions;
+
+  @override
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    if (_questions.any((item) => item.text == question.text)) {
+      return Result.success(false);
+    }
+    _questions.add(question);
+    return Result.success(true);
+  }
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -329,7 +406,13 @@ class _FakeSettingsRepository extends SettingsRepository {
       Result.success(null);
 
   @override
-  Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
+  Future<Result<UserProfile?>> getProfileData() async => Result.success(
+    UserProfile(
+      id: 's1',
+      name: 'Alex Rivera',
+      learningGoal: 'Prepare for the physics final',
+    ),
+  );
 
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
@@ -426,6 +509,13 @@ class _FakeDataBackupService extends DataBackupService {
   Future<Result<void>> clearStudyData() async => Result.success(null);
 }
 
+class _FocusCounts extends practice_helpers.FakeSpacedRepetitionService {
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async => Result.success({for (final id in subjectIds) id: 1});
+}
+
 class _FakeLessonRepository extends LessonRepository {
   _FakeLessonRepository(this._lessons);
 
@@ -437,6 +527,10 @@ class _FakeLessonRepository extends LessonRepository {
   @override
   Future<Result<Lesson?>> get(String id) async =>
       Result.success(_lessons.where((l) => l.id == id).firstOrNull);
+
+  @override
+  Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
+      Result.success(_lessons.where((l) => l.subjectId == subjectId).toList());
 
   @override
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
@@ -466,10 +560,70 @@ class _FakeLessonRecapService extends LessonRecapService {
 }
 
 class _FakeStudyTimerService extends StudyTimerService {
-  _FakeStudyTimerService() : super(repository: _FakeSessionRepository());
+  _FakeStudyTimerService({this.interrupted = false, this.cap})
+    : super(repository: _FakeSessionRepository());
+
+  final bool interrupted;
+  final String? cap;
+  void Function(int)? _tick;
 
   @override
-  bool get hasActiveSession => false;
+  void addOnTick(void Function(int) callback) => _tick = callback;
+
+  @override
+  void removeOnTick(void Function(int) callback) => _tick = null;
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async =>
+      cap == 'error' ? Result.failure('Unavailable') : Result.success(true);
+
+  @override
+  Future<Result<int?>> getRemainingDailyCapMinutes() async =>
+      Result.success(10);
+
+  @override
+  Future<Result<Session?>> getRestorableSession() async => Result.success(
+    interrupted
+        ? Session(
+            id: 'interrupted',
+            studentId: 'test-student',
+            subjectId: 's1',
+            type: SessionType.focus,
+            plannedDurationMinutes: 30,
+            startTime: _fixedDate,
+            actualDurationMs: 480000,
+          )
+        : null,
+  );
+
+  Session? _active;
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) async {
+    final session = Session(
+      id: 'focus',
+      type: type,
+      studentId: studentId ?? 'student',
+      subjectId: subjectId,
+      topicId: topicId,
+      plannedDurationMinutes: plannedDurationMinutes,
+      startTime: _fixedDate,
+    );
+    _active = session;
+    if (cap == 'error' || cap == 'mid') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _tick?.call(60000));
+    }
+    return Result.success(session);
+  }
+
+  @override
+  bool get hasActiveSession => _active != null;
 
   @override
   bool get isPaused => false;
@@ -478,7 +632,7 @@ class _FakeStudyTimerService extends StudyTimerService {
   int get elapsedSeconds => 0;
 
   @override
-  Session? get currentSession => null;
+  Session? get currentSession => _active;
 
   @override
   void addOnSessionComplete(void Function(Session) callback) {}
@@ -491,7 +645,8 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(false);
 
   @override
-  Future<Result<int>> getDailyCapMinutes() async => Result.success(0);
+  Future<Result<int>> getDailyCapMinutes() async =>
+      Result.success(cap == 'before' ? 60 : 0);
 
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats({
@@ -513,8 +668,10 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async =>
-      Result.success([]);
+  Future<Result<List<Session>>> getRecentSessions({
+    int limit = 10,
+    SessionType? type,
+  }) async => Result.success([]);
 }
 
 class _FakeFocusSessionRepository extends FocusSessionRepository {
@@ -584,9 +741,14 @@ class _FakeFlashcardRepository extends FlashcardRepository {
 // Fixtures
 // ---------------------------------------------------------------------------
 
-Topic _topic(String id, String title, {String description = ''}) => Topic(
+Topic _topic(
+  String id,
+  String title, {
+  String description = '',
+  String subjectId = 'subject-1',
+}) => Topic(
   id: id,
-  subjectId: 'subject-1',
+  subjectId: subjectId,
   title: title,
   description: description,
   syllabusText: '',
@@ -615,12 +777,15 @@ Question _question(
   String text, {
   String? explanation,
   String subjectId = 'subject-1',
+  String topicId = 'topic-1',
+  List<String> sourceIds = const [],
 }) => Question(
   id: id,
   text: text,
   type: QuestionType.singleChoice,
   subjectId: subjectId,
-  topicId: 'topic-1',
+  topicId: topicId,
+  sourceIds: sourceIds,
   options: const ['3', '4', '5'],
   markscheme: Markscheme(
     questionId: id,
@@ -632,14 +797,41 @@ Question _question(
   updatedAt: _fixedDate,
 );
 
+Source _mechanicsChapter() => Source(
+  id: 'src1',
+  title: 'Forces and motion',
+  type: SourceType.pdf,
+  subjectId: 'sub1',
+  topicId: 't1',
+  studentId: 'stu1',
+  processingStatus: 'completed',
+  summary:
+      'Newton’s second law connects the net force on an object to its mass and acceleration.',
+  extractedText:
+      'A bicycle accelerates when the forward force at the wheels exceeds drag and rolling resistance. For a constant mass, doubling the net force doubles the acceleration.',
+  generatedQuestionIds: const ['q1'],
+  createdAt: _fixedDate,
+);
+
 final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
+    name: 'onboarding_dialog',
+    build: (locale, theme, scale) => _themed(
+      theme,
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => SettingsController(_FakeSettingsRepository()),
+          ),
+        ],
+        child: OnboardingDialog(
+          service: OnboardingService(storage: InMemoryOnboardingStorage()),
+        ),
+      ),
+    ),
+  ),
+  ScreenGoldenEntry(
     name: 'practice_results_screen',
-    // Pre-existing layout limit: the spaceBetween stat rows
-    // (practice_results_screen.dart _buildStatRow) overflow horizontally at
-    // 2.0x text scale on a 375px surface. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       PracticeResultsScreen(
@@ -703,6 +895,9 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
+          settingsProvider.overrideWith(
+            (ref) => SettingsController(_FakeSettingsRepository()),
+          ),
           studentIdValueProvider.overrideWithValue('u1'),
           flashcardRepoProvider.overrideWithValue(
             _FakeFlashcardRepository([
@@ -722,24 +917,44 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
         overrides: [
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository([
-              _question('q1', 'What is Newton\'s first law?'),
-              _question('q2', 'What is the chemical formula for water?'),
-              _question('q3', 'Solve for x: 2x + 3 = 7'),
+              _question(
+                'q1',
+                'A 2 kg cart accelerates at 2 m/s². What is the net force in newtons?',
+                subjectId: 'sub1',
+                topicId: 't1',
+                sourceIds: const ['src1'],
+              ),
+              _question(
+                'q2',
+                'How many hydrogen atoms are in two water molecules?',
+                subjectId: 'sub2',
+                topicId: 't2',
+              ),
+              _question(
+                'q3',
+                'Solve for x: 2x + 3 = 11',
+                subjectId: 'sub3',
+                topicId: 't3',
+              ),
             ]),
           ),
           subjectRepositoryProvider.overrideWithValue(
             _FakeSubjectRepository([
               _subject('sub1', 'Physics'),
               _subject('sub2', 'Chemistry'),
+              _subject('sub3', 'Mathematics'),
             ]),
           ),
           topicRepositoryProvider.overrideWithValue(
             _FakeTopicRepository([
-              _topic('t1', 'Mechanics'),
-              _topic('t2', 'Water Chemistry'),
+              _topic('t1', 'Mechanics', subjectId: 'sub1'),
+              _topic('t2', 'Water Chemistry', subjectId: 'sub2'),
+              _topic('t3', 'Linear equations', subjectId: 'sub3'),
             ]),
           ),
-          sourceRepositoryProvider.overrideWithValue(_FakeSourceRepository()),
+          sourceRepositoryProvider.overrideWithValue(
+            _FakeSourceRepository([_mechanicsChapter()]),
+          ),
         ],
         child: const QuestionBankScreen(),
       ),
@@ -763,6 +978,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           ),
         ],
         child: SessionTrackerScreen(
+          analyticsAsOf: _fixedDate,
           sessionRepository: _FakeSessionRepository(),
           fixedStudentId: 'test-student',
         ),
@@ -783,8 +999,24 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           ),
         ],
         child: SessionHistoryScreen(
+          subjectRepository: _FakeSubjectRepository([
+            _subject('subject-1', 'Mathematics'),
+          ]),
+          calendarDate: _fixedDate,
           sessionRepository: _FakeSessionRepository(
             sessions: [
+              Session(
+                id: 'completed',
+                studentId: 'u1',
+                subjectId: 'subject-1',
+                type: SessionType.practice,
+                startTime: _fixedDate.subtract(const Duration(hours: 12)),
+                endTime: _fixedDate.subtract(const Duration(hours: 11)),
+                actualDurationMs: 3600000,
+                completed: true,
+                questionsAnswered: 15,
+                correctAnswers: 13,
+              ),
               Session(
                 id: 'sess-1',
                 studentId: 'u1',
@@ -808,6 +1040,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
+          topicRepositoryProvider.overrideWithValue(_FakeTopicRepository([])),
           subjectsRepositoryProvider.overrideWith(
             () => _TestSubjectsNotifier(
               _FakeSubjectRepository([
@@ -829,9 +1062,85 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
+        overrides: [
+          subjectsRepositoryProvider.overrideWith(
+            () => _TestSubjectsNotifier(
+              _FakeSubjectRepository([_subject('s1', 'Mathematics')]),
+            ),
+          ),
+          topicDependencyRepositoryProvider.overrideWithValue(_Dependencies()),
+          topicRepositoryProvider.overrideWithValue(
+            _FakeTopicRepository([
+              _topic(
+                't1',
+                'Linear equations',
+                subjectId: 's1',
+                description: 'Isolate the unknown on one side.',
+              ),
+              _topic(
+                't2',
+                'Graphing a line',
+                subjectId: 's1',
+                description: 'Identify slope and intercept.',
+              ),
+            ]),
+          ),
+          lessonRepositoryProvider.overrideWithValue(
+            _FakeLessonRepository([
+              Lesson(
+                id: 'linear',
+                subjectId: 's1',
+                topicId: 't1',
+                title: 'Linear equations',
+                createdAt: _fixedDate,
+                blocks: [
+                  LessonBlock(
+                    id: 'b-linear',
+                    subjectId: 's1',
+                    lessonId: 'linear',
+                    type: LessonBlockType.text,
+                    content: 'Subtract 2 from both sides of 3x + 2 = 14.',
+                    order: 0,
+                  ),
+                ],
+              ),
+              Lesson(
+                id: 'slope',
+                subjectId: 's1',
+                topicId: 't2',
+                title: 'Graphing a line',
+                createdAt: _fixedDate,
+                blocks: [
+                  LessonBlock(
+                    id: 'b-slope',
+                    subjectId: 's1',
+                    lessonId: 'slope',
+                    type: LessonBlockType.text,
+                    content: 'Plot the intercept, then use the slope.',
+                    order: 0,
+                  ),
+                ],
+              ),
+            ]),
+          ),
+        ],
         child: SubjectDetailScreen(
+          fixedStudentId: 'test-student',
           subject: _subject('s1', 'Mathematics'),
-          sessionRepository: _FakeSessionRepository(),
+          sessionRepository: _FakeSessionRepository(
+            sessions: [
+              Session(
+                id: 'practice',
+                studentId: 'test-student',
+                subjectId: 's1',
+                type: SessionType.practice,
+                startTime: _fixedDate,
+                actualDurationMs: 1800000,
+                questionsAnswered: 10,
+                correctAnswers: 8,
+              ),
+            ],
+          ),
           sourceRepository: _FakeSourceRepository(),
         ),
       ),
@@ -888,7 +1197,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
-          llmTaskManagerProvider.overrideWithValue(LlmTaskManager()),
+          llmTaskManagerProvider.overrideWithValue(_TaskHistory()),
           prepBudgetServiceProvider.overrideWithValue(
             PrepBudgetService(meter: LlmUsageMeter()),
           ),
@@ -941,84 +1250,11 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'quick_guide_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ProviderScope(
-        overrides: [
-          llmServiceProvider.overrideWith(
-            (ref) => quickguide_helpers.FakeLlmService(),
-          ),
-          selectedModelProvider.overrideWith((ref) => 'test-model'),
-          settingsProvider.overrideWith(
-            (ref) => SettingsController(_FakeSettingsRepository()),
-          ),
-        ],
-        child: const QuickGuideScreen(showModeNavigation: false),
-      ),
-    ),
+    build: (locale, theme, scale) => buildGuideGolden(theme),
   ),
   ScreenGoldenEntry(
     name: 'practice_session_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ProviderScope(
-        overrides: [
-          settingsProvider.overrideWith(
-            (ref) => practice_helpers.FakeSettingsController(),
-          ),
-          questionRepositoryProvider.overrideWithValue(
-            practice_helpers.FakeQuestionRepository(
-              Result.success([
-                practice_helpers.question(
-                  id: 'q1',
-                  text: 'What is the capital of France?',
-                  type: QuestionType.singleChoice,
-                  markschemeText: 'Paris',
-                  options: const ['London', 'Paris', 'Berlin', 'Madrid'],
-                ),
-              ]),
-            ),
-          ),
-          sourceRepositoryProvider.overrideWithValue(
-            practice_helpers.FakeSourceRepository(),
-          ),
-          topicRepositoryProvider.overrideWithValue(
-            practice_helpers.FakeTopicRepository(),
-          ),
-          studentIdServiceProvider.overrideWithValue(
-            practice_helpers.FakeStudentIdService(),
-          ),
-          masteryRecorderProvider.overrideWithValue(
-            practice_helpers.FakeMasteryRecorder(),
-          ),
-          mistakeReviewServiceProvider.overrideWithValue(
-            practice_helpers.FakeMistakeReviewService(),
-          ),
-          questionVariantServiceProvider.overrideWithValue(
-            practice_helpers.FakeQuestionVariantService(),
-          ),
-          voiceServiceProvider.overrideWithValue(
-            practice_helpers.FakeVoiceService(),
-          ),
-          attemptRepositoryProvider.overrideWithValue(
-            practice_helpers.FakeAttemptRepository(),
-          ),
-          sessionRepositoryProvider.overrideWithValue(
-            practice_helpers.FakeSessionRepository(),
-          ),
-          spacedRepetitionServiceProvider.overrideWithValue(
-            practice_helpers.FakeSpacedRepetitionService(),
-          ),
-          readinessScorerProvider.overrideWithValue(
-            practice_helpers.FakeReadinessScorer(),
-          ),
-          practiceClockProvider.overrideWithValue(_FixedClock()),
-        ],
-        child: const PracticeSessionScreen(
-          args: PracticeSessionArgs(subjectId: 'subject-a'),
-        ),
-      ),
-    ),
+    build: (locale, theme, scale) => buildPracticeSessionGolden(theme),
   ),
   ScreenGoldenEntry(
     name: 'profile_screen',
@@ -1094,32 +1330,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'exam_session_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ProviderScope(
-        overrides: [
-          questionRepositoryProvider.overrideWithValue(
-            _FakeQuestionRepository([
-              _question('q1', 'Test question q1?', subjectId: 'sub1'),
-              _question('q2', 'Test question q2?', subjectId: 'sub1'),
-            ]),
-          ),
-          sessionRepositoryProvider.overrideWithValue(
-            _FakeSessionRepository(),
-          ),
-          masteryRecorderProvider.overrideWith(
-            (ref) => practice_helpers.FakeMasteryRecorder(),
-          ),
-          studentIdServiceProvider.overrideWithValue(
-            _FakeStudentIdService(),
-          ),
-        ],
-        child: const ExamSessionScreen(
-          subjectId: 'sub1',
-          subjectName: 'Mathematics',
-        ),
-      ),
-    ),
+    build: (locale, theme, scale) => buildExamGolden(theme),
   ),
   ScreenGoldenEntry(
     name: 'source_detail_screen',
@@ -1128,21 +1339,20 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       ProviderScope(
         child: SourceDetailScreen(
           sourceId: 'src1',
-          sourceRepo: _FakeSourceRepository([
-            Source(
-              id: 'src1',
-              title: 'Physics Textbook',
-              type: SourceType.pdf,
-              subjectId: 'sub1',
-              studentId: 'stu1',
-              processingStatus: 'completed',
-              createdAt: _fixedDate,
-            ),
-          ]),
+          sourceRepo: _FakeSourceRepository([_mechanicsChapter()]),
           subjectRepo: _FakeSubjectRepository([_subject('sub1', 'Physics')]),
-          topicRepo: _FakeTopicRepository([_topic('t1', 'Mechanics')]),
+          topicRepo: _FakeTopicRepository([
+            _topic('t1', 'Mechanics', subjectId: 'sub1'),
+            _topic('t2', 'Momentum', subjectId: 'sub1'),
+          ]),
           questionRepo: _FakeQuestionRepository([
-            _question('q1', 'What is Newton\'s first law?'),
+            _question(
+              'q1',
+              'A 2 kg cart accelerates at 2 m/s². What is the net force in newtons?',
+              subjectId: 'sub1',
+              topicId: 't1',
+              sourceIds: const ['src1'],
+            ),
           ]),
         ),
       ),
@@ -1150,22 +1360,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'upload_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ProviderScope(
-        overrides: [
-          subjectRepositoryProvider.overrideWithValue(
-            _FakeSubjectRepository([_subject('s1', 'Mathematics')]),
-          ),
-          whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
-          ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
-        ],
-        child: const UploadScreen(
-          fixedModelId: 'test-model',
-          fixedStudentId: 'test-student',
-        ),
-      ),
-    ),
+    build: (locale, theme, scale) => buildUploadGolden(theme),
   ),
   ScreenGoldenEntry(
     name: 'lesson_detail_screen',
@@ -1186,8 +1381,27 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
                     subjectId: 's1',
                     lessonId: 'l1',
                     type: LessonBlockType.text,
-                    content: 'Solve for x: 2x + 3 = 7.',
+                    content:
+                        'To solve a linear equation, undo each operation in reverse order. Apply the same operation to both sides to keep them equal.',
                     order: 0,
+                  ),
+                  LessonBlock(
+                    id: 'b2',
+                    subjectId: 's1',
+                    lessonId: 'l1',
+                    type: LessonBlockType.example,
+                    content:
+                        'Solve 2x + 3 = 11. Subtract 3 from both sides to get 2x = 8. Divide by 2 to find x = 4.',
+                    order: 1,
+                  ),
+                  LessonBlock(
+                    id: 'b3',
+                    subjectId: 's1',
+                    lessonId: 'l1',
+                    type: LessonBlockType.summary,
+                    content:
+                        'Check the result by substitution. Since 2 × 4 + 3 = 11, the solution is correct.',
+                    order: 2,
                   ),
                 ],
                 createdAt: _fixedDate,
@@ -1210,10 +1424,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'api_config_screen',
-    // Pre-existing layout limit: the API config rows overflow at 2.0x text
-    // scale on a 375px surface. The golden captures the overflow stripes; the
-    // layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -1234,7 +1444,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
             (ref) => const ApiCredential(''),
           ),
           backupBaseUrlProvider.overrideWith((ref) => ''),
-          backupModelProvider.overrideWith((ref) => ''),
+          backupModelProvider.overrideWith((ref) => 'gpt-4o-mini'),
           secureApiKeyServiceProvider.overrideWith(
             (ref) => _FakeSecureApiKeyService(),
           ),
@@ -1245,43 +1455,244 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'focus_timer_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ProviderScope(
-        overrides: [
-          sessionRepositoryProvider.overrideWithValue(
-            _FakeSessionRepository(),
-          ),
-          studyTimerServiceProvider.overrideWithValue(_FakeStudyTimerService()),
-          subjectsRepositoryProvider.overrideWith(
-            () => _TestSubjectsNotifier(
-              _FakeSubjectRepository([_subject('s1', 'Mathematics')]),
-            ),
-          ),
-          focusSessionRepositoryProvider.overrideWith(
-            (ref) async => _FakeFocusSessionRepository(),
-          ),
-          badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
-          settingsRepositoryProvider.overrideWithValue(
-            _FakeSettingsRepository(),
-          ),
-          masteryGraphServiceProvider.overrideWith(
-            (ref) => _FakeMasteryGraphService(),
-          ),
-          planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
-          studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
-          studentIdValueProvider.overrideWithValue('test-student'),
-          topicRepositoryProvider.overrideWithValue(
-            _FakeTopicRepository([_topic('t1', 'Algebra')]),
-          ),
-        ],
-        child: const FocusTimerScreen(),
-      ),
-    ),
+    build: (locale, theme, scale) => buildFocusGolden(theme),
   ),
 ];
+
+Widget buildFocusGolden(
+  ThemeMode theme, {
+  bool interrupted = false,
+  String? cap,
+}) => _themed(
+  theme,
+  ProviderScope(
+    overrides: [
+      spacedRepetitionServiceProvider.overrideWithValue(_FocusCounts()),
+      questionRepositoryProvider.overrideWithValue(
+        _FakeQuestionRepository([
+          _question('q1', 'Solve for x: 2x + 3 = 11', subjectId: 's1'),
+        ]),
+      ),
+      sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+      studyTimerServiceProvider.overrideWithValue(
+        _FakeStudyTimerService(interrupted: interrupted, cap: cap),
+      ),
+      subjectsRepositoryProvider.overrideWith(
+        () => _TestSubjectsNotifier(
+          _FakeSubjectRepository([_subject('s1', 'Mathematics')]),
+        ),
+      ),
+      focusSessionRepositoryProvider.overrideWith(
+        (ref) async => _FakeFocusSessionRepository(),
+      ),
+      badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
+      settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
+      masteryGraphServiceProvider.overrideWith(
+        (ref) => _FakeMasteryGraphService(),
+      ),
+      planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      studentIdValueProvider.overrideWithValue('test-student'),
+      topicRepositoryProvider.overrideWithValue(
+        _FakeTopicRepository([_topic('t1', 'Algebra')]),
+      ),
+    ],
+    child: const FocusTimerScreen(),
+  ),
+);
 
 void main() {
   setUpAll(loadScreenshotFonts);
   runScreenGoldenRegistry(screenGoldenEntries);
 }
+
+class _Dependencies extends TopicDependencyRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<TopicDependency>>> getAllDependencies() async =>
+      Result.success([
+        TopicDependency(topicId: 't1', downstreamTopics: const ['t2']),
+        TopicDependency(topicId: 't2', prerequisites: const ['t1']),
+      ]);
+}
+
+// Preserve the selected set but make the question behind the exit dialog
+// independent of the random shuffle used for a real exam.
+class _OrderedExam extends ExamSessionService {
+  _OrderedExam()
+    : super(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FixedClock(),
+      );
+
+  @override
+  List<Question> selectQuestions({
+    required List<Question> pool,
+    required ExamConfig config,
+  }) =>
+      super.selectQuestions(pool: pool, config: config)
+        ..sort((a, b) => a.id.compareTo(b.id));
+}
+
+Widget buildGuideGolden(ThemeMode theme, {bool navigation = false}) => _themed(
+  theme,
+  ProviderScope(
+    overrides: [
+      subjectListProvider.overrideWith((ref) async => const <Subject>[]),
+      llmServiceProvider.overrideWith(
+        (ref) => quickguide_helpers.FakeLlmService(),
+      ),
+      selectedModelProvider.overrideWith((ref) => 'test-model'),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(_FakeSettingsRepository()),
+      ),
+    ],
+    child: QuickGuideScreen(showModeNavigation: navigation),
+  ),
+);
+
+Widget buildUploadGolden(
+  ThemeMode theme, {
+  ContentPipeline? pipeline,
+  bool foregroundOnly = false,
+}) => _themed(
+  theme,
+  ProviderScope(
+    overrides: [
+      if (foregroundOnly)
+        bulkIngestionServiceProvider.overrideWith(
+          (ref) => throw StateError("bulk ingestion unavailable"),
+        ),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(_FakeSettingsRepository()),
+      ),
+      subjectRepositoryProvider.overrideWithValue(
+        _FakeSubjectRepository([_subject('s1', 'Mathematics')]),
+      ),
+      whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+      ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+    ],
+    child: UploadScreen(
+      pipeline: pipeline,
+      fixedModelId: 'test-model',
+      fixedStudentId: 'test-student',
+    ),
+  ),
+);
+
+Widget buildPracticeSessionGolden(
+  ThemeMode theme, {
+  bool empty = false,
+  Question? prompt,
+}) => _themed(
+  theme,
+  ProviderScope(
+    overrides: [
+      settingsProvider.overrideWith(
+        (ref) => practice_helpers.FakeSettingsController(),
+      ),
+      questionRepositoryProvider.overrideWithValue(
+        practice_helpers.FakeQuestionRepository(
+          Result.success([
+            if (!empty)
+              prompt ??
+                  practice_helpers.question(
+                    id: 'q1',
+                    text: 'What is the capital of France?',
+                    type: QuestionType.singleChoice,
+                    markschemeText: 'Paris',
+                    options: const ['London', 'Paris', 'Berlin', 'Madrid'],
+                  ),
+          ]),
+        ),
+      ),
+      sourceRepositoryProvider.overrideWithValue(
+        practice_helpers.FakeSourceRepository(),
+      ),
+      topicRepositoryProvider.overrideWithValue(
+        practice_helpers.FakeTopicRepository(),
+      ),
+      studentIdServiceProvider.overrideWithValue(
+        practice_helpers.FakeStudentIdService(),
+      ),
+      masteryRecorderProvider.overrideWithValue(
+        practice_helpers.FakeMasteryRecorder(),
+      ),
+      mistakeReviewServiceProvider.overrideWithValue(
+        practice_helpers.FakeMistakeReviewService(),
+      ),
+      questionVariantServiceProvider.overrideWithValue(
+        practice_helpers.FakeQuestionVariantService(),
+      ),
+      voiceServiceProvider.overrideWithValue(
+        practice_helpers.FakeVoiceService(),
+      ),
+      attemptRepositoryProvider.overrideWithValue(
+        practice_helpers.FakeAttemptRepository(),
+      ),
+      sessionRepositoryProvider.overrideWithValue(
+        practice_helpers.FakeSessionRepository(),
+      ),
+      spacedRepetitionServiceProvider.overrideWithValue(
+        practice_helpers.FakeSpacedRepetitionService(),
+      ),
+      readinessScorerProvider.overrideWithValue(
+        practice_helpers.FakeReadinessScorer(),
+      ),
+      practiceClockProvider.overrideWithValue(_FixedClock()),
+    ],
+    child: const PracticeSessionScreen(
+      args: PracticeSessionArgs(subjectId: 'subject-a'),
+    ),
+  ),
+);
+
+Widget buildExamGolden(
+  ThemeMode theme, {
+  bool empty = false,
+  bool failed = false,
+}) => _themed(
+  theme,
+  ProviderScope(
+    overrides: [
+      examSessionServiceProvider.overrideWith((ref) => _OrderedExam()),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(_FakeSettingsRepository()),
+      ),
+      questionRepositoryProvider.overrideWithValue(
+        failed
+            ? practice_helpers.FakeQuestionRepository(
+                Result.failure('Unavailable'),
+              )
+            : _FakeQuestionRepository(
+                empty
+                    ? []
+                    : [
+                        _question(
+                          'q1',
+                          'Solve for x: 2x + 3 = 11',
+                          subjectId: 'sub1',
+                        ),
+                        _question(
+                          'q2',
+                          'How many sides does a square have?',
+                          subjectId: 'sub1',
+                        ),
+                      ],
+              ),
+      ),
+      sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+      masteryRecorderProvider.overrideWith(
+        (ref) => practice_helpers.FakeMasteryRecorder(),
+      ),
+      studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+    ],
+    child: const ExamSessionScreen(
+      subjectId: 'sub1',
+      subjectName: 'Mathematics',
+    ),
+  ),
+);

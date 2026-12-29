@@ -1012,7 +1012,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _showExamHistory() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final historyResult = await ExamSessionService.getSavedExamResults();
+      final historyResult = await ExamSessionService.getSavedExamResults(
+        studentIdService: _studentIdService,
+      );
       if (historyResult.isFailure) {
         _logger.w('Failed to load exam history', historyResult.error);
         if (mounted) {

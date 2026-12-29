@@ -16,6 +16,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
@@ -146,6 +150,7 @@ Widget buildPlannerGolden(
   String studentId, {
   int tab = 0,
   bool populated = false,
+  bool scheduled = false,
 }) {
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
@@ -173,7 +178,8 @@ Widget buildPlannerGolden(
     repository: FakeMasteryGraphRepository(),
     topicRepository: FakeTopicRepository(),
     roadmapRepo: FakeRoadmapRepository(roadmap: fixture?.$2),
-    sessionRepo: FakeSessionRepository(),
+    sessionRepo: scheduled ? _ScheduledLesson() : FakeSessionRepository(),
+    clock: const _FixedClock(),
     pendingActionRepo: FakePendingActionRepository(),
     planOrchestrator: FakePlanAdherenceOrchestrator(),
     adherenceRepo: adherence,
@@ -195,6 +201,7 @@ Widget buildPlannerGolden(
     ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
+        studentAvailabilityRepositoryProvider.overrideWithValue(_WeeklySchedule()),
         if (populated)
           syllabusProgressForCardsProvider(studentId).overrideWith(
             (_) async => {
@@ -441,4 +448,46 @@ void main() {
       sweep: const [],
     );
   }
+}
+
+class _ScheduledLesson extends FakeSessionRepository {
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async =>
+      Result.success([
+        for (final (index, topic) in const [
+          'Forces and motion',
+          'Momentum',
+          'Elastic collisions',
+          'Potential energy',
+        ].indexed)
+          Session(
+            id: 'physics-lesson-$index',
+            studentId: studentId,
+            type: SessionType.tutoring,
+            subjectId: 'subj-1',
+            topicId: 'motion',
+            tutorMetadata: TutorMetadata(topicTitle: topic),
+            status: SessionStatus.planned,
+            startTime: DateTime(2026, 1, 16 + index * 2, 14, 30),
+            plannedDurationMinutes: 45,
+          ),
+      ]);
+}
+
+class _WeeklySchedule extends StudentAvailabilityRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(
+    String studentId,
+  ) async => Result.success(
+    StudentAvailabilityModel(
+      studentId: studentId,
+      preferredStudyDays: const [1, 3, 5],
+      preferredStartHour: 14,
+      preferredEndHour: 19,
+      blackoutDates: [DateTime(2026, 1, 19)],
+    ),
+  );
 }

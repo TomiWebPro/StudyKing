@@ -80,7 +80,8 @@ class FakeSettingsRepo extends SettingsRepository {
 
 class FakePlannerService extends PlannerService {
   final List<Session> lessons;
-  FakePlannerService({this.lessons = const []}) : super(planOrchestrator: _FakeAdherenceOrchestrator());
+  FakePlannerService({this.lessons = const [], super.clock})
+      : super(planOrchestrator: _FakeAdherenceOrchestrator());
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
@@ -509,7 +510,7 @@ Widget buildMentorTestApp({
         plannerService ?? FakePlannerService(),
       ),
       studentAvailabilityRepositoryProvider.overrideWithValue(
-        _NoAvailabilityRepo(),
+        NoAvailabilityRepo(),
       ),
       if (mentorService != null)
         mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
@@ -686,7 +687,7 @@ Future<void> pumpUntilFound(
 }
 
 /// A student who has not saved any availability.
-class _NoAvailabilityRepo extends StudentAvailabilityRepository {
+class NoAvailabilityRepo extends StudentAvailabilityRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
 

@@ -579,6 +579,18 @@ abstract class AppLocalizations {
   /// **'End'**
   String get availabilityEndHour;
 
+  /// Tooltip for decreaseDailySessionLimit in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease daily session limit'**
+  String get decreaseDailySessionLimit;
+
+  /// Tooltip for increaseDailySessionLimit in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Increase daily session limit'**
+  String get increaseDailySessionLimit;
+
   /// Label for the daily session cap stepper
   ///
   /// In en, this message translates to:

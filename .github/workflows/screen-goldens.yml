@@ -1,26 +1,25 @@
 name: Screen goldens
 
-# Deterministic render/compare gate for the registry-driven screen golden
-# matrix (#2359). Golden PNGs are untracked fixtures
-# (test/goldens/.gitignore), so instead of comparing against a committed
-# baseline this job renders the matrix twice and requires the two runs to be
-# byte-identical (scripts/check_screen_goldens.sh). It also exports the
-# rendered PNGs as an artifact for visual review.
-#
-# Missing baselines are never silent: expectVisualGolden marks every skipped
-# comparison as a visible skip in CI (and counts it in
-# missingGoldenBaselineSkips). This job does not provision baselines - it
-# only proves the render is deterministic (#656).
-#
-# Runs on demand and on PRs that touch the matrix, the registry or the
-# rendering helpers - not on every push (the render is minutes long).
+# Exercise layouts and accessibility without publishing screenshots.
 on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'test/features/screen_golden_matrix_test.dart'
+      - '.github/workflows/screen-goldens.yml'
+      - 'test/features/**/*golden*test.dart'
+      - 'test/architecture/responsive_golden_coverage_test.dart'
+      - 'test/architecture/golden_registry_doc_test.dart'
+      - 'assets/fonts/**'
+      - 'pubspec.*'
+      - 'lib/main.dart'
+      - 'lib/features/mentor/services/mentor_schedule_handler.dart'
+      - 'lib/features/planner/services/planner_service.dart'
+      - 'test/features/ingestion/presentation/upload_screen_test.dart'
+      - 'lib/l10n/**'
+      - 'lib/core/widgets/**'
       - 'test/helpers/screen_golden_registry.dart'
       - 'test/helpers/visual_goldens.dart'
+      - 'test/helpers/fake_lesson_call.dart'
       - 'packages/flutter_to_image/**'
       - 'lib/**/presentation/**'
       - 'lib/core/theme/**'
@@ -50,17 +49,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check responsive layouts, popup flows and accessibility
+        run: >-
+          flutter test
+          test/architecture/responsive_golden_coverage_test.dart
+          test/architecture/golden_registry_doc_test.dart
+          test/features/responsive_golden_test.dart
+          test/features/popup_golden_test.dart
+          test/features/onboarding_flow_golden_test.dart
+
       - name: Render twice and compare
         run: bash scripts/check_screen_goldens.sh flutter
-
-      - name: Render goldens for review
-        if: ${{ !cancelled() }}
-        run: STUDYKING_SCREENSHOT_OUTPUT=build/screen_goldens flutter test test/features/screen_golden_matrix_test.dart
-
-      - name: Upload rendered goldens
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: screen-goldens
-          path: build/screen_goldens
-          if-no-files-found: ignore

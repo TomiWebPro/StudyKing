@@ -1868,6 +1868,55 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
   };
 }
 
+Future<bool?> showPlanExtensionDialog(
+  BuildContext context,
+  AppLocalizations l10n,
+  int daysSinceLastActivity,
+) => showDialog<bool>(
+  context: context,
+  builder: (ctx2) => AlertDialog(
+    title: Text(l10n.absenceDetectedTitle),
+    content: Text(l10n.welcomeBackDays(daysSinceLastActivity)),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(ctx2, false),
+        child: Text(l10n.noThanks),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(ctx2, true),
+        child: Text(l10n.catchUpExtend(daysSinceLastActivity)),
+      ),
+    ],
+  ),
+);
+
+Future<String?> showOrphanedSessionDialog(
+  BuildContext context,
+  AppLocalizations l10n,
+  String topicTitle,
+  String timeStr,
+) => showDialog<String>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    title: Text(l10n.orphanedSessionFound),
+    content: Text(l10n.orphanedSessionMessage(topicTitle, timeStr)),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(ctx, 'dismiss'),
+        child: Text(l10n.dismiss),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(ctx, 'discard'),
+        child: Text(l10n.discardAndExit),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(ctx, 'resume'),
+        child: Text(l10n.resume),
+      ),
+    ],
+  ),
+);
+
 class MainScreen extends ConsumerStatefulWidget {
   final String? fixedStudentId;
 
@@ -2146,22 +2195,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (plan == null) return;
 
       if (!mounted) return;
-      final needsExtension = await showDialog<bool>(
-        context: context,
-        builder: (ctx2) => AlertDialog(
-          title: Text(l10n.absenceDetectedTitle),
-          content: Text(l10n.welcomeBackDays(daysSinceLastActivity)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx2, false),
-              child: Text(l10n.noThanks),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx2, true),
-              child: Text(l10n.catchUpExtend(daysSinceLastActivity)),
-            ),
-          ],
-        ),
+      final needsExtension = await showPlanExtensionDialog(
+        context,
+        l10n,
+        daysSinceLastActivity,
       );
 
       if (needsExtension == true && mounted) {
@@ -2236,28 +2273,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         l10n.localeName,
       ).format(session.startTime.toLocal());
 
-      final action = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.orphanedSessionFound),
-          content: Text(
-            l10n.orphanedSessionMessage(session.topicTitle, timeStr),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'dismiss'),
-              child: Text(l10n.dismiss),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'discard'),
-              child: Text(l10n.discardAndExit),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, 'resume'),
-              child: Text(l10n.resume),
-            ),
-          ],
-        ),
+      final action = await showOrphanedSessionDialog(
+        context,
+        l10n,
+        session.topicTitle,
+        timeStr,
       );
 
       if (!mounted) return;

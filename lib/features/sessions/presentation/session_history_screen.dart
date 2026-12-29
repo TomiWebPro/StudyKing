@@ -60,7 +60,11 @@ class SessionHistoryScreen extends StatefulWidget {
   /// substitute a fake so no Hive box is opened.
   final BadgeService? badgeService;
 
+  /// Local calendar day used for the date filter and its rolling year.
+  final DateTime? calendarDate;
+
   const SessionHistoryScreen({
+    this.calendarDate,
     super.key,
     this.sessionRepository,
     this.fixedStudentId,
@@ -1126,11 +1130,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
   Future<void> _showDatePicker() async {
     final l10n = AppLocalizations.of(context)!;
+    final today = widget.calendarDate ?? DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDate ?? DateTime.now(),
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now(),
+      initialDate: _selectedDate ?? today,
+      currentDate: today,
+      firstDate: today.subtract(const Duration(days: 365)),
+      lastDate: today,
       helpText: l10n.selectDateToFilter,
     );
 
