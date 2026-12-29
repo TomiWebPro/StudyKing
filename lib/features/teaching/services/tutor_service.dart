@@ -24,7 +24,6 @@ import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/models/lesson_plan_model.dart';
-import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/services/lesson_recap_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -74,7 +73,12 @@ class TutorService {
   final ConversationRepository _conversationRepository;
   final LessonRepository _lessonRepository;
   final TopicRepository _topicRepository;
-  final LessonRecapService _lessonRecapService;
+  /// Wired from `lessonRecapServiceProvider` in production, so generation and
+  /// reads share the summarization model, the student's locale and the
+  /// injected clock. Null means no recap service was configured: recap
+  /// generation is skipped rather than silently defaulting to the tutor model,
+  /// a hard-coded `en` locale and the system clock (#2255).
+  final LessonRecapService? _lessonRecapService;
   final VoiceService? _voiceService;
   /// Optional OCR/vision service forwarded to the [ConversationManager] so
   /// image answers to exercises can be read and graded (#2099).
@@ -174,13 +178,7 @@ class TutorService {
         _exerciseEvaluator = exerciseEvaluator,
         _conversationRepository = conversationRepository,
         _lessonRepository = lessonRepository ?? LessonRepository(),
-        _lessonRecapService = lessonRecapService ??
-            LessonRecapService(
-              llmService: llmService,
-              modelId: modelId,
-              repository: LessonRecapRepository(),
-              localeName: 'en',
-            ),
+        _lessonRecapService = lessonRecapService,
         _planOrchestrator = planOrchestrator ?? PlanAdherenceOrchestrator(),
         _voiceService = voiceService,
         _visionInterpretationService = visionInterpretationService,
@@ -198,6 +196,10 @@ class TutorService {
   }
 
   ConversationManager? get currentManager => _currentManager;
+
+  /// The recap service used at lesson end (see [_lessonRecapService]); exposed
+  /// so provider tests can assert `lessonRecapServiceProvider` is wired in.
+  LessonRecapService? get lessonRecapService => _lessonRecapService;
 
   List<LessonBlock>? get currentLessonBlocks => _currentLessonBlocks;
 
@@ -501,15 +503,19 @@ class TutorService {
       Lesson? openedLesson;
       if (openedLessonId != null) {
         try {
-          await _lessonRepository.init();
-          final openedResult = await _lessonRepository.get(openedLessonId);
-          if (openedResult.isSuccess && openedResult.data != null) {
-            openedLesson = openedResult.data;
+          final lessonInit = await _lessonRepository.init();
+          if (lessonInit.isFailure) {
+            _logger.w('Failed to open lessons box: ${lessonInit.error}');
           } else {
-            _logger.w(
-              'Opened lesson $openedLessonId not found; falling back to plan generation',
-              openedResult.error,
-            );
+            final openedResult = await _lessonRepository.get(openedLessonId);
+            if (openedResult.isSuccess && openedResult.data != null) {
+              openedLesson = openedResult.data;
+            } else {
+              _logger.w(
+                'Opened lesson $openedLessonId not found; falling back to plan generation',
+                openedResult.error,
+              );
+            }
           }
         } catch (e) {
           _logger.w('Failed to load opened lesson $openedLessonId', e);
@@ -806,7 +812,9 @@ class TutorService {
     final missedQuestionIds = <String>{..._flushedMissedQuestionIds};
     // Only graded exercises move mastery. An ungraded session records none:
     // a verdict is never inferred from its accuracy (AGENTS.md, #3589).
-    await _persistAndRecordExerciseAttempts(
+    // The bool is kept only to gate the checkpoint clear below: a checkpoint
+    // must never be dropped when nothing was recorded (#3495).
+    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
     );
@@ -830,6 +838,20 @@ class TutorService {
     final bookedRowMerged = await _saveAsSessionModel(session);
     await _updateScheduledSession(session, bookedRowMerged: bookedRowMerged);
     await _updateLessonRecord(session);
+    // The attempts above are now recorded: drop the checkpointed exercise
+    // list so a copy of this row can never write them through twice (#3495).
+    // Best effort - the lesson outcome is already saved.
+    if (recordedPerExercise) {
+      final clearedResult = await _database.tutorSessionRepository.saveSession(
+        session.copyWith(evaluatedExercisesJson: '[]'),
+      );
+      if (clearedResult.isFailure) {
+        _logger.w(
+          'Failed to clear checkpointed exercises for ${session.id}',
+          clearedResult.error,
+        );
+      }
+    }
     _enqueueBackgroundTasks(session);
     await _generateAndStoreSessionSummary(session);
     await _generateAndStoreLessonRecap(session);
@@ -837,11 +859,198 @@ class TutorService {
     return saveResult;
   }
 
+  /// Persists the live lesson's progress on its `inProgress` [TutorSession]
+  /// row: the evaluated exercises and the counters they produced. A process
+  /// death mid-lesson then loses nothing the student already answered, and
+  /// the orphan dialog can resume the lesson (#3495).
+  ///
+  /// Never resurrects an ended lesson: when the stored row is gone or no
+  /// longer `inProgress`, the checkpoint is a no-op. [endLesson] stays the
+  /// single mastery writer - the checkpoint only carries its input.
+  Future<Result<void>> checkpointSession() async {
+    final manager = _currentManager;
+    if (manager == null) return Result.success(null);
+    final storedResult =
+        await _database.tutorSessionRepository.getSession(manager.sessionId);
+    if (storedResult.isFailure) {
+      _logger.w(
+        'Failed to read tutor session before checkpoint',
+        storedResult.error,
+      );
+      return Result.failure(
+        storedResult.error ?? 'Failed to read tutor session',
+      );
+    }
+    final row = storedResult.data;
+    if (row == null || row.status != SessionStatus.inProgress) {
+      // The lesson already ended (or the row is gone): writing here would
+      // resurrect it as an orphan and let endLesson record again.
+      return Result.success(null);
+    }
+    final session = manager
+        .toSession(status: SessionStatus.inProgress)
+        .copyWith(lessonId: _currentLessonId ?? row.lessonId);
+    final saveResult =
+        await _database.tutorSessionRepository.saveSession(session);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to checkpoint tutor session ${session.id}',
+        saveResult.error,
+      );
+      return Result.failure(
+        saveResult.error ?? 'Failed to checkpoint tutor session ${session.id}',
+      );
+    }
+    return Result.success(null);
+  }
+
+  /// Re-adopts an orphaned `inProgress` lesson after a restart (#3495).
+  ///
+  /// Rebuilds the conversation from the persisted messages and restores the
+  /// plan, counters and exercises checkpointed by [checkpointSession], so
+  /// [endLesson] still records exactly one attempt per answer the student
+  /// gave before the restart. A row that is missing or no longer `inProgress`
+  /// is refused - a completed lesson must never be resurrected.
+  Future<Result<ConversationManager>> resumeLesson({
+    required String sessionId,
+    required String localeName,
+  }) async {
+    final existing = _currentManager;
+    if (existing != null && existing.sessionId == sessionId) {
+      return Result.success(existing);
+    }
+    if (_currentManager != null) {
+      await cancelActiveSession();
+    }
+    _localeName = localeName;
+
+    final sessionResult =
+        await _database.tutorSessionRepository.getSession(sessionId);
+    if (sessionResult.isFailure) {
+      _logger.w('Failed to load tutor session $sessionId', sessionResult.error);
+      return Result.failure(
+        sessionResult.error ?? 'Failed to load tutor session $sessionId',
+      );
+    }
+    final session = sessionResult.data;
+    if (session == null) {
+      return Result.failure('Tutor session $sessionId not found');
+    }
+    if (session.status != SessionStatus.inProgress) {
+      _logger.w(
+        'Refusing to resume tutor session $sessionId in status '
+        '${session.status.name}',
+      );
+      return Result.failure('Tutor session $sessionId is not in progress');
+    }
+
+    final learningPreferences =
+        await _loadLearningPreference(session.studentId);
+    // Same syllabus context as a fresh lesson so mid-lesson syllabus
+    // switching keeps working after a resume.
+    final planResult = await _plannerService?.loadExistingPlan();
+    if (planResult != null && planResult.isFailure) {
+      _logger.w(
+        'Failed to load existing plan while resuming: ${planResult.error}',
+      );
+    }
+    final availableSyllabi = planResult?.data?.syllabusGoals ?? [];
+    final manager = ConversationManager(
+      llmService: _llmService,
+      modelId: _modelId,
+      sessionId: session.id,
+      studentId: session.studentId,
+      topicTitle: session.topicTitle,
+      subjectId: session.subjectId,
+      topicId: session.topicId,
+      availableSyllabi: availableSyllabi,
+      plannedDurationMinutes: session.plannedDurationMinutes,
+      exerciseEvaluator: _exerciseEvaluator,
+      persistenceRepo: _conversationRepository,
+      clock: _clock,
+      localeName: localeName,
+      voiceService: _voiceService,
+      visionInterpretationService: _visionInterpretationService,
+      agentLoop: _llmAgent?.loop,
+      learningPreferences: learningPreferences,
+      sessionStartedAt: session.startTime,
+    );
+
+    try {
+      // Reloads the persisted conversation messages into memory.
+      await manager.initialize();
+      manager.lessonPlan = LessonPlan.fromJson(session.lessonPlanJson);
+      manager.restoreEvaluatedExercises(
+        _decodeEvaluatedExercises(session.evaluatedExercisesJson),
+      );
+      manager.exerciseCount = session.questionsAsked;
+      manager.correctCount = session.questionsCorrect;
+      manager.totalTokensUsed = session.totalTokensUsed;
+      await _injectMasteryContext(manager, session.studentId, session.subjectId);
+    } catch (e) {
+      _logger.w('Failed to resume tutor session $sessionId', e);
+      return Result.failure(e.toString());
+    }
+
+    _currentLessonId = session.lessonId;
+    _currentLessonBlocks = null;
+    _scheduledSessionId = null;
+    final lessonId = session.lessonId;
+    if (lessonId != null) {
+      try {
+        await _lessonRepository.init();
+        final lessonResult = await _lessonRepository.get(lessonId);
+        if (lessonResult.isSuccess && lessonResult.data != null) {
+          _currentLessonBlocks = lessonResult.data!.blocks;
+          _injectLessonPlanContext(manager, _currentLessonBlocks!);
+        }
+      } catch (e) {
+        _logger.w('Failed to load lesson blocks for resumed lesson', e);
+      }
+    }
+    _currentManager = manager;
+    return Result.success(manager);
+  }
+
+  /// Decodes the checkpointed exercise list, dropping entries that no longer
+  /// parse so one corrupt entry cannot block the whole resume (#3495).
+  List<EvaluatedExercise> _decodeEvaluatedExercises(String json) {
+    if (json.isEmpty) return const [];
+    try {
+      final raw = jsonDecode(json);
+      if (raw is! List) return const [];
+      final exercises = <EvaluatedExercise>[];
+      for (final entry in raw) {
+        if (entry is! Map) continue;
+        try {
+          exercises.add(
+            EvaluatedExercise.fromJson(Map<String, dynamic>.from(entry)),
+          );
+        } catch (e) {
+          _logger.w('Skipping corrupt checkpointed exercise', e);
+        }
+      }
+      return exercises;
+    } catch (e) {
+      _logger.w('Failed to decode checkpointed exercises', e);
+      return const [];
+    }
+  }
+
   Future<void> _generateAndStoreLessonRecap(TutorSession session) async {
     final manager = _currentManager;
-    if (manager == null) return;
+    final recapService = _lessonRecapService;
+    if (manager == null || recapService == null) {
+      if (recapService == null) {
+        _logger.w(
+          'No lesson recap service configured; skipping recap for session '
+          '${session.id}',
+        );
+      }
+      return;
+    }
     try {
-      final recapResult = await _lessonRecapService.generateAndStoreRecap(
+      final recapResult = await recapService.generateAndStoreRecap(
         session: session,
         messages: manager.messages,
         localeName: _effectiveLocaleName,

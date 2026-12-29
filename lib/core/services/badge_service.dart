@@ -30,25 +30,18 @@ class BadgeService {
 
   /// Derives a stable, int32-bounded OS notification ID for a badge.
   ///
-  /// Uses the same deterministic DJB2 string hash as
-  /// `NotificationService.lessonReadyNotificationId` (not Dart's
-  /// runtime-salted [String.hashCode], and never an epoch-millisecond
-  /// timestamp, which exceeds the plugin's int32 range and is rejected by
-  /// `validateId`). The hash is masked into the badge band (see
-  /// [NotificationIds.badgeBase]) so every badge id stays in
-  /// `[0, 0x7FFFFFFF]` and distinct badges get distinct ids.
-  static int badgeNotificationId(String badgeId) {
-    var hash = 5381;
-    for (final c in badgeId.codeUnits) {
-      hash = ((hash << 5) + hash + c) & NotificationIds.badgeHashMask;
-    }
-    return NotificationIds.badgeBase + hash;
-  }
+  /// Delegates to the single allocator ([NotificationIds.badgeId]): the
+  /// deterministic DJB2 string hash (not Dart's runtime-salted
+  /// [String.hashCode]) is bounded into the badge band, so every badge id
+  /// stays in `[0, 0x7FFFFFFF]`, clear of every other notification category,
+  /// and distinct badges get distinct ids.
+  static int badgeNotificationId(String badgeId) =>
+      NotificationIds.badgeId(badgeId);
 
   Future<Result<List<BadgeModel>>> getBadges(String studentId) async {
     try {
       final opened = await _repository.init();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final result = await _repository.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w('getBadges failed for $studentId: ${result.error}');
@@ -64,7 +57,7 @@ class BadgeService {
   Future<Result<List<BadgeModel>>> checkAndUnlockBadges(String studentId) async {
     try {
       final opened = await _repository.init();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final statsResult = _getStats != null ? await _getStats(studentId) : null;
       if (statsResult != null && statsResult.isFailure) {
         _logger.w('getStats failed for $studentId: ${statsResult.error}');
@@ -138,7 +131,7 @@ class BadgeService {
   Future<Result<bool>> hasBadge(String studentId, String badgeId) async {
     try {
       final opened = await _repository.init();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final result = await _repository.hasBadge(studentId, badgeId);
       if (result.isFailure) {
         _logger.w('hasBadge failed for $studentId badge $badgeId: ${result.error}');
@@ -154,7 +147,7 @@ class BadgeService {
   Future<Result<int>> getBadgeCount(String studentId) async {
     try {
       final opened = await _repository.init();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final result = await _repository.getBadgeCount(studentId);
       if (result.isFailure) {
         _logger.w('getBadgeCount failed for $studentId: ${result.error}');
@@ -188,7 +181,7 @@ class BadgeService {
   Future<Result<List<BadgeDefinition>>> getLockedBadges(String studentId) async {
     try {
       final opened = await _repository.init();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final existingResult = await _repository.getBadgeMap(studentId);
       if (existingResult.isFailure) {
         _logger.w('getLockedBadges failed for $studentId: ${existingResult.error}');

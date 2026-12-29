@@ -9,6 +9,29 @@ import 'package:studyking/core/errors/result.dart';
 import 'planner_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
+/// Confirms the workload warning when the requested plan triggers it.
+Future<void> acceptFeasibilityWarning(WidgetTester tester) async {
+  for (var i = 0; i < 30; i++) {
+    // Zero-length pumps first: a plan that needs no warning must still be
+    // caught while it is generating.
+    await tester.pump(i < 8 ? Duration.zero : const Duration(milliseconds: 50));
+    final anyway = find.text('Generate anyway');
+    final warned = anyway.evaluate().isNotEmpty;
+    if (warned) {
+      await tester.tap(anyway);
+      await tester.pump();
+      return;
+    }
+    // The button also spins while the topics load, so only give up once
+    // the warning has had time to open.
+    final generating =
+        find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+    if (i == 7 && generating) {
+      return;
+    }
+  }
+}
+
 void main() {
   group('PlannerScreen - Study Plan tab', () {
     testWidgets('renders title and form fields', (tester) async {
@@ -57,6 +80,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       // Since the field-level validation rework, invalid inputs are marked
@@ -133,13 +157,18 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
 
       expect(find.text('Plan Summary'), findsOneWidget);
       // The schedule section sits below the fold of the tall plan header.
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.dragUntilVisible(
+        find.text('Your Study Schedule'),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Your Study Schedule'), findsOneWidget);
 
@@ -174,6 +203,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       // The loaded plan's stats stay on screen while the next plan runs.
@@ -206,6 +236,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -237,6 +268,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       expect(
@@ -280,6 +312,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       final generatingButton = tester.widget<FilledButton>(
@@ -318,6 +351,7 @@ void main() {
       await tester.ensureVisible(find.text('Generate Plan'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
 
       expect(find.text('Generating...'), findsOneWidget);
@@ -432,6 +466,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -453,6 +488,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter 1 to 24 hours'), findsOneWidget);
@@ -474,6 +510,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -494,6 +531,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Enter at least one day'), findsOneWidget);
@@ -562,9 +600,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.drag(
+      await tester.dragUntilVisible(
+        find.byType(PopupMenuButton<bool>),
         find.byType(CustomScrollView),
-        const Offset(0, -800),
+        const Offset(0, -200),
       );
       await tester.pumpAndSettle();
 
@@ -624,6 +663,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
@@ -704,7 +744,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // The daily plan card sits below the fold of the tall plan header.
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.dragUntilVisible(
+        find.text('Rest'),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Rest'), findsOneWidget);
     });
@@ -762,7 +806,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // The daily plan card sits below the fold of the tall plan header.
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.dragUntilVisible(
+        find.byKey(const ValueKey('daily_plan_1')),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('daily_plan_1')), findsOneWidget);

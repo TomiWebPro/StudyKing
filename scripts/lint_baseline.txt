@@ -14,7 +14,6 @@ lib/core/errors/handlers.dart 1
 lib/core/providers/app_providers.dart 2
 lib/core/providers/idle_executor_providers.dart 1
 lib/core/providers/prep_budget_providers.dart 1
-lib/core/services/engagement_scheduler.dart 2
 lib/core/services/handwriting_recognition_service.dart 2
 lib/core/services/llm_agent/idle_executor.dart 2
 lib/core/services/llm_agent/llm_agent.dart 1
@@ -35,8 +34,6 @@ lib/features/planner/presentation/planner_screen.dart 1
 lib/features/planner/presentation/widgets/catch_up_sheet.dart 1
 lib/features/planner/presentation/widgets/lesson_booking_sheet.dart 5
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
-lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
-lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22
@@ -48,7 +45,7 @@ lib/features/questions/presentation/question_bank_screen.dart 11
 lib/features/questions/presentation/widgets/audio_recording_widget.dart 2
 lib/features/quickguide/presentation/quick_guide_screen.dart 1
 lib/features/quickguide/presentation/widgets/help_dialog.dart 1
-lib/features/quickguide/presentation/widgets/mode_navigation_widget.dart 2
+lib/features/quickguide/presentation/widgets/mode_navigation_widget.dart 1
 lib/features/sessions/presentation/session_history_screen.dart 4
 lib/features/sessions/presentation/session_tracker_screen.dart 2
 lib/features/settings/presentation/api_config_screen.dart 2
@@ -57,7 +54,7 @@ lib/features/settings/presentation/settings_screen.dart 18
 lib/features/subjects/presentation/subject_detail_screen.dart 6
 lib/features/subjects/presentation/widgets/subject_topics_tab.dart 4
 lib/features/teaching/presentation/tutor_screen.dart 12
-lib/features/teaching/presentation/widgets/voice_bar.dart 4
+lib/features/teaching/presentation/widgets/voice_bar.dart 3
 lib/features/teaching/services/conversation_manager.dart 3
 lib/features/teaching/services/tutor_service.dart 3
 lib/main.dart 4
@@ -74,7 +71,6 @@ test/features/practice/presentation/widgets/spaced_repetition_sheet_test.dart 1
 test/features/practice/presentation/widgets/subject_selection_sheet_test.dart 1
 test/features/practice/presentation/widgets/topic_selection_sheet_test.dart 2
 test/features/practice/presentation/widgets/weak_areas_sheet_test.dart 1
-test/features/practice/services/additional_practice_service_coverage_test.dart 2
 test/features/sessions/data/adapters/adapters_test.dart 1
 test/features/sessions/providers/session_providers_test.dart 1
 test/features/settings/presentation/settings_screen_test_helpers.dart 1

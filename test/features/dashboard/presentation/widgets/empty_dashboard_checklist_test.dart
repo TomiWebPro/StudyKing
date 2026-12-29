@@ -169,6 +169,23 @@ void main() {
       expect(find.text('Add Subject'), findsOneWidget);
     });
 
+    testWidgets('only pending checklist steps are actionable', (tester) async {
+      final progress = ChecklistProgress(hasSubjects: true);
+      await tester.pumpWidget(
+        _buildTestApp(EmptyDashboardChecklist(progress: progress)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(find.text('Add Subject')),
+        isSemantics(isButton: false, hasTapAction: false),
+      );
+      expect(
+        tester.getSemantics(find.text('Upload Study Material')),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+    });
+
     testWidgets('shows progress badge when some items completed', (tester) async {
       final progress = ChecklistProgress(
         hasSubjects: true,

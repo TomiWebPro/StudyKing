@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -67,7 +68,14 @@ final visionInterpretationServiceProvider =
 final studentIdProvider = FutureProvider<String>((ref) async {
   final service = ref.read(studentIdServiceProvider);
   await service.init();
-  return service.getStudentId().data ?? '';
+  final result = service.requireStudentId();
+  if (result.isFailure) {
+    // A missing identity must surface as an error, never as '' which
+    // callers then treat as a valid owner (#2208).
+    throw ResultReadError('Student id unavailable: ${result.error}',
+        errorKind: result.errorKind);
+  }
+  return result.data!;
 });
 
 /// Synchronous view of the student id.
@@ -82,14 +90,24 @@ final studentIdProvider = FutureProvider<String>((ref) async {
 /// Only falls back to `''` when the box is not open yet; async callbacks
 /// must still not trust a single synchronous read in that case and should
 /// await `ref.read(studentIdProvider.future)` when empty (#765).
-/// Synchronous `watch` consumers rebuild automatically once the future
-/// resolves.
+/// A failed identity load propagates as an error instead of masquerading
+/// as '' (#2208). Synchronous `watch` consumers rebuild automatically once
+/// the future resolves.
 final studentIdValueProvider = Provider<String>((ref) {
-  final async = ref.watch(studentIdProvider);
-  final value = async.valueOrNull;
-  if (value != null) return value;
-  if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
-  return ref.watch(studentIdServiceProvider).getStudentId().data ?? '';
+  final id = ref.watch(studentIdProvider);
+  return id.when(
+    data: (value) => value,
+    loading: () {
+      if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
+      final result = ref.watch(studentIdServiceProvider).requireStudentId();
+      if (result.isFailure) {
+        throw ResultReadError('Student id unavailable: ${result.error}',
+            errorKind: result.errorKind);
+      }
+      return result.data!;
+    },
+    error: (error, stackTrace) => Error.throwWithStackTrace(error, stackTrace),
+  );
 });
 
 /// The `read` member shared by [Ref] and [WidgetRef] (they have no common

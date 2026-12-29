@@ -348,6 +348,43 @@ void main() {
     expect(recorder.answersInDraft, [1]);
   });
 
+  testWidgets('create question difficulty dropdown is localized in Spanish',
+      (tester) async {
+    const es = Locale('es');
+    final esL10n = lookupAppLocalizations(es);
+    await tester.pumpWidget(sessionAppWithRepo(
+      result: FakeQuestionRepository(Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ])),
+      topicRepo: _SessionTopics(),
+      locale: es,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(esL10n.createQuestion));
+    await tester.pumpAndSettle();
+
+    final difficultyField = find.byWidgetPredicate(
+      (w) =>
+          w is DropdownButton<String> &&
+          (w.items?.any((item) => item.value == 'medium') ?? false),
+    );
+    expect(difficultyField, findsOneWidget);
+    await tester.ensureVisible(difficultyField);
+    await tester.tap(difficultyField);
+    await tester.pumpAndSettle();
+
+    expect(find.text(esL10n.easy), findsWidgets);
+    expect(find.text(esL10n.difficultyMedium), findsOneWidget);
+    expect(find.text(esL10n.hard), findsOneWidget);
+  });
+
   testWidgets(
       'a committed-but-partial mastery write keeps the answer (#3044)',
       (tester) async {
@@ -1919,7 +1956,7 @@ void main() {
     });
 
     group('spaced repetition mode', () {
-      testWidgets('calls _updateNextReview on correct answer', (tester) async {
+      testWidgets('SR-mode correct answer shows feedback', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
@@ -1943,7 +1980,7 @@ void main() {
         expect(find.text(_l10n.correctFeedback), findsWidgets);
       });
 
-      testWidgets('calls _updateNextReview on incorrect answer', (tester) async {
+      testWidgets('SR-mode incorrect answer shows feedback', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
@@ -1965,30 +2002,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.incorrectFeedback), findsWidgets);
-      });
-
-      testWidgets('does not call _updateNextReview when isSpacedRepetition is false', (tester) async {
-        final srService = FakeSpacedRepetitionService();
-        final questions = [
-          question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
-        ];
-
-        await tester.pumpWidget(sessionApp(
-          result: Result.success(questions),
-          isSpacedRepetition: false,
-          srService: srService,
-        ));
-        await tester.tap(find.text('Open Session'));
-        await tester.pumpAndSettle();
-
-        await tester.enterText(find.byType(TextField).first, 'answer');
-        await tester.pump();
-        await tester.ensureVisible(find.text(_l10n.submitAnswer));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pumpAndSettle();
-
-        expect(srService.updateCalls, isEmpty);
       });
     });
 
@@ -3720,6 +3733,7 @@ Widget sessionAppWithRepo({
   SessionRepository? sessionRepo,
   SpacedRepetitionService? srService,
   bool isSpacedRepetition = false,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -3741,7 +3755,7 @@ Widget sessionAppWithRepo({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: observer == null ? const [] : [observer],
       home: Scaffold(
         body: Builder(

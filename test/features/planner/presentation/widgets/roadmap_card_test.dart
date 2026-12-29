@@ -1,19 +1,65 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/plan_text.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/milestone_timeline.dart';
 import 'package:studyking/features/planner/presentation/widgets/roadmap_card.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _TopicTitles extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success([
+    for (final (id, title) in [
+      ('topic-1', 'Kinematics'),
+      ('topic-2', 'Dynamics'),
+      ('topic-3', 'Optics'),
+      ('topic-4', 'Thermodynamics'),
+    ])
+      Topic(
+        id: id,
+        subjectId: 'subject-1',
+        title: title,
+        description: '',
+        syllabusText: '',
+      ),
+  ]);
+}
+
+class _FailingTopics extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('box unavailable');
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.failure('box unavailable');
+}
 
 void main() {
 
-  Widget buildApp(Widget widget, {Locale locale = const Locale('en')}) {
-    return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: locale,
-      home: Scaffold(body: SingleChildScrollView(child: widget)),
+  Widget buildApp(
+    Widget widget, {
+    Locale locale = const Locale('en'),
+    TopicRepository? topics,
+  }) {
+    return ProviderScope(
+      overrides: [
+        topicRepositoryProvider.overrideWithValue(topics ?? _TopicTitles()),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale,
+        home: Scaffold(body: SingleChildScrollView(child: widget)),
+      ),
     );
   }
 
@@ -91,7 +137,7 @@ void main() {
           roadmap: roadmap(milestones: [
             milestone(isCompleted: true),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -107,12 +153,63 @@ void main() {
               topicsCovered: ['topic-1', 'topic-2', 'topic-3', 'topic-4'],
             ),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
         locale: const Locale('es'),
       ));
+      await tester.pumpAndSettle();
 
-      expect(find.text('topic-1, topic-2... y 2 más'), findsOneWidget);
+      expect(
+        find.text('Kinematics, Dynamics... y 2 más'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('resolves topic ids to topic titles in the milestone subtitle',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1']),
+          ]),
+          onToggleMilestone: (_, __, ___) async {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kinematics'), findsOneWidget);
+      expect(find.text('topic-1'), findsNothing);
+    });
+
+    testWidgets('unknown topic ids fall back to the raw id', (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1', 'deleted-topic']),
+          ]),
+          onToggleMilestone: (_, __, ___) async {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kinematics, deleted-topic'), findsOneWidget);
+    });
+
+    testWidgets('topic lookup failure keeps raw ids and does not throw',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1']),
+          ]),
+          onToggleMilestone: (_, __, ___) async {},
+        ),
+        topics: _FailingTopics(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('topic-1'), findsOneWidget);
     });
 
     testWidgets('target completion date is shown', (tester) async {
@@ -140,7 +237,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone(isCompleted: false)]),
-          onToggleMilestone: (rId, mId, val) {
+          onToggleMilestone: (rId, mId, val) async {
             capturedRoadmapId = rId;
             capturedMilestoneId = mId;
             capturedValue = val;
@@ -158,7 +255,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone(isCompleted: true)]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -205,7 +302,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone()]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -216,7 +313,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone()]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -230,20 +327,27 @@ void main() {
         required double textScale,
         double width = 375,
       }) {
-        return MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: locale,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(textScale),
+        // RoadmapCard is a ConsumerStatefulWidget (#1592): it needs a
+        // ProviderScope ancestor to resolve topic titles.
+        return ProviderScope(
+          overrides: [
+            topicRepositoryProvider.overrideWithValue(_TopicTitles()),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: locale,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(textScale),
+              ),
+              child: child!,
             ),
-            child: child!,
-          ),
-          home: Scaffold(
-            body: SizedBox(
-              width: width,
-              child: SingleChildScrollView(child: widget),
+            home: Scaffold(
+              body: SizedBox(
+                width: width,
+                child: SingleChildScrollView(child: widget),
+              ),
             ),
           ),
         );
@@ -273,7 +377,7 @@ void main() {
                 ],
               ),
             ]),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: locale,
           textScale: textScale,
@@ -353,7 +457,7 @@ void main() {
                 milestone(order: 1, title: PlanText.weekNumber(1)),
               ],
             ),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: const Locale('es'),
         ));
@@ -367,13 +471,83 @@ void main() {
         await tester.pumpWidget(buildApp(
           RoadmapCard(
             roadmap: roadmap(milestones: [milestone(title: 'Week 1')]),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: const Locale('es'),
         ));
 
         expect(find.text('Week 1'), findsWidgets);
       });
+    });
+
+testWidgets(
+        'in-flight toggle disables the checkbox, shows the optimistic value '
+        'and drops duplicate intents (#2301)', (tester) async {
+      final completer = Completer<void>();
+      final calls = <bool>[];
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [milestone(isCompleted: false)]),
+          onToggleMilestone: (_, __, val) {
+            calls.add(val);
+            return completer.future;
+          },
+        ),
+      ));
+
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+
+      expect(calls, [true]);
+      var checkbox =
+          tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(checkbox.value, isTrue,
+          reason: 'the checkbox shows the intent while the write is pending');
+      expect(checkbox.onChanged, isNull,
+          reason: 'a duplicate intent must not be sent while in flight');
+
+      await tester.tap(find.byType(CheckboxListTile), warnIfMissed: false);
+      await tester.pump();
+      expect(calls, [true], reason: 'second tap is ignored while in flight');
+
+      completer.complete();
+      await tester.pumpAndSettle();
+      checkbox =
+          tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(checkbox.onChanged, isNotNull,
+          reason: 'the checkbox is interactive again once the toggle settles');
+    });
+
+    testWidgets(
+        'toggling a second milestone while the first is in flight is allowed '
+        '(#2301)', (tester) async {
+      final first = Completer<void>();
+      final second = Completer<void>();
+      final calls = <String>[];
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(id: 'm1'),
+            milestone(id: 'm2', title: 'Milestone 2', order: 2),
+          ]),
+          onToggleMilestone: (_, milestoneId, __) {
+            calls.add(milestoneId);
+            return milestoneId == 'm1' ? first.future : second.future;
+          },
+        ),
+      ));
+
+      final checkboxes = find.byType(CheckboxListTile);
+      await tester.tap(checkboxes.at(0));
+      await tester.pump();
+      await tester.tap(checkboxes.at(1));
+      await tester.pump();
+
+      expect(calls, ['m1', 'm2'],
+          reason: 'a different milestone is not blocked by the first toggle');
+      first.complete();
+      second.complete();
+      await tester.pumpAndSettle();
     });
   });
 }

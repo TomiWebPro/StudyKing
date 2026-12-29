@@ -236,6 +236,11 @@ void main() {
         expect(lesson.blocks[1].type, LessonBlockType.slide);
         expect(lesson.blocks[1].content, 'Key concepts');
         expect(lesson.blocks[1].order, 1);
+        // Every persisted block carries its owning lesson and subject (#1988).
+        for (final block in lesson.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'sub-1');
+        }
       });
 
       test('a JSON wrapper preserves the chart fence inside a slide', () async {
@@ -296,10 +301,12 @@ void main() {
         expect(parent.isAggregatedParent, isTrue);
         expect(parent.tokensUsed, 300);
         expect(parent.estimatedCost, closeTo(0.003, 1e-9));
-        // The per-call child was stamped with the run-scoped attribution id.
+        // The per-call child was stamped with the run-scoped attribution id,
+        // never with a teaching session id (#2171).
         final child = taskManager.tasks.firstWhere(
-          (t) => t.sessionId == parent.id,
+          (t) => t.attributionId == parent.id,
         );
+        expect(child.sessionId, isNull);
         expect(child.tokensUsed, 300);
         // The concurrent tutor task keeps its own spend, uncoupled.
         final concurrent = taskManager.tasks.firstWhere(

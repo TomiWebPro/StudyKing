@@ -23,7 +23,8 @@ import 'package:studyking/features/dashboard/data/models/badge_model.dart'
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
+    show Flashcard, FlashcardReviewState;
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
 import 'package:studyking/features/lessons/data/models/lesson_model.dart'
@@ -58,6 +59,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/mastery_improvement_metric_model.dart';
 import '../errors/result.dart';
+import '../errors/data_failure.dart';
 import '../utils/logger.dart';
 import 'database_migration.dart';
 import 'hive_box_names.dart';
@@ -237,6 +239,7 @@ class HiveInitializer {
     visit<PlanAdvisorSuggestionModel>(HiveBoxNames.planAdvisorSuggestions);
     visit<int>(HiveBoxNames.dbVersion);
     visit<Flashcard>(HiveBoxNames.flashcards);
+    visit<FlashcardReviewState>(HiveBoxNames.flashcardReviewStates);
     visit<StudyGuide>(HiveBoxNames.studyGuides);
     visit<ConceptMap>(HiveBoxNames.conceptMaps);
     visit<LearningPreference>(HiveBoxNames.learningPreferences);
@@ -247,6 +250,7 @@ class HiveInitializer {
     visit<dynamic>(HiveBoxNames.idleTasks);
     visit<dynamic>(HiveBoxNames.bulkIngestionJobs);
     visit<dynamic>(HiveBoxNames.chunkEmbeddings);
+    visit<dynamic>(HiveBoxNames.restoreJournal);
   }
 
   static final _types = _schema();
@@ -265,6 +269,12 @@ class HiveInitializer {
     if (expected != null && expected != T) {
       throw HiveError('Expected Box<$expected> for $name, got Box<$T>');
     }
+    // Join an in-flight open before the raw-open fast path: during the
+    // plaintext -> encrypted upgrade the legacy plaintext box is open under
+    // the canonical name, and handing it out would let writes be lost when
+    // it is closed and deleted (#1404).
+    final inFlight = _opening[key];
+    if (inFlight != null) return await inFlight as Box<T>;
     if (Hive.isBoxOpen(name)) return Hive.box<T>(name);
     final opening = _opening[key] ??= _openEncrypted<T>(key);
     try {
@@ -958,7 +968,10 @@ class HiveInitializer {
       );
     }
     if (failed.isNotEmpty || migrationFailed) {
-      throw StateError(
+      // A storage read failed at startup: keep it a StateError for the
+      // startup error screen, but as a ResultReadError so the structured
+      // error kind survives for retry classification (#3345).
+      throw ResultReadError(
         'Hive initialization incomplete: failed boxes '
         '[${failed.join(', ')}]'
         '${migrationFailed ? '; migrations failed' : ''}',
@@ -1030,6 +1043,44 @@ class HiveInitializer {
       _logger.w(
         'Skipping recaps45 rewrite; unavailable box(es): '
         '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    // One-time move of pre-#1666 card-global review state into the
+    // per-student review-state box. Runs whenever legacy state is present
+    // (no marker), so a backup restored later still migrates; a card is
+    // cleared only after its state was stored, and a missing student id
+    // defers the card-global part instead of losing it.
+    if (healthy(HiveBoxNames.flashcards) &&
+        healthy(HiveBoxNames.flashcardReviewStates) &&
+        healthy(HiveBoxNames.studentId)) {
+      final cards = Hive.box<Flashcard>(HiveBoxNames.flashcards);
+      if (cards.values.any((card) => card.hasLegacyReviewState)) {
+        final rawId = Hive.box<dynamic>(HiveBoxNames.studentId).get('id');
+        final studentId = rawId is String ? rawId : '';
+        try {
+          final migrated =
+              await FlashcardReviewStateRepository.migrateLegacyState(
+                cards: cards,
+                states: Hive.box<FlashcardReviewState>(
+                  HiveBoxNames.flashcardReviewStates,
+                ),
+                studentId: studentId,
+              );
+          if (migrated > 0) {
+            _logger.i('Moved legacy review state for $migrated flashcard(s)');
+          }
+        } catch (e, stack) {
+          _logger.w(
+            'Flashcard review-state migration failed; will retry',
+            e,
+            stack,
+          );
+        }
+      }
+    } else {
+      _logger.w(
+        'Skipping flashcard review-state migration; unavailable box(es): '
+        '${[HiveBoxNames.flashcards, HiveBoxNames.flashcardReviewStates, HiveBoxNames.studentId].where((name) => !healthy(name)).join(', ')}',
       );
     }
     if (migrationError != null) {
@@ -1166,7 +1217,7 @@ class HiveInitializer {
       return Result.success(entries);
     } catch (e, stack) {
       _logger.w('Failed to read the Hive quarantine state', e, stack);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()));
     }
   }
 
@@ -1226,7 +1277,7 @@ class HiveInitializer {
       );
     } catch (e, stack) {
       _logger.w('Failed to retry quarantined Hive records', e, stack);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(DataFailureCode.unknown, technicalDetail: e.toString()));
     }
   }
 

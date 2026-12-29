@@ -91,6 +91,17 @@ void main() {
       );
     });
 
+    test('restore journal is internal recovery state, never user data', () {
+      expect(
+        HiveBoxNames.allBackupBoxes,
+        isNot(contains(HiveBoxNames.restoreJournal)),
+      );
+      expect(
+        HiveBoxNames.allStudyDataBoxes,
+        isNot(contains(HiveBoxNames.restoreJournal)),
+      );
+    });
+
     test('web scraper cache is cleared with study data but not backed up', () {
       expect(
         HiveBoxNames.allStudyDataBoxes,

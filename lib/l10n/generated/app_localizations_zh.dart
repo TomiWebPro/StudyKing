@@ -266,6 +266,102 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get planFeasibilityTitle => '检查您的计划';
+
+  @override
+  String planFeasibilityTooAmbitious(int percent, int days, int hours) {
+    return '这个目标似乎过高：您的计划只覆盖预计学习量的约 $percent%。建议安排约 $days 天，每天 $hours 小时。';
+  }
+
+  @override
+  String planFeasibilityTooLight(int percent, int days, int hours) {
+    return '这个目标会留下大量空余时间：您的计划覆盖预计学习量的约 $percent%。建议安排约 $days 天，每天 $hours 小时。';
+  }
+
+  @override
+  String get letMeAdjust => '我来调整';
+
+  @override
+  String get generateAnyway => '仍然生成';
+
+  @override
+  String get advisorWorkloadEstimate => '学习量估算';
+
+  @override
+  String get advisorPathwaySuggestion => '建议的学习路径';
+
+  @override
+  String get studentAvailabilityTitle => '可用学习时间';
+
+  @override
+  String get availabilityStudyDays => '学习日';
+
+  @override
+  String get availabilityPreferredHours => '偏好时段';
+
+  @override
+  String get availabilityStartHour => '开始';
+
+  @override
+  String get availabilityEndHour => '结束';
+
+  @override
+  String get availabilityMaxSessionsPerDay => '每天最多次数';
+
+  @override
+  String get availabilitySessionDuration => '默认时长（分钟）';
+
+  @override
+  String get availabilityBlackoutDates => '不可用日期';
+
+  @override
+  String get availabilityAddBlackoutDate => '添加日期';
+
+  @override
+  String get availabilitySave => '保存可用时间';
+
+  @override
+  String get availabilitySaved => '可用时间已保存';
+
+  @override
+  String get availabilitySaveFailed => '无法保存可用时间';
+
+  @override
+  String get availabilityLoadFailed => '无法加载可用时间';
+
+  @override
+  String get availabilityEdit => '编辑';
+
+  @override
+  String get availabilityNone => '无';
+
+  @override
+  String get availabilityInvalidHours => '结束时间必须晚于开始时间';
+
+  @override
+  String availabilitySummary(String days, int start, int end, int max) {
+    return '$days · $start:00–$end:00 · 每天最多 $max 次';
+  }
+
+  @override
+  String availabilityOutsideHours(int start, int end) {
+    return '不在您的可用时段内（$start:00–$end:00）';
+  }
+
+  @override
+  String get availabilityUnavailableDay => '这一天不是您的学习日';
+
+  @override
+  String availabilityMaxSessionsReached(int max) {
+    return '您当天已有 $max 次学习安排';
+  }
+
+  @override
+  String mentorScheduleOutsideAvailability(String next) {
+    return '该时间不在您的可用时间内。下一个可用时段：$next。';
+  }
+
+  @override
   String overDaysPlural(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -767,6 +863,40 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteAccountConfirmation => '确定要删除账户吗？此操作无法撤销，你的所有学习数据都会被永久删除。';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return '仅部分删除。已删除：$deleted。仍保留：$remaining。请重试以删除其余内容。';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return '未删除任何内容。仍保留：$remaining。';
+  }
+
+  @override
+  String get purgeStepNotifications => '通知';
+
+  @override
+  String get purgeStepStudyData => '学习数据';
+
+  @override
+  String get purgeStepApiKeys => 'API 密钥';
+
+  @override
+  String get purgeStepSettings => '设置';
+
+  @override
+  String get purgeStepProfile => '个人资料';
+
+  @override
+  String get purgeStepBackupFiles => '备份文件';
+
+  @override
+  String get purgeStepStudentIdentity => '学生身份';
+
+  @override
+  String get purgeStepStorageKey => '存储密钥';
+
+  @override
   String get save => '保存';
 
   @override
@@ -840,6 +970,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get requestTimeout => '请求超时';
+
+  @override
+  String requestTimeoutOutOfRange(int min, int max) {
+    return '已保存的超时时间超出支持的 $min-$max 秒范围。请拖动滑块选择新值。';
+  }
 
   @override
   String secondsValue(int count) {
@@ -937,7 +1072,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String modelPricePerMillion(String price) {
-    return '$price per 1M tokens';
+    return '每百万 token $price';
   }
 
   @override
@@ -1113,6 +1248,14 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String importRestoredWithMigrationError(String error) {
     return '数据已恢复，但旧的学习记录无法迁移：$error。可能需要重新启动应用。';
+  }
+
+  @override
+  String get importSectionUnavailable => '此设备不支持或不可用';
+
+  @override
+  String importNoSupportedBoxes(String boxes) {
+    return '此备份中没有可恢复的内容：以下部分在此设备上不受支持或不可用：$boxes';
   }
 
   @override
@@ -1748,6 +1891,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get apiKeysSavedSuccessfully => 'API 密钥已保存';
 
   @override
+  String get modelsBaseUrlRequired => '加载模型前，请先为自定义提供商填写 API 基础 URL。';
+
+  @override
+  String get modelsInsecureEndpoint =>
+      '提供商端点无效或不安全。请使用 https:// 地址，Ollama 可使用 localhost 地址。';
+
+  @override
   String get unableToSaveApiConfig => '无法保存 API 配置，请重试。';
 
   @override
@@ -2091,6 +2241,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return '排队时间：$time';
+  }
+
+  @override
   String endedLabel(String time) {
     return '结束：$time';
   }
@@ -2325,6 +2480,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSourcesAvailable => '没有可用的资料';
 
   @override
+  String get sourcesLoadFailed => '无法加载资料';
+
+  @override
   String get noSourcesMatchFilters => '没有符合当前筛选条件的资料';
 
   @override
@@ -2458,8 +2616,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get suggestedPromptMath => '帮我解数学题';
 
   @override
-  String get quickGuideReplyNotSaved =>
-      'The reply couldn\'t be saved to the conversation memory, so it may be missing after you reopen the app.';
+  String get quickGuideReplyNotSaved => '回复未能保存到对话记忆中，重新打开应用后可能会缺失。';
 
   @override
   String get quickGuideHelpContent =>
@@ -2804,6 +2961,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get personalStudyAssistantPlanner => '个人学习助手与计划';
 
   @override
+  String get quickGuidePracticeSubtitle => '自适应题目练习';
+
+  @override
+  String get quickGuideLessonsSubtitle => '按主题分的引导课程';
+
+  @override
+  String get quickGuidePlannerSubtitle => '规划和安排学习';
+
+  @override
+  String get quickGuideFocusSubtitle => '限时专注学习';
+
+  @override
   String get chooseStudyMode => '选择学习模式';
 
   @override
@@ -3108,9 +3277,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noQuestionsMatchFilters => '没有符合筛选条件的题目';
 
   @override
-  String get voiceListeningFailed => '无法开始聆听';
-
-  @override
   String get weakTopicAlerts => '薄弱主题提醒';
 
   @override
@@ -3127,6 +3293,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get notificationPreferences => '通知偏好';
+
+  @override
+  String get notifPlatformUnsupported => '此平台不支持系统通知。';
+
+  @override
+  String get notifPlatformLimited => '此平台无法预定系统提醒；仅在应用打开时提醒。';
+
+  @override
+  String get notifPermissionDenied => '通知权限被拒绝。请在设备设置中允许，以便接收提醒。';
 
   @override
   String get dailyReminders => '每日提醒';
@@ -3497,7 +3672,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String pdfSomeDataUnavailable(String sections) {
-    return 'Some data could not be loaded and is shown as zero or empty: $sections';
+    return '部分数据无法加载，显示为零或空白：$sections';
   }
 
   @override
@@ -4705,6 +4880,39 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolModifyPlanTargetsChanged => '每日目标已更新。';
 
   @override
+  String toolModifyPlanSyllabusTargetChanged(String subject, int hours) {
+    return '$subject 的每日学习时长已更新为 $hours。';
+  }
+
+  @override
+  String toolModifyPlanNoSyllabusGoal(String subjectId) {
+    return '当前计划中没有科目“$subjectId”的大纲目标。';
+  }
+
+  @override
+  String toolUpdateRoadmapMissingParam(String param) {
+    return '缺少必需参数：$param。';
+  }
+
+  @override
+  String get toolUpdateRoadmapNothingToChange =>
+      '没有可更改的内容：请提供目标和天数，或 milestoneId 和 milestoneCompleted。';
+
+  @override
+  String get toolUpdateRoadmapError => '无法更新路线图，请重试。';
+
+  @override
+  String get toolUpdateRoadmapNoRoadmap => '未找到路线图。';
+
+  @override
+  String get toolUpdateRoadmapNoMilestone => '未找到路线图或里程碑。';
+
+  @override
+  String toolUpdateRoadmapUpdated(String goal) {
+    return '路线图“$goal”已更新。';
+  }
+
+  @override
   String get mentorRescheduleNotFound => '找不到要改期的课程，它可能已被移除或已完成。';
 
   @override
@@ -5157,6 +5365,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupBoxFlashcards => '抽认卡';
 
   @override
+  String get backupBoxFlashcardReviewStates => '抽认卡复习进度';
+
+  @override
   String get backupBoxIdleTasks => '空闲任务';
 
   @override
@@ -5275,12 +5486,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dailyReminderDescription => '每天在你选定的时间提醒你学习';
 
   @override
-  String get notificationsBlockedBySystem =>
-      'Notifications are blocked by the system';
+  String get notificationsBlockedBySystem => '通知已被系统屏蔽';
 
   @override
   String get notificationsBlockedBySystemHint =>
-      'Allow notifications for StudyKing in your device settings to receive reminders';
+      '请在设备设置中允许 StudyKing 发送通知，以便接收提醒';
 
   @override
   String get reminderTime => '提醒时间';
@@ -5350,7 +5560,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noFailedUploads => '没有失败的上传';
 
   @override
-  String get failedUploadsCheckError => 'Couldn\'t check failed uploads';
+  String get failedUploadsCheckError => '无法检查失败的上传';
 
   @override
   String get breakDuration => '休息时长';
@@ -5389,19 +5599,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dailyReminderNotificationBody => '该学习了！今天还有计划好的学习任务。';
 
   @override
-  String get wellbeingReminderNotificationTitle => 'Wellbeing Reminder';
+  String get wellbeingReminderNotificationTitle => '健康提醒';
 
   @override
-  String get wellbeingReminderBedtimeBody =>
-      'Time to wind down and rest. Tomorrow\'s study will be easier for it.';
+  String get wellbeingReminderBedtimeBody => '该放松休息了。休息好，明天学习更轻松。';
 
   @override
-  String get wellbeingReminderBreakBody =>
-      'Take a short break: stretch, hydrate, breathe.';
+  String get wellbeingReminderBreakBody => '稍作休息：伸展、喝水、深呼吸。';
 
   @override
-  String get wellbeingReminderPacingBody =>
-      'Check your pace. Steady progress beats burnout.';
+  String get wellbeingReminderPacingBody => '注意节奏。稳步前进胜过过度劳累。';
 
   @override
   String get addSubjectsForFocusHint => '添加科目，即可按科目记录专注时间。';
@@ -5702,6 +5909,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get studyGuideNoContent => '这份资料还没有提取到文本，因此无法生成学习指南。';
+
+  @override
+  String get conceptMapSection => '概念图';
+
+  @override
+  String get noConceptMapYet => '还没有概念图。';
+
+  @override
+  String get generateConceptMap => '生成概念图';
+
+  @override
+  String get regenerateConceptMap => '重新生成概念图';
+
+  @override
+  String get conceptMapGenerating => '正在生成概念图…';
+
+  @override
+  String get conceptMapReady => '概念图已就绪';
+
+  @override
+  String get conceptMapGenerationFailed => '无法生成概念图，请重试。';
+
+  @override
+  String get conceptMapNoContent => '此资料还没有提取出的文本，无法生成概念图。';
 
   @override
   String get extractedText => '提取的文本';
@@ -6089,7 +6320,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get restoreKeepsLocalApiEndpoint =>
-      'Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.';
+      '当前的 AI 提供商和端点将保留：备份不能替换与您已存 API 密钥配对的提供商。';
 
   @override
   String get autoBackup => '自动备份';
@@ -6396,6 +6627,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get timerOnlyDescription => '计时器模式是安静的专注计时。题目和练习在“练习”标签页中。';
+
+  @override
+  String get resumeFocusSessionTitle => '继续专注学习？';
+
+  @override
+  String get resumeFocusSessionBody => '之前的专注学习仍在进行中。您可以继续，或结束它并保留已学习的时间。';
+
+  @override
+  String get dismissSessionKeepTime => '结束并保留时间';
 
   @override
   String get generateLessonFromContent => '根据这份资料生成课程';
@@ -6834,11 +7074,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get openCodeGoSetupGuide =>
-      'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here';
+      '访问 opencode.ai/console → 订阅 Go → 复制 API 密钥 → 粘贴到这里';
 
   @override
   String get openCodeGoApiKeyDescription =>
-      'Sent to OpenCode Go. Get your key from https://opencode.ai/console';
+      '将发送给 OpenCode Go。请从 https://opencode.ai/console 获取密钥';
 
   @override
   String get firstPracticeBanner => '第一次练习？从“快速练习”开始就很合适！';
@@ -7413,6 +7653,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String prepBudgetLoadError(String error) {
+    return '无法加载您的备课预算：$error';
+  }
+
+  @override
   String get prepBudgetOverBudget => '超出预算';
 
   @override
@@ -7434,6 +7679,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get prepDeferredBudget => '已暂停：此分类的准备预算已用完';
+
+  @override
+  String get prepDeferredToolRequested => '已暂停——备课工具要求等待';
 
   @override
   String get prepTryNow => '立即尝试';
@@ -7491,6 +7739,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bulkQueuePersistenceWarning => '目前无法保存后台任务。重新启动后，排队中的任务会丢失。';
+
+  @override
+  String get clearFinishedJobs => '清除已完成';
 
   @override
   String get removeFile => '移除';
@@ -7638,6 +7889,41 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get dataFailureStorage => '本地存储不可用，请重启应用。';
+
+  @override
+  String get dataFailureInvalidData => '保存的数据无效或无法读取。';
+
+  @override
+  String get dataFailureFileUnreadable => '无法读取该文件。';
+
+  @override
+  String get dataFailureInvalidFile => '不支持该文件格式。';
+
+  @override
+  String get dataFailureNoText => '未能提取到任何文本。';
+
+  @override
+  String get dataFailureServiceUnavailable => '所需服务不可用，请重试。';
+
+  @override
+  String get dataFailureServiceFailed => '操作失败，请重试。';
+
+  @override
+  String dataFailureNudgeCap(int cap) {
+    return '已达到每日 $cap 次提醒上限。';
+  }
+
+  @override
+  String get dataFailureBackupInvalid => '备份文件无效。';
+
+  @override
+  String get dataFailureBackupFailed => '无法恢复备份。';
+
+  @override
+  String get dataFailureUnknown => '出了点问题。';
+
+  @override
   String get questionTextRequired => '请填写题目内容';
 
   @override
@@ -7736,6 +8022,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get moveTopicDown => '下移';
 
   @override
+  String get restoreRecoveryIncomplete =>
+      '中断的恢复操作未能完成。部分数据可能缺失——如有需要，请在设置中恢复最新备份。';
+
+  @override
   String insertMathSymbol(String name) {
     return '插入$name';
   }
@@ -7827,4 +8117,96 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get conversationHistoryTrimmed => '对话记录已截断。AI 不再可见较早的消息。';
+
+  @override
+  String get voiceStartFailed => '无法开始收听。请重试。';
+
+  @override
+  String get llmApiKeyEmpty => 'API 密钥为空';
+
+  @override
+  String get llmNoModelSelected => '未选择模型。请前往设置选择 AI 模型。';
+
+  @override
+  String get llmApiKeyInvalid => 'API 密钥无效或已过期。请在设置中更新。';
+
+  @override
+  String get llmAccessForbidden => '访问被拒绝。请检查 API 密钥权限。';
+
+  @override
+  String get llmModelNotFound => '未找到模型。请在设置中检查模型名称。';
+
+  @override
+  String get llmTooManyRequests => '请求过多。请稍候重试。';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider 服务器错误（HTTP $code）。请稍后重试或切换提供商。';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider API 错误（HTTP $code）';
+  }
+
+  @override
+  String get llmRateLimitExceeded => '请求过多。已超过单用户速率限制——请稍等片刻后重试。';
+
+  @override
+  String get llmBaseUrlRequired => '自定义提供商需要基础 URL';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total 正确';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 正确',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => '未找到备份文件';
+
+  @override
+  String get invalidBackupFormat => '备份文件格式无效';
+
+  @override
+  String get backupPasswordRequired => '此备份已加密。请输入密码。';
+
+  @override
+  String get backupDecryptionFailed => '无法解密备份。请检查密码。';
+
+  @override
+  String get backupFromNewerSchema => '此备份由较新版本的 App 创建。请更新 StudyKing 后重试。';
 }

@@ -19,11 +19,13 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider, ingestionClockProvider;
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
@@ -32,8 +34,19 @@ import 'package:studyking/core/providers/service_providers.dart'
 import 'package:studyking/core/services/student_id_service.dart';
 import '../../../helpers/locale_switch_harness.dart';
 
-class _Subjects extends SubjectRepository {
-  final response = Completer<Result<List<Subject>>>();
+class _TestClock implements Clock {
+  DateTime _now;
+  _TestClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration duration) {
+    _now = _now.add(duration);
+  }
+}
+
+class _Subjects extends SubjectRepository {  final response = Completer<Result<List<Subject>>>();
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -110,6 +123,8 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  PageMetadata fetchAndScrapeMetadata = const PageMetadata();
+  PageMetadata? lastPageMetadata;
   bool? lastGenerateSlideDecks;
   bool? lastSyllabusMode;
   bool fetchAndScrapeReturnsSuccess = true;
@@ -127,6 +142,8 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
+    String? pickedFilePath,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -137,6 +154,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     lastStudentId = studentId;
     return Result.success(Source(
       id: 'src_test',
@@ -161,6 +179,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -175,6 +194,7 @@ class _FakeContentPipeline extends ContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -187,6 +207,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     lastStudentId = studentId;
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
@@ -198,12 +219,14 @@ class _FakeContentPipeline extends ContentPipeline {
   }
 
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     fetchAndScrapeUrlCalled = true;
     lastFetchUrl = url;
     if (fetchAndScrapeReturnsSuccess) {
-      return Result.success(
-          fetchAndScrapeContent ?? 'Fetched content for $url');
+      return Result.success(ScrapedPage(
+        content: fetchAndScrapeContent ?? 'Fetched content for $url',
+        metadata: fetchAndScrapeMetadata,
+      ));
     } else {
       return Result.failure('Server error');
     }
@@ -222,6 +245,8 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
+    String? pickedFilePath,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -240,6 +265,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -254,6 +280,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -278,6 +305,8 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -297,6 +326,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -311,6 +341,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -354,6 +385,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -368,6 +400,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processFullPipelineCalled = true;
     onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
@@ -394,6 +427,8 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -420,6 +455,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -434,6 +470,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -488,6 +525,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -502,6 +540,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     for (var i = 0; i < _stages.length; i++) {
@@ -520,7 +559,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
 
 class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
   }
 }
@@ -528,10 +567,10 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
 /// Pipeline fake whose URL fetch stays in flight until the test completes it,
 /// so a response can arrive after the student changed the input (#2235).
 class _PendingFetchPipeline extends _FakeContentPipeline {
-  final pending = Completer<Result<String>>();
+  final pending = Completer<Result<ScrapedPage>>();
 
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) {
     fetchAndScrapeUrlCalled = true;
     lastFetchUrl = url;
     return pending.future;
@@ -706,12 +745,14 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  Clock? clock,
   bool bulkServiceUnavailable = false,
   List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
+      if (clock != null) ingestionClockProvider.overrideWithValue(clock),
       if (bulkServiceUnavailable)
         bulkIngestionServiceProvider.overrideWith(
             (ref) => throw StateError('bulk ingestion unavailable')),
@@ -1603,6 +1644,86 @@ void main() {
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastStudentId, 'student-42');
       });
+
+      testWidgets(
+          'elapsed label keeps ticking inside a long stage (#1994)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+        final clock = _TestClock(DateTime(2026, 1, 1, 12));
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline, clock: clock));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        // Stage 0 is emitted and its gate is held: no stage change happens
+        // for the whole test, only time passes.
+        expect(find.textContaining('0s elapsed'), findsOneWidget);
+
+        clock.advance(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('1s elapsed'), findsOneWidget,
+            reason: 'elapsed must refresh without a stage change');
+
+        clock.advance(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('4s elapsed'), findsOneWidget);
+
+        for (final gate in pipeline.gates) {
+          if (!gate.isCompleted) gate.complete();
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        // Master shows the success snackbar in addition to this PR's inline
+        // banner, so the message appears more than once (same as the other
+        // success tests in this file).
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      testWidgets('cancel stops the elapsed timer (#1994)', (tester) async {
+        final pipeline = _StagedProgressPipeline();
+        final clock = _TestClock(DateTime(2026, 1, 1, 12));
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline, clock: clock));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        final cancelButton = find.widgetWithText(TextButton, 'Cancel');
+        await tester.ensureVisible(cancelButton);
+        await tester.pump();
+        await tester.tap(cancelButton);
+        await tester.pump();
+
+        // The periodic timer must be stopped by the cancel: if it were left
+        // running, the label would advance to 5s and the test would fail
+        // with "A Timer is still pending" at teardown after this elapse.
+        clock.advance(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.textContaining('0s elapsed'), findsOneWidget);
+      });
     });
 
     group('URL fetch', () {
@@ -1624,6 +1745,49 @@ void main() {
 
         expect(pipeline.fetchAndScrapeUrlCalled, isTrue);
         expect(pipeline.lastFetchUrl, 'https://example.com/notes');
+      });
+
+      testWidgets(
+          'prefills the title from scraped metadata and passes it to the pipeline',
+          (tester) async {
+        final pipeline = _FakeContentPipeline()
+          ..fetchAndScrapeMetadata = const PageMetadata(
+            title: 'Scraped page title',
+            canonicalUrl: 'https://example.com/notes',
+          );
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await enterTextInLastField(tester, 'https://example.com/notes');
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // The required title is prefilled from the page's own metadata.
+        expect(
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller!
+              .text,
+          'Scraped page title',
+        );
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastPageMetadata, isNotNull);
+        expect(
+          pipeline.lastPageMetadata!.canonicalUrl,
+          'https://example.com/notes',
+        );
       });
 
       testWidgets('shows success snackbar after successful URL fetch',
@@ -1764,7 +1928,8 @@ void main() {
         await enterTextInLastField(tester, 'typed while fetching');
 
         // The slow response now arrives: it must not clobber the typed text.
-        pipeline.pending.complete(Result.success('Fetched content'));
+        pipeline.pending.complete(Result.success(ScrapedPage(
+          content: 'Fetched content', metadata: const PageMetadata())));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
@@ -1791,7 +1956,8 @@ void main() {
             find.widgetWithText(TextButton, 'Fetch & Scrape'));
         expect(fetchButton().onPressed, isNull);
 
-        pipeline.pending.complete(Result.success('Fetched content'));
+        pipeline.pending.complete(Result.success(ScrapedPage(
+          content: 'Fetched content', metadata: const PageMetadata())));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 

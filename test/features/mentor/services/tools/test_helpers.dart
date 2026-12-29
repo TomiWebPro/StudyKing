@@ -28,6 +28,7 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
+import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -110,6 +111,8 @@ class FakeMasteryGraphService extends MasteryGraphService {
   String? atRiskFailure;
   String? allMasteryFailure;
   String? topicMasteryFailure;
+  final List<String> weakTopicStudentIds = [];
+  final List<String> atRiskStudentIds = [];
   int weakTopicsCallCount = 0;
   int atRiskCallCount = 0;
   int allMasteryCallCount = 0;
@@ -135,6 +138,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String? subjectId,
   }) async {
     weakTopicsCallCount++;
+    weakTopicStudentIds.add(studentId);
     final failure = weakTopicsFailure;
     if (failure != null) return Result.failure(failure);
     if (subjectId == null || subjectId.isEmpty) {
@@ -151,6 +155,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     double threshold = 0.5,
   }) async {
     atRiskCallCount++;
+    atRiskStudentIds.add(studentId);
     final failure = atRiskFailure;
     if (failure != null) return Result.failure(failure);
     return Result.success(atRisk);
@@ -601,6 +606,115 @@ class FakePlannerService extends PlannerService {
     }
     return Result.success(existingPlan);
   }
+
+  // Roadmap mutations (UpdateRoadmapTool).
+  List<RoadmapModel> roadmaps = const [];
+  bool updateRoadmapShouldFail = false;
+  bool toggleMilestoneShouldFail = false;
+  String? lastUpdatedRoadmapId;
+  String? lastUpdatedRoadmapGoal;
+  int? lastUpdatedRoadmapDays;
+  String? lastToggledRoadmapId;
+  String? lastToggledMilestoneId;
+  bool? lastToggledCompleted;
+
+  @override
+  Future<Result<List<RoadmapModel>>> loadRoadmaps() async =>
+      Result.success(roadmaps);
+
+  @override
+  Future<Result<RoadmapModel?>> updateRoadmap({
+    required String roadmapId,
+    required String goal,
+    required int days,
+    required AppLocalizations l10n,
+    String? subjectId,
+  }) async {
+    lastUpdatedRoadmapId = roadmapId;
+    lastUpdatedRoadmapGoal = goal;
+    lastUpdatedRoadmapDays = days;
+    if (updateRoadmapShouldFail) return Result.failure('updateRoadmap failed');
+    final existing = roadmaps.where((r) => r.id == roadmapId).firstOrNull;
+    if (existing == null) return Result.success(null);
+    final updated = existing.copyWith(
+      goal: goal,
+      targetCompletionDate:
+          DateTime.now().add(Duration(days: days)),
+      subjectId: subjectId,
+    );
+    roadmaps =
+        roadmaps.map((r) => r.id == roadmapId ? updated : r).toList();
+    return Result.success(updated);
+  }
+
+  @override
+  Future<Result<RoadmapModel?>> toggleMilestoneCompletion({
+    required String roadmapId,
+    required String milestoneId,
+    required bool isCompleted,
+  }) async {
+    lastToggledRoadmapId = roadmapId;
+    lastToggledMilestoneId = milestoneId;
+    lastToggledCompleted = isCompleted;
+    if (toggleMilestoneShouldFail) {
+      return Result.failure('toggleMilestoneCompletion failed');
+    }
+    final existing = roadmaps.where((r) => r.id == roadmapId).firstOrNull;
+    if (existing == null) return Result.success(null);
+    final milestones = existing.milestones
+        .map((m) => m.id == milestoneId
+            ? m.copyWith(isCompleted: isCompleted)
+            : m)
+        .toList();
+    final updated = existing.copyWith(milestones: milestones);
+    roadmaps =
+        roadmaps.map((r) => r.id == roadmapId ? updated : r).toList();
+    return Result.success(updated);
+  }
+
+  // Per-subject hours (ModifyPlanTool.change_syllabus_target).
+  String? lastSyllabusGoalSubjectId;
+  double? lastSyllabusGoalHours;
+  bool updateSyllabusGoalHoursShouldFail = false;
+
+  @override
+  Future<Result<void>> updateSyllabusGoalHours(
+    String subjectId,
+    double targetHoursPerDay,
+  ) async {
+    lastSyllabusGoalSubjectId = subjectId;
+    lastSyllabusGoalHours = targetHoursPerDay;
+    if (updateSyllabusGoalHoursShouldFail) {
+      return Result.failure('updateSyllabusGoalHours failed');
+    }
+    final current = plan;
+    if (current == null) return Result.failure('No plan found');
+    final goals = current.syllabusGoals;
+    if (!goals.any((g) => g.subjectId == subjectId)) {
+      return Result.failure('No syllabus goal for subject $subjectId');
+    }
+    final updatedGoals = goals
+        .map((g) => g.subjectId == subjectId
+            ? SyllabusGoal(
+                subjectId: g.subjectId,
+                subjectTitle: g.subjectTitle,
+                syllabusCode: g.syllabusCode,
+                targetDays: g.targetDays,
+                targetHoursPerDay: targetHoursPerDay.round(),
+              )
+            : g)
+        .toList();
+    final metadata = Map<String, dynamic>.from(current.metadata ?? {});
+    metadata['syllabus_goals'] = updatedGoals.map((g) => g.toJson()).toList();
+    plan = current.copyWith(
+      metadata: metadata,
+      targetMinutesPerDay: updatedGoals.fold<double>(
+        0,
+        (sum, g) => sum + g.targetHoursPerDay * 60,
+      ),
+    );
+    return Result.success(null);
+  }
 }
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -710,5 +824,51 @@ PersonalLearningPlan sampleLearningPlan({String studentId = 'student-1'}) {
     recommendations: const [],
     targetMinutesPerDay: 60,
     targetQuestionsPerDay: 10,
+  );
+}
+
+RoadmapModel sampleRoadmap({
+  String id = 'roadmap-1',
+  String goal = 'Master Algebra',
+  String? subjectId = 'subj-1',
+}) {
+  return RoadmapModel(
+    id: id,
+    studentId: 'student-1',
+    goal: goal,
+    createdAt: DateTime(2026, 1, 1),
+    targetCompletionDate: DateTime(2026, 3, 1),
+    subjectId: subjectId,
+    milestones: [
+      MilestoneModel(
+        id: 'm1',
+        title: 'Week 1',
+        deadline: DateTime(2026, 1, 15),
+        order: 1,
+      ),
+      MilestoneModel(
+        id: 'm2',
+        title: 'Week 2',
+        deadline: DateTime(2026, 2, 1),
+        order: 2,
+      ),
+    ],
+  );
+}
+
+PersonalLearningPlan samplePlanWithGoals({
+  String studentId = 'student-1',
+  List<SyllabusGoal> goals = const [
+    SyllabusGoal(subjectId: 'subj-1', subjectTitle: 'Algebra', targetHoursPerDay: 1),
+    SyllabusGoal(subjectId: 'subj-2', subjectTitle: 'Physics', targetHoursPerDay: 2),
+  ],
+}) {
+  final base = sampleLearningPlan(studentId: studentId);
+  return base.copyWith(
+    metadata: {
+      'syllabus_goals': goals.map((g) => g.toJson()).toList(),
+    },
+    targetMinutesPerDay:
+        goals.fold<double>(0, (sum, g) => sum + g.targetHoursPerDay * 60),
   );
 }

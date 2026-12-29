@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
+import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -113,7 +115,36 @@ Future<void> _drawStroke(WidgetTester tester) async {
   await tester.pump();
 }
 
+class _LabelCanvas extends TestRecordingCanvas {
+  final heights = <double>[];
+
+  @override
+  void drawParagraph(ui.Paragraph paragraph, Offset offset) {
+    heights.add(paragraph.height);
+  }
+}
+
 void main() {
+  testWidgets('axis labels grow when the system text scale changes', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    GridPainter? previous;
+    final heights = <double>[];
+    for (final scale in [1.0, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(buildWidget(isSubmitted: true));
+      final paint = tester.widget<CustomPaint>(find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is GridPainter,
+      ));
+      final grid = paint.painter! as GridPainter;
+      if (previous != null) expect(grid.shouldRepaint(previous), isTrue);
+      final canvas = _LabelCanvas();
+      grid.paint(canvas, const Size(300, 300));
+      heights.add(canvas.heights.first);
+      previous = grid;
+    }
+    expect(heights.last, greaterThan(heights.first));
+  });
+
   group('GraphDrawingWidget submitted state', () {
     testWidgets('locks drawing gestures after submit', (tester) async {
       await tester.pumpWidget(buildWidget(isSubmitted: true));

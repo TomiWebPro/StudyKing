@@ -10,9 +10,9 @@ import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
@@ -385,6 +385,7 @@ class _FakeOcrExtractor extends OcrExtractor {
   Future<OcrExtractionResult> extractText({
     required String rawContent,
     required String? sourceUrl,
+    String? pickedFilePath,
   }) =>
       _onExtract(rawContent, sourceUrl);
 }
@@ -1835,6 +1836,53 @@ void main() {
         // 500 + 300 = 800, NOT response.length ~/ 4
         expect(manager.totalTokensUsed, equals(800));
       });
+
+      test('an in-progress snapshot has no end time and keeps the status',
+          () async {
+        await manager.initialize();
+
+        final checkpoint =
+            manager.toSession(status: SessionStatus.inProgress);
+
+        expect(checkpoint.status, SessionStatus.inProgress);
+        expect(checkpoint.endTime, isNull);
+        // The completed default is unchanged for endLesson.
+        expect(manager.toSession().status, SessionStatus.completed);
+        expect(manager.toSession().endTime, isNotNull);
+      });
+
+      test('encodes answered exercises for the checkpoint (#3495)', () async {
+        await manager.initialize();
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        final encoded =
+            jsonDecode(manager.toSession().evaluatedExercisesJson) as List;
+
+        expect(encoded, hasLength(1));
+        expect(encoded.single['studentAnswer'], '2x = 4');
+      });
+
+      test('restoreEvaluatedExercises replaces the in-memory list', () async {
+        await manager.initialize();
+        final restored = manager.evaluatedExercises.length;
+        manager.restoreEvaluatedExercises([
+          EvaluatedExercise(
+            questionText: 'Restored question',
+            studentAnswer: 'Restored answer',
+            result: const EvaluationResult(score: 0.9, explanation: 'ok'),
+            evaluatedAt: DateTime(2026, 12, 19, 8),
+          ),
+        ]);
+
+        expect(restored, 0);
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.questionText,
+            'Restored question');
+        expect(manager.toSession().evaluatedExercisesJson, contains('Restored question'));
+      });
     });
 
     group('clearMessages', () {
@@ -1943,6 +1991,54 @@ void main() {
         intentResolver
             .scriptStudent(decided(ConversationIntent.continueConversation));
         await manager.sendMessage('I understand now').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test(
+          're-entering adaptiveReview starts a full 3-exchange budget (#2191)',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // Two wrong answers build a streak of 2 and enter adaptive review.
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // Two exchanges used, then an exercise request leaves the review
+        // without consuming the budget (the leftover is 2).
+        await manager.sendMessage('tell me more').toList();
+        // Master's structured intent decision (#3471) replaces the old
+        // keyword detection this test was written against.
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('Give me an exercise').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+
+        // Re-enter the review from feedback after two more wrong answers.
+        // The exercise-request reply posed a question (#3471 capture), so the
+        // first feedback turn is an understanding signal that clears the
+        // pending question before the streak rebuilds, mirroring the
+        // first-entry sequence above.
+        await manager.sendMessage('wrong').toList();
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
+        await manager.sendMessage('ok').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // The first review message must not be forced back to teaching by a
+        // stale counter; the full budget is available again.
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
@@ -2494,7 +2590,19 @@ void main() {
 
         expect(chunks.isNotEmpty, isTrue);
         expect(manager.messages.length, equals(2));
-        expect(manager.messages[0].content, contains('Image submitted'));
+        // The persisted turn is exactly the outbound text, not a placeholder.
+        expect(manager.messages[0].content, contains('submitted handwritten work'));
+      });
+
+      test('sends exactly one user message to the LLM for an image turn (#2252)', () async {
+        await manager.processImage(_jpegPayload).toList();
+
+        final history = llmService.lastStreamHistory ?? const [];
+        final userInHistory =
+            history.where((m) => m['role'] == 'user').length;
+        final asMessage = llmService.lastStreamMessage != null ? 1 : 0;
+        expect(userInHistory + asMessage, equals(1));
+        expect(llmService.lastStreamMessage, contains('submitted handwritten work'));
       });
 
       test('transitions to teaching when image is submitted during greeting', () async {

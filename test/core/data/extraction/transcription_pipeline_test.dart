@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
     [InternetAddress('93.184.216.34')];
@@ -285,7 +287,8 @@ void main() {
       final result = outcome.data!;
 
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      // Every endpoint 404s: an outage, not a caption-less video (#1402).
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -339,9 +342,9 @@ void main() {
         rawContent: 'https://www.YouTube.com/watch?v=abc123',
       ));
 
-      // The transcript path converges on youtube_no_transcript; the download
+      // The transcript path ran (and reports the outage); the download
       // path would have returned pipeline_no_handler (no ASR/LLM configured).
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -358,9 +361,9 @@ void main() {
         rawContent: 'https://www.youtube.com/shorts/abc123',
       ));
 
-      // The transcript path converges on youtube_no_transcript; the download
-      // path would have returned pipeline_no_handler (no ASR/LLM configured).
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      // The transcript path ran (every endpoint 404s); the download path
+      // would have returned pipeline_no_handler (no ASR/LLM configured).
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -377,7 +380,7 @@ void main() {
         rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
       ));
 
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -766,14 +769,14 @@ void main() {
       expect(outcome.isSuccess, isTrue);
       final result = outcome.data!;
 
-      // Caption-less video: empty result, no hallucinated LLM transcript.
+      // No captions available: empty result, no hallucinated LLM transcript.
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       // The LLM is never consulted for video URLs.
       expect(chatCalls, 0);
-      // A single extractor pass queries the transcript API twice
-      // (its two endpoint attempts) and never fetches the unused watch
-      // page (#378). A duplicate fallback call would double these counts.
+      // A single extractor pass queries the transcript API twice (its two
+      // endpoint attempts) and never fetches the unused watch page
+      // (#378, #1402). A duplicate fallback call would double these counts.
       final transcriptApiCalls = requestedUris
           .where((uri) => uri.host == 'youtubetranscript.com')
           .length;
@@ -1594,6 +1597,42 @@ void main() {
         result.failure?.params['estimatedDurationSeconds'],
         closeTo(3944, 3944 * 0.05),
       );
+      pipeline.dispose();
+    });
+
+    test('renders the user-visible size limit with the caller\'s locale', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_locale_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      // ~600 KB, above the 512 KiB ceiling below.
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1500));
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'es',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: NoopAsrEngine(),
+        maxFileSizeBytes: 512 * 1024,
+        localeName: 'es',
+      );
+
+      final result = (await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      ))
+          .data!;
+
+      expect(result.extractionMethod, 'asr_file_too_large');
+      // 512 KiB = 0,5 MB with the Spanish decimal separator.
+      final message = transcriptionFailureMessage(
+        result.failure!,
+        lookupAppLocalizations(const Locale('es')),
+      );
+      expect(message, contains('0,5'));
+      expect(message, isNot(contains('0.5')));
       pipeline.dispose();
     });
 
@@ -2725,12 +2764,14 @@ void main() {
       );
       final pipeline = TranscriptionPipeline(extractor: extractor);
       // YouTube without transcript is an expected sentinel, not a failure.
+      // Every endpoint 404s here, so under #1402 this is the fetch-failure
+      // sentinel rather than "no captions" — still a successful outcome.
       final outcome = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
       expect(outcome.isSuccess, isTrue);
       expect(outcome.data, isNotNull);
-      expect(outcome.data!.extractionMethod, 'youtube_no_transcript');
+      expect(outcome.data!.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
   });

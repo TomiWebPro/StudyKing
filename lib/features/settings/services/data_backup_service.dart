@@ -8,7 +8,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'package:flutter/foundation.dart' show compute, kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show compute, kIsWeb, visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:pointycastle/export.dart'
     show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
@@ -38,7 +39,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart'
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
+    show Flashcard, FlashcardReviewState;
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart'
@@ -82,6 +83,8 @@ import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/box_memory_owner.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/storage_key.dart';
+import '../../../core/errors/data_failure.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
@@ -177,6 +180,19 @@ class DataBackupService {
   static const newerSchema = 'Backup_from_newer_schema';
   static const backupTooLarge = 'Backup_too_large';
   static const invalidBackupFormat = 'Invalid_backup_format';
+
+  /// Key of the single journal record kept in [HiveBoxNames.restoreJournal].
+  static const String restoreJournalKey = 'active';
+
+  /// Format version of the restore journal written by this build (#3929).
+  static const int restoreJournalVersion = 1;
+
+  /// Journal phase while the restored records still have to be (re)written.
+  static const String _restoreJournalPhaseApplying = 'applying';
+
+  /// Journal phase once every record was written and only the idempotent
+  /// post-restore session migration is outstanding.
+  static const String _restoreJournalPhaseMigrating = 'migrating';
 
   /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
   /// [File.length] before any bytes are read into memory.
@@ -385,10 +401,7 @@ class DataBackupService {
       // Tagged so restore normalises only this payload and leaves
       // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
       // untouched.
-      record = {
-        ...value.toJson(),
-        backupRecordTypeKey: settingsBoxRecordType,
-      };
+      record = {...value.toJson(), backupRecordTypeKey: settingsBoxRecordType};
     } else if (value is MasteryImprovementMetric) {
       // The metrics box is typed; restore must rebuild the object from
       // this map instead of storing the map itself.
@@ -463,6 +476,15 @@ class DataBackupService {
   RestoreTarget openRestoreTarget(String name) =>
       _HiveRestoreTarget(_openBackupBox(name));
 
+  /// Storage surface for the in-flight restore journal (#3929).
+  ///
+  /// A separate method (like [openRestoreTarget]) so tests can inject a
+  /// failing store and verify a restore aborts before touching any box when
+  /// the journal cannot be persisted.
+  @visibleForTesting
+  RestoreJournalStore openRestoreJournalStore() =>
+      const _HiveRestoreJournalStore();
+
   /// Validates all selected boxes and records before applying any changes.
   ///
   /// When [studentIdRemap] is provided, storage keys derived from the old
@@ -526,6 +548,13 @@ class DataBackupService {
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
+    if (studentIdRemap != null &&
+        (studentIdRemap.previousId.isEmpty ||
+            studentIdRemap.currentId.isEmpty)) {
+      // An empty id would rewrite records to studentId '' and derive
+      // corrupted keys like '_<topicId>' for mastery states (#330).
+      return Result.failure('Invalid student id remap: ids must not be empty');
+    }
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
     final skippedBoxes = <String>[];
@@ -545,7 +574,12 @@ class DataBackupService {
         }
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
-          return Result.failure('Unsupported backup box: ${entry.key}');
+          return Result.dataFailure(
+            DataFailure(
+              DataFailureCode.unsupportedBackupBox,
+              params: {'box': entry.key},
+            ),
+          );
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
@@ -573,18 +607,20 @@ class DataBackupService {
             record['questionId'],
           )) {
             (HiveBoxNames.masteryStates, String student, String topic, _) =>
-              '${student}_$topic',
-            (HiveBoxNames.questionMasteryStates, String student, _, String question) =>
-              '${student}_$question',
+              buildStorageKey([student, topic]),
+            (
+              HiveBoxNames.questionMasteryStates,
+              String student,
+              _,
+              String question,
+            ) =>
+              buildStorageKey([student, question]),
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
-            (HiveBoxNames.studentAvailability, String student, _, _) =>
-              student,
+            (HiveBoxNames.studentAvailability, String student, _, _) => student,
             (HiveBoxNames.settings, _, _, _) =>
               storedKey ?? _legacySettingsKey(record),
             _ =>
-              storedKey ??
-                  _legacyRestoreKey(entry.key, record) ??
-                  record['id'],
+              storedKey ?? _legacyRestoreKey(entry.key, record) ?? record['id'],
           };
           if (studentIdRemap != null) {
             key = _reconciledRestoreKey(
@@ -611,7 +647,12 @@ class DataBackupService {
           // byte length, so a 100-unit multi-byte key can still overflow it.
           if ((key is String && utf8.encode(key).length > 255) ||
               (key is int && (key < 0 || key > 0xffffffff))) {
-            return Result.failure('Invalid backup key in ${entry.key}');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupKey,
+                params: {'box': entry.key},
+              ),
+            );
           }
           if (entry.key == HiveBoxNames.settings &&
               key == 'lastAutoBackupPath') {
@@ -646,7 +687,13 @@ class DataBackupService {
               boxSkipped++;
               continue;
             }
-            return Result.failure('Duplicate backup key in ${entry.key}');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.duplicateBackupKey,
+                params: {'box': entry.key},
+                technicalDetail: 'Duplicate backup key in ${entry.key}',
+              ),
+            );
           }
           if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
             // Bookkeeping aggregates are stored as plain maps beside the
@@ -686,12 +733,21 @@ class DataBackupService {
               e,
               stackTrace,
             );
-            return Result.failure(
-              'Invalid backup record in ${entry.key} ($key): $e',
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupRecord,
+                params: {'box': entry.key},
+                technicalDetail: '$key: $e',
+              ),
             );
           }
           if (!target.accepts(key, value)) {
-            return Result.failure('Invalid backup record in ${entry.key} ($key)');
+            return Result.dataFailure(
+              DataFailure(
+                DataFailureCode.invalidBackupRecord,
+                params: {'box': entry.key},
+              ),
+            );
           }
           records[key] = value;
         }
@@ -716,16 +772,44 @@ class DataBackupService {
         );
       }
       final previousPlanContext = _planContextSnapshot();
-      await _withOwnersQuiesced(
-        {for (final write in writes) write.boxName},
-        () => _applyRestoreWrites(writes, merge: merge),
+      final journal = openRestoreJournalStore();
+      final journalError = await _beginRestoreJournal(
+        journal,
+        writes,
+        merge: merge,
       );
+      if (journalError != null) return Result.failure(journalError);
+      try {
+        await _withOwnersQuiesced(
+          {for (final write in writes) write.boxName},
+          () => _applyRestoreWrites(writes, merge: merge),
+        );
+      } on _AtomicBatchException catch (e) {
+        // A batch whose rollback recovered every box left no trace of the
+        // restore, so its journal must not roll anything forward later. If
+        // any box could not be recovered the restore is half-applied and the
+        // journal is kept so the next launch completes it (#3929).
+        if (e.failure.unrecoveredBoxes.isEmpty) {
+          await _discardRestoreJournal(journal);
+        }
+        _logger.w('Could not apply backup: ${e.failure.message}');
+        return Result.failure('Could not apply backup: ${e.failure.message}');
+      }
       await _reconcilePlanContext(previousPlanContext);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+      if (migrated.isFailure) {
+        // The boxes are written; keep the journal in the migrating phase so
+        // the next launch retries only the migration instead of re-applying
+        // the restored records over newer edits.
+        await _markRestoreJournalMigrating(journal);
+      } else {
+        await _discardRestoreJournal(journal);
+      }
       return Result.success(
         RestoreOutcome(
-          appliedBoxes:
-              writes.where((write) => write.records.isNotEmpty).length,
+          appliedBoxes: writes
+              .where((write) => write.records.isNotEmpty)
+              .length,
           appliedRecords: writes.fold(
             0,
             (int total, write) => total + write.records.length,
@@ -739,7 +823,12 @@ class DataBackupService {
       );
     } catch (e, stackTrace) {
       _logger.w('Could not apply backup', e, stackTrace);
-      return Result.failure('Could not apply backup: $e');
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.backupRestoreFailed,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -808,9 +897,7 @@ class DataBackupService {
 
   /// The student a backup belongs to: the id most of its records carry, `''`
   /// when records have only empty ids, null when none has an id at all.
-  static String? backupOwnerId(
-    Map<String, List<Map<String, dynamic>>> data,
-  ) {
+  static String? backupOwnerId(Map<String, List<Map<String, dynamic>>> data) {
     final counts = <String, int>{};
     var sawEmpty = false;
     for (final record in data.values.expand((records) => records)) {
@@ -884,10 +971,22 @@ class DataBackupService {
         );
       case HiveBoxNames.masteryStates:
       case HiveBoxNames.questionMasteryStates:
-        final prefix = '${previousId}_';
-        if (storedKey.startsWith(prefix)) {
+        final legacyPrefix = '${previousId}_';
+        if (storedKey.startsWith(legacyPrefix)) {
           return '$currentId${storedKey.substring(previousId.length)}';
         }
+        // Length-prefixed keys: replace the typed student part only.
+        final prefix = buildStorageKey([previousId]);
+        if (storedKey.startsWith(prefix)) {
+          return buildStorageKey([currentId]) +
+              storedKey.substring(prefix.length);
+        }
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.remapStudentId(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
     }
     return storedKey;
   }
@@ -1064,6 +1163,9 @@ class DataBackupService {
       'srDailyReviewLimit',
       'mentorCheckinFrequencyDays',
       'apiKeyBannerDismissedTime',
+      // Persisted rolling scheduler notification counter (#477), read back
+      // as an int by EngagementScheduler._nextNotificationId.
+      'notification_id_counter',
     ])
       key: _isInt,
     for (final key in <String>['fontSize', 'srMinEaseFactor']) key: _isNum,
@@ -1302,10 +1404,7 @@ class DataBackupService {
   /// accepted for it are the same knowledge and must be maintained together
   /// (a new box belongs in both, and its contract decides what the decoded
   /// value may be).
-  static dynamic decodeBackupRecord(
-    String boxName,
-    Map<String, dynamic> json,
-  ) {
+  static dynamic decodeBackupRecord(String boxName, Map<String, dynamic> json) {
     switch (boxName) {
       case HiveBoxNames.subjects:
         return Subject.fromJson(json);
@@ -1378,6 +1477,8 @@ class DataBackupService {
         return json;
       case HiveBoxNames.flashcards:
         return Flashcard.fromJson(json);
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.fromBackup(json);
       case HiveBoxNames.studyGuides:
         return StudyGuide.fromJson(json);
       case HiveBoxNames.conceptMaps:
@@ -1399,7 +1500,10 @@ class DataBackupService {
 
   /// Whether [candidatePath] resolves inside [directoryPath] once `.`/`..`
   /// segments are normalized away. Both paths are made absolute first.
-  static bool isPathInsideDirectory(String candidatePath, String directoryPath) {
+  static bool isPathInsideDirectory(
+    String candidatePath,
+    String directoryPath,
+  ) {
     final directory = path.normalize(path.absolute(directoryPath));
     final candidate = path.normalize(path.absolute(candidatePath));
     return path.isWithin(directory, candidate);
@@ -1416,8 +1520,7 @@ class DataBackupService {
     String documentsDirectoryPath,
   ) {
     if (storedPath.trim().isEmpty) return null;
-    final fileName =
-        path.basename(storedPath.replaceAll('\\', '/')).trim();
+    final fileName = path.basename(storedPath.replaceAll('\\', '/')).trim();
     if (fileName.isEmpty || fileName == '.' || fileName == '..') return null;
     // Joining the normalized directory with a bare file name (no
     // separators, not `.`/`..`) always lands directly inside it.
@@ -1546,17 +1649,204 @@ class DataBackupService {
     }
   }
 
+  /// Records the restore [writes] before the first target box is touched, so
+  /// a kill mid-restore is completed on the next launch instead of leaving a
+  /// silently half-restored account (#3929).
+  ///
+  /// Returns an error message when the journal cannot be persisted: nothing
+  /// has been written yet, so the caller aborts the restore without touching
+  /// any box.
+  Future<String?> _beginRestoreJournal(
+    RestoreJournalStore journal,
+    List<_RestoreWrite> writes, {
+    required bool merge,
+  }) async {
+    if (!journal.isAvailable || writes.isEmpty) return null;
+    try {
+      await journal.write({
+        'version': restoreJournalVersion,
+        'phase': _restoreJournalPhaseApplying,
+        'merge': merge,
+        'startedAt': DateTime.now().toUtc().toIso8601String(),
+        'boxes': {
+          for (final write in writes) write.boxName: write.records,
+        },
+      });
+      return null;
+    } catch (e, stackTrace) {
+      _logger.e('Could not persist the restore journal', e, stackTrace);
+      return 'could not persist the restore journal, nothing was restored: $e';
+    }
+  }
+
+  /// Marks a fully written restore as migration-only, so recovery never
+  /// re-applies its records (which could overwrite newer edits) and only
+  /// retries the idempotent session migration.
+  Future<void> _markRestoreJournalMigrating(
+    RestoreJournalStore journal,
+  ) async {
+    if (!journal.isAvailable) return;
+    try {
+      final current = journal.read();
+      if (current is! Map) return;
+      if (current['phase'] == _restoreJournalPhaseMigrating) return;
+      await journal.write({
+        for (final entry in current.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+        'phase': _restoreJournalPhaseMigrating,
+      });
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not mark the restore journal as migrated',
+        e,
+        stackTrace,
+      );
+    }
+  }
+
+  /// Deletes the journal once the restore (or its roll-forward) is complete.
+  Future<void> _discardRestoreJournal(RestoreJournalStore journal) async {
+    if (!journal.isAvailable) return;
+    try {
+      await journal.delete();
+    } catch (e, stackTrace) {
+      _logger.w('Could not delete the restore journal', e, stackTrace);
+    }
+  }
+
+  /// Completes a restore that a previous launch started but a kill
+  /// interrupted (#3929).
+  ///
+  /// Must run after Hive is initialized and before repositories read the
+  /// boxes. Roll-forward is idempotent: the journal holds the validated
+  /// records, so re-applying them converges on the full restored state for
+  /// both merge and overwrite mode. The journal is deleted only after the
+  /// boxes and the follow-up session migration are done. A corrupt or
+  /// unreadable journal is reported as a failure and kept - never silently
+  /// discarded - so a mixed state is not mistaken for normal data.
+  Future<Result<RestoreRecovery>> recoverPendingRestore() async {
+    final journal = openRestoreJournalStore();
+    if (!journal.isAvailable) return Result.success(const RestoreRecovery());
+    final Object? raw;
+    try {
+      raw = journal.read();
+    } catch (e, stackTrace) {
+      _logger.e('Could not read the restore journal', e, stackTrace);
+      return Result.failure('An interrupted restore could not be read: $e');
+    }
+    if (raw == null) return Result.success(const RestoreRecovery());
+    final pending = _parseRestoreJournal(raw);
+    if (pending == null) {
+      _logger.e('The restore journal is unreadable');
+      return Result.failure(
+        'An interrupted restore left a recovery record that could not be '
+        'read. Your data may be partially restored; restore your backup '
+        'again from Settings if needed.',
+      );
+    }
+    if (pending.phase == _restoreJournalPhaseApplying) {
+      final previousPlanContext = _planContextSnapshot();
+      String? applyError;
+      try {
+        for (final entry in pending.boxes.entries) {
+          final target = openRestoreTarget(entry.key);
+          if (entry.value.entries.any(
+            (record) => !target.accepts(record.key, record.value),
+          )) {
+            applyError = 'the journal holds an invalid record for '
+                '${entry.key}';
+            break;
+          }
+          await target.writeAll(entry.value);
+          if (!pending.merge) {
+            final stale = target.readAll().keys
+                .where((key) => !entry.value.containsKey(key))
+                .toList();
+            if (stale.isNotEmpty) await target.deleteKeys(stale);
+          }
+        }
+      } catch (e, stackTrace) {
+        _logger.e('Could not complete the interrupted restore', e, stackTrace);
+        applyError = '$e';
+      }
+      if (applyError != null) {
+        return Result.failure(
+          'Could not complete an interrupted restore: $applyError',
+        );
+      }
+      await _reconcilePlanContext(previousPlanContext);
+      await _markRestoreJournalMigrating(journal);
+    }
+    final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+    if (migrated.isFailure) {
+      // The boxes are written; the journal stays in the migrating phase so
+      // the next launch retries the migration without re-applying records.
+      return Result.success(
+        RestoreRecovery(recovered: true, migrationError: migrated.error),
+      );
+    }
+    await _discardRestoreJournal(journal);
+    return Result.success(const RestoreRecovery(recovered: true));
+  }
+
+  /// Parses a journal record, or null when it is unreadable or foreign.
+  ({String phase, bool merge, Map<String, Map<dynamic, dynamic>> boxes})?
+  _parseRestoreJournal(Object raw) {
+    if (raw is! Map) return null;
+    if (raw['version'] != restoreJournalVersion) return null;
+    final phase = raw['phase'];
+    final merge = raw['merge'];
+    final boxes = raw['boxes'];
+    if ((phase != _restoreJournalPhaseApplying &&
+            phase != _restoreJournalPhaseMigrating) ||
+        merge is! bool ||
+        boxes is! Map) {
+      return null;
+    }
+    final parsed = <String, Map<dynamic, dynamic>>{};
+    for (final entry in boxes.entries) {
+      final name = entry.key;
+      final records = entry.value;
+      // Only boxes a backup can restore: a tampered journal must never
+      // write into an arbitrary box.
+      if (name is! String ||
+          !HiveBoxNames.allBackupBoxes.contains(name) ||
+          records is! Map) {
+        return null;
+      }
+      parsed[name] = Map<dynamic, dynamic>.from(records);
+    }
+    return (phase: phase as String, merge: merge, boxes: parsed);
+  }
+
   /// Clears every open study-data box as one atomic batch.
   ///
   /// All boxes are snapshotted before the first clear; if a clear throws, the
   /// boxes already cleared are restored from their snapshots and the failure
   /// names the box that could not be recovered (#2607, #2648).
   Future<Result<void>> clearStudyData() async {
+    // The journal holds a copy of restored study data. Clearing that data
+    // must discard any pending roll-forward too, or the next launch could
+    // resurrect it (and a privacy clear would leave the copy behind).
+    final journal = openRestoreJournalStore();
+    if (journal.isAvailable) {
+      try {
+        await journal.delete();
+      } catch (e, stackTrace) {
+        _logger.w(
+          'Could not delete the restore journal before clearing data',
+          e,
+          stackTrace,
+        );
+        return Result.failure('Could not clear study data: $e');
+      }
+    }
     final List<AtomicBoxStep> steps;
     try {
       final targets = <({String name, RestoreTarget target})>[
         for (final name in HiveBoxNames.allStudyDataBoxes)
-          if (Hive.isBoxOpen(name)) (name: name, target: openRestoreTarget(name)),
+          if (Hive.isBoxOpen(name))
+            (name: name, target: openRestoreTarget(name)),
       ];
       steps = [
         for (final entry in targets)
@@ -1577,7 +1867,11 @@ class DataBackupService {
     } catch (e, stackTrace) {
       // Snapshotting happens before the first clear; a failing snapshot must
       // still surface as a Result, never as an uncaught exception (#920).
-      _logger.w('Could not snapshot study data boxes for clearing', e, stackTrace);
+      _logger.w(
+        'Could not snapshot study data boxes for clearing',
+        e,
+        stackTrace,
+      );
       return Result.failure('Could not clear study data: $e');
     }
     if (failure == null) return Result.success(null);
@@ -1661,7 +1955,7 @@ class DataBackupService {
     return result;
   }
 
-  _BackupBox<dynamic> _openBackupBox(String name) {
+  static _BackupBox<dynamic> _openBackupBox(String name) {
     try {
       return _BackupBox(
         Hive.box<dynamic>(name),
@@ -1749,7 +2043,9 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.backupNotSupportedOnWeb),
+      );
     }
     final password = encryptionPassword;
     final encrypted = password != null && password.isNotEmpty;
@@ -1776,8 +2072,7 @@ class DataBackupService {
 
       final json = const JsonEncoder.withIndent('  ').convert(backup);
       final dir = switch (outputDir) {
-        BackupDirectory.persistent =>
-          await getApplicationDocumentsDirectory(),
+        BackupDirectory.persistent => await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
       };
       return await _withExportLock(dir, () async {
@@ -1804,6 +2099,24 @@ class DataBackupService {
             await stagingFile.writeAsBytes(data, flush: true);
           } else {
             await stagingFile.writeAsString(json, flush: true);
+          }
+          // Prove the staged payload decrypts with the password that was just
+          // used before it replaces anything: a broken or mismatched password
+          // must never destroy the previous restorable backup (#1387).
+          if (encrypted) {
+            final verificationError = await compute(
+              verifyStagedBackupPayload,
+              (await stagingFile.readAsBytes(), password, json),
+            );
+            if (verificationError != null) {
+              _logger.w(
+                'Backup password verification failed; keeping the previous backup',
+                verificationError,
+              );
+              return Result.failure(
+                'Backup password verification failed: $verificationError',
+              );
+            }
           }
           // The default slot is shared by every automatic backup: shift the
           // existing file into a generation slot first so the new payload only
@@ -1875,9 +2188,11 @@ class DataBackupService {
     if (!await newest.exists()) return;
     final oldest = _generationFile(newest, backupRetentionCount - 1);
     if (await oldest.exists()) await oldest.delete();
-    for (var generation = backupRetentionCount - 2;
-        generation >= 1;
-        generation--) {
+    for (
+      var generation = backupRetentionCount - 2;
+      generation >= 1;
+      generation--
+    ) {
       final source = _generationFile(newest, generation);
       if (await source.exists()) {
         await source.rename(_generationFile(newest, generation + 1).path);
@@ -1933,8 +2248,47 @@ class DataBackupService {
       final file = File(filePath);
       if (await file.exists()) await file.delete();
     } on FileSystemException catch (e) {
-      _logger.w('Could not delete shared backup file ${redactPath(filePath)}', e);
+      _logger.w(
+        'Could not delete shared backup file ${redactPath(filePath)}',
+        e,
+      );
     }
+  }
+
+  /// Deletes the persistent auto-backup file recorded under
+  /// `lastAutoBackupPath` in the settings box (#2209).
+  ///
+  /// The auto-backup is an unencrypted dump of the profile and study data,
+  /// so it must not outlive the account it belongs to. Purge flows (delete
+  /// account) call this *before* clearing the settings box, which holds the
+  /// only pointer to the file, and must continue with the rest of the purge
+  /// when this fails: a failed delete is logged and returned as a failure
+  /// for reporting, never thrown.
+  Future<Result<void>> deleteAutoBackupFile() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      _logger.w('Auto-backup file not removed: settings box is not open');
+      return Result.success(null);
+    }
+    final box = Hive.box(HiveBoxNames.settings);
+    final filePath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+    if (filePath.isEmpty) return Result.success(null);
+    try {
+      await deleteBackupFile(File(filePath));
+      return Result.success(null);
+    } catch (e) {
+      _logger.w(
+        'Could not delete auto-backup file ${redactPath(filePath)}',
+        e,
+      );
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Deletes one backup file. Overridable so tests can exercise the
+  /// failure path (permission error) without relying on the filesystem.
+  @visibleForTesting
+  Future<void> deleteBackupFile(File file) async {
+    if (await file.exists()) await file.delete();
   }
 
   /// Removes staging directories left behind by a killed export.
@@ -2007,13 +2361,7 @@ class DataBackupService {
     String password, {
     required int kdfId,
     required int iterations,
-  }) =>
-      _encryptWithKdf(
-        data,
-        password,
-        kdfId: kdfId,
-        iterations: iterations,
-      );
+  }) => _encryptWithKdf(data, password, kdfId: kdfId, iterations: iterations);
 
   /// SKB4 layout:
   /// `magic(4) | kdfId(1) | iterations(4, big-endian) | salt(16) | nonce(12) | ciphertext+tag`.
@@ -2044,8 +2392,7 @@ class DataBackupService {
 
   static bool _hasMagic(Uint8List data, List<int> magic) =>
       data.length >= magic.length &&
-      Iterable<int>.generate(magic.length)
-          .every((i) => data[i] == magic[i]);
+      Iterable<int>.generate(magic.length).every((i) => data[i] == magic[i]);
 
   static bool _isEncryptedBackup(Uint8List data) =>
       _hasMagic(data, _encryptedMagic) ||
@@ -2167,6 +2514,27 @@ class DataBackupService {
     );
   }
 
+  /// Round-trips [staged] (an encrypted, compressed backup payload) with
+  /// [password] and checks it decodes to exactly [expectedJson]. Returns null
+  /// when the round trip matches, otherwise a short reason.
+  ///
+  /// Runs before the staged file replaces the previous backup so a mistyped
+  /// or misapplied password can never destroy a restorable backup (#1387).
+  @visibleForTesting
+  static String? verifyStagedBackupPayload((Uint8List, String, String) input) {
+    final (staged, password, expectedJson) = input;
+    try {
+      final decrypted = _decryptData((staged, password));
+      final roundTrip = utf8.decode(GZipDecoder().decodeBytes(decrypted));
+      if (roundTrip != expectedJson) {
+        return 'decrypted payload does not match the exported data';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
   Future<Result<String>> exportSingleBox({
     required String boxName,
     required List<Map<String, dynamic>> records,
@@ -2182,12 +2550,19 @@ class DataBackupService {
     String? encryptionPassword,
   }) async {
     if (kIsWeb) {
-      return Result.failure('Backup/restore is not supported on web');
+      return Result.dataFailure(
+        DataFailure(DataFailureCode.backupNotSupportedOnWeb),
+      );
     }
     try {
       final file = File(filePath);
       if (!await file.exists()) {
-        return Result.failure('Backup_not_found: $filePath');
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.backupFileNotFound,
+            params: {'path': filePath},
+          ),
+        );
       }
 
       // Reject oversized files by their declared on-disk size before reading
@@ -2215,13 +2590,17 @@ class DataBackupService {
         if (_isEncryptedBackup(bytes)) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
-            return Result.failure(passwordRequired);
+            return Result.dataFailure(
+              DataFailure(DataFailureCode.backupPasswordRequired),
+            );
           }
           try {
             bytes = await compute(_decryptData, (bytes, password));
           } catch (e, stackTrace) {
             _logger.w('Failed to decrypt backup data', e, stackTrace);
-            return Result.failure(decryptionFailed);
+            return Result.dataFailure(
+              DataFailure(DataFailureCode.backupDecryptionFailed),
+            );
           }
           if (bytes.length > maxDecompressedBackupBytes) {
             _logger.w(
@@ -2230,8 +2609,9 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          final decoded =
-              await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+          final decoded = await _decodeGzipWithLimit(
+            Stream<List<int>>.value(bytes),
+          );
           if (decoded == null) {
             _logger.w(
               'Backup decompressed payload exceeds '
@@ -2252,8 +2632,9 @@ class DataBackupService {
           // it really decodes to a backup envelope (#570).
           Map<String, dynamic>? plain;
           try {
-            final plainBytes =
-                await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+            final plainBytes = await _decodeGzipWithLimit(
+              Stream<List<int>>.value(bytes),
+            );
             if (plainBytes == null) {
               _logger.w(
                 'Backup decompressed payload exceeds '
@@ -2333,7 +2714,9 @@ class DataBackupService {
       }
 
       if (!_isBackupEnvelope(data)) {
-        return Result.failure(invalidBackupFormat);
+        return Result.dataFailure(
+          DataFailure(DataFailureCode.invalidBackupFormat),
+        );
       }
 
       // Migration state is device-local, so an older backup may still carry
@@ -2342,7 +2725,9 @@ class DataBackupService {
       // understood by this app version and is refused before any write.
       final schemaVersion = data['schemaVersion'];
       if (schemaVersion != null && schemaVersion is! int) {
-        return Result.failure(invalidBackupFormat);
+        return Result.dataFailure(
+          DataFailure(DataFailureCode.invalidBackupFormat),
+        );
       }
       if (schemaVersion is int &&
           schemaVersion > DatabaseMigration.currentVersionNum) {
@@ -2350,7 +2735,12 @@ class DataBackupService {
           'Refusing backup from newer schema $schemaVersion '
           '(current ${DatabaseMigration.currentVersionNum})',
         );
-        return Result.failure(newerSchema);
+        return Result.dataFailure(
+          DataFailure(
+            DataFailureCode.invalidBackupFormat,
+            params: {'reason': 'newer_schema', 'schemaVersion': schemaVersion},
+          ),
+        );
       }
 
       final boxes = data['boxes'] as Map<String, dynamic>;
@@ -2371,7 +2761,12 @@ class DataBackupService {
         return Result.failure(invalidBackupFormat);
       }
       _logger.w('Failed to restore backup', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(
+        DataFailure(
+          DataFailureCode.backupRestoreFailed,
+          technicalDetail: e.toString(),
+        ),
+      );
     }
   }
 
@@ -2480,7 +2875,8 @@ class DataBackupService {
     final credentials = <String, String>{};
     for (final record in records) {
       final tag = record[backupRecordTypeKey];
-      final isSettingsPayload = tag == settingsBoxRecordType ||
+      final isSettingsPayload =
+          tag == settingsBoxRecordType ||
           (tag == null && _isSettingsBoxPayload(record));
       if (!isSettingsPayload) continue;
       for (final name in legacyCredentialKeys) {
@@ -2546,8 +2942,7 @@ class DataBackupService {
   static MasteryImprovementMetric decodeMasteryMetricRecord(
     Map<String, dynamic> json,
   ) {
-    final record = Map<String, dynamic>.of(json)
-      ..remove(backupRecordTypeKey);
+    final record = Map<String, dynamic>.of(json)..remove(backupRecordTypeKey);
     return MasteryImprovementMetric.fromJson(record);
   }
 
@@ -2623,6 +3018,64 @@ abstract interface class RestoreTarget implements AtomicBoxTarget {
   bool containsKey(Object? key);
 }
 
+/// Minimal storage surface for the in-flight restore journal (#3929).
+///
+/// Production adapts [HiveBoxNames.restoreJournal]
+/// ([_HiveRestoreJournalStore]); tests override
+/// [DataBackupService.openRestoreJournalStore] to inject a failing store.
+abstract interface class RestoreJournalStore {
+  /// False when the journal box is not open (ad-hoc Hive setups such as
+  /// unit tests): the restore then runs without crash protection instead of
+  /// failing. The app always opens the box during startup.
+  bool get isAvailable;
+
+  /// The raw journal record, or null when no restore is pending. May throw
+  /// when the stored record cannot be decoded; callers must treat that as an
+  /// unreadable journal, not as "no journal".
+  Object? read();
+
+  Future<void> write(Map<String, dynamic> journal);
+
+  Future<void> delete();
+}
+
+class _HiveRestoreJournalStore implements RestoreJournalStore {
+  const _HiveRestoreJournalStore();
+
+  Box<dynamic>? get _box => Hive.isBoxOpen(HiveBoxNames.restoreJournal)
+      ? Hive.box<dynamic>(HiveBoxNames.restoreJournal)
+      : null;
+
+  @override
+  bool get isAvailable => _box != null;
+
+  @override
+  Object? read() => _box?.get(DataBackupService.restoreJournalKey);
+
+  @override
+  Future<void> write(Map<String, dynamic> journal) async {
+    final box = _box;
+    if (box == null) {
+      // Only reachable if the box was closed concurrently; the caller checks
+      // isAvailable first. Never fail a restore over a journal race.
+      DataBackupService._logger.w(
+        'The restore journal box closed mid-restore',
+      );
+      return;
+    }
+    await box.putAll({DataBackupService.restoreJournalKey: journal});
+    await box.flush();
+  }
+
+  @override
+  Future<void> delete() async {
+    final box = _box;
+    if (box == null) return;
+    await box.delete(DataBackupService.restoreJournalKey);
+    await box.flush();
+  }
+}
+
 class _HiveRestoreTarget implements RestoreTarget {
   const _HiveRestoreTarget(this._box);
 
@@ -2639,8 +3092,7 @@ class _HiveRestoreTarget implements RestoreTarget {
       Map<dynamic, dynamic>.from(_box.box.toMap());
 
   @override
-  Future<void> writeAll(Map<dynamic, dynamic> records) =>
-      _box.putAll(records);
+  Future<void> writeAll(Map<dynamic, dynamic> records) => _box.putAll(records);
 
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>
@@ -2740,6 +3192,19 @@ class RestoreOutcome {
   /// True when merge mode left every record untouched: nothing was written
   /// and something was skipped, so reporting a full success would hide it.
   bool get allSkipped => appliedRecords == 0 && skippedRecords > 0;
+}
+
+/// What [DataBackupService.recoverPendingRestore] did.
+class RestoreRecovery {
+  const RestoreRecovery({this.recovered = false, this.migrationError});
+
+  /// True when an interrupted restore was found and completed.
+  final bool recovered;
+
+  /// Set when the restored boxes are written but the follow-up legacy
+  /// session migration failed. The journal is kept so the next launch retries
+  /// the migration; the data itself is already in place.
+  final String? migrationError;
 }
 
 class _AtomicBatchException implements Exception {

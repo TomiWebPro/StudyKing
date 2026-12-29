@@ -40,7 +40,6 @@ import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
 import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
-import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
@@ -64,9 +63,11 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 import 'core/routes/app_router.dart';
+import 'core/routes/notification_payload_router.dart';
 import 'core/routes/tab_navigator.dart';
 import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
+import 'core/services/notification_service.dart';
 import 'features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'features/teaching/data/models/tutor_session_model.dart';
@@ -420,6 +421,11 @@ typedef StartupRepositoryPair = ({
 /// successfully initialized repositories (#3841, #3384).
 @visibleForTesting
 class StartupRepositories {
+  /// Set by [_prepare] when an interrupted restore could not be completed
+  /// or only partially migrated at startup (#3929); the caller turns it
+  /// into the one-shot shell warning.
+  bool restoreRecoveryWarning = false;
+
   Future<Result<StartupRepositoryPair>>? _initialization;
   bool _installed = false;
 
@@ -455,6 +461,24 @@ class StartupRepositories {
   Future<Result<StartupRepositoryPair>> _prepare() async {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
+
+    // Complete a restore a previous launch started but a kill interrupted,
+    // before any repository reads the boxes (#3929). A failure is not fatal:
+    // the app must stay usable so the user can restore their backup again;
+    // the journal is kept and retried on the next launch.
+    final recovery = await DataBackupService().recoverPendingRestore();
+    if (recovery.isFailure) {
+      _mainLogger.w(
+        'Could not recover an interrupted restore: ${recovery.error}',
+      );
+      restoreRecoveryWarning = true;
+    } else if (recovery.data?.migrationError != null) {
+      _mainLogger.w(
+        'Interrupted restore completed, but session migration failed: '
+        '${recovery.data!.migrationError}',
+      );
+      restoreRecoveryWarning = true;
+    }
 
     // Initialize all repositories through DatabaseService
     final mainDb = DatabaseService(
@@ -504,10 +528,18 @@ class StartupRepositories {
 /// [isCurrent] reports whether this run is still the newest startup run:
 /// a retry supersedes the previous run, and the superseded one must stop
 /// before installing singletons or applying settings (#3384).
+///
+/// [notificationService] lets the caller share one service instance with the
+/// rest of the app so a tap handler installed here is not replaced by a
+/// later `init()` from another instance (#309). [onNotificationTap] receives
+/// every notification payload (tap while running or cold-start launch).
 Future<Result<void>> _runAppInitialization({
   void Function(SettingsBox)? onSettingsLoaded,
+  void Function()? onRestoreRecoveryWarning,
   required bool Function() isCurrent,
   required StartupRepositories repositories,
+  NotificationService? notificationService,
+  Function(String?)? onNotificationTap,
 }) async {
   // A retried startup supersedes this run (#3384): once a newer run has
   // started, stop before installing singletons or applying settings so
@@ -520,6 +552,9 @@ Future<Result<void>> _runAppInitialization({
       return Result<void>.failure(initialized.error, errorKind: initialized.errorKind);
     }
     final initSettingsRepo = initialized.data!;
+    if (repositories.restoreRecoveryWarning) {
+      onRestoreRecoveryWarning?.call();
+    }
 
     // Restore the model prices learned from catalogs in earlier runs: the
     // pricing table is process-local, so without this every launch forgot
@@ -637,6 +672,24 @@ Future<Result<void>> _runAppInitialization({
         'Failed to load API key from secure storage: '
         '${secureKeyResult.error}',
       );
+    }
+    // One shared notification service: the tap handler installed here is
+    // the one the plugin keeps calling, and the scheduler/settings reuse
+    // this instance instead of re-initializing the plugin with an
+    // unwired callback (#309).
+    final appNotificationService =
+        notificationService ?? NotificationService();
+    appNotificationService.setAppLocalizations(l10n);
+    if (onNotificationTap != null) {
+      final notifInitResult = await appNotificationService.init(
+        onNotificationTap: onNotificationTap,
+      );
+      if (notifInitResult.isFailure) {
+        _mainLogger.w(
+          'Failed to init NotificationService with tap handler: '
+          '${notifInitResult.error}',
+        );
+      }
     }
     final secureBackupKeyResult =
         await secureApiKeyService.getBackupApiKey();
@@ -1084,6 +1137,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// Set when a startup that followed a local-data reset succeeds: the
   /// shell then offers the existing backup import (#3403).
   bool _restoreEntryPending = false;
+
+  /// Set when an interrupted restore could not be completed (or only
+  /// partially migrated) at startup: the shell warns the user once so the
+  /// mixed state is never silent (#3929).
+  bool _restoreRecoveryWarning = false;
   StartupRunHandle? _startupHandle;
   var _repositories = StartupRepositories();
   Timer? _autoBackupTimer;
@@ -1093,6 +1151,26 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   // invalidation) and so dispose does not construct a scheduler just to
   // tear it down.
   EngagementScheduler? _scheduler;
+
+  /// Root navigator handle used by notification taps (#309).
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Payload tapped before the main app was on screen (cold start); it is
+  /// routed once the navigator exists.
+  String? _pendingNotificationPayload;
+
+  /// Routes a notification payload to its screen (#309). Called for taps
+  /// while running and for the launch payload read during startup.
+  void _handleNotificationPayload(String? payload) {
+    final route = notificationRouteForPayload(payload);
+    if (route == null) return;
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) {
+      _pendingNotificationPayload = payload;
+      return;
+    }
+    unawaited(navigator.pushNamed(route));
+  }
 
   @override
   void initState() {
@@ -1121,11 +1199,15 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     bool isCurrent() => mounted && generation == _startupGeneration;
     _startupStateNotifier.value = AppStartupState.initializing;
 
+    var restoreRecoveryWarning = false;
     final StartupInitializer innerInitializer = widget.startupInitializer ??
         ({onSettingsLoaded}) => _runAppInitialization(
               onSettingsLoaded: onSettingsLoaded,
+              onRestoreRecoveryWarning: () => restoreRecoveryWarning = true,
               isCurrent: isCurrent,
               repositories: _repositories,
+              notificationService: ref.read(notificationServiceProvider),
+              onNotificationTap: _handleNotificationPayload,
             );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
@@ -1199,6 +1281,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             setState(() {
               _initialized = true;
               _startupKeyFailureKind = null;
+              _restoreRecoveryWarning = restoreRecoveryWarning;
             });
             _startAutoBackupTimer();
           })
@@ -1318,7 +1401,6 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (settings.backupModel.isNotEmpty) {
         ref.read(backupModelProvider.notifier).state = settings.backupModel;
       }
-      markAiConfigReady();
       _providersInited = true;
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to seed AI configuration providers', e, stackTrace);
@@ -1494,7 +1576,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocale.supportedLocales,
-      localeResolutionCallback: AppLocale.resolveLocale,
+      localeListResolutionCallback: AppLocale.resolveLocaleList,
       // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
       // hold on the startup path too: the splash/error screens render
       // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
@@ -1594,6 +1676,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       await scheduler.startProactiveTriggerChecks();
     });
 
+    // A payload tapped during startup (cold start from a notification) is
+    // delivered once the root navigator is mounted (#309).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = _pendingNotificationPayload;
+      if (pending != null && _navigatorKey.currentState != null) {
+        _pendingNotificationPayload = null;
+        _handleNotificationPayload(pending);
+      }
+    });
+
     final systemBoldText = MediaQuery.boldTextOf(context) || settings.boldText;
     final systemHighContrast = MediaQuery.highContrastOf(context);
 
@@ -1640,6 +1732,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     };
 
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       locale: locale,
       // onGenerateTitle's context sits below this MaterialApp, inside its
       // localization delegates, so appTitle resolves in the active
@@ -1656,7 +1749,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocale.supportedLocales,
-      localeResolutionCallback: AppLocale.resolveLocale,
+      localeListResolutionCallback: AppLocale.resolveLocaleList,
       builder: (context, child) {
         // App-root error boundary (#856): a build error below falls back
         // here with retry instead of a dead global error widget; the
@@ -1693,6 +1786,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         onRestorePromptShown: () {
           if (_restoreEntryPending && mounted) {
             setState(() => _restoreEntryPending = false);
+          }
+        },
+        restoreRecoveryWarning: _restoreRecoveryWarning,
+        onRestoreRecoveryWarningShown: () {
+          if (_restoreRecoveryWarning && mounted) {
+            setState(() => _restoreRecoveryWarning = false);
           }
         },
       ),
@@ -1782,11 +1881,22 @@ class MainScreen extends ConsumerStatefulWidget {
   /// state can consume its pending flag.
   final VoidCallback? onRestorePromptShown;
 
+  /// Warns once that an interrupted restore could not be completed (or only
+  /// partially migrated) at startup, so the user knows a backup restore may
+  /// be needed (#3929). One-shot like [restoreBackupPrompt].
+  final bool restoreRecoveryWarning;
+
+  /// Called right after the recovery warning is shown, so the owning app
+  /// state can consume its pending flag.
+  final VoidCallback? onRestoreRecoveryWarningShown;
+
   const MainScreen({
     super.key,
     this.fixedStudentId,
     this.restoreBackupPrompt = false,
     this.onRestorePromptShown,
+    this.restoreRecoveryWarning = false,
+    this.onRestoreRecoveryWarningShown,
   });
 
   @override
@@ -1804,6 +1914,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   static const String _bannerPermanentlyDismissedKey =
       'apiKeyBannerPermanentlyDismissed';
 
+  /// Settings-box key holding the ids of interrupted lessons the student
+  /// chose to dismiss, so the orphan dialog does not re-prompt them every
+  /// launch (#4156).
+  static const String _orphanedSessionDismissedIdsKey =
+      'orphanedSessionDismissedIds';
+
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
 
   @override
@@ -1812,10 +1928,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
-      // after a reset has no profile); the restore prompt must come after
-      // it, or its snackbar would expire behind the modal barrier.
+      // after a reset has no profile); the restore prompts must come after
+      // it, or their snackbars would expire behind the modal barrier.
       await _handleFirstLaunch();
-      if (!mounted || !widget.restoreBackupPrompt) return;
+      if (!mounted) return;
+      if (widget.restoreRecoveryWarning) {
+        _showRestoreRecoveryWarning();
+        widget.onRestoreRecoveryWarningShown?.call();
+      }
+      if (!widget.restoreBackupPrompt) return;
       _showRestoreBackupPrompt();
       widget.onRestorePromptShown?.call();
     });
@@ -1940,6 +2061,32 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     }
   }
 
+  /// Startup warning for an interrupted restore that could not be completed
+  /// (#3929): points the user at the backup import instead of letting a
+  /// possibly mixed data state stay silent.
+  void _showRestoreRecoveryWarning() {
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n?.restoreRecoveryIncomplete ??
+              'An interrupted restore could not be completed. Some data may '
+                  'be missing - restore your latest backup from Settings if '
+                  'needed.',
+        ),
+        duration: const Duration(seconds: 15),
+        action: SnackBarAction(
+          label: l10n?.restoreBackup ?? 'Restore backup',
+          onPressed: () => Navigator.pushNamed(
+            context,
+            AppRoutes.settings,
+            arguments: const SettingsScreenArgs(openBackupImport: true),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Post-reset restore entry (#3403): reuses the Settings screen's
   /// existing Backup & Restore import through a route argument instead of
   /// reimplementing the importer here.
@@ -2062,7 +2209,20 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         ));
         return;
       }
-      final sessions = activeResult.data ?? [];
+      final activeSessions = activeResult.data ?? [];
+      if (activeSessions.isEmpty || !mounted) return;
+
+      // Hide the sessions the student already dismissed and prune dismissals
+      // whose session is no longer active, so the stored list stays bounded.
+      final activeIds = activeSessions.map((s) => s.id).toSet();
+      final storedDismissed = _readDismissedOrphanSessionIds();
+      final dismissed =
+          storedDismissed.where(activeIds.contains).toList(growable: false);
+      if (dismissed.length != storedDismissed.length) {
+        await _writeDismissedOrphanSessionIds(dismissed);
+      }
+      final sessions =
+          activeSessions.where((s) => !dismissed.contains(s.id)).toList();
       if (sessions.isEmpty || !mounted) return;
 
       // Several sessions can be in progress; pick the newest deterministically
@@ -2088,19 +2248,78 @@ class _MainScreenState extends ConsumerState<MainScreen> {
               onPressed: () => Navigator.pop(ctx, 'dismiss'),
               child: Text(l10n.dismiss),
             ),
-            FilledButton(
+            TextButton(
               onPressed: () => Navigator.pop(ctx, 'discard'),
               child: Text(l10n.discardAndExit),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'resume'),
+              child: Text(l10n.resume),
             ),
           ],
         ),
       );
 
-      if (action == 'discard' && mounted) {
-        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
+      if (!mounted) return;
+      switch (action) {
+        case 'resume':
+          // No longer dismissed once the student resumes it.
+          if (dismissed.contains(session.id)) {
+            await _writeDismissedOrphanSessionIds(
+              dismissed.where((id) => id != session.id).toList(),
+            );
+          }
+          if (!mounted) return;
+          await Navigator.of(context).pushNamed(
+            AppRoutes.tutor,
+            arguments: TutorArgs(
+              topicId: session.topicId,
+              topicTitle: session.topicTitle,
+              subjectId: session.subjectId,
+              durationMinutes: session.plannedDurationMinutes,
+              lessonId: session.lessonId,
+              resumeSessionId: session.id,
+            ),
+          );
+        case 'dismiss':
+          // Persist the dismissal so the same lesson is not offered again on
+          // every launch (#4156).
+          await _writeDismissedOrphanSessionIds(
+            [...dismissed, session.id],
+          );
+        case 'discard':
+          await _cancelOrphanedSession(
+              db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
+    }
+  }
+
+  /// Ids of interrupted lessons the student dismissed, read from the settings
+  /// box so the orphan dialog stops re-prompting them every launch (#4156).
+  List<String> _readDismissedOrphanSessionIds() {
+    final result = ref.read(settingsRepositoryProvider).readAuxiliaryValue(
+          _orphanedSessionDismissedIdsKey,
+          defaultValue: const <dynamic>[],
+        );
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to read dismissed orphan session ids: ${result.error}',
+      );
+      return const [];
+    }
+    return (result.data ?? const <dynamic>[]).whereType<String>().toList();
+  }
+
+  Future<void> _writeDismissedOrphanSessionIds(List<String> ids) async {
+    final result = await ref
+        .read(settingsRepositoryProvider)
+        .saveAuxiliaryValue(_orphanedSessionDismissedIdsKey, ids);
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to persist dismissed orphan session ids: ${result.error}',
+      );
     }
   }
 

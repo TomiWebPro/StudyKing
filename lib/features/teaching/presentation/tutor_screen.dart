@@ -19,6 +19,7 @@ import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
     show LlmSetupException;
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
@@ -80,6 +81,11 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  /// Optional id of an orphaned `inProgress` tutor session to re-adopt
+  /// instead of starting a new lesson (from the startup orphan dialog,
+  /// #3495).
+  final String? resumeSessionId;
+
   final bool byCall;
 
   const TutorScreen({
@@ -95,6 +101,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
+    this.resumeSessionId,
   });
 
   @override
@@ -167,6 +174,20 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   DateTime? _deadline;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
+
+  /// Clock driving the lesson-minute counter. Injected via `clockProvider` so
+  /// tests can move time deterministically (#2464).
+  Clock _clock = SystemClock();
+
+  /// Active time already accumulated across suspended segments, plus the
+  /// wall-clock start of the segment currently running. Suspended time is
+  /// excluded: [didChangeAppLifecycleState] folds the running segment into
+  /// [_activeElapsed] on pause and starts a new one on resume, so the lesson
+  /// hour counts engaged time only (#2464, canonical active-elapsed
+  /// semantics shared with #2451). [_activeSegmentStart] is null while the
+  /// app is not in the foreground.
+  Duration _activeElapsed = Duration.zero;
+  DateTime? _activeSegmentStart;
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
@@ -202,21 +223,29 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
     // One semantics for study time (canonical-suspended-study-time): the
     // lesson clock pauses while the app is not in the foreground, exactly
-    // like focus and practice (#2451).
+    // like focus and practice (#2451). The screen-level active clock (#2464)
+    // folds/pauses in lockstep so its elapsed minutes exclude suspended
+    // time even when the periodic tick itself is suspended.
     if (!_isInitialized) return;
     if (state == AppLifecycleState.resumed) {
       _tutorService.resumeLessonTimer();
+      _resumeLessonClock();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       _tutorService.pauseLessonTimer();
+      _pauseLessonClock();
     }
   }
 
+
   Future<void> _initializeTutor() async {
     _tutorService = widget.tutorService ?? ref.read(tutorServiceProvider);
+    _clock = ref.read(clockProvider);
 
     // Resolve the identity once before building the agent or checking
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
@@ -288,14 +317,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _startLesson() async {
     try {
+      final isResume = widget.resumeSessionId != null;
       // Retry after an init/greeting failure: a manager from the failed
       // attempt is still assigned and its TutorSession is still
       // `inProgress` in storage. Cancel it before starting a new lesson so
       // retry does not orphan the first session (#1011). TutorService also
-      // cleans up a stale manager in startLesson as a safeguard. A failed
-      // cancel keeps the old state (and the screen) so it can be retried
-      // instead of silently orphaning the session (#1583, #2398).
-      if (_manager != null) {
+      // cleans up a stale manager in startLesson as a safeguard. A resume
+      // retry must not cancel the very session it is re-adopting (#3495).
+      // A failed cancel keeps the old state (and the screen) so it can be
+      // retried instead of silently orphaning the session (#1583, #2398).
+      if (_manager != null && !isResume) {
         final cancelResult = await _tutorService.cancelActiveSession();
         if (!mounted) return;
         if (cancelResult.isFailure) {
@@ -310,6 +341,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _isInitialized = false;
           _displayMessages = [];
           _elapsedMinutes = 0;
+          _resetLessonClock();
           _lessonPlan = null;
           // Clean retry state: a leftover retry banner or slides view from
           // the failed attempt must not survive into the new lesson (#1748).
@@ -321,18 +353,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
       final l10n = AppLocalizations.of(context)!;
       // The first action on a fresh launch must be attributed to the real
-      // student id, never '' (#765).
-      final studentId = await ref.requireStudentId();
-      final startResult = await _tutorService.startLesson(
-        studentId: studentId,
-        subjectId: widget.subjectId,
-        topicId: widget.topicId,
-        topicTitle: widget.topicTitle,
-        durationMinutes: widget.durationMinutes,
-        scheduledSessionId: widget.scheduledSessionId,
-        openedLessonId: widget.lessonId,
-        localeName: l10n.localeName,
-      );
+      // student id, never '' (#765). A resume re-adopts an existing session
+      // and needs no student id (#3495).
+      final startResult = isResume
+          ? await _tutorService.resumeLesson(
+              sessionId: widget.resumeSessionId!,
+              localeName: l10n.localeName,
+            )
+          : await _tutorService.startLesson(
+              studentId: await ref.requireStudentId(),
+              subjectId: widget.subjectId,
+              topicId: widget.topicId,
+              topicTitle: widget.topicTitle,
+              durationMinutes: widget.durationMinutes,
+              scheduledSessionId: widget.scheduledSessionId,
+              openedLessonId: widget.lessonId,
+              localeName: l10n.localeName,
+            );
       if (startResult.isFailure || startResult.data == null) {
         _logger.w(
             'Failed to initialize tutor conversation', startResult.error);
@@ -368,18 +405,31 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         );
       }
       _timer?.cancel();
+      _resetLessonClock();
+      if (isResume) {
+        // Keep the original lesson clock: a resumed session continues the
+        // countdown it started with instead of restarting it (#3495).
+        _activeElapsed = _clock.now().difference(manager.sessionStartTime);
+        _elapsedMinutes = _activeElapsed.inMinutes;
+      }
 
       _deadline = ref
           .read(clockProvider)
           .now()
-          .add(Duration(minutes: _plannedDurationMinutes));
+          .add(Duration(minutes: _plannedDurationMinutes) - _activeElapsed);
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         // The lesson clock is paused while the app is backgrounded: a tick
         // that still fires (desktop) must not advance the lesson pacing or
         // arm the closing transition (#2451).
         if (_tutorService.isLessonTimerPaused) return;
-        setState(() => _elapsedMinutes++);
+        // Compute from the active segment instead of incrementing per tick:
+        // periodic timers do not replay ticks missed while the isolate was
+        // suspended, and suspended time must not consume the class hour
+        // (#2464).
+        final minutes = _currentActiveElapsed().inMinutes;
+        if (minutes == _elapsedMinutes) return;
+        setState(() => _elapsedMinutes = minutes);
         final manager = _manager;
         if (_elapsedMinutes >= _plannedDurationMinutes && manager != null) {
           // Enter the closing phase exactly once: stop the per-minute ticks
@@ -413,10 +463,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _ratedMessageIds.clear();
         });
 
-        if (widget.byCall) {
-          unawaited(_openVoice(call: true));
-        } else {
-          unawaited(_trackSend(_sendInitialGreeting()));
+        // A resumed lesson continues the persisted conversation: a fresh
+        // greeting would talk over it and could pose a new exercise while
+        // the restored ones are still unrecorded (#3495).
+        if (!isResume) {
+          if (widget.byCall) {
+            unawaited(_openVoice(call: true));
+          } else {
+            unawaited(_trackSend(_sendInitialGreeting()));
+          }
         }
       }
     } catch (e) {
@@ -649,9 +704,22 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
+    await _checkpointProgress();
     if (!mounted) return;
     _scrollToBottom();
     _inputFocusNode.requestFocus();
+  }
+
+  /// Persists the lesson's evaluated exercises on its session row so a
+  /// process death cannot lose the mastery/attempt write-through (#3495).
+  /// Never runs after the lesson ended, so it cannot resurrect a completed
+  /// session as an orphan.
+  Future<void> _checkpointProgress() async {
+    if (_lessonEnded || _manager == null) return;
+    final result = await _tutorService.checkpointSession();
+    if (result.isFailure) {
+      _logger.w('Failed to checkpoint lesson progress: ${result.error}');
+    }
   }
 
   void _cancelRetryMessage() {
@@ -812,6 +880,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
 
     if (mounted) setState(() => _isSending = false);
+    await _checkpointProgress();
     _scrollToBottom();
   }
 
@@ -878,6 +947,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
 
     if (mounted) setState(() => _isSending = false);
+    await _checkpointProgress();
     _scrollToBottom();
   }
 
@@ -1167,6 +1237,32 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
     _timer?.cancel();
     return result;
+  }
+
+  /// Starts a fresh active segment for a new lesson and clears the counter.
+  void _resetLessonClock() {
+    _activeElapsed = Duration.zero;
+    _activeSegmentStart = _clock.now();
+  }
+
+  /// Active lesson time right now: folded segments plus the running one.
+  Duration _currentActiveElapsed() {
+    final start = _activeSegmentStart;
+    if (start == null) return _activeElapsed;
+    return _activeElapsed + _clock.now().difference(start);
+  }
+
+  /// Stops counting while the app is suspended or backgrounded.
+  void _pauseLessonClock() {
+    final start = _activeSegmentStart;
+    if (start == null) return;
+    _activeElapsed += _clock.now().difference(start);
+    _activeSegmentStart = null;
+  }
+
+  /// Resumes counting when the app returns to the foreground.
+  void _resumeLessonClock() {
+    _activeSegmentStart ??= _clock.now();
   }
 
   void _startClosingGraceTimer() {
@@ -1498,6 +1594,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
+                    excludeSemantics: true,
                     label: l10n.pleaseWait,
                     child: Container(
                       width: double.infinity,

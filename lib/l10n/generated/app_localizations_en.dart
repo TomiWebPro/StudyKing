@@ -269,7 +269,103 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String planHoursExceedsDailyCap(int totalHours, int cap) {
-    return 'Total daily hours ($totalHours) exceed the $cap hour recommendation. Consider reducing study load; the plan will still be generated with the full schedule.';
+    return 'Total daily hours ($totalHours) exceed the $cap hour limit. Reduce the hours per day to generate a plan.';
+  }
+
+  @override
+  String get planFeasibilityTitle => 'Check your plan';
+
+  @override
+  String planFeasibilityTooAmbitious(int percent, int days, int hours) {
+    return 'This goal looks too ambitious: your plan covers about $percent% of the estimated workload. Consider about $days days at $hours h/day.';
+  }
+
+  @override
+  String planFeasibilityTooLight(int percent, int days, int hours) {
+    return 'This goal leaves a lot of spare time: your plan covers about $percent% of the estimated workload. Consider about $days days at $hours h/day.';
+  }
+
+  @override
+  String get letMeAdjust => 'Let me adjust';
+
+  @override
+  String get generateAnyway => 'Generate anyway';
+
+  @override
+  String get advisorWorkloadEstimate => 'Workload estimate';
+
+  @override
+  String get advisorPathwaySuggestion => 'Suggested pathway';
+
+  @override
+  String get studentAvailabilityTitle => 'Student availability';
+
+  @override
+  String get availabilityStudyDays => 'Study days';
+
+  @override
+  String get availabilityPreferredHours => 'Preferred hours';
+
+  @override
+  String get availabilityStartHour => 'Start';
+
+  @override
+  String get availabilityEndHour => 'End';
+
+  @override
+  String get availabilityMaxSessionsPerDay => 'Max sessions per day';
+
+  @override
+  String get availabilitySessionDuration => 'Default session (min)';
+
+  @override
+  String get availabilityBlackoutDates => 'Blackout dates';
+
+  @override
+  String get availabilityAddBlackoutDate => 'Add date';
+
+  @override
+  String get availabilitySave => 'Save availability';
+
+  @override
+  String get availabilitySaved => 'Availability saved';
+
+  @override
+  String get availabilitySaveFailed => 'Failed to save availability';
+
+  @override
+  String get availabilityLoadFailed => 'Failed to load availability';
+
+  @override
+  String get availabilityEdit => 'Edit';
+
+  @override
+  String get availabilityNone => 'None';
+
+  @override
+  String get availabilityInvalidHours => 'End hour must be after start hour';
+
+  @override
+  String availabilitySummary(String days, int start, int end, int max) {
+    return '$days · $start:00–$end:00 · max $max/day';
+  }
+
+  @override
+  String availabilityOutsideHours(int start, int end) {
+    return 'Outside your availability ($start:00–$end:00)';
+  }
+
+  @override
+  String get availabilityUnavailableDay => 'This day is not in your study days';
+
+  @override
+  String availabilityMaxSessionsReached(int max) {
+    return 'You already have $max session(s) that day';
+  }
+
+  @override
+  String mentorScheduleOutsideAvailability(String next) {
+    return 'That time is outside your availability. Next available slot: $next.';
   }
 
   @override
@@ -794,6 +890,40 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to delete your account? This action cannot be undone and will permanently delete all your study data.';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Partially deleted. Already deleted: $deleted. Still present: $remaining. Retry to delete the rest.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'Nothing was deleted. Still present: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notifications';
+
+  @override
+  String get purgeStepStudyData => 'study data';
+
+  @override
+  String get purgeStepApiKeys => 'API keys';
+
+  @override
+  String get purgeStepSettings => 'settings';
+
+  @override
+  String get purgeStepProfile => 'profile';
+
+  @override
+  String get purgeStepBackupFiles => 'backup files';
+
+  @override
+  String get purgeStepStudentIdentity => 'student identity';
+
+  @override
+  String get purgeStepStorageKey => 'storage key';
+
+  @override
   String get save => 'Save';
 
   @override
@@ -867,6 +997,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get requestTimeout => 'Request Timeout';
+
+  @override
+  String requestTimeoutOutOfRange(int min, int max) {
+    return 'The saved timeout is outside the supported $min-$max second range. Move the slider to choose a new value.';
+  }
 
   @override
   String secondsValue(int count) {
@@ -1156,6 +1291,15 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String importRestoredWithMigrationError(String error) {
     return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
+  }
+
+  @override
+  String get importSectionUnavailable =>
+      'Unsupported or not available on this device';
+
+  @override
+  String importNoSupportedBoxes(String boxes) {
+    return 'Nothing can be restored from this backup: these sections are unsupported or not available on this device: $boxes';
   }
 
   @override
@@ -1803,6 +1947,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeysSavedSuccessfully => 'API keys saved successfully';
 
   @override
+  String get modelsBaseUrlRequired =>
+      'Enter the API base URL for the Custom provider before loading models.';
+
+  @override
+  String get modelsInsecureEndpoint =>
+      'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.';
+
+  @override
   String get unableToSaveApiConfig =>
       'Unable to save API configuration. Please try again.';
 
@@ -2156,6 +2308,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'Queued at $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Ended: $time';
   }
@@ -2394,6 +2551,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No sources available';
+
+  @override
+  String get sourcesLoadFailed => 'Could not load sources';
 
   @override
   String get noSourcesMatchFilters => 'No sources match the current filters';
@@ -2902,6 +3062,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'Personal study assistant & planner';
 
   @override
+  String get quickGuidePracticeSubtitle => 'Adaptive question practice';
+
+  @override
+  String get quickGuideLessonsSubtitle => 'Guided lessons by topic';
+
+  @override
+  String get quickGuidePlannerSubtitle => 'Plan and schedule study';
+
+  @override
+  String get quickGuideFocusSubtitle => 'Timed focus sessions';
+
+  @override
   String get chooseStudyMode => 'Choose a study mode';
 
   @override
@@ -3225,9 +3397,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noQuestionsMatchFilters => 'No questions match your filters';
 
   @override
-  String get voiceListeningFailed => 'Failed to start listening';
-
-  @override
   String get weakTopicAlerts => 'Weak topic reminders';
 
   @override
@@ -3245,6 +3414,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notificationPreferences => 'Notification Preferences';
+
+  @override
+  String get notifPlatformUnsupported =>
+      'System notifications are not supported on this platform.';
+
+  @override
+  String get notifPlatformLimited =>
+      'System reminders can\'t be scheduled on this platform; reminders only fire while the app is open.';
+
+  @override
+  String get notifPermissionDenied =>
+      'Notification permission is denied. Allow it in your device settings to receive reminders.';
 
   @override
   String get dailyReminders => 'Daily Reminders';
@@ -4879,7 +5060,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get toolModifyPlanInvalidAction =>
-      'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.';
+      'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.';
 
   @override
   String get toolModifyPlanError =>
@@ -4912,6 +5093,40 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get toolModifyPlanTargetsChanged =>
       'Daily targets updated successfully.';
+
+  @override
+  String toolModifyPlanSyllabusTargetChanged(String subject, int hours) {
+    return 'Daily hours for $subject updated to $hours.';
+  }
+
+  @override
+  String toolModifyPlanNoSyllabusGoal(String subjectId) {
+    return 'No syllabus goal found for subject \"$subjectId\" in the active plan.';
+  }
+
+  @override
+  String toolUpdateRoadmapMissingParam(String param) {
+    return 'Missing required parameter: $param.';
+  }
+
+  @override
+  String get toolUpdateRoadmapNothingToChange =>
+      'Nothing to change: provide goal and days, or milestoneId and milestoneCompleted.';
+
+  @override
+  String get toolUpdateRoadmapError =>
+      'Failed to update the roadmap. Please try again.';
+
+  @override
+  String get toolUpdateRoadmapNoRoadmap => 'Roadmap not found.';
+
+  @override
+  String get toolUpdateRoadmapNoMilestone => 'Roadmap or milestone not found.';
+
+  @override
+  String toolUpdateRoadmapUpdated(String goal) {
+    return 'Roadmap \"$goal\" updated.';
+  }
 
   @override
   String get mentorRescheduleNotFound =>
@@ -5386,6 +5601,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupBoxFlashcards => 'Flashcards';
+
+  @override
+  String get backupBoxFlashcardReviewStates => 'Flashcard review progress';
 
   @override
   String get backupBoxIdleTasks => 'Idle Tasks';
@@ -5969,6 +6187,32 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get studyGuideNoContent =>
       'This source has no extracted text yet, so a study guide cannot be generated.';
+
+  @override
+  String get conceptMapSection => 'Concept Map';
+
+  @override
+  String get noConceptMapYet => 'No concept map yet.';
+
+  @override
+  String get generateConceptMap => 'Generate concept map';
+
+  @override
+  String get regenerateConceptMap => 'Regenerate concept map';
+
+  @override
+  String get conceptMapGenerating => 'Generating concept map…';
+
+  @override
+  String get conceptMapReady => 'Concept map ready';
+
+  @override
+  String get conceptMapGenerationFailed =>
+      'Could not generate a concept map. Please try again.';
+
+  @override
+  String get conceptMapNoContent =>
+      'This source has no extracted text yet, so a concept map cannot be generated.';
 
   @override
   String get extractedText => 'Extracted Text';
@@ -6682,6 +6926,16 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get timerOnlyDescription =>
       'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.';
+
+  @override
+  String get resumeFocusSessionTitle => 'Resume focus session?';
+
+  @override
+  String get resumeFocusSessionBody =>
+      'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.';
+
+  @override
+  String get dismissSessionKeepTime => 'Dismiss and keep time';
 
   @override
   String get generateLessonFromContent => 'Generate lesson from this material';
@@ -7769,6 +8023,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String prepBudgetLoadError(String error) {
+    return 'Couldn\'t load your preparation budget: $error';
+  }
+
+  @override
   String get prepBudgetOverBudget => 'Over budget';
 
   @override
@@ -7792,6 +8051,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepDeferredBudget =>
       'Paused — this category\'s preparation budget is used up';
+
+  @override
+  String get prepDeferredToolRequested =>
+      'Paused — the preparation tool asked to wait';
 
   @override
   String get prepTryNow => 'Try now';
@@ -7853,6 +8116,9 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get bulkQueuePersistenceWarning =>
       'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.';
+
+  @override
+  String get clearFinishedJobs => 'Clear finished';
 
   @override
   String get removeFile => 'Remove';
@@ -8013,6 +8279,44 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dataFailureStorage =>
+      'Local storage is unavailable. Please restart the app.';
+
+  @override
+  String get dataFailureInvalidData =>
+      'The saved data is invalid or could not be read.';
+
+  @override
+  String get dataFailureFileUnreadable => 'The file could not be read.';
+
+  @override
+  String get dataFailureInvalidFile => 'The file format is not supported.';
+
+  @override
+  String get dataFailureNoText => 'No text could be extracted.';
+
+  @override
+  String get dataFailureServiceUnavailable =>
+      'A required service is unavailable. Try again.';
+
+  @override
+  String get dataFailureServiceFailed => 'The operation failed. Try again.';
+
+  @override
+  String dataFailureNudgeCap(int cap) {
+    return 'Daily limit of $cap nudges reached.';
+  }
+
+  @override
+  String get dataFailureBackupInvalid => 'The backup file is invalid.';
+
+  @override
+  String get dataFailureBackupFailed => 'The backup could not be restored.';
+
+  @override
+  String get dataFailureUnknown => 'Something went wrong.';
+
+  @override
   String get questionTextRequired => 'Question text is required';
 
   @override
@@ -8119,6 +8423,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get moveTopicDown => 'Move down';
 
   @override
+  String get restoreRecoveryIncomplete =>
+      'An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.';
+
+  @override
   String insertMathSymbol(String name) {
     return 'Insert $name';
   }
@@ -8222,4 +8530,105 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get conversationHistoryTrimmed =>
       'Conversation history trimmed. Older messages are no longer visible to the AI.';
+
+  @override
+  String get voiceStartFailed => 'Could not start listening. Please try again.';
+
+  @override
+  String get llmApiKeyEmpty => 'API key is empty';
+
+  @override
+  String get llmNoModelSelected =>
+      'No model selected. Please go to Settings and select an AI model.';
+
+  @override
+  String get llmApiKeyInvalid =>
+      'API key is invalid or expired. Update in Settings.';
+
+  @override
+  String get llmAccessForbidden =>
+      'Access forbidden. Check your API key permissions.';
+
+  @override
+  String get llmModelNotFound =>
+      'Model not found. Check model name in Settings.';
+
+  @override
+  String get llmTooManyRequests => 'Too many requests. Wait and try again.';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider server error (HTTP $code). Try again later or switch providers.';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider API Error (HTTP $code)';
+  }
+
+  @override
+  String get llmRateLimitExceeded =>
+      'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.';
+
+  @override
+  String get llmBaseUrlRequired => 'Base URL required for custom provider';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total correct';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Correct',
+      one: '1 Correct',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => 'Backup file not found';
+
+  @override
+  String get invalidBackupFormat => 'The backup file has an invalid format';
+
+  @override
+  String get backupPasswordRequired =>
+      'This backup is protected. Enter its password.';
+
+  @override
+  String get backupDecryptionFailed =>
+      'Could not decrypt the backup. Check the password.';
+
+  @override
+  String get backupFromNewerSchema =>
+      'This backup was made by a newer app version. Update StudyKing and try again.';
 }

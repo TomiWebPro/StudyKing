@@ -18,6 +18,7 @@ import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
@@ -39,13 +40,14 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider, spacedRepetitionServiceProvider, readinessScorerProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart'
-    show questionRepositoryProvider;
+    show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -57,6 +59,7 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/fakes.dart';
 
 MasteryState _masteryState({
   required String topicId,
@@ -90,7 +93,12 @@ class FakeMasteryGraphService extends MasteryGraphService {
     this.snapshot,
     this.failGetAllMastery = false,
     this.failGetSnapshot = false,
-  });
+  }) : super(
+          masteryStateRepo: FakeMasteryStateRepository(),
+          questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+          topicDependencyRepo: FakeTopicDependencyRepository(),
+          questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+        );
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -278,12 +286,32 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+/// Returns an empty source list on the first read and one source afterwards,
+/// simulating a source upload followed by pull-to-refresh.
+class _RefreshableSourceRepository extends SourceRepository {
+  int calls = 0;
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    calls++;
+    return Result.success(calls <= 1
+        ? const []
+        : [
+            Source(
+              id: 'src-1',
+              title: 'Uploaded material',
+              type: SourceType.pdf,
+              studentId: studentId,
+            ),
+          ]);
+  }
+}
+
 class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   _FakeDashboardSpacedRepetitionService()
       : super(
           questionRepo: _FakeDashboardQuestionRepo(),
           attemptRepo: _FakeDashboardAttemptRepo(),
-          srEngine: _FakeDashboardSpacedRepetitionEngine(),
         );
 
   @override
@@ -334,26 +362,23 @@ class _FakeReadinessScorer extends ReadinessScorer {
       );
 }
 
+/// Source repository whose read can be made to fail, so the sources card's
+/// error/retry state can be told apart from the empty-library message.
+class _FakeDashboardSourceRepository extends SourceRepository {
+  bool fail;
+
+  _FakeDashboardSourceRepository({this.fail = false});
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    if (fail) return Result.failure('sources unavailable');
+    return Result.success(const <Source>[]);
+  }
+}
+
 class _FakeDashboardAttemptRepo extends AttemptRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
-}
-
-class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-    Duration? minInterval,
-    Duration? maxInterval,
-  }) {
-    return SM2Result(
-      nextReview: DateTime.now(),
-      updatedData: currentData ?? const QuestionSRData(),
-    );
-  }
 }
 
 class _FakeDashboardSubjectRepo extends SubjectRepository {
@@ -466,9 +491,11 @@ Widget _buildTestApp(
   InstrumentationService? instrumentation,
   TopicRepository? topicRepo,
   PlanAdherenceRepository? adherenceRepo,
+  SourceRepository? sourceRepo,
   QuestionRepository? questionRepo,
   SessionRepository? sessionRepo,
   Future<void>? dashboardReady,
+  Future<void> Function(Ref)? dashboardInit,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   StateProvider<List<SyllabusBreakdown>>? breakdownState,
@@ -486,7 +513,7 @@ Widget _buildTestApp(
       ),
       if (refreshOverrides.isEmpty)
         dashboardInitProvider.overrideWith(
-          (ref) => dashboardReady ?? Future.value(),
+          (ref) => dashboardInit?.call(ref) ?? dashboardReady ?? Future.value(),
         ),
       ...refreshOverrides,
       plannerServiceProvider.overrideWithValue(_FakePlannerService()),
@@ -530,6 +557,8 @@ Widget _buildTestApp(
       questionRepositoryProvider.overrideWithValue(
         questionRepo ?? _FakeDashboardQuestionRepo(),
       ),
+      if (sourceRepo != null)
+        sourceRepositoryProvider.overrideWithValue(sourceRepo),
     ],
     child: MaterialApp(
       theme: theme,
@@ -1165,6 +1194,103 @@ void main() {
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
         expect(find.text('90%'), findsAtLeast(1));
+      });
+    });
+
+    group('sources card', () {
+      testWidgets('source read failure shows an error with retry',
+          (tester) async {
+        final sourceRepo = _FakeDashboardSourceRepository(fail: true);
+
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: defaultTopicRepo,
+          sourceRepo: sourceRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load sources'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('dashboard-sources-retry')),
+          findsOneWidget,
+        );
+        // A failed read must not be rendered as an empty library.
+        expect(find.text('No sources available'), findsNothing);
+
+        sourceRepo.fail = false;
+        final retry = find.byKey(const ValueKey('dashboard-sources-retry'));
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load sources'), findsNothing);
+        expect(find.text('No sources available'), findsOneWidget);
+      });
+
+      testWidgets('an empty library shows the empty message, not an error',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: defaultTopicRepo,
+          sourceRepo: _FakeDashboardSourceRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No sources available'), findsOneWidget);
+        expect(find.text('Could not load sources'), findsNothing);
+      });
+    });
+
+    group('remaining lessons card', () {
+      Future<void> pumpWithEstimate(
+        WidgetTester tester,
+        Override override,
+      ) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: defaultTopicRepo,
+          extraOverrides: [override],
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('an estimate failure shows the error state, not a 0 estimate',
+          (tester) async {
+        await pumpWithEstimate(
+          tester,
+          dashboardMasteryRemainingLessonsProvider('student-1').overrideWith(
+            (ref) => Future.error(StateError('estimate failed')),
+          ),
+        );
+
+        expect(find.text('No lessons left to reach mastery'), findsNothing);
+        final card = find.byKey(const ValueKey('dashboard-remaining-lessons'));
+        expect(card, findsOneWidget);
+        expect(
+          find.descendant(of: card, matching: find.text('Retry')),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('a genuine 0 estimate still shows the completed message',
+          (tester) async {
+        await pumpWithEstimate(
+          tester,
+          dashboardMasteryRemainingLessonsProvider('student-1').overrideWith(
+            (ref) => const RemainingLessonsEstimate(0, 1.0),
+          ),
+        );
+
+        expect(find.text('No lessons left to reach mastery'), findsOneWidget);
       });
     });
 
@@ -1903,6 +2029,52 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(RefreshIndicator), findsOneWidget);
+      });
+
+      testWidgets('pull-to-refresh reloads the source count', (tester) async {
+        final sourceRepo = _RefreshableSourceRepository();
+        var initBuilds = 0;
+
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: FakeTopicRepository(),
+          sourceRepo: sourceRepo,
+          // Stub the unrelated refresh-wait providers (same set as the
+          // sibling #353 refresh test): their real implementations await
+          // Hive boxes this harness never opens, so the refresh future
+          // would never complete. The real source-count provider and the
+          // counting init below are what this test exercises (#2632).
+          refreshOverrides: [
+            dashboardInitProvider.overrideWith((_) async {
+              initBuilds++;
+            }),
+            dashboardUpcomingLessonsProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardWeakTopicsProvider('student-1')
+                .overrideWith((_) async => const []),
+            flashcardDueCountProvider.overrideWith((_) async => 0),
+            lessonsNeedingReviewProvider('student-1')
+                .overrideWith((_) async => []),
+            dashboardLastFocusSessionProvider('student-1')
+                .overrideWith((_) async => null),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No sources available'), findsOneWidget);
+
+        await tester.fling(
+          find.byType(SingleChildScrollView).first,
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(initBuilds, greaterThan(1));
+        expect(find.text('1 source'), findsOneWidget);
       });
     });
 

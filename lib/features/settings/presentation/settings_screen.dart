@@ -20,11 +20,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
-import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -62,9 +64,29 @@ import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
-import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/data_failure.dart';
+import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/settings/presentation/about_version_resolver.dart';
+
+String _failureText(
+  AppLocalizations l10n,
+  String? error,
+  DataFailure? failure,
+) {
+  if (failure != null) return dataFailureMessage(failure, l10n);
+  return error ?? l10n.somethingWentWrong;
+}
+
+/// Whether a restore result means "this backup is encrypted, ask for the
+/// password". The magic format reports a structured
+/// [DataFailureCode.backupPasswordRequired], while the legacy CBC format
+/// (still supported by `_decryptLegacyData`) reports the
+/// [DataBackupService.passwordRequired] sentinel - both must re-prompt or
+/// the oldest encrypted backups become a dead end (#2954).
+bool _backupPasswordRequired(Result<Object?> result) =>
+    result.failure?.code == DataFailureCode.backupPasswordRequired ||
+    result.error == DataBackupService.passwordRequired;
 
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Opens the Backup & Restore import picker once after the first frame.
@@ -95,6 +117,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// `false` means the system blocks every notification regardless of the
   /// persisted toggles below.
   bool? _notificationsAllowed;
+  /// Whether a "Check nudges now" run started from this tile is in flight.
+  /// Keeps the tile disabled (and its spinner visible) so a second tap
+  /// cannot start another run while one is already running (#2363); the
+  /// scheduler's own in-flight guard covers runs started elsewhere.
+  bool _nudgeCheckRunning = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -154,7 +181,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            content: Text(l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong)),
           ));
         }
         return false;
@@ -301,6 +328,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           questions: settings.totalQuestions,
           time: Duration(milliseconds: settings.totalStudyTimeMs),
         );
+    // Platform capability and the Android 13+ permission state decide
+    // whether the reminder switches can be shown as armed
+    // (#312, #313, #478).
+    final notificationService = ref.watch(notificationServiceProvider);
+    final notificationSupport = notificationService.platformSupport;
+    final notificationsPermission =
+        notificationService.notificationsPermissionGranted;
+    final notificationsAvailable =
+        notificationSupport != NotificationPlatformSupport.unsupported &&
+            notificationsPermission != false;
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -456,12 +493,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ]),
             _section(l10n.notificationPreferences, [
+              // Honest capability state: the toggles below must never show a
+              // reminder as armed when the platform cannot deliver it
+              // (#312, #313, #478).
+              if (notificationSupport ==
+                  NotificationPlatformSupport.unsupported)
+                ListTile(
+                  leading: const Icon(Icons.notifications_off),
+                  title: Text(l10n.notifPlatformUnsupported),
+                )
+              else if (notificationSupport ==
+                  NotificationPlatformSupport.inAppOnly)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(l10n.notifPlatformLimited),
+                ),
+              if (notificationsPermission == false)
+                ListTile(
+                  leading: const Icon(Icons.notifications_paused),
+                  title: Text(l10n.notifPermissionDenied),
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.notifications_active),
                 title: Text(l10n.enableNotifications),
                 subtitle: Text(l10n.enableNotificationAlerts),
-                value: settings.studyRemindersEnabled,
-                onChanged: (value) async {
+                value: settings.studyRemindersEnabled && notificationsAvailable,
+                onChanged: notificationsAvailable
+                    ? (value) async {
                   await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
                   if (!value || !mounted) return;
                   // The toggles only persist a preference; the OS grant is
@@ -477,7 +535,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     );
                   }
                   await _refreshNotificationPermission();
-                },
+                      }
+                    : null,
               ),
               if (_notificationsAllowed == false)
                 ListTile(
@@ -488,7 +547,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   title: Text(l10n.notificationsBlockedBySystem),
                   subtitle: Text(l10n.notificationsBlockedBySystemHint),
                 ),
-              if (settings.studyRemindersEnabled) ...[
+              if (settings.studyRemindersEnabled && notificationsAvailable) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.alarm),
                   title: Text(l10n.dailyReminders),
@@ -582,39 +641,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 // Dense navigation rows keep the fixed 24dp glyph (the
                 // documented DirectionalChevron.size opt-out): the page must
                 // not grow with text scale, only its text.
-                trailing: const DirectionalChevron(size: AppIconSize.action),
-                onTap: () async {
-                  // The provider owns the single scheduler; sync the current
-                  // settings as a side-effect-free snapshot so a manual run
-                  // always honors the notification toggles without
-                  // re-registering the daily-reminder alarm.
-                  final scheduler = ref.read(engagementSchedulerProvider);
-                  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
-                  try {
-                    final result = await scheduler.runDailyChecksNow();
-                    if (!context.mounted) return;
-                    if (result.isFailure) {
-                      // runDailyChecksNow reports failures as Result, not by
-                      // throwing: without this branch a failed check would
-                      // still show the success snackbar (#1222).
-                      _logger.w('Nudge check run failed', result.error);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckComplete)),
-                      );
-                    }
-                  } catch (e) {
-                    _logger.w('Nudge check run failed', e);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    }
-                  }
-                },
+                enabled: !_nudgeCheckRunning,
+                trailing: _nudgeCheckRunning
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const DirectionalChevron(size: AppIconSize.action),
+                onTap: _nudgeCheckRunning
+                    ? null
+                    : () async {
+                        setState(() => _nudgeCheckRunning = true);
+                        // The provider owns the single scheduler; sync the current
+                        // settings as a side-effect-free snapshot so a manual run
+                        // always honors the notification toggles without
+                        // re-registering the daily-reminder alarm.
+                        final scheduler = ref.read(engagementSchedulerProvider);
+                        scheduler.applySettingsSnapshot(ref.read(settingsProvider));
+                        try {
+                          final result = await scheduler.runDailyChecksNow();
+                          if (!context.mounted) return;
+                          if (result.isFailure) {
+                            // runDailyChecksNow reports failures as Result, not by
+                            // throwing: without this branch a failed check would
+                            // still show the success snackbar (#1222).
+                            _logger.w('Nudge check run failed', result.error);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckComplete)),
+                            );
+                          }
+                        } catch (e) {
+                          _logger.w('Nudge check run failed', e);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                            );
+                          }
+                        } finally {
+                          if (mounted) {
+                            setState(() => _nudgeCheckRunning = false);
+                          }
+                        }
+                      },
               ),
             ]),
             _section(l10n.studyPreferences, [
@@ -953,6 +1026,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         currentModel: currentModel,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
+        localeName: l10n.localeName,
         onModelSelected: (modelId) async {
           final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
           if (saved) {
@@ -966,7 +1040,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showTimeoutDialog(int currentTimeout) {
     final l10n = AppLocalizations.of(context)!;
-    double selected = currentTimeout.clamp(30, 300).toDouble();
+    const min = SettingsBox.minRequestTimeoutSeconds;
+    const max = SettingsBox.maxRequestTimeoutSeconds;
+    // The stored timeout is data; the slider range is presentation. Never
+    // clamp it on display and then persist the clamp: an out-of-range value
+    // is shown as-is with a warning and Save stays disabled until the user
+    // actually moves the slider (#2705).
+    double selected = currentTimeout.toDouble();
+    var sliderTouched = false;
+    final isOutOfRange = currentTimeout < min || currentTimeout > max;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -974,17 +1056,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.requestTimeout),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(l10n.secondsValue(selected.round())),
+            if (isOutOfRange && !sliderTouched)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  l10n.requestTimeoutOutOfRange(min, max),
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
             MergeSemantics(
               child: Semantics(
                 label: l10n.requestTimeout,
                 slider: true,
                 value: selected.round().toString(),
                 child: Slider(
-                  value: selected,
-                  min: 30,
-                  max: 300,
+                  value: selected.clamp(min, max).toDouble(),
+                  min: min.toDouble(),
+                  max: max.toDouble(),
                   divisions: 27,
-                  onChanged: (value) => setInnerState(() => selected = value),
+                  onChanged: (value) => setInnerState(() {
+                    selected = value;
+                    sliderTouched = true;
+                  }),
                 ),
               ),
             ),
@@ -992,13 +1085,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () async {
-                final saved = await _persistSettings(
-                  SettingsUpdate(requestTimeoutSeconds: selected.round()),
-                  l10n,
-                );
-                if (saved && ctx.mounted) Navigator.pop(ctx);
-              },
+              onPressed: isOutOfRange && !sliderTouched
+                  ? null
+                  : () async {
+                      final saved = await _persistSettings(
+                        SettingsUpdate(requestTimeoutSeconds: selected.round()),
+                        l10n,
+                      );
+                      if (saved && ctx.mounted) Navigator.pop(ctx);
+                    },
               child: Text(l10n.save),
             ),
           ],
@@ -1500,7 +1595,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                l10n.backupExportFailedWithError(snapshot.error!),
+                l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong),
               ),
             ),
           );
@@ -1539,7 +1634,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  l10n.backupExportFailedWithError(snapshot.error!),
+                  l10n.backupExportFailedWithError(snapshot.error ?? l10n.somethingWentWrong),
                 ),
               ),
             );
@@ -1800,16 +1895,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         var sizeStr = '';
         if (kIsWeb) {
-          sizeStr = '0 B';
+          sizeStr = _formatFileSize(0, l10n);
         } else {
           try {
             final fileSize = await XFile(filePath).length();
-            final localeName = l10n.localeName;
-            sizeStr = fileSize > 1048576
-                ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-                : fileSize > 1024
-                    ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                    : '$fileSize B';
+            sizeStr = _formatFileSize(fileSize, l10n);
           } catch (e) {
             // The backup file was written; an unreadable size must neither
             // turn the export into a failure nor block sharing (#2199).
@@ -1978,7 +2068,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(selectedPath);
-      if (result.error == DataBackupService.passwordRequired) {
+      if (_backupPasswordRequired(result)) {
         if (!mounted) return;
         var password = '';
         final enteredPassword = await showDialog<String>(
@@ -2013,10 +2103,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isFailure) {
         if (mounted) {
           final error = result.error;
-          final message = error == DataBackupService.invalidBackupFormat
+          final message =
+              result.failure == null &&
+                  error == DataBackupService.invalidBackupFormat
               ? l10n.invalidBackupFile
               : l10n.invalidBackupFileWithError(
-                  error ?? l10n.somethingWentWrong);
+                  _failureText(
+                      l10n,
+                      error == null ? null : _localizedBackupError(l10n, error),
+                      result.failure),
+                );
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(message)),
           );
@@ -2034,23 +2130,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      // Legacy identity boxes from pre-split backups are dropped here: the
-      // device student id and schema version stay authoritative (#2358) and
-      // applyRestore also skips them if a backup reaches it directly.
-      final data = backupData
-        ..removeWhere((name, _) =>
-            !HiveBoxNames.allBackupBoxes.contains(name) ||
-            !Hive.isBoxOpen(name));
+      // Keep the sections that cannot be restored instead of silently
+      // dropping them: an older backup may carry legacy boxes
+      // (student_id, db_version) or boxes this device never opened, and the
+      // user must be told which sections were skipped (#593). Legacy
+      // identity boxes stay non-restorable here (#2358) but are now named.
+      final data = <String, List<Map<String, dynamic>>>{};
+      final unavailableBoxes = <String>[];
+      backupData.forEach((name, records) {
+        if (DataBackupService.legacyBackupBoxes.contains(name)) {
+          // Legacy identity boxes are dropped without being offered (#2358):
+          // restoring them could overwrite the device student id or schema
+          // version, and applyRestore skips them as no-ops too.
+          return;
+        }
+        if (HiveBoxNames.allBackupBoxes.contains(name) && Hive.isBoxOpen(name)) {
+          data[name] = records;
+        } else {
+          unavailableBoxes.add(name);
+        }
+      });
       if (!mounted) return;
+      if (unavailableBoxes.isNotEmpty) {
+        _logger.w(
+          'Backup sections skipped (unsupported or box not open): '
+          '${unavailableBoxes.join(', ')}',
+        );
+      }
       if (data.isEmpty) {
+        // An all-filtered backup is not a corrupt file: report exactly which
+        // sections cannot be restored here instead of a generic error. A
+        // legacy-only backup names nothing unavailable (those boxes are
+        // dropped deliberately, #2358), so it keeps the generic message.
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.invalidBackupFileWithError(l10n.somethingWentWrong)),
+          content: Text(
+            unavailableBoxes.isEmpty
+                ? l10n.invalidBackupFileWithError(l10n.somethingWentWrong)
+                : l10n.importNoSupportedBoxes(
+                    unavailableBoxes.map(_boxDisplayName).join(', '),
+                  ),
+          ),
         ));
         return;
       }
 
       // Show selective restore dialog
-      final selectedBoxes = await _showSelectiveRestoreDialog(l10n, data);
+      final selectedBoxes = await _showSelectiveRestoreDialog(
+        l10n,
+        data,
+        unavailableBoxes: unavailableBoxes,
+      );
       if (selectedBoxes == null || selectedBoxes.isEmpty || !mounted) return;
 
       // Filter data to only selected boxes
@@ -2126,11 +2255,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      final currentStudentId = studentIdResult.data ?? '';
+      // Never reconcile against an empty id: a failed lookup used to become
+      // '' and accepting the mismatch dialog rewrote every studentId to ''
+      // (corrupting derived mastery keys like '_<topicId>') (#330). Master
+      // aborts on failure above (#2390); an empty success (unreachable via
+      // StudentIdService, which fails on a missing id) skips the remap and
+      // the import proceeds with the backup's own ids untouched.
+      final currentStudentId = studentIdResult.requireData();
       if (backupStudentId != null && currentStudentId.isEmpty) {
         _logger.w('Current student id is empty; skipping the student-id remap');
       }
       final idMismatch = backupStudentId != null &&
+          backupStudentId.isNotEmpty &&
           currentStudentId.isNotEmpty &&
           backupStudentId != currentStudentId;
 
@@ -2191,7 +2327,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(l10n.importFailedWithError(
-                restore.error ?? l10n.somethingWentWrong)),
+                _failureText(l10n, restore.error, restore.failure))),
           ));
         }
         return;
@@ -2249,6 +2385,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // One shared account-scoped invalidation list: the same providers are
         // dropped on sign-out and delete-account (see llm_config_reset.dart).
         invalidateAccountScopedProviders(ref, currentStudentId);
+        // The prep budget lives in the settings box, so the restored keys
+        // leave the cached controller stale: without this the next toggle
+        // would persist the pre-import state over the restored values (#2078).
+        ref.invalidate(prepBudgetSettingsProvider);
+        ref.invalidate(prepBudgetLoadErrorProvider);
+        // Reload every live owner of a restored box: its cached copy is
+        // stale and its next save would rewrite the box from memory,
+        // dropping the restored records (#557).
+        await BoxOwnerRegistry.reloadFor(filteredData.keys);
+        if (!mounted) return;
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2319,7 +2465,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<Set<String>?> _showSelectiveRestoreDialog(
-      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
+      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data,
+      {List<String> unavailableBoxes = const []}) async {
     final allKeys = data.keys.toList();
     // Legacy identity boxes only restore as no-ops: deselect them so the
     // default selection is a real restore (#2358).
@@ -2371,6 +2518,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     },
                   );
                 }),
+                // Sections present in the backup that cannot be restored on
+                // this device stay visible (disabled) so the user knows what
+                // was skipped instead of losing them silently (#593).
+                ...unavailableBoxes.map((key) => CheckboxListTile(
+                      title: Text(_boxDisplayName(key)),
+                      subtitle: Text(l10n.importSectionUnavailable),
+                      value: false,
+                      onChanged: null,
+                    )),
               ],
             ),
           ),
@@ -2601,6 +2757,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
+      // Scheduled reminders live in the OS, not in Hive: cancelling them is
+      // a redoable step, so it runs before the study-data purge below and
+      // aborts the purge when it fails (#1837).
+      final notificationsCancelled =
+          await ref.read(notificationServiceProvider).cancelAll();
+      if (!mounted) return;
+      if (notificationsCancelled.isFailure) {
+        _logger.w(
+          'Failed to cancel scheduled notifications on sign out',
+          notificationsCancelled.error,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
       // Both histories rewrite their whole box. Drain queued writes before
       // taking the clear snapshot and retire the old instances only on success (#607).
       final meter = ref.read(llmUsageMeterProvider);
@@ -2616,7 +2788,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error ?? l10n.somethingWentWrong))),
         );
         return;
       }
@@ -2671,6 +2843,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
   final String currentModel;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
+  final String localeName;
   final Future<bool> Function(String modelId) onModelSelected;
 
   const _AiModelLoadingSheet({
@@ -2678,6 +2851,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
     required this.currentModel,
     required this.llmProvider,
     this.apiBaseUrl = '',
+    required this.localeName,
     required this.onModelSelected,
   });
 
@@ -2707,12 +2881,13 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
-    // A retry must clear the previous error first, otherwise a successful
-    // reload would still render the stale error view.
-    if (_error != null) {
+    // Retry must return to the loading state and drop the previous error:
+    // otherwise a successful retry still renders the error card because
+    // `build` checks `_error` first (#606).
+    if (mounted) {
       setState(() {
-        _error = null;
         _isLoading = true;
+        _error = null;
       });
     }
     final modelService = ModelListingService(
@@ -2757,6 +2932,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           .toList();
       setState(() {
         _models = items;
+        _error = null;
         _isLoading = false;
       });
     } on TimeoutException catch (timeout) {
@@ -3076,13 +3252,26 @@ class _PrepBudgetSection extends ConsumerWidget {
     // budget above stays in its fail-closed/last-known state (issue #1068).
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
-    // A failed save reverts the edited value in the controller; show it too so
-    // the student is not left wondering why the toggle jumped back (#1557).
+    // A failed save never publishes the edited value in the controller; show
+    // the save error too so the student knows the change was not kept (#1557/#2430).
     final saveError = ref.watch(prepBudgetSaveErrorProvider) ??
         controller.saveError;
     // Edits are refused while the load is in flight (a late load would revert
     // them), so the controls are disabled until it finishes (#1557).
     final isLoading = controller.isLoading;
+
+    // Persist edits through the controller and surface a failed save. The
+    // controller publishes a budget only after it was persisted, so a failed
+    // save leaves the visible value unchanged and shows an error instead of
+    // silently keeping an unpersisted optimistic value (#2430).
+    Future<void> persist(Future<Result<void>> saving) async {
+      final result = await saving;
+      if (result.isFailure && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+    }
 
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
@@ -3138,7 +3327,8 @@ class _PrepBudgetSection extends ConsumerWidget {
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: isLoading ? null : (v) => controller.setEnabled(v),
+            onChanged:
+                isLoading ? null : (v) => persist(controller.setEnabled(v)),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -3166,7 +3356,8 @@ class _PrepBudgetSection extends ConsumerWidget {
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: isLoading ? null : (v) => controller.setEnabled(v),
+          onChanged:
+              isLoading ? null : (v) => persist(controller.setEnabled(v)),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -3179,7 +3370,7 @@ class _PrepBudgetSection extends ConsumerWidget {
               onPercentChanged: isLoading
                   ? null
                   : (value) =>
-                      controller.setCategoryPercent(category, value),
+                      persist(controller.setCategoryPercent(category, value)),
             )),
         // The five caps partition one reference budget (issue #1041), so
         // show the total allocated share next to the per-category sliders:
@@ -3200,18 +3391,18 @@ class _PrepBudgetSection extends ConsumerWidget {
         _QuietHoursSection(
           budget: budget,
           enabled: !isLoading,
-          onQuietHoursChanged: (start, end) => controller.setQuietHours(
+          onQuietHoursChanged: (start, end) => persist(controller.setQuietHours(
             startHour: start,
             endHour: end,
-          ),
+          )),
         ),
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
           onSubjectToggled: isLoading
               ? null
-              : (subjectId, enabled) =>
-                  controller.setSubjectPrepEnabled(subjectId, enabled),
+              : (subjectId, enabled) => persist(
+                  controller.setSubjectPrepEnabled(subjectId, enabled)),
         ),
       ],
     );
@@ -3568,5 +3759,42 @@ String _prepCategoryLabel(PrepCategory category, AppLocalizations l10n) {
       return l10n.prepCategoryEmbeddings;
     case PrepCategory.background:
       return l10n.prepCategoryBackground;
+  }
+}
+
+/// Locale-aware file size: the number uses the locale's separators and the
+/// unit comes from the ARB so translators can adjust it (#2084).
+String _formatFileSize(int bytes, AppLocalizations l10n) {
+  final localeName = l10n.localeName;
+  if (bytes > 1048576) {
+    return l10n.fileSizeMegabytes(
+      formatDecimal(bytes / 1048576, localeName, maxFractionDigits: 1),
+    );
+  }
+  if (bytes > 1024) {
+    return l10n.fileSizeKilobytes(
+      formatDecimal(bytes / 1024, localeName, maxFractionDigits: 0),
+    );
+  }
+  return l10n.fileSizeBytes(
+    formatDecimal(bytes.toDouble(), localeName, maxFractionDigits: 0),
+  );
+}
+
+/// Maps stable [DataBackupService] error codes to localized sentences so raw
+/// English codes never reach the user (#2084).
+String _localizedBackupError(AppLocalizations l10n, String error) {
+  if (error.startsWith('Backup_not_found')) return l10n.backupNotFound;
+  switch (error) {
+    case 'Invalid_backup_format':
+      return l10n.invalidBackupFormat;
+    case DataBackupService.passwordRequired:
+      return l10n.backupPasswordRequired;
+    case DataBackupService.decryptionFailed:
+      return l10n.backupDecryptionFailed;
+    case DataBackupService.newerSchema:
+      return l10n.backupFromNewerSchema;
+    default:
+      return error;
   }
 }

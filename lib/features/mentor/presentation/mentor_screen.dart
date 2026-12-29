@@ -22,6 +22,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -73,6 +74,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _initError = false;
   bool _nudgesUnavailable = false;
   bool _isRetrying = false;
+  // True once _mentorService was assigned. The service provider can rebuild
+  // before the first assignment (e.g. a settings change while initialization
+  // is still failing); adopting then would read the uninitialized late field.
+  bool _mentorServiceReady = false;
   bool _throttleWasActive = false;
   String? _pendingRetryText;
   Set<String> _failedTurnIds = const {};
@@ -195,6 +200,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
+      _mentorServiceReady = true;
 
       final initResult = await _mentorService.initialize();
       if (initResult.isFailure) {
@@ -273,6 +279,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     if (identical(_mentorService, next)) return;
     final previous = _mentorService;
     _mentorService = next;
+    _mentorServiceReady = true;
     final initResult = await next.initialize();
     if (initResult.isFailure) {
       _logger.w('Mentor re-initialization failed', initResult.error);
@@ -408,7 +415,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     _textController.clear();
 
     final userMsg = ConversationMessage(
-      id: 'user_${DateTime.now().millisecondsSinceEpoch}',
+      id: IdGenerator.generate('user'),
       sessionId: 'mentor',
       role: MessageRole.student,
       type: MessageType.text,
@@ -417,7 +424,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
 
     final mentorMsg = ConversationMessage(
-      id: 'mentor_${DateTime.now().millisecondsSinceEpoch}',
+      id: IdGenerator.generate('mentor'),
       sessionId: 'mentor',
       role: MessageRole.mentor,
       type: MessageType.text,
@@ -582,7 +589,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 _messages.add(
                   ChatMessageData(
                     message: ConversationMessage(
-                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      id: IdGenerator.generate('resched'),
                       sessionId: 'mentor',
                       role: MessageRole.mentor,
                       type: MessageType.text,
@@ -610,7 +617,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
         final msgObj = ConversationMessage(
-          id: 'plan_${DateTime.now().millisecondsSinceEpoch}',
+          id: IdGenerator.generate('plan'),
           sessionId: 'mentor',
           role: MessageRole.mentor,
           type: MessageType.text,
@@ -636,15 +643,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {
+          // Key by the persisted nudge id (same scheme as the unread-nudge
+          // load above) instead of a wall-clock id: the id is stable per day
+          // and cause, so a repeated check de-duplicates rather than stacking
+          // duplicate ValueKeys in the message list (#1942).
+          final existingIds =
+              _messages.map((item) => item.message.id).toSet();
           for (final nudge in nudges) {
+            final messageId = 'nudge_${nudge.id}';
+            if (!existingIds.add(messageId)) continue;
             _messages.add(
               ChatMessageData(
                 message: ConversationMessage(
-                  id: 'nudge_${DateTime.now().millisecondsSinceEpoch}',
+                  id: messageId,
                   sessionId: 'mentor',
                   role: MessageRole.mentor,
                   type: MessageType.text,
-                  content: nudge,
+                  content: nudge.message,
                   timestamp: DateTime.now(),
                 ),
                 isComplete: true,
@@ -811,7 +826,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _messages.add(
             ChatMessageData(
               message: ConversationMessage(
-                id: 'sched_${DateTime.now().millisecondsSinceEpoch}',
+                id: IdGenerator.generate('sched'),
                 sessionId: 'mentor',
                 role: MessageRole.mentor,
                 type: MessageType.text,
@@ -871,7 +886,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
-        id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
+        id: IdGenerator.generate('roadmap'),
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
@@ -969,7 +984,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           if (voiceResult.isFailure) {
             showAppSnackBar(
               context,
-              voiceResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed,
+              l10n.voiceStartFailed,
               kind: AppSnackBarKind.error,
             );
             return;
@@ -1007,6 +1022,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     // disposes the old LlmService; adopt the rebuilt instance so later sends
     // never use the disposed one (#1469).
     ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      // Until _initializeMentor assigned the service there is nothing to
+      // carry over; adopting here crashed with a LateInitializationError
+      // when initialization had failed (mentor init error path).
+      if (!_mentorServiceReady) return;
       unawaited(_adoptRebuiltMentorService(next));
     });
 
@@ -1128,6 +1147,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   if (_throttleWasActive)
                     Semantics(
                       liveRegion: true,
+                      excludeSemantics: true,
                       label: l10n.pleaseWait,
                       child: _buildInlineStatusBand(
                         bandKey: const ValueKey('mentorThrottleBand'),
@@ -1505,7 +1525,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _messages.add(
             ChatMessageData(
               message: ConversationMessage(
-                id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                id: IdGenerator.generate('resched'),
                 sessionId: 'mentor',
                 role: MessageRole.mentor,
                 type: MessageType.text,

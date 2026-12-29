@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -101,6 +102,17 @@ class _FailingWriteTopicRepository extends TopicRepository {
   Future<Result<void>> create(Topic topic) async {
     return Result.failure('topic write failed');
   }
+}
+
+/// Exercises the production getRootTopics path: only the box read is faked,
+/// so a failed read must propagate instead of becoming an empty topic tree.
+class _BoxReadTopicRepository extends TopicRepository {
+  _BoxReadTopicRepository({required this.readResult});
+
+  final Result<List<Topic>> readResult;
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => readResult;
 }
 
 Topic createTestTopic({
@@ -359,6 +371,37 @@ void main() {
         expect(topics.length, 2);
         expect(topics.map((t) => t.id), containsAll(['r1', 'r2']));
       });
+
+      test('propagates a failed box read instead of returning an empty tree',
+          () async {
+        final failing = _BoxReadTopicRepository(
+          readResult: Result.failure('simulated box read failure'),
+        );
+        final result = await failing.getRootTopics();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated box read failure'));
+      });
+
+      test('returns empty success for an empty box', () async {
+        final empty = _BoxReadTopicRepository(
+          readResult: Result.success(const []),
+        );
+        final result = await empty.getRootTopics();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+
+      test('filters roots through the production read path', () async {
+        final boxRepo = _BoxReadTopicRepository(
+          readResult: Result.success([
+            createTestTopic(id: 'root-1'),
+            createTestTopic(id: 'child-1', parentId: 'root-1'),
+          ]),
+        );
+        final result = await boxRepo.getRootTopics();
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.map((t) => t.id), ['root-1']);
+      });
     });
 
     group('addParent', () {
@@ -401,7 +444,8 @@ void main() {
         final child = createTestTopic(id: 'child-1', title: 'Child');
         final result = await repository.addParent(child, 'non-existent');
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('Parent topic not found'));
+        expect(result.failure?.code, DataFailureCode.parentTopicNotFound);
+        expect(result.failure?.params['parentId'], 'non-existent');
         expect((await repository.get('child-1')).data, isNull);
       });
 
@@ -1134,7 +1178,7 @@ void main() {
       final result = await repository.putAllAtomically([createTestTopic(id: 'x')]);
 
       expect(result.isFailure, isTrue);
-      expect(result.error, contains(HiveBoxNames.topics));
+      expect(result.failure?.technicalDetail, contains(HiveBoxNames.topics));
     });
 
     test('getBySubject works after init', () async {
@@ -1277,7 +1321,7 @@ void main() {
       final result =
           await repo.addParent(createTestTopic(id: 'child'), 'parent');
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('simulated read error'));
+      expect(result.failure?.technicalDetail, contains('simulated read error'));
     });
 
     test('succeeds and inherits the parent subject when the write succeeds',

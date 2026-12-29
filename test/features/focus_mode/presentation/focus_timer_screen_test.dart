@@ -6,13 +6,18 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/core/providers/app_providers.dart' show badgeServiceProvider, planOrchestratorProvider;
@@ -28,6 +33,10 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
@@ -163,6 +172,20 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async => Result.success([]);
 
   @override
+  Future<Result<Session?>> getRestorableSession() async => Result.success(null);
+
+  @override
+  Future<Result<Session>> adoptSession(Session session) async {
+    _hasActiveSession = true;
+    _isPaused = false;
+    final planned = (session.plannedDurationMinutes ?? 25) * 60;
+    final elapsed = DateTime.now().difference(session.startTime).inSeconds;
+    _elapsedSeconds = elapsed < 0 ? 0 : (elapsed > planned ? planned : elapsed);
+    _fakeCurrentSession = session;
+    return Result.success(session);
+  }
+
+  @override
   Future<Result<Session>> startSession({
     required int plannedDurationMinutes,
     SessionType type = SessionType.focus,
@@ -254,6 +277,24 @@ class FakeStudyTimerService extends StudyTimerService {
 
   @override
   Future<Result<void>> dispose() async => Result.success(null);
+}
+
+/// Offers one persisted running session for restore and counts the
+/// completion of the dismiss path.
+class _RestorableSessionService extends FakeStudyTimerService {
+  _RestorableSessionService(this.restorable);
+  final Session restorable;
+  int completeCalls = 0;
+
+  @override
+  Future<Result<Session?>> getRestorableSession() async =>
+      Result.success(restorable);
+
+  @override
+  Future<Result<Session>> completeSession() async {
+    completeCalls++;
+    return super.completeSession();
+  }
 }
 
 /// Keeps the cancelSession future pending until the test completes it,
@@ -735,6 +776,82 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
       Result.success(null);
 }
 
+class _CountingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  int recordCalls = 0;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
+  }
+}
+
+class _CountingBadgeService extends BadgeService {
+  _CountingBadgeService() : super();
+
+  int checkCalls = 0;
+
+  @override
+  Future<Result<List<BadgeModel>>> checkAndUnlockBadges(String studentId) async {
+    checkCalls++;
+    return Result.success([]);
+  }
+}
+
+/// Reports a fixed due count per requested subject so the study hub renders
+/// the all-subjects review button (#1624).
+class _DueCountsSpacedRepetitionService extends SpacedRepetitionService {
+  _DueCountsSpacedRepetitionService()
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async {
+    return Result.success({for (final id in subjectIds) id: 3});
+  }
+}
+
+class _EmptyFocusPracticeService extends FocusPracticeService {
+  _EmptyFocusPracticeService(
+    SpacedRepetitionService srService,
+    MasteryGraphService masteryGraphService,
+  ) : super(
+          srService: srService,
+          masteryGraphService: masteryGraphService,
+          questionRepository: QuestionRepository(),
+        );
+
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 20,
+  }) async =>
+      Result.success(const []);
+}
+
+class _FakeMasteryRecorder extends MasteryRecorder {
+  _FakeMasteryRecorder(MasteryGraphService masteryGraphService)
+      : super(
+          masteryGraphService: masteryGraphService,
+          srEngine: SpacedRepetitionEngine(),
+          attemptRepo: AttemptRepository(),
+          questionRepo: QuestionRepository(),
+        );
+}
+
 Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
@@ -775,7 +892,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, Future<FocusSessionRepository>? focusSessionRepoFuture, String studentIdValue = 'test-student'}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, Future<FocusSessionRepository>? focusSessionRepoFuture, String studentIdValue = 'test-student', PlanAdherenceOrchestrator? planOrchestrator, BadgeService? badgeService}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -788,10 +905,10 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
         focusSessionRepositoryProvider.overrideWith((ref) => focusSessionRepoFuture)
       else
         focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
-      badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
+      badgeServiceProvider.overrideWithValue(badgeService ?? _FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
-      planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      planOrchestratorProvider.overrideWith((ref) => planOrchestrator ?? _FakePlanOrchestrator()),
       // Async callbacks resolve the real id via studentIdProvider.future
       // when the synchronous value is empty (#765); the fake service
       // resolves immediately so timer flows never touch real Hive.
@@ -877,6 +994,9 @@ Widget _buildTestApp(
   MediaQueryData? mediaQueryData,
   Locale? locale,
   ThemeData? theme,
+  SpacedRepetitionService? srService,
+  MasteryRecorder? masteryRecorder,
+  FocusPracticeService? focusPracticeService,
 }) {
   return ProviderScope(
     overrides: [
@@ -888,6 +1008,12 @@ Widget _buildTestApp(
       settingsRepositoryProvider.overrideWithValue(settingsRepo ?? _FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => masteryOverride ?? _FakeMasteryGraphService()),
       planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      if (srService != null)
+        spacedRepetitionServiceProvider.overrideWithValue(srService),
+      if (masteryRecorder != null)
+        masteryRecorderProvider.overrideWithValue(masteryRecorder),
+      if (focusPracticeService != null)
+        focusPracticeServiceProvider.overrideWithValue(focusPracticeService),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       studentIdValueProvider.overrideWithValue('test-student'),
     ],
@@ -966,6 +1092,66 @@ void main() {
         debugPrint = original;
       }
     });
+
+    testWidgets(
+      'all-subjects review does not overwrite the question-count chip (#1624)',
+      (tester) async {
+        final srService = _DueCountsSpacedRepetitionService();
+        final masteryGraph = _FakeMasteryGraphService();
+        await tester.pumpWidget(
+          _buildTestApp(
+            const FocusTimerScreen(),
+            subjectRepo: _FakeSubjectRepo(
+              subjects: [Subject(id: 'sub-1', name: 'Mathematics')],
+            ),
+            srService: srService,
+            masteryRecorder: _FakeMasteryRecorder(masteryGraph),
+            focusPracticeService: _EmptyFocusPracticeService(
+              srService,
+              masteryGraph,
+            ),
+            settingsRepo: _FakeSettingsRepository(
+              box: SettingsBox(
+                sessionDurationMinutes: 25,
+                firstFocusVisit: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // The student picks 15 questions for their next practice.
+        await _scrollTap(tester, find.widgetWithText(ChoiceChip, '15'));
+        await tester.pumpAndSettle();
+
+        // An all-subjects review run asks for at least 50 questions...
+        await _scrollTap(
+          tester,
+          find.widgetWithText(OutlinedButton, 'Review due questions'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<InlinePracticeWidget>(find.byType(InlinePracticeWidget))
+              .questionCount,
+          50,
+        );
+
+        // ...but closing it leaves the student's chip choice untouched.
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '15')).selected,
+          isTrue,
+          reason: 'the all-subjects run must not overwrite the chip selection',
+        );
+        expect(
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '50')).selected,
+          isFalse,
+        );
+      },
+    );
 
     testWidgets('shows setup view after initialization', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
@@ -2099,6 +2285,51 @@ void main() {
       expect(service.midSessionReadCount, 2);
     });
 
+    testWidgets(
+'completion while the screen is unmounted still records adherence and badges once (#2197)',
+        (tester) async {
+      final service = FakeStudyTimerService();
+      final orchestrator = _CountingPlanOrchestrator();
+      final badgeService = _CountingBadgeService();
+      final visible = ValueNotifier<bool>(true);
+      addTearDown(visible.dispose);
+
+      await tester.pumpWidget(_wrapApp(
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, show, __) =>
+              show ? const FocusTimerScreen() : const SizedBox.shrink(),
+        ),
+        serviceOverride: service,
+        planOrchestrator: orchestrator,
+        badgeService: badgeService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Switch to another tab: the Focus screen is unmounted, the root-scoped
+      // timer service keeps running.
+      visible.value = false;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await service.completeSession();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(orchestrator.recordCalls, 1);
+      expect(badgeService.checkCalls, 1);
+
+      // Re-entering the tab must not replay the side effects.
+      visible.value = true;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(orchestrator.recordCalls, 1);
+      expect(badgeService.checkCalls, 1);
+    });
+
     testWidgets('shows error snackbar when start fails (#1759)', (tester) async {
       _installLogCapture();
       final errorService = _FakeStartErrorService();
@@ -2859,5 +3090,57 @@ void main() {
         expect(unselectedCountStyle.color, theme.colorScheme.onSurfaceVariant);
       },
     );
+  });
+
+  group('FocusTimerScreen - restore after restart (#3483)', () {
+    Session killedSession() => Session(
+          id: 'killed',
+          studentId: 'test-student',
+          type: SessionType.focus,
+          startTime: DateTime.now().subtract(const Duration(minutes: 5)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.inProgress,
+        );
+
+    testWidgets('offers Resume and resumes with the reconciled elapsed time',
+        (tester) async {
+      final service = _RestorableSessionService(killedSession());
+      await tester.pumpWidget(
+        _wrapApp(const FocusTimerScreen(), serviceOverride: service),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Resume focus session?'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Resume'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Resume focus session?'), findsNothing);
+      expect(find.byType(FocusTimerWidget), findsOneWidget);
+      // The reconciled ~5 minutes are what the timer displays (the exact
+      // value drifts with real test execution time).
+      expect(service.elapsedSeconds, closeTo(300, 5));
+      expect(
+        tester.widget<FocusTimerWidget>(find.byType(FocusTimerWidget)).elapsedSeconds,
+        service.elapsedSeconds,
+      );
+    });
+
+    testWidgets('Dismiss closes the row once with the credit and no break',
+        (tester) async {
+      final service = _RestorableSessionService(killedSession());
+      await tester.pumpWidget(
+        _wrapApp(const FocusTimerScreen(), serviceOverride: service),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Dismiss and keep time'));
+      await tester.pumpAndSettle();
+
+      expect(service.completeCalls, 1);
+      // A reconciled session did not just finish: no break view.
+      expect(find.text('Break Time!'), findsNothing);
+    });
   });
 }

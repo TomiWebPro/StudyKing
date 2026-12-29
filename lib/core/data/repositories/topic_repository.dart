@@ -4,6 +4,7 @@ import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -13,13 +14,11 @@ class TopicRepository extends Repository<Topic> {
   TopicRepository() : super(boxName: HiveBoxNames.topics);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.topics);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize topics box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.topics);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize topics box', result.error ?? result.failure?.debugDescription);
     }
+    return result;
   }
 
   Future<Result<void>> create(Topic topic) async {
@@ -54,12 +53,18 @@ class TopicRepository extends Repository<Topic> {
       ]);
       if (failure != null) {
         // runAtomicBoxBatch already logged the underlying write error.
-        return Result.failure(failure.message);
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.storagePut,
+          technicalDetail: failure.message,
+        ));
       }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to prepare the topics box for an atomic write', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -106,7 +111,7 @@ class TopicRepository extends Repository<Topic> {
   /// hierarchy mirror that disagrees with the `parentId` links.
   Future<Result<void>> saveAllWithHierarchy(List<Topic> topics) async {
     final allResult = await getAll();
-    if (allResult.isFailure) return Result.failure(allResult.error);
+    if (allResult.isFailure) return Result.propagate(allResult);
     final merged = <String, Topic>{
       for (final topic in allResult.data ?? const <Topic>[]) topic.id: topic,
       for (final topic in topics) topic.id: topic,
@@ -129,7 +134,7 @@ class TopicRepository extends Repository<Topic> {
   /// retried without ever leaving a dangling `parentId`.
   Future<Result<void>> deleteWithHierarchy(Topic topic) async {
     final allResult = await getAll();
-    if (allResult.isFailure) return Result.failure(allResult.error);
+    if (allResult.isFailure) return Result.propagate(allResult);
     final remaining = <String, Topic>{};
     final writes = <String, Topic>{};
     for (final other in allResult.data ?? const <Topic>[]) {
@@ -176,7 +181,7 @@ class TopicRepository extends Repository<Topic> {
         'Failed to load topics for root lookup (read failure, not an empty list)',
         getAllResult.error,
       );
-      return Result.failure(getAllResult.error);
+      return Result.propagate(getAllResult);
     }
     final all = getAllResult.data ?? [];
     return Result.success(all.where((t) => t.parentId == null).toList());
@@ -185,17 +190,23 @@ class TopicRepository extends Repository<Topic> {
   Future<Result<void>> addParent(Topic topic, String parentId) async {
     try {
       final getResult = await get(parentId);
-      if (getResult.isFailure) return Result.failure(getResult.error);
+      if (getResult.isFailure) return Result.propagate(getResult);
       final parent = getResult.data;
       if (parent == null) {
-        return Result.failure('Parent topic not found: $parentId');
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.parentTopicNotFound,
+          params: {'parentId': parentId},
+        ));
       }
       return await create(
         topic.copyWith(parentId: parentId, subjectId: parent.subjectId),
       );
     } catch (e) {
       _logger.w('Failed to add parent $parentId to topic ${topic.id}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 

@@ -42,6 +42,7 @@ class HiveBoxNames {
   static const String planAdvisorSuggestions = 'plan_advisor_suggestions';
   static const String dbVersion = 'db_version';
   static const String flashcards = 'flashcards';
+  static const String flashcardReviewStates = 'flashcard_review_states';
   static const String studyGuides = 'study_guides';
   static const String conceptMaps = 'concept_maps';
   static const String learningPreferences = 'learning_preferences';
@@ -53,6 +54,13 @@ class HiveBoxNames {
   static const String idleTasks = 'idle_tasks';
   static const String bulkIngestionJobs = 'bulk_ingestion_jobs';
   static const String chunkEmbeddings = 'chunk_embeddings';
+
+  /// Internal journal of an in-flight backup restore (#3929).
+  ///
+  /// Deliberately absent from [allBackupBoxes] and [allStudyDataBoxes]: it is
+  /// crash-recovery state for the restore itself, never exported, backed up
+  /// or cleared as study data.
+  static const String restoreJournal = 'restore_journal';
 
   /// All boxes included in a full backup (all boxes except those excluded).
   /// `planContext` is included so a restore brings back the active plan
@@ -70,6 +78,7 @@ class HiveBoxNames {
         examResults,
         focusSessions,
         flashcards,
+        flashcardReviewStates,
         conceptMaps,
         studyGuides,
         idleTasks,
@@ -131,6 +140,7 @@ class HiveBoxNames {
         examResults,
         focusSessions,
         flashcards,
+        flashcardReviewStates,
         conceptMaps,
         studyGuides,
         idleTasks,

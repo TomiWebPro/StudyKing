@@ -495,6 +495,113 @@ class ChunkedContentProcessor {
     );
   }
 
+  /// Multi-topic variant of [classifyChunks]: aggregates per-chunk votes and
+  /// returns ALL matched topics sorted by vote share (descending), capped at
+  /// [maxTopics]. Each chunk votes at most once per classifier answer, and
+  /// answers are already canonical candidate titles resolved by exact key
+  /// equality in [_classifyChunk] - no substring matching ever runs here.
+  Future<MultiClassificationResult> classifyChunksMulti({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+    int maxTopics = 3,
+  }) async {
+    if (chunks.isEmpty || (possibleTopics.isEmpty && _jev == null)) {
+      return MultiClassificationResult(
+        topicNames: const [],
+        confidences: const {},
+      );
+    }
+    final boilerplate = <SourceChunk>{};
+    final jevTally = _ClassifierTally();
+    final llmTally = _ClassifierTally();
+    final chunkTopics = List<String>.filled(chunks.length, '');
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+
+    for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
+      if (_cancelled) break;
+      final batchEnd = (i + _parallelBatchSize).clamp(0, chunks.length);
+      final batch = chunks.sublist(i, batchEnd);
+
+      final results = await Future.wait(
+        batch.map(
+          (chunk) => _classifyChunk(
+            chunk: chunk,
+            possibleTopics: possibleTopics,
+            modelId: modelId,
+            boilerplate: boilerplate,
+            l10n: l10n,
+          ),
+        ),
+      );
+
+      for (var j = 0; j < results.length; j++) {
+        final result = results[j];
+        if (result == null) continue;
+        chunkTopics[i + j] = result.answer ?? '';
+        final tally = result.fromJev ? jevTally : llmTally;
+        tally.attempted++;
+        final answer = result.answer;
+        if (answer == null) continue;
+        tally.votes[answer] = (tally.votes[answer] ?? 0) + 1;
+      }
+
+      if (batchEnd < chunks.length) {
+        await Future.delayed(_delayBetweenBatches);
+      }
+    }
+
+    final studyChunks =
+        boilerplate.isEmpty || boilerplate.length == chunks.length
+        ? chunks
+        : chunks.where((c) => !boilerplate.contains(c)).toList();
+
+    final votes = <String, int>{};
+    for (final tally in [jevTally, llmTally]) {
+      for (final entry in tally.votes.entries) {
+        votes[entry.key] = (votes[entry.key] ?? 0) + entry.value;
+      }
+    }
+    final studyChunkTopics = boilerplate.isEmpty || boilerplate.length == chunks.length
+        ? chunkTopics
+        : [
+            for (var idx = 0; idx < chunks.length; idx++)
+              if (!boilerplate.contains(chunks[idx])) chunkTopics[idx],
+          ];
+    if (votes.isEmpty) {
+      return MultiClassificationResult(
+        topicNames: const [],
+        confidences: const {},
+        studyChunks: studyChunks,
+        chunkTopics: studyChunkTopics,
+      );
+    }
+
+    final total = votes.values.reduce((a, b) => a + b);
+    final sorted = votes.entries.toList()
+      ..sort((a, b) {
+        final byValue = b.value.compareTo(a.value);
+        if (byValue != 0) return byValue;
+        return a.key.compareTo(b.key);
+      });
+    final capped = sorted.take(maxTopics).toList();
+    final confidences = <String, double>{
+      for (final e in capped) e.key: e.value / total,
+    };
+    final provenance = [
+      if (capped.any((e) => jevTally.votesFor(e.key) > 0)) classifierJev,
+      if (capped.any((e) => llmTally.votesFor(e.key) > 0)) classifierLlm,
+    ].join('+');
+    return MultiClassificationResult(
+      topicNames: [for (final e in capped) e.key],
+      confidences: confidences,
+      studyChunks: studyChunks,
+      classifier: provenance,
+      chunkTopics: studyChunkTopics,
+    );
+  }
+
   /// One chunk's classifier answer plus which classifier produced it, or
   /// null when cancellation stopped the chunk before any classifier ran.
   /// Carries the [chunk] back so the caller can tell whether it was flagged
@@ -544,10 +651,7 @@ class ChunkedContentProcessor {
         failedChunkCount++;
         return (chunk: chunk, answer: null, fromJev: false);
       }
-      final choice = parseClassifierChoice(
-        _decodeChoiceAnswer(result.data!),
-        criteria,
-      );
+      final choice = parseClassifierResponse(result.data!, criteria);
       if (choice == null) {
         _logger.d(
           'Chunk ${chunk.chunkIndex}: answer was not a valid topic choice; '
@@ -560,22 +664,6 @@ class ChunkedContentProcessor {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
       return (chunk: chunk, answer: null, fromJev: false);
-    }
-  }
-
-  /// Decodes the LLM's choice answer: optional Markdown fences are stripped,
-  /// then the text must be JSON. Prose returns null - an answer is never
-  /// scraped for a topic mention (#3304).
-  Object? _decodeChoiceAnswer(String response) {
-    final cleaned = response
-        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-        .trim();
-    try {
-      return jsonDecode(cleaned);
-    } catch (e) {
-      _logger.w('Classifier answer is not JSON; no vote cast', e);
-      return null;
     }
   }
 
@@ -615,6 +703,13 @@ class ChunkedContentProcessor {
         }
       }
 
+      // #2482: a cancel during the per-chunk loop must stop the run before
+      // the consolidation call; never spend an LLM call after cancellation.
+      if (_cancelled) {
+        _logger.i('Consolidation skipped: processing was cancelled');
+        return Result.failure('Pipeline cancelled');
+      }
+
       if (chunkSummaries.isEmpty) {
         _logger.w('Failed to generate consolidated summary: no chunk summaries produced');
         return Result.failure('No chunk summaries produced');
@@ -629,12 +724,13 @@ class ChunkedContentProcessor {
       );
 
       try {
-        final result = await _llmService.chat(
+        // #2482: consolidation is a normal LLM call and must get the same
+        // transient-failure retry as the per-chunk calls.
+        final result = await _chatWithRetry(
           message: consolidatedPrompt,
           modelId: modelId,
           systemPrompt: l10n.summarizeSystemPrompt,
           feature: _feature,
-          taskType: _feature,
         );
         if (result.isFailure) {
           _logger.w('Summary consolidation failed: ${result.error}');
@@ -945,6 +1041,36 @@ class _ClassifierTally {
   int attempted = 0;
 
   int votesFor(String topic) => votes[topic] ?? 0;
+}
+
+/// Multi-topic classification result: all canonical topic names with chunk
+/// support, sorted by vote share descending, plus per-topic confidences
+/// (vote share in 0.0-1.0). Empty when no chunk produced a match.
+class MultiClassificationResult {
+  final List<String> topicNames;
+  final Map<String, double> confidences;
+
+  /// Per-chunk winning topic titles, indexed by position in [studyChunks]
+  /// (mirrors [ClassificationResult.chunkTopics], #2232) so a mixed
+  /// document's questions can be tagged with their chunk's topic even on
+  /// the multi-topic path (PR #141 reconciliation with master).
+  final List<String> chunkTopics;
+
+  /// Chunks that survived boilerplate screening, when the caller wants the
+  /// same filtered set [ClassificationResult.studyChunks] provides.
+  final List<SourceChunk>? studyChunks;
+
+  /// Classifier(s) that produced the winning votes (see
+  /// [ClassificationResult.classifier]).
+  final String classifier;
+
+  MultiClassificationResult({
+    required this.topicNames,
+    required this.confidences,
+    this.studyChunks,
+    this.classifier = '',
+    this.chunkTopics = const [],
+  });
 }
 
 class ChunkQuestionResult {

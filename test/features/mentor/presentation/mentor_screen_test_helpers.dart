@@ -16,7 +16,10 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider, mentorServiceProvider;
 import 'package:studyking/features/mentor/services/mentor_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier, studentAvailabilityRepositoryProvider;
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -78,6 +81,10 @@ class FakeSettingsRepo extends SettingsRepository {
 class FakePlannerService extends PlannerService {
   final List<Session> lessons;
   FakePlannerService({this.lessons = const []}) : super(planOrchestrator: _FakeAdherenceOrchestrator());
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(const []);
 
   /// Last duration booked through [scheduleLesson], so schedule tests can
   /// assert what the confirmation dialog actually passed on (#3565).
@@ -479,6 +486,7 @@ Widget buildMentorTestApp({
   FakeMasteryGraphService? masteryGraph,
   FakeProgressTracker? progressTracker,
   EngagementNudgeRepository? nudgeRepo,
+  SessionRepository? sessionRepository,
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
@@ -500,6 +508,9 @@ Widget buildMentorTestApp({
       plannerServiceProvider.overrideWithValue(
         plannerService ?? FakePlannerService(),
       ),
+      studentAvailabilityRepositoryProvider.overrideWithValue(
+        _NoAvailabilityRepo(),
+      ),
       if (mentorService != null)
         mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
       if (plannerNotifier != null)
@@ -507,7 +518,9 @@ Widget buildMentorTestApp({
       mentorEngagementNudgeRepoProvider.overrideWithValue(
         nudgeRepo ?? FakeNudgeRepo(),
       ),
-      mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
+      mentorSessionRepositoryProvider.overrideWithValue(
+        sessionRepository ?? FakeSessionRepo(),
+      ),
       masteryGraphServiceProvider.overrideWithValue(
         masteryGraph ?? FakeMasteryGraphService(),
       ),
@@ -670,4 +683,14 @@ Future<void> pumpUntilFound(
     await tester.pump(step);
   }
   expect(finder, findsWidgets, reason: 'never appeared after $maxPumps pumps');
+}
+
+/// A student who has not saved any availability.
+class _NoAvailabilityRepo extends StudentAvailabilityRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(String studentId) async =>
+      Result.success(null);
 }

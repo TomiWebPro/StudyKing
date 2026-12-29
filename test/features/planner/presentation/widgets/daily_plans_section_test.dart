@@ -40,7 +40,6 @@ PersonalLearningPlan _buildLargePlan(int dayCount, String studentId) {
       targetMinutes: 15,
       focus: 'Day ${i + 1}',
       isRestDay: i % 7 == 6,
-      isCompleted: i < dayCount - 7,
     );
   });
 

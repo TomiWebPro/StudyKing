@@ -80,8 +80,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -89,9 +88,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -507,8 +504,176 @@ abstract class AppLocalizations {
   /// Warning when multi-subject daily hours exceed the 24h cap
   ///
   /// In en, this message translates to:
-  /// **'Total daily hours ({totalHours}) exceed the {cap} hour recommendation. Consider reducing study load; the plan will still be generated with the full schedule.'**
+  /// **'Total daily hours ({totalHours}) exceed the {cap} hour limit. Reduce the hours per day to generate a plan.'**
   String planHoursExceedsDailyCap(int totalHours, int cap);
+
+  /// Title of the workload feasibility dialog shown before generating a plan
+  ///
+  /// In en, this message translates to:
+  /// **'Check your plan'**
+  String get planFeasibilityTitle;
+
+  /// Feasibility warning when the plan allows much less time than the syllabus needs
+  ///
+  /// In en, this message translates to:
+  /// **'This goal looks too ambitious: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.'**
+  String planFeasibilityTooAmbitious(int percent, int days, int hours);
+
+  /// Feasibility warning when the plan allows much more time than the syllabus needs
+  ///
+  /// In en, this message translates to:
+  /// **'This goal leaves a lot of spare time: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.'**
+  String planFeasibilityTooLight(int percent, int days, int hours);
+
+  /// Dialog action that returns to the plan form without generating
+  ///
+  /// In en, this message translates to:
+  /// **'Let me adjust'**
+  String get letMeAdjust;
+
+  /// Dialog action that generates the plan despite the feasibility warning
+  ///
+  /// In en, this message translates to:
+  /// **'Generate anyway'**
+  String get generateAnyway;
+
+  /// Label for the advisor's workload estimate in the plan summary
+  ///
+  /// In en, this message translates to:
+  /// **'Workload estimate'**
+  String get advisorWorkloadEstimate;
+
+  /// Label for the advisor's learning pathway suggestion in the plan summary
+  ///
+  /// In en, this message translates to:
+  /// **'Suggested pathway'**
+  String get advisorPathwaySuggestion;
+
+  /// Title of the availability card and editor
+  ///
+  /// In en, this message translates to:
+  /// **'Student availability'**
+  String get studentAvailabilityTitle;
+
+  /// Label for the weekday selector in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Study days'**
+  String get availabilityStudyDays;
+
+  /// Label for the preferred hour window in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Preferred hours'**
+  String get availabilityPreferredHours;
+
+  /// Start-hour dropdown label
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get availabilityStartHour;
+
+  /// End-hour dropdown label
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get availabilityEndHour;
+
+  /// Label for the daily session cap stepper
+  ///
+  /// In en, this message translates to:
+  /// **'Max sessions per day'**
+  String get availabilityMaxSessionsPerDay;
+
+  /// Label for the default session duration stepper
+  ///
+  /// In en, this message translates to:
+  /// **'Default session (min)'**
+  String get availabilitySessionDuration;
+
+  /// Label for the blackout date list
+  ///
+  /// In en, this message translates to:
+  /// **'Blackout dates'**
+  String get availabilityBlackoutDates;
+
+  /// Button that opens a date picker to add a blackout date
+  ///
+  /// In en, this message translates to:
+  /// **'Add date'**
+  String get availabilityAddBlackoutDate;
+
+  /// Button that persists the edited availability
+  ///
+  /// In en, this message translates to:
+  /// **'Save availability'**
+  String get availabilitySave;
+
+  /// Snackbar after a successful availability save
+  ///
+  /// In en, this message translates to:
+  /// **'Availability saved'**
+  String get availabilitySaved;
+
+  /// Snackbar after a failed availability save
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to save availability'**
+  String get availabilitySaveFailed;
+
+  /// Subtitle when the availability read failed
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load availability'**
+  String get availabilityLoadFailed;
+
+  /// Button that opens the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get availabilityEdit;
+
+  /// Empty-state text for missing days or blackout dates
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get availabilityNone;
+
+  /// Validation error for an inverted preferred-hour window
+  ///
+  /// In en, this message translates to:
+  /// **'End hour must be after start hour'**
+  String get availabilityInvalidHours;
+
+  /// One-line availability summary on the card
+  ///
+  /// In en, this message translates to:
+  /// **'{days} · {start}:00–{end}:00 · max {max}/day'**
+  String availabilitySummary(String days, int start, int end, int max);
+
+  /// Booking warning when the chosen time is outside preferred hours
+  ///
+  /// In en, this message translates to:
+  /// **'Outside your availability ({start}:00–{end}:00)'**
+  String availabilityOutsideHours(int start, int end);
+
+  /// Booking warning when the chosen day is unavailable
+  ///
+  /// In en, this message translates to:
+  /// **'This day is not in your study days'**
+  String get availabilityUnavailableDay;
+
+  /// Booking warning when the daily session cap is reached
+  ///
+  /// In en, this message translates to:
+  /// **'You already have {max} session(s) that day'**
+  String availabilityMaxSessionsReached(int max);
+
+  /// Mentor message when a confirmed time violates availability
+  ///
+  /// In en, this message translates to:
+  /// **'That time is outside your availability. Next available slot: {next}.'**
+  String mentorScheduleOutsideAvailability(String next);
 
   /// Pluralized phrase for days
   ///
@@ -1356,6 +1521,66 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to delete your account? This action cannot be undone and will permanently delete all your study data.'**
   String get deleteAccountConfirmation;
 
+  /// Report after a partially failed account deletion; lists what was deleted and what remains retryable
+  ///
+  /// In en, this message translates to:
+  /// **'Partially deleted. Already deleted: {deleted}. Still present: {remaining}. Retry to delete the rest.'**
+  String deleteAccountPurgeIncomplete(String deleted, String remaining);
+
+  /// Report after account deletion failed before any step succeeded
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was deleted. Still present: {remaining}.'**
+  String deleteAccountPurgeFailed(String remaining);
+
+  /// Account deletion purge step label: scheduled notifications
+  ///
+  /// In en, this message translates to:
+  /// **'notifications'**
+  String get purgeStepNotifications;
+
+  /// Account deletion purge step label: study data
+  ///
+  /// In en, this message translates to:
+  /// **'study data'**
+  String get purgeStepStudyData;
+
+  /// Account deletion purge step label: API keys
+  ///
+  /// In en, this message translates to:
+  /// **'API keys'**
+  String get purgeStepApiKeys;
+
+  /// Account deletion purge step label: settings
+  ///
+  /// In en, this message translates to:
+  /// **'settings'**
+  String get purgeStepSettings;
+
+  /// Account deletion purge step label: profile
+  ///
+  /// In en, this message translates to:
+  /// **'profile'**
+  String get purgeStepProfile;
+
+  /// Account deletion purge step label: auto-backup files
+  ///
+  /// In en, this message translates to:
+  /// **'backup files'**
+  String get purgeStepBackupFiles;
+
+  /// Account deletion purge step label: student identity
+  ///
+  /// In en, this message translates to:
+  /// **'student identity'**
+  String get purgeStepStudentIdentity;
+
+  /// Account deletion purge step label: Hive storage key
+  ///
+  /// In en, this message translates to:
+  /// **'storage key'**
+  String get purgeStepStorageKey;
+
   /// Save button label
   ///
   /// In en, this message translates to:
@@ -1505,6 +1730,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Request Timeout'**
   String get requestTimeout;
+
+  /// Warning shown when the stored request timeout cannot be represented by the slider
+  ///
+  /// In en, this message translates to:
+  /// **'The saved timeout is outside the supported {min}-{max} second range. Move the slider to choose a new value.'**
+  String requestTimeoutOutOfRange(int min, int max);
 
   /// Duration in seconds
   ///
@@ -1907,6 +2138,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.'**
   String importRestoredWithMigrationError(String error);
+
+  /// Subtitle of a backup section that cannot be restored on this device (unsupported box or its box is not open)
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported or not available on this device'**
+  String get importSectionUnavailable;
+
+  /// Snackbar shown when every section of the backup is unsupported or its box is not open
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing can be restored from this backup: these sections are unsupported or not available on this device: {boxes}'**
+  String importNoSupportedBoxes(String boxes);
 
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
@@ -3062,6 +3305,18 @@ abstract class AppLocalizations {
   /// **'API keys saved successfully'**
   String get apiKeysSavedSuccessfully;
 
+  /// Error shown when loading models for the Custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the API base URL for the Custom provider before loading models.'**
+  String get modelsBaseUrlRequired;
+
+  /// Error shown when the provider endpoint fails the allowed-endpoint check while loading models
+  ///
+  /// In en, this message translates to:
+  /// **'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.'**
+  String get modelsInsecureEndpoint;
+
   /// Error message when API config save fails
   ///
   /// In en, this message translates to:
@@ -3644,6 +3899,12 @@ abstract class AppLocalizations {
   /// **'Started: {time}'**
   String startedLabel(String time);
 
+  /// Label showing when a queued task was created (it has not started yet)
+  ///
+  /// In en, this message translates to:
+  /// **'Queued at {time}'**
+  String queuedAtLabel(String time);
+
   /// Label showing end time
   ///
   /// In en, this message translates to:
@@ -4033,6 +4294,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Subtitle shown when the source library count fails to load
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load sources'**
+  String get sourcesLoadFailed;
 
   /// Message when sources exist but none match the active filters
   ///
@@ -4873,6 +5140,30 @@ abstract class AppLocalizations {
   /// **'Personal study assistant & planner'**
   String get personalStudyAssistantPlanner;
 
+  /// Mode card subtitle for Practice
+  ///
+  /// In en, this message translates to:
+  /// **'Adaptive question practice'**
+  String get quickGuidePracticeSubtitle;
+
+  /// Mode card subtitle for Lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Guided lessons by topic'**
+  String get quickGuideLessonsSubtitle;
+
+  /// Mode card subtitle for Planner
+  ///
+  /// In en, this message translates to:
+  /// **'Plan and schedule study'**
+  String get quickGuidePlannerSubtitle;
+
+  /// Mode card subtitle for Focus
+  ///
+  /// In en, this message translates to:
+  /// **'Timed focus sessions'**
+  String get quickGuideFocusSubtitle;
+
   /// Heading for mode selection cards
   ///
   /// In en, this message translates to:
@@ -5341,12 +5632,6 @@ abstract class AppLocalizations {
   /// **'No questions match your filters'**
   String get noQuestionsMatchFilters;
 
-  /// No description provided for @voiceListeningFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Failed to start listening'**
-  String get voiceListeningFailed;
-
   /// No description provided for @weakTopicAlerts.
   ///
   /// In en, this message translates to:
@@ -5382,6 +5667,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Notification Preferences'**
   String get notificationPreferences;
+
+  /// Shown in settings when the platform has no notification implementation (Windows, web)
+  ///
+  /// In en, this message translates to:
+  /// **'System notifications are not supported on this platform.'**
+  String get notifPlatformUnsupported;
+
+  /// Shown in settings when notifications can be displayed but not scheduled by the OS (Linux)
+  ///
+  /// In en, this message translates to:
+  /// **'System reminders can\'t be scheduled on this platform; reminders only fire while the app is open.'**
+  String get notifPlatformLimited;
+
+  /// Shown in settings when the user denied the Android notification permission
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission is denied. Allow it in your device settings to receive reminders.'**
+  String get notifPermissionDenied;
 
   /// Daily reminder toggle
   ///
@@ -7966,7 +8269,7 @@ abstract class AppLocalizations {
   /// Error message when an invalid modify_plan action is provided
   ///
   /// In en, this message translates to:
-  /// **'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.'**
+  /// **'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.'**
   String get toolModifyPlanInvalidAction;
 
   /// Generic error message when plan modification fails
@@ -8010,6 +8313,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Daily targets updated successfully.'**
   String get toolModifyPlanTargetsChanged;
+
+  /// Success message when one subject's daily hours are changed
+  ///
+  /// In en, this message translates to:
+  /// **'Daily hours for {subject} updated to {hours}.'**
+  String toolModifyPlanSyllabusTargetChanged(String subject, int hours);
+
+  /// Error message when a subject id does not match any syllabus goal
+  ///
+  /// In en, this message translates to:
+  /// **'No syllabus goal found for subject \"{subjectId}\" in the active plan.'**
+  String toolModifyPlanNoSyllabusGoal(String subjectId);
+
+  /// Error message when a required update_roadmap parameter is missing
+  ///
+  /// In en, this message translates to:
+  /// **'Missing required parameter: {param}.'**
+  String toolUpdateRoadmapMissingParam(String param);
+
+  /// Error message when update_roadmap receives no change
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to change: provide goal and days, or milestoneId and milestoneCompleted.'**
+  String get toolUpdateRoadmapNothingToChange;
+
+  /// Generic error message when roadmap update fails
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update the roadmap. Please try again.'**
+  String get toolUpdateRoadmapError;
+
+  /// Error message when the roadmap does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap not found.'**
+  String get toolUpdateRoadmapNoRoadmap;
+
+  /// Error message when the milestone does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap or milestone not found.'**
+  String get toolUpdateRoadmapNoMilestone;
+
+  /// Success message when a roadmap is updated
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap \"{goal}\" updated.'**
+  String toolUpdateRoadmapUpdated(String goal);
 
   /// Message when the session to reschedule is not found
   ///
@@ -8794,6 +9145,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Flashcards'**
   String get backupBoxFlashcards;
+
+  /// Backup section holding each student's flashcard review schedule
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcard review progress'**
+  String get backupBoxFlashcardReviewStates;
 
   /// Backup box display name for idle background tasks
   ///
@@ -9729,6 +10086,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This source has no extracted text yet, so a study guide cannot be generated.'**
   String get studyGuideNoContent;
+
+  /// Section header for the generated concept map of a source
+  ///
+  /// In en, this message translates to:
+  /// **'Concept Map'**
+  String get conceptMapSection;
+
+  /// Placeholder when a source has no generated concept map
+  ///
+  /// In en, this message translates to:
+  /// **'No concept map yet.'**
+  String get noConceptMapYet;
+
+  /// Button that generates a concept map from the source
+  ///
+  /// In en, this message translates to:
+  /// **'Generate concept map'**
+  String get generateConceptMap;
+
+  /// Button that replaces the concept map with a freshly generated one
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate concept map'**
+  String get regenerateConceptMap;
+
+  /// Progress label while the LLM builds a concept map
+  ///
+  /// In en, this message translates to:
+  /// **'Generating concept map…'**
+  String get conceptMapGenerating;
+
+  /// Confirmation when a concept map was generated and saved
+  ///
+  /// In en, this message translates to:
+  /// **'Concept map ready'**
+  String get conceptMapReady;
+
+  /// Error when concept map generation fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not generate a concept map. Please try again.'**
+  String get conceptMapGenerationFailed;
+
+  /// Guard message when a source has no text to build a concept map from
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no extracted text yet, so a concept map cannot be generated.'**
+  String get conceptMapNoContent;
 
   /// Section header for extracted text
   ///
@@ -10755,6 +11160,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.'**
   String get timerOnlyDescription;
+
+  /// Title of the dialog offering to re-adopt a focus session that was still running after an app restart
+  ///
+  /// In en, this message translates to:
+  /// **'Resume focus session?'**
+  String get resumeFocusSessionTitle;
+
+  /// Body of the restore dialog; dismissing finalizes the session with its studied time credited
+  ///
+  /// In en, this message translates to:
+  /// **'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.'**
+  String get resumeFocusSessionBody;
+
+  /// Action that closes a restored running session once, crediting the studied time
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss and keep time'**
+  String get dismissSessionKeepTime;
 
   /// Checkbox label to generate AI lesson from uploaded content
   ///
@@ -12506,6 +12929,12 @@ abstract class AppLocalizations {
   /// **'{cost} · {remaining} tokens remaining'**
   String prepBudgetBarDetail(String cost, String remaining);
 
+  /// Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your preparation budget: {error}'**
+  String prepBudgetLoadError(String error);
+
   /// Warning shown when a preparation budget category has reached or exceeded its token cap
   ///
   /// In en, this message translates to:
@@ -12547,6 +12976,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Paused — this category\'s preparation budget is used up'**
   String get prepDeferredBudget;
+
+  /// Reason shown for a prep job deferred at the tool's request without a more specific gate
+  ///
+  /// In en, this message translates to:
+  /// **'Paused — the preparation tool asked to wait'**
+  String get prepDeferredToolRequested;
 
   /// Button that asks the prep queue to run a deferred job immediately
   ///
@@ -12649,6 +13084,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
   String get bulkQueuePersistenceWarning;
+
+  /// Button that removes completed, failed and cancelled bulk ingestion jobs from the queue
+  ///
+  /// In en, this message translates to:
+  /// **'Clear finished'**
+  String get clearFinishedJobs;
 
   /// Tooltip for the remove-file icon in the multi-file list
   ///
@@ -12866,6 +13307,72 @@ abstract class AppLocalizations {
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
 
+  /// Data-layer failure: a Hive/local storage operation failed
+  ///
+  /// In en, this message translates to:
+  /// **'Local storage is unavailable. Please restart the app.'**
+  String get dataFailureStorage;
+
+  /// Data-layer failure: stored data could not be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'The saved data is invalid or could not be read.'**
+  String get dataFailureInvalidData;
+
+  /// Data-layer failure: a file could not be read
+  ///
+  /// In en, this message translates to:
+  /// **'The file could not be read.'**
+  String get dataFailureFileUnreadable;
+
+  /// Data-layer failure: the document is invalid or unsupported
+  ///
+  /// In en, this message translates to:
+  /// **'The file format is not supported.'**
+  String get dataFailureInvalidFile;
+
+  /// Data-layer failure: extraction produced no text
+  ///
+  /// In en, this message translates to:
+  /// **'No text could be extracted.'**
+  String get dataFailureNoText;
+
+  /// Data-layer failure: an LLM/OCR engine is not configured or unavailable
+  ///
+  /// In en, this message translates to:
+  /// **'A required service is unavailable. Try again.'**
+  String get dataFailureServiceUnavailable;
+
+  /// Data-layer failure: an LLM/OCR engine failed
+  ///
+  /// In en, this message translates to:
+  /// **'The operation failed. Try again.'**
+  String get dataFailureServiceFailed;
+
+  /// Data-layer failure: the per-student daily nudge cap was reached
+  ///
+  /// In en, this message translates to:
+  /// **'Daily limit of {cap} nudges reached.'**
+  String dataFailureNudgeCap(int cap);
+
+  /// Data-layer failure: the backup payload is malformed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file is invalid.'**
+  String get dataFailureBackupInvalid;
+
+  /// Data-layer failure: applying a restore failed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup could not be restored.'**
+  String get dataFailureBackupFailed;
+
+  /// Data-layer failure: unexpected exception
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong.'**
+  String get dataFailureUnknown;
+
   /// Validation message shown when a question is saved with an empty stem
   ///
   /// In en, this message translates to:
@@ -13027,6 +13534,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Move down'**
   String get moveTopicDown;
+
+  /// Snackbar shown at startup when an interrupted backup restore could not be rolled forward or its session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.'**
+  String get restoreRecoveryIncomplete;
 
   /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
   ///
@@ -13201,6 +13714,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Conversation history trimmed. Older messages are no longer visible to the AI.'**
   String get conversationHistoryTrimmed;
+
+  /// Snackbar shown when voice recognition fails to start
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start listening. Please try again.'**
+  String get voiceStartFailed;
+
+  /// LLM setup error: no API key configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key is empty'**
+  String get llmApiKeyEmpty;
+
+  /// LLM setup error: no model chosen
+  ///
+  /// In en, this message translates to:
+  /// **'No model selected. Please go to Settings and select an AI model.'**
+  String get llmNoModelSelected;
+
+  /// LLM HTTP 401 error
+  ///
+  /// In en, this message translates to:
+  /// **'API key is invalid or expired. Update in Settings.'**
+  String get llmApiKeyInvalid;
+
+  /// LLM HTTP 403 error
+  ///
+  /// In en, this message translates to:
+  /// **'Access forbidden. Check your API key permissions.'**
+  String get llmAccessForbidden;
+
+  /// LLM HTTP 404 error
+  ///
+  /// In en, this message translates to:
+  /// **'Model not found. Check model name in Settings.'**
+  String get llmModelNotFound;
+
+  /// LLM HTTP 429 error
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Wait and try again.'**
+  String get llmTooManyRequests;
+
+  /// LLM provider 5xx error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} server error (HTTP {code}). Try again later or switch providers.'**
+  String llmServerError(String provider, String code);
+
+  /// Generic LLM provider HTTP error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} API Error (HTTP {code})'**
+  String llmApiError(String provider, String code);
+
+  /// Client-side token bucket limit exceeded
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.'**
+  String get llmRateLimitExceeded;
+
+  /// Model listing error for a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL required for custom provider'**
+  String get llmBaseUrlRequired;
+
+  /// File size in bytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} B'**
+  String fileSizeBytes(String value);
+
+  /// File size in kilobytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} KB'**
+  String fileSizeKilobytes(String value);
+
+  /// File size in megabytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} MB'**
+  String fileSizeMegabytes(String value);
+
+  /// Inline practice completion score
+  ///
+  /// In en, this message translates to:
+  /// **'{correct} / {total} correct'**
+  String practiceScoreSummary(String correct, String total);
+
+  /// Per-topic accuracy line in the inline practice summary
+  ///
+  /// In en, this message translates to:
+  /// **'{correct}/{total} ({percent})'**
+  String practiceTopicAccuracy(String correct, String total, String percent);
+
+  /// Inline practice progress header
+  ///
+  /// In en, this message translates to:
+  /// **'{current} / {total}'**
+  String inlinePracticeProgress(String current, String total);
+
+  /// Running count of correct answers in inline practice
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 Correct} other{{count} Correct}}'**
+  String practiceCorrectCount(int count);
+
+  /// Restore error: the backup file does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Backup file not found'**
+  String get backupNotFound;
+
+  /// Restore error: the backup file cannot be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file has an invalid format'**
+  String get invalidBackupFormat;
+
+  /// Restore error: an encrypted backup needs a password
+  ///
+  /// In en, this message translates to:
+  /// **'This backup is protected. Enter its password.'**
+  String get backupPasswordRequired;
+
+  /// Restore error: the backup password is wrong
+  ///
+  /// In en, this message translates to:
+  /// **'Could not decrypt the backup. Check the password.'**
+  String get backupDecryptionFailed;
+
+  /// Restore error: backup schema is newer than the app
+  ///
+  /// In en, this message translates to:
+  /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
+  String get backupFromNewerSchema;
 }
 
 class _AppLocalizationsDelegate

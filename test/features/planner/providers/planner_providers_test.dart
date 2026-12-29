@@ -415,9 +415,14 @@ class _FakePendingActionRepo extends PendingActionRepository {
   @override
   Future<Result<void>> markRejected(String id) async {
     final action = _actions[id];
-    if (action != null) {
-      _actions[id] = action.copyWith(status: 'rejected');
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
     }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'rejected');
     return Result.success(null);
   }
 }
@@ -909,6 +914,7 @@ void main() {
       expect(copied.successMessage, 'ok');
       expect(copied.activeTab, 3);
     });
+
 
     test('an unrelated copyWith preserves error and successMessage (#2052)',
         () {
@@ -2065,6 +2071,35 @@ void main() {
         expect(notifier.currentState.isGenerating, false);
         expect(notifier.currentState.error, l10n.somethingWentWrong);
       });
+
+      test('clears the adherence deviation after a successful regeneration',
+          () async {
+        planOrchestrator.setDeviation(const AdherenceDeviation(
+          requiresRegeneration: true,
+          message: 'old prompt',
+        ));
+        await notifier.checkAdherence();
+        expect(notifier.currentState.adherenceDeviation, isNotNull);
+
+        planOrchestrator.setRegeneratedPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+
+        await notifier.regenerateFromAdherence(l10n);
+
+        expect(notifier.currentState.adherenceDeviation, isNull);
+      });
     });
 
     group('loadExistingPlan', () {
@@ -2088,6 +2123,67 @@ void main() {
 
         expect(notifier.currentState.plan, isNotNull);
         expect(notifier.currentState.plan!.studentId, 'test-student');
+      });
+
+      test('derives completed days from adherence records (#566)', () async {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final yesterday = DateTime(now.year, now.month, now.day - 1);
+        DailyPlan day(DateTime date, int number) => DailyPlan(
+          date: date,
+          dayNumber: number,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: 10,
+          targetMinutes: 30,
+        );
+        final planRepo = _FakePlanRepository()
+          ..setPlan(
+            PersonalLearningPlan(
+              studentId: 'test-student',
+              generatedAt: now,
+              dailyPlans: [day(today, 1), day(yesterday, 2)],
+              summary: PlanSummary(
+                totalQuestions: 20,
+                totalMinutes: 60,
+                newTopics: 0,
+                reviewTopics: 2,
+                estimatedCoverage: 0.0,
+                focusAreas: const [],
+              ),
+              recommendations: const [],
+            ),
+          );
+        final adherenceRepo = _FakeAdherenceRepo()
+          ..addRecord(
+            PlanAdherenceModel(
+              id: 'ad-1',
+              studentId: 'test-student',
+              date: today,
+              adherenceScore: 0.75,
+            ),
+          )
+          ..addRecord(
+            PlanAdherenceModel(
+              id: 'ad-2',
+              studentId: 'test-student',
+              date: yesterday,
+              adherenceScore: 0.2,
+            ),
+          );
+        final derivedNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+
+        await derivedNotifier.loadExistingPlan();
+
+        expect(derivedNotifier.currentState.completedDays, {today});
+
+        planRepo.setPlan(null);
+        await derivedNotifier.loadExistingPlan();
+
+        expect(derivedNotifier.currentState.completedDays, isEmpty);
       });
 
       test('does not update state when no plan exists', () async {
@@ -2148,9 +2244,10 @@ void main() {
 
         await dayNotifier.loadExistingPlan();
 
-        final days = dayNotifier.currentState.plan!.dailyPlans;
-        expect(days[0].isCompleted, isFalse);
-        expect(days[1].isCompleted, isTrue);
+        // Completion lives in the derived lookup now, not on the day (#566).
+        final completed = dayNotifier.currentState.completedDays;
+        expect(completed.contains(DateTime(2026, 3, 1)), isFalse);
+        expect(completed.contains(DateTime(2026, 3, 2)), isTrue);
       });
 
       test('clears the stale plan when no plan exists anymore (#2052)', () async {
@@ -2280,17 +2377,15 @@ void main() {
 
         await localNotifier.loadExistingPlan();
         expect(localNotifier.currentState.error, isNull);
-        expect(
-          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
-          isTrue,
+        expect(localNotifier.currentState.completedDays, isNotEmpty,
         );
 
         adherenceRepo.setReturnFailureOnGetByStudent();
         await localNotifier.loadExistingPlan();
 
         expect(
-          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
-          isTrue,
+          localNotifier.currentState.completedDays,
+          isNotEmpty,
           reason: 'a failed adherence read must not wipe completion marks',
         );
         expect(localNotifier.currentState.error, 'failedToLoadPlan');
@@ -2337,9 +2432,9 @@ void main() {
         await localNotifier.loadExistingPlan();
 
         expect(localNotifier.currentState.error, isNull);
-        final days = localNotifier.currentState.plan!.dailyPlans;
-        expect(days[0].isCompleted, isTrue);
-        expect(days[1].isCompleted, isFalse,
+        final completed = localNotifier.currentState.completedDays;
+        expect(completed, contains(today));
+        expect(completed, isNot(contains(tomorrow)),
             reason: 'a successful empty read for a day is not an error');
       });
     });
@@ -2642,6 +2737,7 @@ void main() {
         await notifier.checkAdherence();
 
         expect(notifier.currentState.adherenceDeviation, isNull);
+        expect(notifier.currentState.error, 'failedToCheckAdherence');
       });
 
       test('clears a previous deviation when the adherence read throws',
@@ -2659,6 +2755,7 @@ void main() {
         await notifier.checkAdherence();
 
         expect(notifier.currentState.adherenceDeviation, isNull);
+        expect(notifier.currentState.error, 'failedToCheckAdherence');
       });
     });
 
@@ -3005,6 +3102,20 @@ void main() {
         expect(notifier.currentState.error, 'Failed to redistribute workload');
         expect(notifier.currentState.successMessage, isNull);
       });
+
+      test('clears the adherence deviation after a successful redistribution',
+          () async {
+        planOrchestrator.setDeviation(const AdherenceDeviation(
+          requiresRegeneration: true,
+          message: 'old prompt',
+        ));
+        await notifier.checkAdherence();
+        expect(notifier.currentState.adherenceDeviation, isNotNull);
+
+        await notifier.redistributeWorkload(30, l10n);
+
+        expect(notifier.currentState.adherenceDeviation, isNull);
+      });
     });
 
     group('computeMissedMinutes (#2132)', () {
@@ -3202,16 +3313,15 @@ void main() {
       });
 
       test(
-          'skips a completed day without a record but keeps recorded '
+          'counts a recordless past day as fully missed and keeps recorded '
           'shortfalls', () async {
-        // #2132: isCompleted is derived from adherenceScore >= 0.5 on load, so
-        // it only adds information for recordless days (a flag carried by
-        // _mergeDailyPlanState). Such a day was marked done and is not
-        // missed; a completed day WITH a record keeps its real shortfall.
+        // #2132 + #566: completion is derived from adherence records, so a
+        // recordless day cannot be "completed" - it counts as fully missed,
+        // and a recorded day keeps its real measured shortfall.
         final adherenceRepo = _FakeAdherenceRepo();
         final now = DateTime(2026, 5, 10, 22, 45);
         final today = DateTime(now.year, now.month, now.day);
-        DailyPlan row(int offset, {required bool isCompleted}) => DailyPlan(
+        DailyPlan row(int offset) => DailyPlan(
               date: DateTime(today.year, today.month, today.day + offset),
               dayNumber: offset + 3,
               priorityTopics: const [],
@@ -3219,14 +3329,13 @@ void main() {
               stretchGoalQuestionIds: const [],
               targetQuestions: 10,
               targetMinutes: 60,
-              isCompleted: isCompleted,
             );
         final plan = PersonalLearningPlan(
           studentId: 'test-student',
           generatedAt: now,
           dailyPlans: [
-            row(-2, isCompleted: true), // completed, no record -> not missed
-            row(-1, isCompleted: true), // completed but only 10 of 60 done
+            row(-2), // no record -> fully missed (60)
+            row(-1), // recorded: only 10 of 60 done -> 50 missed
           ],
           summary: PlanSummary(
             totalQuestions: 20,
@@ -3270,7 +3379,7 @@ void main() {
         final result = await containerNotifier.computeMissedMinutes();
 
         expect(result.isSuccess, isTrue);
-        expect(result.data, 50); // (60 - 10) for the recorded day only
+        expect(result.data, 110); // 60 (recordless) + (60 - 10) recorded
       });
     });
 
@@ -3297,7 +3406,6 @@ void main() {
         required int daysAgo,
         required int targetMinutes,
         bool isRestDay = false,
-        bool isCompleted = false,
       }) {
         final now = DateTime.now();
         return DailyPlan(
@@ -3310,7 +3418,6 @@ void main() {
           targetMinutes: targetMinutes,
           focus: 'Study',
           isRestDay: isRestDay,
-          isCompleted: isCompleted,
         );
       }
 
@@ -3337,12 +3444,16 @@ void main() {
 
       test('ignores completed and future days when summing missed minutes',
           () async {
+        final completedDate = DateTime(
+            DateTime.now().year, DateTime.now().month, DateTime.now().day - 2);
         notifier.currentState = notifier.currentState.copyWith(
           plan: planWithDailyPlans([
-            dayAt(daysAgo: 2, targetMinutes: 60, isCompleted: true),
+            dayAt(daysAgo: 2, targetMinutes: 60),
             dayAt(daysAgo: 1, targetMinutes: 30),
             dayAt(daysAgo: -1, targetMinutes: 60),
           ]),
+          // Completed via the derived lookup, not a flag on the day (#566).
+          completedDays: {completedDate},
         );
 
         await notifier.catchUpWithStrategy('redistribute:5', 2, l10n);

@@ -256,4 +256,59 @@ void main() {
       expect(find.textContaining('2 revisión'), findsOneWidget);
     });
   });
+
+  group('PlanSummaryCard advisor output', () {
+    PlanSummary summary() => PlanSummary(
+          totalQuestions: 10,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        );
+
+    testWidgets('shows workload and pathway when advisor output is present',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PlanSummaryCard(
+          summary: summary(),
+          advisorAnalysis: const {
+            'workloadEstimate': 'Moderate — 45-60 min/day',
+            'pathwaySuggestion': 'Start with foundations',
+          },
+        ),
+      ));
+
+      expect(find.textContaining('Workload estimate'), findsOneWidget);
+      expect(find.textContaining('Moderate — 45-60 min/day'), findsOneWidget);
+      expect(find.textContaining('Suggested pathway'), findsOneWidget);
+      expect(find.textContaining('Start with foundations'), findsOneWidget);
+    });
+
+    testWidgets('shows nothing extra when advisor output is absent',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PlanSummaryCard(summary: summary()),
+      ));
+
+      expect(find.textContaining('Workload estimate'), findsNothing);
+      expect(find.textContaining('Suggested pathway'), findsNothing);
+    });
+
+    testWidgets('skips blank advisor fields', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PlanSummaryCard(
+          summary: summary(),
+          advisorAnalysis: const {
+            'workloadEstimate': '   ',
+            'pathwaySuggestion': 'Review weekly',
+          },
+        ),
+      ));
+
+      expect(find.textContaining('Workload estimate'), findsNothing);
+      expect(find.textContaining('Suggested pathway'), findsOneWidget);
+    });
+
+  });
 }

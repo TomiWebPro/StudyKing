@@ -3,6 +3,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 
@@ -113,9 +114,11 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
-      expect(result.error, contains('Box get error'),
+      expect(result.failure?.code, DataFailureCode.storageGet,
+          reason: 'the failed read must stay a storage failure');
+      expect(result.failure?.technicalDetail, contains('Box get error'),
           reason: 'the original read error must be propagated');
-      expect(result.error, isNot(contains('Question_not_found')));
+      expect(result.failure?.technicalDetail, isNot(contains('Question_not_found')));
     });
 
     test('create',

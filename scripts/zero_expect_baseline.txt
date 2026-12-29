@@ -1,0 +1,51 @@
+# Known zero-expect test blocks (issue #1462).
+# Format: <test file path>::<test label>. Burn this list down.
+test/core/data/hive_schema_test.dart::validateHiveTypeIds is idempotent
+test/core/data/hive_type_ids_test.dart::all type IDs are non-negative
+test/core/data/hive_type_ids_test.dart::can be called repeatedly without side effects
+test/core/data/repositories/engagement_nudge_repository_test.dart::does nothing for non-existent nudge
+test/core/data/repositories/topic_repository_test.dart::delete from empty storage does not throw
+test/core/data/repositories/topic_repository_test.dart::delete non-existent does not throw
+test/core/data/repository_test.dart::delete is idempotent
+test/core/services/voice_service_test.dart::multiple dispose calls do not throw
+test/core/utils/logger_test.dart::log methods do not throw
+test/core/utils/logger_test.dart::log methods do not throw when verbose
+test/core/widgets/n77/n77_body_test.dart::test( colors.getUint8(i), colors.getUint8(i
+test/features/dashboard/data/repositories/badge_repository_test.dart::does nothing for non-existent id
+test/features/ingestion/data/repositories/source_repository_test.dart::delete on missing key does not throw
+test/features/ingestion/data/repositories/source_repository_test.dart::does nothing for non-existent
+test/features/llm_tasks/presentation/llm_task_manager_screen_test.dart::no crash when task changes after widget removed from tree
+test/features/llm_tasks/services/llm_task_service_test.dart::listeners can be added and removed
+test/features/mentor/presentation/mentor_screen_golden_test.dart::mentor retry colors in $label at ${size.width}px
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN collapsed
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN expanded
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow ES collapsed
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow ES expanded
+test/features/planner/data/repositories/roadmap_repository_test.dart::does nothing for non-existent
+test/features/practice/data/repositories/mastery_graph_repository_test.dart::test( masteryBox: masteryBox, questionMaster
+test/features/practice/services/exam_session_service_test.dart::ExamSessionService.dispose is safe to call once
+test/features/practice/services/practice_session_service_test.dart::dispose with active timer and no timer is safe
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::create
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::delete
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::get
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getAll
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubject
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubjectAndTopic
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubjectAndType
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByTopic
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByType
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByVariantGroupId
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getQuestionsWithMarkschemes
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::linkVariant
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::setValidationStatus
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::updateMarkscheme
+test/features/subjects/data/repositories/subject_repository_test.dart::delete from empty box does not throw
+test/features/subjects/data/repositories/subject_repository_test.dart::delete with empty string id is safe
+test/features/teaching/data/repositories/conversation_repository_test.dart::init can be called multiple times without error
+test/features/teaching/presentation/widgets/voice_bar_test.dart::stream subscription lifecycle - emit after dispose is safe
+test/helpers/visual_goldens_test.dart::a missing baseline is skipped (untracked golden fixtures)
+test/integration/agentic_e2e/prompt_regression_test.dart::matches golden transcript v1
+test/l10n/app_localizations_coverage_test.dart::every app_en.arb key has a corresponding app_es.arb key
+test/l10n/app_localizations_coverage_test.dart::every app_es.arb key has a corresponding app_en.arb key
+test/l10n/app_localizations_final_coverage_widget_test.dart::all supported locales render without error
+test/l10n/app_localizations_widget_test.dart::localizations work in MaterialApp context

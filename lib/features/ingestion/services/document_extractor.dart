@@ -9,6 +9,7 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -197,8 +198,25 @@ class DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     return Result.capture(() async {
+      // #3496: `file://` content is only opened when the app itself got that
+      // exact path from the file picker. Pasted text and restored sources can
+      // carry arbitrary paths (`file:///home/<user>/.ssh/id_rsa`), so anything
+      // not matching the picker path is rejected before any file is touched.
+      if (firstUntrustedLocalFileUri([rawContent, sourceUrl], pickedFilePath) !=
+          null) {
+        _logger.w(
+          'Refusing to open a local file reference that did not come from '
+          'the file picker',
+        );
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_uri_untrusted',
+          errorMessage: untrustedLocalFileUriMessage,
+        );
+      }
       late ExtractionResult result;
       switch (sourceType) {
         case SourceType.pdf:
@@ -233,7 +251,7 @@ class DocumentExtractor {
           result = _extractWebPage(rawContent, sourceUrl);
           break;
         case SourceType.image:
-          result = await _extractImage(rawContent);
+          result = await _extractImage(rawContent, pickedFilePath);
           break;
         case SourceType.video:
           result = await _extractVideo(rawContent, sourceUrl);
@@ -1398,10 +1416,14 @@ class DocumentExtractor {
     return ExtractionResult(text: rawContent, extractionMethod: 'web_direct');
   }
 
-  Future<ExtractionResult> _extractImage(String rawContent) async {
+  Future<ExtractionResult> _extractImage(
+    String rawContent,
+    String? pickedFilePath,
+  ) async {
     final ocrResult = await _ocrExtractor.extractText(
       rawContent: rawContent,
       sourceUrl: null,
+      pickedFilePath: pickedFilePath,
     );
 
     if (ocrResult.text.isNotEmpty) {
@@ -1701,21 +1723,12 @@ class DocumentExtractor {
         return match.group(1)?.trim();
       }
     }
-    final chapterHeading = _detectChapterHeading(text);
-    if (chapterHeading != null) {
-      return chapterHeading;
-    }
-    final lines = text.split('\n');
-    for (final line in lines) {
-      final trimmed = line.trim();
-      if (trimmed.isNotEmpty &&
-          trimmed.length < 100 &&
-          !trimmed.endsWith('.') &&
-          trimmed == trimmed.toUpperCase()) {
-        return trimmed;
-      }
-    }
-    return null;
+    // #2592: no case-based fallback. `trimmed == trimmed.toUpperCase()` is
+    // always true for uncased scripts (CJK, Arabic, ...), so it labelled
+    // every short line a heading. Headings now come from document
+    // structure (Markdown/HTML/ODT/DOCX markers) or the explicit
+    // chapter/numbered patterns below; anything else returns null.
+    return _detectChapterHeading(text);
   }
 
   /// Detects textbook-style chapter/section/numbered headings on any line
@@ -2029,7 +2042,16 @@ class DocumentExtractor {
           if (tableText.isNotEmpty) blocks.add(tableText.trim());
         } else if (_terminalBlockTags.contains(tag)) {
           flush();
-          addText(node.text);
+          // Keep the document's own heading structure (#2592): HTML h1-h6
+          // become Markdown headings so the chunker can derive headings
+          // from structure instead of guessing from casing.
+          final level = _htmlHeadingLevel(tag);
+          if (level != null) {
+            final t = node.text.trim();
+            if (t.isNotEmpty) blocks.add('${'#' * level} $t');
+          } else {
+            addText(node.text);
+          }
         } else if (tag == 'br') {
           flush();
         } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
@@ -2081,6 +2103,14 @@ class DocumentExtractor {
       writeRow(row);
     }
     return buffer.toString();
+  }
+
+  /// Returns 1-6 for an HTML `h1`-`h6` tag, or null for any other tag.
+  static int? _htmlHeadingLevel(String tag) {
+    if (tag.length != 2 || tag[0] != 'h') return null;
+    final level = int.tryParse(tag[1]);
+    if (level == null || level < 1 || level > 6) return null;
+    return level;
   }
 
   /// Extracts page metadata (title, description, author, publish date, site
@@ -2424,6 +2454,16 @@ class DocumentExtractor {
     return parts.join(separator);
   }
 
+  /// Returns 1-6 when [paragraph] carries a Word `Heading N` style, else null.
+  static int? _docxHeadingLevel(XmlElement paragraph) {
+    final style = paragraph.findAllElements('w:pStyle').firstOrNull;
+    final value = style?.getAttribute('w:val')?.trim() ?? '';
+    if (value.isEmpty) return null;
+    final match = RegExp(r'^heading\s*([1-6])$', caseSensitive: false)
+        .firstMatch(value);
+    return match == null ? null : int.parse(match.group(1)!);
+  }
+
   void _extractDocxParagraph(
     Archive archive,
     XmlElement paragraph,
@@ -2443,6 +2483,13 @@ class DocumentExtractor {
         .where((ref) => !_isInUnselectedDocxBranch(ref))
         .toList();
 
+    // Preserve the document's heading structure (#2592): a Word
+    // "Heading N" paragraph style becomes a Markdown heading instead of a
+    // bare line the chunker would have to guess about.
+    final headingLevel = _docxHeadingLevel(paragraph);
+    if (headingLevel != null) {
+      buffer.write('${'#' * headingLevel} ');
+    }
     buffer.write(_docxParagraphText(paragraph));
 
     for (final ref in footnoteRefs) {

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
@@ -102,6 +103,9 @@ void main() {
         updatedAt: now,
         mastery: 0.75,
         srDataJson: '{"r":2,"ef":2.5}',
+        reviewStatesByStudent: {
+          'student-a': '{"studentId":"student-a","mastery":1.0}',
+        },
       );
 
       final json = card.toJson();
@@ -114,6 +118,124 @@ void main() {
       expect(restored.mastery, card.mastery);
       expect(restored.srDataJson, card.srDataJson);
       expect(restored.createdAt, card.createdAt);
+      expect(restored.reviewStatesByStudent, card.reviewStatesByStudent);
+    });
+
+    test('legacy review fields are a migration source that can be retired',
+        () {
+      final now = DateTime(2026, 7, 23);
+      final legacy = Flashcard(
+        id: 'fc_1',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        front: 'Q1',
+        back: 'A1',
+        createdAt: now,
+        updatedAt: now,
+        nextReview: DateTime(2026, 8, 1),
+        mastery: 0.5,
+        srDataJson: '{"r":2}',
+        reviewStatesByStudent: {'student-a': '{"mastery":0.5}'},
+      );
+
+      expect(legacy.hasLegacyReviewState, isTrue);
+      final cleared = legacy.withoutLegacyReviewState();
+      expect(cleared.hasLegacyReviewState, isFalse);
+      expect(cleared.nextReview, isNull);
+      expect(cleared.mastery, 0.0);
+      expect(cleared.srDataJson, isNull);
+      expect(cleared.reviewStatesByStudent, isEmpty);
+      expect(cleared.front, legacy.front);
+    });
+  });
+
+  group('FlashcardReviewState', () {
+    test('fromJson uses the storage-key ids, never the embedded ones', () {
+      final state = FlashcardReviewState.fromJson(
+        '{"studentId":"someone-else","cardId":"other-card",'
+        '"nextReview":"2099-01-01T00:00:00.000Z","mastery":0.4,'
+        '"updatedAt":"2026-07-23T00:00:00.000Z"}',
+        studentId: 'student-a',
+        cardId: 'fc_1',
+        fallbackUpdatedAt: DateTime(2026, 7, 23),
+      );
+
+      expect(state.studentId, 'student-a');
+      expect(state.cardId, 'fc_1');
+      expect(state.nextReview, DateTime.utc(2099));
+      expect(state.mastery, 0.4);
+    });
+
+    test('the storage key is unambiguous and re-keyable on restore', () {
+      final key = FlashcardReviewState.keyFor('student:a', 'card');
+      expect(key, '9:student:a:card');
+      expect(FlashcardReviewState.keyFor('student', ':a:card'), isNot(key));
+      expect(
+        FlashcardReviewState.remapStudentId(
+          key,
+          previousId: 'student:a',
+          currentId: 'student-b',
+        ),
+        FlashcardReviewState.keyFor('student-b', 'card'),
+      );
+      expect(
+        FlashcardReviewState.remapStudentId(
+          key,
+          previousId: 'other',
+          currentId: 'student-b',
+        ),
+        key,
+      );
+    });
+
+    test('fromJson falls back for fields added by later versions', () {
+      final state = FlashcardReviewState.fromJson(
+        '{"mastery":0.4}',
+        studentId: 'student-a',
+        cardId: 'fc_1',
+        fallbackUpdatedAt: DateTime(2026, 7, 23),
+      );
+
+      expect(state.studentId, 'student-a');
+      expect(state.cardId, 'fc_1');
+      expect(state.nextReview, isNull);
+      expect(state.mastery, 0.4);
+      expect(state.updatedAt, DateTime(2026, 7, 23));
+    });
+
+    test('defaults to manual / pending and round-trips the AI markers', () {
+      final now = DateTime(2026, 7, 23);
+      final manual = Flashcard(
+        id: 'fc_1',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        front: 'Q1',
+        back: 'A1',
+        createdAt: now,
+        updatedAt: now,
+      );
+      expect(manual.generatedBy, GeneratedBy.manual);
+      expect(manual.validationStatus, ValidationStatus.pending);
+
+      final generated = manual.copyWith(
+        generatedBy: GeneratedBy.ai,
+        validationStatus: ValidationStatus.approved,
+      );
+      final restored = Flashcard.fromJson(generated.toJson());
+      expect(restored.generatedBy, GeneratedBy.ai);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
+    test('fromJson of a legacy record defaults to manual / pending', () {
+      final restored = Flashcard.fromJson({
+        'id': 'fc_legacy',
+        'createdAt': DateTime(2026, 7, 23).toIso8601String(),
+        'updatedAt': DateTime(2026, 7, 23).toIso8601String(),
+      });
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 

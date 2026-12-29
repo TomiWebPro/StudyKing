@@ -1,15 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
+import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 
 void main() {
+  // First: setUpAll registers the observing badge adapter; HiveInitializer's
+  // later adapter registration skips already-registered typeIds.
+  group('startup storage contract', _storageContractTests);
   test(
     'migrates plaintext data and protects the original on key mismatch',
     () async {
@@ -367,6 +373,49 @@ void main() {
         expect(quarantine.containsKey('7'), isFalse);
       });
     });
+    test(
+      'a concurrent box() call during the plaintext upgrade shares the '
+      'encrypted handle (#1404)',
+      () async {
+        await withTempHive((dir) async {
+          final legacy = await Hive.openBox<dynamic>('settings');
+          await legacy.putAll({
+            for (var i = 0; i < 300; i++) 'key$i': 'value$i',
+          });
+          await legacy.close();
+
+          final first = HiveInitializer.box<dynamic>('settings');
+          // Wait until the upgrade has both the legacy plaintext box (open
+          // under the canonical name) and its staging box open: the exact
+          // window where the raw-open fast path used to hand out the
+          // plaintext handle.
+          final deadline = DateTime.now().add(const Duration(seconds: 10));
+          while (!(Hive.isBoxOpen('settings') &&
+              Hive.isBoxOpen('settings_sk_staging'))) {
+            if (DateTime.now().isAfter(deadline)) {
+              fail('the plaintext -> encrypted upgrade did not start');
+            }
+            await Future<void>.delayed(Duration.zero);
+          }
+
+          final second = await HiveInitializer.box<dynamic>('settings');
+          final firstBox = await first;
+
+          expect(
+            identical(firstBox, second),
+            isTrue,
+            reason: 'both callers must share the in-flight encrypted open',
+          );
+          // A write through the concurrent handle must survive the upgrade.
+          await second.put('race', 'survives');
+          await HiveInitializer.closeAll();
+
+          final reopened = await HiveInitializer.box<dynamic>('settings');
+          expect(reopened.get('race'), 'survives');
+          expect(reopened.get('key0'), 'value0');
+        });
+      },
+    );
 
     test(
       'a truncated box file is recovered on retry instead of staying '
@@ -470,10 +519,145 @@ void main() {
         expect(
           kind.isPermanent,
           permanent.contains(kind),
-          reason: '$kind must ${permanent.contains(kind) ? '' : 'not '}'
+          reason:
+              '$kind must ${permanent.contains(kind) ? '' : 'not '}'
               'offer a destructive reset',
         );
       }
     });
   });
+}
+
+/// Records, at every adapter write, whether the staging box still exists on
+/// disk. Used to pin the phase-2 ordering: staging may only be deleted after
+/// the restored rows are flushed into the target box.
+final List<bool> _stagingExistsDuringWrite = [];
+String? _observedStagingDir;
+
+class _ObservingBadgeAdapter extends BadgeModelAdapter {
+  @override
+  void write(BinaryWriter writer, BadgeModel obj) {
+    final dir = _observedStagingDir;
+    if (dir != null) {
+      _stagingExistsDuringWrite.add(
+        File('$dir/badges_sk_staging.hive').existsSync(),
+      );
+    }
+    super.write(writer, obj);
+  }
+}
+
+void _storageContractTests() {
+  const keyName = 'studyking_data_key_v1';
+  const manifestName = 'sk_cipher_v1';
+  late Directory dir;
+
+  setUpAll(() {
+    Hive.registerAdapter(_ObservingBadgeAdapter());
+  });
+
+  setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
+    dir = await Directory.systemTemp.createTemp('hive_contract_');
+    Hive.init(dir.path);
+    _stagingExistsDuringWrite.clear();
+    _observedStagingDir = null;
+  });
+
+  tearDown(() async {
+    await HiveInitializer.closeAll();
+    await Hive.close();
+    FlutterSecureStorage.setMockInitialValues({});
+    await dir.delete(recursive: true);
+  });
+
+  test(
+    'missing key on an existing installation throws and never provisions a replacement key',
+    () async {
+      // An existing installation: the encrypted manifest is on disk but the
+      // secure-storage key is gone (e.g. after a device restore).
+      final manifest = await Hive.openBox<int>(manifestName);
+      await manifest.put('settings', 2);
+      await manifest.flush();
+      await manifest.close();
+
+      await expectLater(
+        HiveInitializer.box<dynamic>('settings'),
+        throwsA(
+          isA<HiveKeyUnavailableException>()
+              .having((e) => e.kind, 'kind', HiveKeyFailureKind.missingKey),
+        ),
+      );
+
+      const storage = FlutterSecureStorage();
+      expect(
+        await storage.read(key: keyName),
+        isNull,
+        reason: 'a missing key must never be replaced by a fresh one',
+      );
+    },
+  );
+
+  test(
+    'phase-1 recovery restores every record and keeps staging until the phase-2 flush',
+    () async {
+      final key = Hive.generateSecureKey();
+      FlutterSecureStorage.setMockInitialValues({keyName: base64Encode(key)});
+      final cipher = HiveAesCipher(key);
+
+      final manifest = await Hive.openBox<int>(
+        manifestName,
+        encryptionCipher: cipher,
+      );
+      await manifest.put('badges', 1);
+      await manifest.flush();
+      await manifest.close();
+
+      final records = {
+        'k1': BadgeModel(
+          id: 'first_attempt_s1',
+          studentId: 's1',
+          name: 'First Step',
+          description: 'first',
+        ),
+        'k2': BadgeModel(
+          id: 'century_s1',
+          studentId: 's1',
+          name: 'Century',
+          description: 'century',
+        ),
+      };
+      final staging = await Hive.openBox<List>(
+        'badges_sk_staging',
+        encryptionCipher: cipher,
+      );
+      await staging.putAll({
+        for (final e in records.entries) e.key: [e.value],
+      });
+      await staging.flush();
+      await staging.close();
+
+      // Observe the target-box writes of the recovery: staging must still
+      // exist while they are flushed (deleting it early loses data if phase 2
+      // is interrupted).
+      _observedStagingDir = dir.path;
+      final box = await HiveInitializer.box<BadgeModel>('badges');
+      _observedStagingDir = null;
+
+      expect(
+        _stagingExistsDuringWrite,
+        isNotEmpty,
+        reason: 'phase 2 must write the restored rows through the adapter',
+      );
+      expect(
+        _stagingExistsDuringWrite.every((exists) => exists),
+        isTrue,
+        reason: 'staging must be removed only after the phase-2 flush',
+      );
+      expect(box.get('k1')!.definitionId, 'first_attempt');
+      expect(box.get('k2')!.definitionId, 'century');
+      expect(await Hive.boxExists('badges_sk_staging'), isFalse);
+      expect(Hive.box<int>(manifestName).get('badges'), 2);
+    },
+  );
 }

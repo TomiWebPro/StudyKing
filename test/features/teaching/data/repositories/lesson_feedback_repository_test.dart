@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 
@@ -32,8 +33,8 @@ LessonFeedbackModel makeFeedback({
 class _FailingOpenBoxLessonFeedbackRepository
     extends LessonFeedbackRepository {
   @override
-  Future<void> openBox(String boxName) async {
-    throw Exception('Failed to open box');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('Failed to open box');
   }
 }
 

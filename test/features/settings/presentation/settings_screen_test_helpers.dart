@@ -178,6 +178,9 @@ class FakeNotificationService extends NotificationService {
   bool failInit = false;
 
   @override
+  Future<Result<void>> cancelAll() async => Result.success(null);
+
+  @override
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
     if (failInit) return Result.failure('Simulated init failure');
     return Result.success(null);
@@ -355,6 +358,15 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
   List<String> skippedBoxes = const [];
+  bool clearStudyDataCalled = false;
+  bool failClearStudyData = false;
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearStudyDataCalled = true;
+    if (failClearStudyData) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
 
   /// Local generations returned by [listLocalBackupGenerations].
   List<LocalBackupFile> localBackups = const [];
@@ -492,6 +504,7 @@ Widget buildSettingsScreen({
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
   NotificationService? notificationService,
+  bool realNotificationService = false,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -535,8 +548,10 @@ Widget buildSettingsScreen({
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
       if (sourceRepository != null)
         sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
-      if (notificationService != null)
-        notificationServiceProvider.overrideWith((ref) => notificationService),
+      // The real service is opted into by tests that watch its platform channel.
+      if (!realNotificationService)
+        notificationServiceProvider.overrideWith(
+            (ref) => notificationService ?? FakeNotificationService()),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -575,6 +590,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
   NotificationService? notificationService,
+  bool realNotificationService = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -600,6 +616,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     sourceRepository: sourceRepository,
     onboardingService: onboardingService,
     notificationService: notificationService,
+    realNotificationService: realNotificationService,
   ));
   await tester.pumpAndSettle();
 }
@@ -772,6 +789,7 @@ class _FakeHttpClient implements HttpClient {
     this.hang = false,
     this.throwsError = false,
     this.responseProvider,
+    this.gate,
   });
   final int statusCode;
   final String body;
@@ -783,17 +801,21 @@ class _FakeHttpClient implements HttpClient {
   /// not consume an entry before any HTTP call is actually made.
   final MapEntry<int, String> Function()? responseProvider;
 
-  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
+  /// When set, the response waits for it, so a test can hold a request in
+  /// flight and assert the UI's loading state deterministically.
+  final Completer<void>? gate;
+
+  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) async {
     if (hang) return Completer<HttpClientResponse>().future;
+    final gate = this.gate;
+    if (gate != null) await gate.future;
     final provided = responseProvider?.call();
     final status = provided?.key ?? statusCode;
     final responseBody = provided?.value ?? body;
-    return Future.value(
-      _FakeHttpClientResponse(
-        status,
-        utf8.encode(responseBody),
-        _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
-      ),
+    return _FakeHttpClientResponse(
+      status,
+      utf8.encode(responseBody),
+      _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
     );
   }
 
@@ -905,15 +927,23 @@ class FakeSettingsHttpOverride extends HttpOverrides {
   final String responseBody;
   final bool throwsError;
 
+  /// When set, the fake response waits for it before completing.
+  final Completer<void>? gate;
+
   FakeSettingsHttpOverride({
     required this.responseStatusCode,
     required this.responseBody,
     this.throwsError = false,
+    this.gate,
   });
 
   @override
-  HttpClient createHttpClient(SecurityContext? context) =>
-      _FakeHttpClient(responseStatusCode, responseBody, throwsError: throwsError);
+  HttpClient createHttpClient(SecurityContext? context) => _FakeHttpClient(
+        responseStatusCode,
+        responseBody,
+        throwsError: throwsError,
+        gate: gate,
+      );
 }
 
 class TimeoutSettingsHttpOverride extends HttpOverrides {
@@ -938,6 +968,33 @@ class SequenceSettingsHttpOverride extends HttpOverrides {
       final response = responses[index];
       _next++;
       return response;
+    });
+  }
+}
+
+/// Serves one scripted response per created [HttpClient], in order, so a
+/// test can drive a failing request followed by a succeeding retry. The last
+/// response is reused once the script is exhausted.
+class SequencedSettingsHttpOverride extends HttpOverrides {
+  SequencedSettingsHttpOverride(this._responses);
+
+  final List<({int statusCode, String body, bool throwsError})> _responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    // Consume the script entry at request time, not creation time: a
+    // client created before the request (e.g. a lazily-watched service)
+    // must not eat the failing first entry. A throwsError entry surfaces
+    // as a 500 response, which the listing service treats as a failure.
+    return _FakeHttpClient(500, '', responseProvider: () {
+      final index = _next < _responses.length ? _next : _responses.length - 1;
+      _next++;
+      final response = _responses[index];
+      return MapEntry(
+        response.throwsError ? 500 : response.statusCode,
+        response.body,
+      );
     });
   }
 }

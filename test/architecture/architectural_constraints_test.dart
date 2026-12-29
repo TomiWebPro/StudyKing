@@ -228,6 +228,11 @@ void main() {
         // Intentional cross-feature imports accepted by the current architecture.
         'lib/features/ingestion/providers/ingestion_providers.dart',
         'lib/features/ingestion/services/content_pipeline.dart',
+        // Deleting a source removes the study guides, flashcards and concept
+        // maps generated from it, which the flashcards feature stores (#1201).
+        'lib/features/ingestion/services/source_artifact_service.dart',
+        // Milestone cards show the titles of the topics they cover.
+        'lib/features/planner/presentation/widgets/roadmap_card.dart',
         // Shared LLM question decoder (#2156): validates through the question
         // feature's shared validator, the same intentional dependency as
         // content_pipeline.dart above.
@@ -260,6 +265,9 @@ void main() {
         // Read-only daily-plan lookup (#1480): reads the active plan via the
         // planner service, the same dependency as create/modify_plan above.
         'lib/features/mentor/services/tools/get_daily_plan_tool.dart',
+        // Roadmap mutation tool (#1479): reads/updates roadmaps via the
+        // planner service, the same dependency as create/modify_plan tools.
+        'lib/features/mentor/services/tools/update_roadmap_tool.dart',
         'lib/features/mentor/services/tools/create_practice_session_tool.dart',
         'lib/features/mentor/services/tools/schedule_lesson_tool.dart',
         'lib/features/mentor/services/tools/get_syllabus_structure_tool.dart',
@@ -359,10 +367,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Feature-to-feature import violations (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Feature-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -431,9 +438,6 @@ void main() {
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
-        // LLM chat service prices usage via the settings-owned UsageRecord
-        // cost helper (#2729).
-        'lib/core/services/llm/llm_chat_service.dart',
       ];
 
       /// Number of feature imports in [relativeFile], counted with the same
@@ -473,10 +477,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Core-to-feature import violations (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Core-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -790,10 +793,9 @@ void main() {
           fail('No nullable service fields found under $libDir; '
               'the force-unwrap guard would be vacuous');
         }
-        if (violations.isNotEmpty) {
-          fail('Force-unwraps on nullable service fields '
+        expect(violations, isEmpty,
+            reason: 'Force-unwraps on nullable service fields '
               '(${violations.length}):\n${violations.join('\n')}');
-        }
       });
     });
 
@@ -918,7 +920,7 @@ void main() {
           'addSystemMessage',
         ]) {
           expect(
-            RegExp('@useResult\\s+Future<Result<void>>\\s+$method\\b')
+            RegExp('@useResult\\s+Future<Result<\\w+>>\\s+$method\\b')
                 .hasMatch(content),
             isTrue,
             reason: '$method returns a Result that must not be discarded '
@@ -1176,10 +1178,9 @@ void main() {
           }
         }
 
-        if (violations.isNotEmpty) {
-          fail('Raw throw violations in services/repositories (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
-        }
       });
 
       test('every allowlist entry still exempts a real violation', () {
@@ -1282,7 +1283,6 @@ void main() {
         'lib/features/ingestion/services/semantic_chunk_index.dart': 1,
         'lib/features/lessons/data/repositories/lesson_repository.dart': 1,
         'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
-        'lib/features/lessons/services/lesson_agent_service.dart': 1,
         'lib/features/mentor/presentation/mentor_screen.dart': 5,
         'lib/features/mentor/services/mentor_context_builder.dart': 11,
         'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,
@@ -1469,10 +1469,9 @@ void main() {
           fail('No *_test.dart files found under ${testDir.path}; '
               'the hashCode guard would be vacuous');
         }
-        if (violations.isNotEmpty) {
-          fail('Tautological hashCode assertions (${violations.length}):\n'
+        expect(violations, isEmpty,
+            reason: 'Tautological hashCode assertions (${violations.length}):\n'
               '${violations.join('\n')}');
-        }
       });
 
       test('seeded tautology fixture fails detection', () {
@@ -1809,6 +1808,146 @@ final afterCheck =
             '}';
         expect(toStringAsFixed.allMatches(seeded), hasLength(1));
         expect(trimLower.allMatches(seeded), hasLength(2));
+      });
+    });
+
+    group('StudentIdService.shared call sites', () {
+      // Student identity must be an explicit parameter (or come from
+      // studentIdServiceProvider), never the singleton reached for ambiently:
+      // a provider that takes a studentId family key but ignores it leaks one
+      // student's data into another's surface (#2631).
+      //
+      // Baseline: the call sites that existed when the guard was added,
+      // frozen per file. The ratchet only allows removals - adding a new
+      // `StudentIdService.shared` reference anywhere (or more in a file)
+      // fails, so the remaining debt can shrink but never grow.
+      final baseline = <String, int>{
+        'lib/main.dart': 3,
+        'lib/core/providers/llm_agent_providers.dart': 1,
+        'lib/core/providers/service_providers.dart': 1,
+        'lib/core/routes/app_router.dart': 1,
+        'lib/core/services/plan_adherence_orchestrator.dart': 1,
+        'lib/core/services/study_progress_tracker.dart': 3,
+        'lib/features/dashboard/presentation/dashboard_screen.dart': 1,
+        'lib/features/mentor/services/mentor_context_builder.dart': 1,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 2,
+        'lib/features/planner/services/planner_service.dart': 1,
+        'lib/features/practice/services/exam_session_service.dart': 1,
+        'lib/features/practice/services/mastery_recorder.dart': 1,
+        'lib/features/sessions/presentation/session_history_screen.dart': 1,
+        'lib/features/sessions/services/study_timer_service.dart': 3,
+        'lib/features/subjects/presentation/widgets/subject_history_tab.dart': 1,
+        'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 1,
+      };
+
+      test('no new StudentIdService.shared call sites', () {
+        final libFiles = <String>[];
+        void collectFiles(Directory dir) {
+          for (final entity in dir.listSync()) {
+            if (entity is File && entity.path.endsWith('.dart')) {
+              libFiles.add(
+                  entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1));
+            } else if (entity is Directory) {
+              collectFiles(entity);
+            }
+          }
+        }
+
+        collectFiles(Directory(libDir));
+
+        final violations = <String>[];
+        for (final file in libFiles) {
+          final content = File('$projectRoot/$file').readAsStringSync();
+          final count =
+              RegExp(r'StudentIdService\.shared').allMatches(content).length;
+          final allowed = baseline[file] ?? 0;
+          if (count > allowed) {
+            violations.add('$file: $count (baseline $allowed)');
+          }
+        }
+
+        expect(violations, isEmpty,
+            reason: 'New StudentIdService.shared call sites (${violations.length}):\n'
+               '${violations.join('\n')}\n'
+               'Pass the studentId explicitly or use studentIdServiceProvider.');
+      });
+    });
+
+    group('Repository reads never mask failure as empty', () {
+      // #567 / architect-marker: failure-as-empty. A repository read that
+      // failed must be propagated as Result.failure, never collapsed into an
+      // empty/default value with `.data ??` or `if (...isFailure) return 0;`.
+
+      List<File> repositoryFiles() {
+        final files = <File>[];
+        void collect(Directory dir) {
+          for (final entity in dir.listSync()) {
+            if (entity is Directory) {
+              if (entity.path.split('/').last == 'repositories') {
+                for (final file in entity.listSync(recursive: true)) {
+                  if (file is File && file.path.endsWith('.dart')) {
+                    files.add(file);
+                  }
+                }
+              } else {
+                collect(entity);
+              }
+            }
+          }
+        }
+        collect(Directory(libDir));
+        return files;
+      }
+
+      test('no unchecked `.data ??` in repository files', () {
+        // Heuristic: every `.data ??` must have an `isFailure` guard within
+        // the preceding 15 lines (the method-local check).
+        const guardWindow = 15;
+        final dataFallback = RegExp(r'\.data\s*\?\?');
+        final violations = <String>[];
+
+        for (final file in repositoryFiles()) {
+          final relative = file.path.replaceAll('$projectRoot/', '');
+          final lines = file.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (!dataFallback.hasMatch(lines[i])) continue;
+            final start = i - guardWindow < 0 ? 0 : i - guardWindow;
+            final guarded = lines
+                .sublist(start, i + 1)
+                .any((line) => line.contains('isFailure'));
+            if (!guarded) {
+              violations.add('$relative:${i + 1}: ${lines[i].trim()}');
+            }
+          }
+        }
+
+        expect(violations, isEmpty,
+            reason: 'Repository reads collapse a failure into a default '
+              '(${violations.length}). Propagate Result.failure instead:\n'
+              '${violations.join('\n')}');
+      });
+
+      test('no isFailure branch that returns a default value', () {
+        final maskedDefault = RegExp(
+          r"if\s*\([^)]*\.isFailure\)\s*return\s+"
+          r"(0|0\.0|false|\[\]|const\s*\[\]|null|<[^>]+>\[\])\s*;",
+        );
+        final violations = <String>[];
+
+        for (final file in repositoryFiles()) {
+          final relative = file.path.replaceAll('$projectRoot/', '');
+          final lines = file.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (maskedDefault.hasMatch(lines[i])) {
+              violations.add('$relative:${i + 1}: ${lines[i].trim()}');
+            }
+          }
+        }
+
+        expect(violations, isEmpty,
+            reason: 'A failed repository read is reported as a successful default '
+              '(${violations.length}). Return the failure instead:\n'
+              '${violations.join('\n')}');
       });
     });
   });

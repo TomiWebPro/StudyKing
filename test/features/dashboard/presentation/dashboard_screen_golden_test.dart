@@ -62,7 +62,6 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
         readinessScorerProvider,
         spacedRepetitionServiceProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -85,6 +84,8 @@ import 'package:studyking/features/focus_mode/data/repositories/focus_session_re
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart'
     show focusSessionRepositoryProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
     show flashcardDueCountProvider;
 import 'package:studyking/core/providers/service_providers.dart'
@@ -306,23 +307,6 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
-class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-    Duration? minInterval,
-    Duration? maxInterval,
-  }) {
-    return SM2Result(
-      nextReview: _kFixedDate,
-      updatedData: currentData ?? const QuestionSRData(),
-    );
-  }
-}
-
 class _FakeDashboardAttemptRepo extends AttemptRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -361,7 +345,6 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
     : super(
         questionRepo: _FakeDashboardQuestionRepo(),
         attemptRepo: _FakeDashboardAttemptRepo(),
-        srEngine: _FakeDashboardSpacedRepetitionEngine(),
       );
 
   @override
@@ -566,6 +549,7 @@ Widget buildDashboardGolden({
         dashboardSyllabusProgressProvider(
           studentId,
         ).overrideWith((ref) => Completer<List<SyllabusGoal>>().future),
+      studentIdValueProvider.overrideWithValue(studentId),
       if (loading) flashcardDueCountProvider.overrideWith((ref) async => 0),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       masteryGraphServiceProvider.overrideWithValue(

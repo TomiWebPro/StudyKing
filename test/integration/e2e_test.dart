@@ -326,6 +326,9 @@ void main() {
           await tester.runAsync(
               () => Future<void>.delayed(const Duration(milliseconds: 50)));
           await tester.pump(const Duration(milliseconds: 400));
+          // Confirm the workload warning when the plan triggers it.
+          final anyway = find.text('Generate anyway');
+          if (anyway.evaluate().isNotEmpty) await tester.tap(anyway);
           if (outcome.evaluate().isNotEmpty) break;
         }
         expect(outcome, findsOneWidget);

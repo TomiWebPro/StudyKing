@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -895,6 +896,41 @@ void main() {
         expect(settings.fontSize, equals(24.0));
       });
 
+      test('persists SR values through the settings record (#2773)', () async {
+        final update = await repository.updateSettings(const SettingsUpdate(
+          srMinIntervalDays: 7,
+          srMaxIntervalDays: 30,
+          srDailyReviewLimit: 10,
+          srMinEaseFactor: 1.5,
+        ));
+        expect(update.isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.srMinIntervalDays, 7);
+        expect(settings.srMaxIntervalDays, 30);
+        expect(settings.srDailyReviewLimit, 10);
+        expect(settings.srMinEaseFactor, 1.5);
+      });
+
+      test('migrates raw-box SR values into the record and drops them (#2773)',
+          () async {
+        final box = Hive.box<dynamic>(HiveBoxNames.settings);
+        await box.put(SrConfig.keyMinIntervalDays, 3);
+        await box.put(SrConfig.keyMaxIntervalDays, 90);
+        await box.put(SrConfig.keyDailyReviewLimit, 15);
+        await box.put(SrConfig.keyMinEaseFactor, 1.6);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.srMinIntervalDays, 3);
+        expect(settings.srMaxIntervalDays, 90);
+        expect(settings.srDailyReviewLimit, 15);
+        expect(settings.srMinEaseFactor, 1.6);
+        expect(box.containsKey(SrConfig.keyMinIntervalDays), isFalse);
+        expect(box.containsKey(SrConfig.keyMaxIntervalDays), isFalse);
+        expect(box.containsKey(SrConfig.keyDailyReviewLimit), isFalse);
+        expect(box.containsKey(SrConfig.keyMinEaseFactor), isFalse);
+      });
+
       test('concurrent updateStats and updateSettings do not clobber each other (#2611)', () async {
         await Future.wait([
           repository.updateSettings(const SettingsUpdate(themeMode: ThemeMode.dark)),
@@ -1134,6 +1170,20 @@ void main() {
         final settings = (await repository.getSettings()).data!;
         expect(settings.fontSize, equals(22.0));
         expect(settings.totalSessionCount, equals(7));
+      });
+
+      test('rejects an out-of-range request timeout without persisting it (#2705)', () async {
+        await repository.updateSettings(const SettingsUpdate(requestTimeoutSeconds: 300));
+
+        final rejected = await repository.updateSettings(
+          const SettingsUpdate(requestTimeoutSeconds: 600),
+        );
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.errorKind, ResultErrorKind.invalidValue);
+
+        // The stored value is untouched: 600 was never written.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.requestTimeoutSeconds, equals(300));
       });
     });
 
@@ -1622,6 +1672,18 @@ void main() {
         final result = await repository.getSettings();
         expect(result.isSuccess, isTrue);
       });
+
+      // #1231: secure keys are only cleared after the box clear succeeded.
+      test('clears both the box and the secure keys on success', () async {
+        await repository.updateSettings(SettingsUpdate(apiKey: 'sk-clear-me'));
+        expect((await SecureApiKeyService().getApiKey()).data, 'sk-clear-me');
+
+        final result = await repository.clearSettings();
+
+        expect(result.isSuccess, isTrue);
+        expect((await SecureApiKeyService().getApiKey()).data, isEmpty);
+        expect((await repository.getSettings()).data!.apiKey, isEmpty);
+      });
     });
 
     group('clearProfile', () {
@@ -1758,9 +1820,13 @@ void main() {
       });
 
       test('clearSettings handles Hive error gracefully', () async {
+        await repository.saveApiKey(service: 'default', key: 'sk-must-survive');
         await Hive.close();
         final result = await repository.clearSettings();
         expect(result.isFailure, isTrue);
+        // #1231: the failed box clear must not have destroyed the keys.
+        expect((await SecureApiKeyService().getApiKey()).data,
+            'sk-must-survive');
       });
 
       test('clearProfile handles Hive error gracefully', () async {

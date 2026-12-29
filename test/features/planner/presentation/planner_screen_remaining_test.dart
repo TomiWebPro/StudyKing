@@ -23,6 +23,29 @@ class _TopicRepoWithTopics extends FakeTopicRepository {
   ]);
 }
 
+/// Confirms the workload warning when the requested plan triggers it.
+Future<void> acceptFeasibilityWarning(WidgetTester tester) async {
+  for (var i = 0; i < 30; i++) {
+    // Zero-length pumps first: a plan that needs no warning must still be
+    // caught while it is generating.
+    await tester.pump(i < 8 ? Duration.zero : const Duration(milliseconds: 50));
+    final anyway = find.text('Generate anyway');
+    final warned = anyway.evaluate().isNotEmpty;
+    if (warned) {
+      await tester.tap(anyway);
+      await tester.pump();
+      return;
+    }
+    // The button also spins while the topics load, so only give up once
+    // the warning has had time to open.
+    final generating =
+        find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+    if (i == 7 && generating) {
+      return;
+    }
+  }
+}
+
 void main() {
   group('PlannerScreen - Pending Actions', () {
     testWidgets('shows pending actions section when actions exist', (tester) async {
@@ -180,6 +203,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('Please fill in all fields correctly'), findsOneWidget);
@@ -209,6 +233,7 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsWidgets);
@@ -563,6 +588,7 @@ void main() {
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
@@ -597,6 +623,7 @@ void main() {
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
@@ -616,6 +643,7 @@ void main() {
       await tester.enterText(find.byType(TextField).at(0), '');
       await tester.enterText(find.byType(TextField).at(1), '25');
       await tester.tap(find.text('Generate Plan'));
+      await acceptFeasibilityWarning(tester);
       await tester.pumpAndSettle();
 
       final fields = tester.widgetList<TextField>(find.byType(TextField));

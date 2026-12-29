@@ -10,13 +10,11 @@ class ConceptMapRepository extends Repository<ConceptMap> {
   ConceptMapRepository() : super(boxName: HiveBoxNames.conceptMaps);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.conceptMaps);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize ${HiveBoxNames.conceptMaps} box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.conceptMaps);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize ${HiveBoxNames.conceptMaps} box', result.error);
     }
+    return result;
   }
 
   Future<Result<void>> create(ConceptMap map) async {
@@ -35,5 +33,35 @@ class ConceptMapRepository extends Repository<ConceptMap> {
       () => filterBy((m) => m.topicId, topicId),
       context: 'getByTopic',
     );
+  }
+
+  /// Deletes every concept map generated from [sourceId] and returns how many
+  /// were removed (#1201): generated maps must not outlive their source.
+  Future<Result<int>> deleteBySource(String sourceId) =>
+      _deleteWhere((m) => m.sourceId == sourceId, 'source $sourceId');
+
+  /// Deletes every concept map attached to [topicId] (#1201).
+  Future<Result<int>> deleteByTopic(String topicId) =>
+      _deleteWhere((m) => m.topicId == topicId, 'topic $topicId');
+
+  Future<Result<int>> _deleteWhere(
+    bool Function(ConceptMap) matches,
+    String label,
+  ) async {
+    try {
+      final box = this.box;
+      final keys = box.keys.where((key) {
+        final map = box.get(key);
+        return map != null && matches(map);
+      }).toList();
+      for (final key in keys) {
+        await box.delete(key);
+      }
+      _logger.d('Deleted ${keys.length} concept maps for $label');
+      return Result.success(keys.length);
+    } catch (e) {
+      _logger.w('Failed to delete concept maps for $label', e);
+      return Result.failure(e.toString());
+    }
   }
 }

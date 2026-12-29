@@ -116,13 +116,13 @@ void main() {
     expect(ModelPricingStore.restore(), 1);
   });
 
-  test('unpriced models are not persisted', () async {
+  test('free local models are registered but not persisted', () async {
     await Hive.openBox(HiveBoxNames.settings);
     expect(
       await learnCatalogPricing([
         AiModel.fromOllama({'name': 'llama3'})
       ]),
-      0,
+      1,
     );
     expect(ModelPricingStore.read(), isEmpty);
   });

@@ -58,6 +58,26 @@ class TutorSession extends HiveObject {
   @HiveField(17)
   final String? lessonId;
 
+  /// Whether [startTime] was persisted as a UTC instant (adapter field 18).
+  ///
+  /// [startTime] itself keeps `DateTime.isUtc`; this mirror exists so the
+  /// annotated schema matches the adapter frame. Without it a regenerated
+  /// adapter drops the flag and reinterprets UTC epochs as local time (#569).
+  @HiveField(18, defaultValue: false)
+  final bool startTimeIsUtc;
+
+  /// Whether [endTime] was persisted as a UTC instant (adapter field 19).
+  @HiveField(19, defaultValue: false)
+  final bool endTimeIsUtc;
+  /// JSON-encoded list of the exercises answered so far in this lesson,
+  /// checkpointed while it is `inProgress` so a process death does not lose
+  /// the mastery/SM-2 write-through for answers the student already gave
+  /// (#3495). `endLesson` is still the only mastery writer; the list is
+  /// cleared once its attempts are recorded. Empty (`[]`) for rows written
+  /// before the field existed.
+  @HiveField(20)
+  final String evaluatedExercisesJson;
+
   TutorSession({
     required this.id,
     required this.studentId,
@@ -77,7 +97,11 @@ class TutorSession extends HiveObject {
     this.totalMessages = 0,
     this.totalTokensUsed = 0,
     this.lessonId,
-  });
+    bool? startTimeIsUtc,
+    bool? endTimeIsUtc,
+    this.evaluatedExercisesJson = '[]',
+  })  : startTimeIsUtc = startTimeIsUtc ?? startTime.isUtc,
+        endTimeIsUtc = endTimeIsUtc ?? endTime?.isUtc ?? false;
 
   double get accuracy =>
       questionsAsked > 0 ? questionsCorrect / questionsAsked : 0.0;
@@ -125,6 +149,7 @@ class TutorSession extends HiveObject {
     int? totalMessages,
     int? totalTokensUsed,
     String? lessonId,
+    String? evaluatedExercisesJson,
     bool clearLessonId = false,
   }) {
     return TutorSession(
@@ -146,6 +171,11 @@ class TutorSession extends HiveObject {
       totalMessages: totalMessages ?? this.totalMessages,
       totalTokensUsed: totalTokensUsed ?? this.totalTokensUsed,
       lessonId: clearLessonId ? null : (lessonId ?? this.lessonId),
+      startTimeIsUtc:
+          startTime == null ? startTimeIsUtc : startTime.isUtc,
+      endTimeIsUtc: endTime == null ? endTimeIsUtc : endTime.isUtc,
+      evaluatedExercisesJson:
+          evaluatedExercisesJson ?? this.evaluatedExercisesJson,
     );
   }
 
@@ -168,6 +198,7 @@ class TutorSession extends HiveObject {
     'totalMessages': totalMessages,
     'totalTokensUsed': totalTokensUsed,
     'lessonId': lessonId,
+    'evaluatedExercisesJson': evaluatedExercisesJson,
   };
 
   factory TutorSession.fromJson(Map<String, dynamic> json) => TutorSession(
@@ -192,5 +223,6 @@ class TutorSession extends HiveObject {
     totalMessages: json['totalMessages'] ?? 0,
     totalTokensUsed: json['totalTokensUsed'] ?? 0,
     lessonId: json['lessonId'],
+    evaluatedExercisesJson: json['evaluatedExercisesJson'] as String? ?? '[]',
   );
 }

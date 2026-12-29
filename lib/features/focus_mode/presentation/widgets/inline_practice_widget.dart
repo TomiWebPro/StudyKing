@@ -86,6 +86,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   @override
   void dispose() {
+    // Closing the practice before Next must not drop a submitted answer:
+    // flush it fire-and-forget. _recordPendingAttempt clears the attempt
+    // before awaiting and touches no State afterwards (no setState, no ref),
+    // so it is safe past dispose (#2159).
+    unawaited(_recordPendingAttempt());
     _nextActionFocusNode.dispose();
     super.dispose();
   }
@@ -104,6 +109,12 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   int _selectedConfidence = 3;
   final _answerRecords = <PracticeAnswerRecord>[];
   bool _isSubmitting = false;
+  /// Submitted-but-not-yet-recorded attempt: Next records it, and a close
+  /// before Next flushes it in [dispose] so the answer is never lost (#2159).
+  _PendingAttempt? _pendingAttempt;
+  /// Student id resolved while loading questions; [dispose] cannot await the
+  /// provider, so the flush reuses the resolved value.
+  String _studentId = '';
   late final MasteryRecorder _masteryRecorder;
   late final Clock _clock = widget.clock ?? SystemClock();
 
@@ -143,6 +154,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       // The first action on a fresh launch must be attributed to the real
       // student id, never '' (#765).
       final studentId = await ref.requireStudentId();
+      _studentId = studentId;
       final focusPracticeService = ref.read(focusPracticeServiceProvider);
       final subjectIds = widget.subjectId != null && widget.subjectId!.isNotEmpty
           ? [widget.subjectId!]
@@ -255,6 +267,40 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       isCorrect: isCorrect,
       timeSpent: Duration(milliseconds: _currentTimeSpentMs),
     ));
+    _pendingAttempt = _PendingAttempt(
+      question: question,
+      isCorrect: isCorrect,
+      userAnswer: answerForHistory(question, userAnswer),
+      timeSpentMs: _currentTimeSpentMs,
+    );
+  }
+
+  /// Records the submitted attempt exactly once: clears it before the await
+  /// so a dispose flush or a second Next cannot double-record. Confidence is
+  /// read at record time because the selector stays editable until Next.
+  Future<void> _recordPendingAttempt() async {
+    final pending = _pendingAttempt;
+    if (pending == null) return;
+    _pendingAttempt = null;
+    final studentId = _studentId;
+    if (studentId.isEmpty) {
+      _logger.w('Attempt not recorded: student id not resolved');
+      return;
+    }
+    try {
+      await _masteryRecorder.recordAttempt(
+        questionId: pending.question.id,
+        studentId: studentId,
+        subjectId: pending.question.subjectId,
+        topicId: pending.question.topicId,
+        isCorrect: pending.isCorrect,
+        timeSpentMs: pending.timeSpentMs,
+        confidence: _selectedConfidence,
+        userAnswer: pending.userAnswer,
+      );
+    } catch (e) {
+      _logger.w('Failed to record attempt in inline practice', e);
+    }
   }
 
   Future<void> _nextQuestion() async {
@@ -266,21 +312,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     if (mounted) setState(() {});
 
     final index = _currentIndex;
-    final question = _questions[index];
     try {
-      final studentId = await ref.requireStudentId();
-      await _masteryRecorder.recordAttempt(
-        questionId: question.id,
-        studentId: studentId,
-        subjectId: question.subjectId,
-        topicId: question.topicId,
-        isCorrect: _isCorrect,
-        timeSpentMs: _currentTimeSpentMs,
-        confidence: _selectedConfidence,
-        userAnswer: answerForHistory(question, _currentAnswer ?? ''),
-      );
-    } catch (e) {
-      _logger.w('Failed to record attempt in inline practice', e);
+      await _recordPendingAttempt();
     } finally {
       _advancing = false;
       if (mounted) setState(() {});
@@ -375,7 +408,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               const SizedBox(height: 16),
               Text(l10n.practiceComplete, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
-              Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
+              Text(l10n.practiceScoreSummary(
+                  formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)),
                 style: theme.textTheme.headlineMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                   color: _correctCount == _questions.length ? theme.colorScheme.primary : null,
@@ -384,7 +419,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
                 const SizedBox(height: 12),
                 ...perTopicAccuracies.entries.map((e) => Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text('${formatDecimal(e.value.correct.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(e.value.total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} (${formatPercent(e.value.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+                  child: Text(l10n.practiceTopicAccuracy(
+                    formatDecimal(e.value.correct.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                    formatDecimal(e.value.total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                    formatPercent(e.value.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  ),
                     style: theme.textTheme.bodyMedium),
                 )),
               ],
@@ -400,8 +439,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
 
     final question = _questions[_currentIndex];
-    final progress =
-        '${formatDecimal((_currentIndex + 1).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}';
+    final progress = l10n.inlinePracticeProgress(
+      formatDecimal((_currentIndex + 1).toDouble(), l10n.localeName, maxFractionDigits: 0),
+      formatDecimal(_questions.length.toDouble(), l10n.localeName, maxFractionDigits: 0),
+    );
 
     return Column(
       children: [
@@ -412,13 +453,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} ${l10n.correct}',
+            Text(l10n.practiceCorrectCount(_correctCount),
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
             Text(progress, style: theme.textTheme.bodySmall),
           ],
         ),
         const SizedBox(height: 12),
         PracticeSessionQuestionCard(
+          // A fresh key per question throws away the previous question's
+          // stateful answer widgets. Without it the canvas/graph drawing
+          // state survives into the next question and Q2 would submit
+          // Q1's strokes (#2376).
+          key: ValueKey('question_$_currentIndex'),
           question: question,
           currentAnswer: _currentAnswer,
           isSubmitted: _isSubmitted || _isSubmitting,
@@ -480,4 +526,19 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
     return result;
   }
+}
+
+/// A submitted answer waiting to be written to mastery/spaced repetition.
+class _PendingAttempt {
+  final Question question;
+  final bool isCorrect;
+  final String userAnswer;
+  final int timeSpentMs;
+
+  const _PendingAttempt({
+    required this.question,
+    required this.isCorrect,
+    required this.userAnswer,
+    required this.timeSpentMs,
+  });
 }

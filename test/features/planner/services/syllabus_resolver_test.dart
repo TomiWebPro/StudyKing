@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -683,7 +689,7 @@ void main() {
     });
 
     group('getQuestionsForTopic edge cases', () {
-      test('returns failure when questionRepo init throws', () async {
+      test('returns failure when questionRepo init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopic('topic-1');
         expect(result.isFailure, true);
@@ -691,7 +697,7 @@ void main() {
     });
 
     group('getQuestionsForTopics edge cases', () {
-      test('returns failure when questionRepo init throws', () async {
+      test('returns failure when questionRepo init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopics(['topic-1']);
         expect(result.isFailure, true);
@@ -733,7 +739,7 @@ void main() {
     });
 
     group('resolveSyllabus with empty dep results', () {
-      test('handles failed dependency fetching gracefully', () async {
+      test('propagates a failed dependency read instead of treating it as no dependencies', () async {
         topicRepo.addTopic(Topic(
           id: 'topic-1', subjectId: 'sub_phys', title: 'T1', description: '',
           syllabusText: '',
@@ -745,8 +751,54 @@ void main() {
           questionRepository: questionRepo,
         );
         final result = await res.resolveSyllabus(subjectId: 'sub_phys');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to get dependencies'));
+      });
+
+      test('sees stored dependencies without any explicit repository init', () async {
+        final dir = await Directory.systemTemp.createTemp('syllabus_resolver_');
+        Hive.init(dir.path);
+        if (!Hive.isAdapterRegistered(17)) {
+          Hive.registerAdapter(TopicDependencyAdapter());
+        }
+        final box = await Hive.openBox<TopicDependency>(
+          HiveBoxNames.topicDependencies,
+        );
+        addTearDown(() async {
+          await Hive.close();
+          await Hive.deleteBoxFromDisk(HiveBoxNames.topicDependencies);
+        });
+        await box.put(
+          'topic-1',
+          TopicDependency(topicId: 'topic-1', prerequisites: ['topic-2']),
+        );
+
+        topicRepo.addTopic(Topic(
+          id: 'topic-1', subjectId: 'sub_phys', title: 'T1', description: '',
+          syllabusText: '',
+        ));
+        topicRepo.addTopic(Topic(
+          id: 'topic-2', subjectId: 'sub_phys', title: 'T2', description: '',
+          syllabusText: '',
+        ));
+
+        // The resolver constructs its own dependencies; the dependency
+        // repository is never init()ed, only the Hive box is open.
+        final realMasteryRepo = MasteryGraphRepository(
+          topicDependencyRepo: TopicDependencyRepository(),
+        );
+        final res = SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: realMasteryRepo,
+          questionRepository: questionRepo,
+        );
+
+        final result = await res.resolveSyllabus(subjectId: 'sub_phys');
+
         expect(result.isSuccess, isTrue);
-        expect(result.data!.first.isReady, isTrue);
+        final node = result.data!.firstWhere((n) => n.topic.id == 'topic-1');
+        expect(node.prerequisiteTopicIds, ['topic-2']);
+        expect(node.isReady, isFalse);
       });
     });
 
@@ -815,7 +867,7 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('getQuestionsForTopics returns failure when init throws', () async {
+      test('getQuestionsForTopics returns failure when init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopics(['topic-1']);
         expect(result.isFailure, isTrue);
@@ -832,6 +884,90 @@ void main() {
       test('estimateWorkload is not applicable with zero topics', () {
         final workload = resolver.estimateWorkload(totalTopics: 0, targetDays: 10, hoursPerDay: 2);
         expect(workload, isNull);
+      });
+
+      group('assessWorkload', () {
+        test('flags an over-ambitious goal and suggests more days', () {
+          // 10 topics x 45 min = 450 needed; 2 days x 1h = 120 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 10,
+            targetDays: 2,
+            hoursPerDay: 1,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.isTooAmbitious, isTrue);
+          expect(assessment.isTooLight, isFalse);
+          expect(assessment.needsAdjustment, isTrue);
+          // 450 min at 1h/day needs 8 days (ceil 7.5).
+          expect(assessment.suggestedDays, 8);
+          // 450 min over 2 days needs 4h/day (ceil 3.75).
+          expect(assessment.suggestedHoursPerDay, 4);
+        });
+
+        test('flags a too-light goal and suggests fewer days', () {
+          // 2 topics x 45 min = 90 needed; 60 days x 4h = 14400 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 60,
+            hoursPerDay: 4,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.isTooLight, isTrue);
+          expect(assessment.isTooAmbitious, isFalse);
+          expect(assessment.suggestedDays, lessThan(60));
+        });
+
+        test('a balanced goal needs no adjustment', () {
+          // 2 topics x 45 min = 90 needed; 1 day x 2h = 120 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 2,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.needsAdjustment, isFalse);
+          expect(assessment.ratio, closeTo(120 / 90, 0.001));
+        });
+
+        test('returns null for degenerate input', () {
+          expect(
+            resolver.assessWorkload(totalTopics: 0, targetDays: 5, hoursPerDay: 2),
+            isNull,
+          );
+          expect(
+            resolver.assessWorkload(totalTopics: 5, targetDays: 0, hoursPerDay: 2),
+            isNull,
+          );
+          expect(
+            resolver.assessWorkload(totalTopics: 5, targetDays: 5, hoursPerDay: 0),
+            isNull,
+          );
+        });
+
+        test('weights resolved topics like estimateWorkload', () {
+          final nodes = [
+            SyllabusTopicNode(
+              topic: Topic(id: 'a', subjectId: 'sub', title: 'A', description: '', syllabusText: ''),
+            ),
+            SyllabusTopicNode(
+              topic: Topic(id: 'b', subjectId: 'sub', title: 'B', description: '', syllabusText: ''),
+            ),
+          ];
+          final flat = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 1,
+          )!;
+          final weighted = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 1,
+            topics: nodes,
+            questionCounts: {'a': 40, 'b': 40},
+          )!;
+          // More practice volume means more needed minutes -> lower ratio.
+          expect(weighted.ratio, lessThan(flat.ratio));
+        });
       });
 
       test('resolveSyllabus handles empty topic list from repo', () async {

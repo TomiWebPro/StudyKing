@@ -157,6 +157,40 @@ void main() {
       expect(find.byIcon(Icons.grid_view), findsOneWidget);
     });
 
+    testWidgets('reduced motion jumps immediately for arrows and thumbnails',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: SlidesPresentationWidget(
+            blocks: [
+              slideBlock(content: 'First slide'),
+              slideBlock(content: 'Second slide'),
+            ],
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      double? page() =>
+          tester.widget<PageView>(find.byType(PageView)).controller!.page;
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      expect(page(), 1);
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.pump();
+      expect(page(), 0);
+
+      await tester.tap(find.byIcon(Icons.grid_view));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2'));
+      await tester.pump();
+      expect(page(), 1);
+      await tester.pumpAndSettle();
+      expect(find.text('Second slide'), findsOneWidget);
+    });
+
     testWidgets('navigates to next slide', (tester) async {
       await tester.pumpWidget(buildApp(
         SlidesPresentationWidget(

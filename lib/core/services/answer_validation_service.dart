@@ -8,7 +8,7 @@ import 'llm_answer_evaluator.dart';
 /// The only submission boundary for practice, exams and inline practice.
 /// A null verdict is ungraded and must never be written as a failed attempt.
 extension QuestionGrading on LlmAnswerEvaluator {
-  Future<bool?> gradeQuestion(Question question, String answer) async {
+  Future<bool?> gradeQuestion(Question question, String answer, {String? mediaType}) async {
     final key = question.markscheme;
     if (key == null ||
         key.correctAnswer.trim().isEmpty ||
@@ -18,10 +18,10 @@ extension QuestionGrading on LlmAnswerEvaluator {
     try {
       final result = await switch (question.type) {
         QuestionType.audioRecording => evaluateAudioRecording(answer, key),
-        QuestionType.fileUpload => evaluateFileUpload(answer, key),
+        QuestionType.fileUpload => evaluateFileUpload(answer, key, mediaType: mediaType, questionText: question.text),
         QuestionType.graphDrawing
             when LlmAnswerEvaluator.imageMimeType(answer) != null =>
-          evaluateGraphDrawing(answer, key),
+          evaluateGraphDrawing(answer, key, questionText: question.text),
         // A typed description (keyboard path) is not an image: grade it as
         // text instead of handing it to the multimodal client as base64.
         QuestionType.graphDrawing => evaluateTextAnswer(
@@ -33,7 +33,7 @@ extension QuestionGrading on LlmAnswerEvaluator {
         ),
         QuestionType.canvas
             when LlmAnswerEvaluator.imageMimeType(answer) != null =>
-          evaluateGraphDrawing(answer, key),
+          evaluateGraphDrawing(answer, key, questionText: question.text),
         _ => evaluateTextAnswer(
           question: question.text,
           options: question.options,

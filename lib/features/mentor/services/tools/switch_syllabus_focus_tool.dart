@@ -197,7 +197,7 @@ class SwitchSyllabusFocusTool extends AgentTool {
       };
     }
 
-    final goals = goalsResult.data ?? const <SyllabusGoal>[];
+    final goals = goalsResult.requireData();
     final validSubjectIds = goals.map((g) => g.subjectId).toList();
 
     // Match with .normalized on both sides: the LLM-supplied id is

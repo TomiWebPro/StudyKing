@@ -97,6 +97,46 @@ abstract class AgentTool {
   static int? intArg(Map<String, dynamic> args, String key) =>
       LlmNum.intOrNull(args[key], field: key);
 
+  /// Read an optional string tool argument without ever downcasting the
+  /// model-supplied value.
+  ///
+  /// Tool arguments are untrusted LLM output: a model can emit a number or a
+  /// bool where the schema says string, and `args[key] as String?` throws a
+  /// `TypeError` that aborts the whole agent turn. This reader coerces
+  /// numbers (routinely emitted for ids, master #398), normalizes strings
+  /// (trimmed, empty treated as absent) and reports a structured tool error
+  /// for other types instead of throwing, so the caller can reject the call
+  /// and keep the turn alive.
+  ///
+  /// Returns exactly one non-null field: the normalized [value] or the
+  /// [error] payload to hand back to the model.
+  static ({String? value, Map<String, dynamic>? error}) optionalStringArg(
+    Map<String, dynamic> args,
+    String key, {
+    required String tool,
+  }) {
+    final raw = args[key];
+    if (raw == null) return (value: null, error: null);
+    // Numbers are coerced (LLMs routinely emit numeric ids; master #398
+    // enqueues `42` as subject "42" rather than aborting the turn).
+    if (raw is num) {
+      final normalized = raw.toString().normalized;
+      return (value: normalized.isEmpty ? null : normalized, error: null);
+    }
+    if (raw is String) {
+      final normalized = raw.normalized;
+      return (value: normalized.isEmpty ? null : normalized, error: null);
+    }
+    return (
+      value: null,
+      error: errorPayload(
+        tool: tool,
+        context: 'reading "$key"',
+        error: 'expected a string, got ${raw.runtimeType}',
+      ),
+    );
+  }
+
   /// Parse an integer tool argument and clamp it to [[min], [max]].
   ///
   /// Thin front door for [LlmNum.boundedInt]; the codec logs any raw value
@@ -370,10 +410,13 @@ abstract class PrepTool extends AgentTool {
     String taskId,
     Set<String> preRunIds,
   ) {
-    String? sessionId;
+    // The run's correlation id: the idle executor stamps it as the parent's
+    // attributionId (issue #2171 moved it out of sessionId); fall back to
+    // sessionId for parents created before that split.
+    String? attributionId;
     for (final task in taskManager.tasks) {
       if (task.id == taskId) {
-        sessionId = task.sessionId;
+        attributionId = task.attributionId ?? task.sessionId;
         break;
       }
     }
@@ -387,9 +430,12 @@ abstract class PrepTool extends AgentTool {
       // Nested prep parents summarize calls already counted here.
       if (task.isAggregatedParent) continue;
       // Only this run's own children when the executor stamped an
-      // attribution id; direct invocations have no session and keep the
+      // attribution id; direct invocations have none and keep the
       // window-based sum (documented tradeoff in #405).
-      if (sessionId != null && task.sessionId != sessionId) continue;
+      if (attributionId != null &&
+          (task.attributionId ?? task.sessionId) != attributionId) {
+        continue;
+      }
       tokens += task.tokensUsed;
       input += task.inputTokens;
       output += task.outputTokens;

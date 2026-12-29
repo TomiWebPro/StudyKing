@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -49,9 +50,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       dayScore != null && dayScore >= lowAdherenceThreshold;
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.planAdherence);
-    }, context: 'init');
+    return openBox(HiveBoxNames.planAdherence);
   }
 
   Future<Result<void>> create(PlanAdherenceModel model) async {
@@ -99,17 +98,19 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'getByPlan failed to read adherence records for ${redactIdentifier(studentId)}',
           result.error,
         );
-        return Result.failure(
-            result.error ?? 'Failed to read adherence records');
+        return Result.propagate(result);
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => matchesPlan(m, planId))
             .toList(),
       );
     } catch (e) {
       _logger.w('getByPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -123,17 +124,19 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'for $studentId',
           result.error,
         );
-        return Result.failure(
-            result.error ?? 'Failed to read adherence records');
+        return Result.propagate(result);
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
             .toList(),
       );
     } catch (e) {
       _logger.w('getByDateRangeForPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -157,12 +160,19 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         'for $studentId',
         metricsResult.error,
       );
-      return Result.failure(
-          metricsResult.error ?? 'Failed to read adherence records');
+      return Result.propagate(metricsResult);
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
+    // Off-plan rows (including legacy 0/0 days, see
+    // [PlanAdherenceModel.countsForAdherenceStats]) carry no adherence: the
+    // plan-scoped average must exclude them exactly like the student-wide
+    // one, or an active plan's average is pulled down/up by days it never
+    // covered (#2629).
     final aggregator = AdherenceDayAggregator(clock: _clock);
-    final days = aggregator.aggregate(sessions: metrics.map(_toSession));
+    final days = aggregator.aggregate(
+        sessions: metrics
+            .where((m) => m.countsForAdherenceStats)
+            .map(_toSession));
     return Result.success(aggregator.averageScore(days));
   }
 
@@ -200,16 +210,15 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         '$studentId',
         metricsResult.error,
       );
-      return Result.failure(
-          metricsResult.error ?? 'Failed to read adherence records');
+      return Result.propagate(metricsResult);
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
     return Result.capture(() async {
       // One mean per calendar day before averaging (#521): raw-row means
       // let a day with three sessions weigh three times a day with one.
       final aggregator = AdherenceDayAggregator(clock: _clock);
       final days = aggregator.aggregate(
-        sessions: metrics.map(
+        sessions: metrics.where((m) => m.countsForAdherenceStats).map(
           (m) => AdherenceSession(
             date: m.date,
             score: m.adherenceScore,
@@ -241,10 +250,11 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'records for $studentId',
           metricsResult.error,
         );
-        return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+        return Result.propagate(metricsResult);
       }
-      final metrics = metricsResult.data ?? [];
+      // Off-plan rows carry no adherence and must neither extend nor break
+      // the low-adherence chain: they are simply not part of it.
+      final metrics = metricsResult.requireData().where((m) => m.countsForAdherenceStats).toList();
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
@@ -265,7 +275,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -288,9 +301,9 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           'records for $studentId',
           metricsResult.error,
         );
-        return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+        return Result.propagate(metricsResult);
       }
+      final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
       final rest = restDays.map((d) => d.dateOnly).toSet();
       // Complete-day semantics live in the shared walk
       // (core/utils/study_streak.dart), exactly as in the student-wide
@@ -301,7 +314,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // on one day counting as a single low day, and rest-day records
       // are dropped because a rest day is neutral in the walk
       // (#520/#3372).
-      final dayScores = meanScoreByDay((metricsResult.data ?? [])
+      final dayScores = meanScoreByDay(metrics
+          .where((m) => m.countsForAdherenceStats)
           .where((m) => !rest.contains(m.date.dateOnly))
           .map((m) => (date: m.date, score: m.adherenceScore)));
       final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
@@ -310,7 +324,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for ${redactIdentifier(studentId)}', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.adherenceReadFailed,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -357,7 +374,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       }
       _logger.w(
           'Failed to delete plan adherence records for $studentId', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

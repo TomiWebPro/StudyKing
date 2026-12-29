@@ -835,6 +835,8 @@ void main() {
       final agent = container.read(llmAgentProvider('student-1'));
       await _drainBudgetLoad();
       expect(agent, isA<LlmAgent>());
+      // A keyless local provider still gets the full tool surface.
+      expect(agent!.toolRegistry.toolNames, isNotEmpty);
     });
 
     test('returns null for a custom provider without its own base URL',
@@ -862,6 +864,7 @@ void main() {
       final agent = container.read(llmAgentProvider('student-1'));
       await _drainBudgetLoad();
       expect(agent, isA<LlmAgent>());
+      expect(agent!.toolRegistry.toolNames, isNotEmpty);
     });
 
     test('returns LlmAgent when apiKey is provided', () async {
@@ -903,6 +906,8 @@ void main() {
       await _drainBudgetLoad();
       expect(agent1, isA<LlmAgent>());
       expect(agent2, isA<LlmAgent>());
+      // Per-student state must not leak between students.
+      expect(agent1, isNot(same(agent2)));
     });
 
     test(

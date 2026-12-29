@@ -872,10 +872,13 @@ class PlannerService {
     }).toList());
   }
 
-  /// Carries the student's scheduling decisions (manual rest days and
-  /// completed-day flags) from [previous] into [regenerated] by matching
-  /// calendar dates, so a monthly subject-add does not silently reset the
-  /// rest days and completion state already chosen by the student.
+  /// Carries the student's manual rest days from [previous] into
+  /// [regenerated] by matching calendar dates, so a monthly subject-add does
+  /// not silently reset the rest days already chosen by the student.
+  ///
+  /// Completion is deliberately not carried: it is derived from adherence
+  /// records on load, never stored on the day, so there is no state to merge
+  /// (#566).
   ///
   /// A rest day is kept target-free and topic-free: `markRestDay` writes zero
   /// targets with the rest focus, and `recordDailyAdherence` does not exclude
@@ -884,8 +887,8 @@ class PlannerService {
   ///
   /// Only matching calendar dates are touched; the regenerated plan's
   /// freshly-derived topics/exercises for the added subject are preserved on
-  /// every other day. Days the student left untouched (no rest-day, not
-  /// completed) are passed through unchanged.
+  /// every other day. Days the student left untouched are passed through
+  /// unchanged.
   List<DailyPlan> _mergeDailyPlanState(
     List<DailyPlan> previous,
     List<DailyPlan> regenerated,
@@ -903,7 +906,7 @@ class PlannerService {
         // Rebuild the rest-day shape from the regenerated day (keeping its
         // date/day number) instead of copying the flag alone: 0 targets,
         // empty topic/review lists and the rest focus keep the day out of
-        // adherence scoring while preserving the student's completion state.
+        // adherence scoring.
         return DailyPlan(
           date: d.date,
           dayNumber: d.dayNumber,
@@ -914,11 +917,9 @@ class PlannerService {
           targetMinutes: 0,
           focus: prev.focus,
           isRestDay: true,
-          isCompleted: prev.isCompleted,
         );
       }
-      if (!prev.isCompleted) return d;
-      return d.copyWith(isCompleted: prev.isCompleted);
+      return d;
     }).toList();
   }
 
@@ -1138,7 +1139,36 @@ class PlannerService {
     return milestones;
   }
 
+  /// Per-roadmap tails of in-flight milestone toggles (#2301). Each toggle
+  /// chains onto the previous one for the same roadmap, so the
+  /// load-modify-save cycle can never interleave with another toggle and
+  /// drop an update.
+  final Map<String, Future<void>> _milestoneToggleChains = {};
+
   Future<Result<RoadmapModel?>> toggleMilestoneCompletion({
+    required String roadmapId,
+    required String milestoneId,
+    required bool isCompleted,
+  }) {
+    final previous =
+        _milestoneToggleChains[roadmapId] ?? Future<void>.value();
+    final gate = Completer<void>();
+    _milestoneToggleChains[roadmapId] = gate.future;
+    return previous
+        .then((_) => _toggleMilestoneCompletionLocked(
+              roadmapId: roadmapId,
+              milestoneId: milestoneId,
+              isCompleted: isCompleted,
+            ))
+        .whenComplete(() {
+      gate.complete();
+      if (identical(_milestoneToggleChains[roadmapId], gate.future)) {
+        unawaited(_milestoneToggleChains.remove(roadmapId)!);
+      }
+    });
+  }
+
+  Future<Result<RoadmapModel?>> _toggleMilestoneCompletionLocked({
     required String roadmapId,
     required String milestoneId,
     required bool isCompleted,
@@ -2522,6 +2552,16 @@ class PlannerService {
   }
 
   Future<Result<bool>> dismissPendingAction(String actionId) async {
+    // An accept already in flight owns this action (#2302): dismissing it
+    // would reject an action whose lesson cancellation has already run.
+    if (_acceptingPendingActionIds.contains(actionId)) {
+      _logger.w(
+        'Pending action $actionId is being accepted; refusing to dismiss it',
+      );
+      return Result.failure(
+        'Pending action $actionId is being accepted; refusing to dismiss it',
+      );
+    }
     try {
       await pendingActionRepo.init();
       final actionResult = await pendingActionRepo.get(actionId);
@@ -2533,7 +2573,9 @@ class PlannerService {
         return Result.failure(actionResult.error);
       }
       final action = actionResult.data;
-      if (action != null && action.studentId != studentId) {
+      // Nothing left to dismiss: the action is already gone.
+      if (action == null) return Result.success(true);
+      if (action.studentId != studentId) {
         _logger.w(
           'Pending action $actionId belongs to another student; '
           'refusing to dismiss it for $studentId',
@@ -2846,9 +2888,8 @@ class PlannerService {
             targetQuestions: newTargetMinutesPerDay.toInt() ~/ 4,
             targetMinutes: newTargetMinutesPerDay.round(),
             focus: 'Adjusted pace',
-            // A merged day is completed only when every source day it
-            // carries was completed; the flag is preserved, not reset.
-            isCompleted: chunk.isNotEmpty && chunk.every((d) => d.isCompleted),
+            // Completion is not stored on the merged day: it is derived
+            // from adherence records on load (#566).
           ));
           builtDays++;
         }

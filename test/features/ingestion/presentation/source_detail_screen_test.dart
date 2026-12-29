@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -12,6 +13,11 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/presentation/source_detail_screen.dart';
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -275,12 +281,47 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 }
 
+/// Records the #1201 cascade calls so the delete/Undo wiring can be asserted
+/// without touching Hive.
+class _FakeArtifactService extends SourceArtifactService {
+  _FakeArtifactService({this.artifacts = const GeneratedArtifacts()})
+      : super(
+          flashcardRepo: FlashcardRepository(),
+          studyGuideRepo: StudyGuideRepository(),
+          conceptMapRepo: ConceptMapRepository(),
+        );
+
+  GeneratedArtifacts artifacts;
+  int snapshotCalls = 0;
+  int deleteForSourceCalls = 0;
+  final List<GeneratedArtifacts> restored = [];
+
+  @override
+  Future<Result<GeneratedArtifacts>> snapshotForSource(String sourceId) async {
+    snapshotCalls++;
+    return Result.success(artifacts);
+  }
+
+  @override
+  Future<Result<void>> deleteForSource(String sourceId) async {
+    deleteForSourceCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> restore(GeneratedArtifacts artifacts) async {
+    restored.add(artifacts);
+    return Result.success(null);
+  }
+}
+
 Widget _buildWidget({
   required String sourceId,
   SourceRepository? sourceRepo,
   SubjectRepository? subjectRepo,
   TopicRepository? topicRepo,
   QuestionRepository? questionRepo,
+  SourceArtifactService? artifactService,
   TestNavigatorObserver? navigatorObserver,
   ContentPipeline? pipeline,
 }) {
@@ -299,6 +340,7 @@ Widget _buildWidget({
         subjectRepo: subjectRepo,
         topicRepo: topicRepo,
         questionRepo: questionRepo,
+        artifactService: artifactService ?? _FakeArtifactService(),
       ),
     ),
   );
@@ -312,6 +354,7 @@ Future<void> _pumpDetailOverHome(
   WidgetTester tester, {
   required _FakeSourceRepo sourceRepo,
   QuestionRepository? questionRepo,
+  SourceArtifactService? artifactService,
   ContentPipeline? pipeline,
 }) async {
   await tester.pumpWidget(ProviderScope(
@@ -335,6 +378,8 @@ Future<void> _pumpDetailOverHome(
                     subjectRepo: _FakeSubjectRepo(),
                     topicRepo: _FakeTopicRepo(),
                     questionRepo: questionRepo ?? _FakeQuestionRepo(),
+                    artifactService:
+                        artifactService ?? _FakeArtifactService(),
                   ),
                 ),
               );
@@ -828,6 +873,44 @@ void main() {
       expect(restored.isSuccess, isTrue);
       expect(restored.data, isNotNull);
       expect(restored.data!.title, 'Physics Textbook');
+    });
+
+    // #1201: generated learning materials are deleted with their source and
+    // restored together with it on Undo.
+    testWidgets('delete source cascades to artifacts and Undo restores them',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': mockSource});
+      final artifacts = GeneratedArtifacts(flashcards: [
+        Flashcard(
+          id: 'fc1',
+          sourceId: 'src1',
+          topicId: 't1',
+          subjectId: 'sub1',
+          front: 'front',
+          back: 'back',
+          createdAt: DateTime(2024, 1, 1),
+          updatedAt: DateTime(2024, 1, 1),
+        ),
+      ]);
+      final artifactService = _FakeArtifactService(artifacts: artifacts);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        artifactService: artifactService,
+      );
+
+      await _deleteSourceViaMenu(tester);
+
+      expect(artifactService.snapshotCalls, 1);
+      expect(artifactService.deleteForSourceCalls, 1,
+          reason: 'the generated artifacts must be deleted with the source');
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(artifactService.restored, hasLength(1),
+          reason: 'Undo must restore the artifacts it deleted');
+      expect(artifactService.restored.single.flashcards.single.id, 'fc1');
     });
 
     testWidgets('undo shows error snackbar when recreate write fails',
@@ -1365,6 +1448,50 @@ void main() {
 
       expect(find.text('Office chart'), findsOneWidget);
       expect(find.text('p. 0'), findsNothing);
+    });
+
+    testWidgets(
+        'typing in the search field does not re-parse figures (#2151)',
+        (tester) async {
+      // Parsing figures base64-decodes the image bytes; those bytes must be
+      // the same instances before and after a keystroke, i.e. parsed once per
+      // loaded source instead of once per build.
+      final figuresJson =
+          '[{"pageNumber":1,"bytes":"iVBORw0KGgo=","caption":"Chart A","mimeType":"image/png","source":"pdf"}]';
+      final sourceWithFigures = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        processingStatus: 'completed',
+        figuresJson: figuresJson,
+        chunks: '[{"chunkIndex":0,"text":"Intro content"}]',
+        extractedText: 'some text about motion',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithFigures}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      Uint8List figureBytes() {
+        final image = tester
+            .widgetList<Image>(find.byType(Image))
+            .firstWhere((i) => i.image is MemoryImage);
+        return (image.image as MemoryImage).bytes;
+      }
+
+      final before = figureBytes();
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'motion');
+      await tester.pump();
+      final after = figureBytes();
+
+      expect(identical(before, after), isTrue,
+          reason: 'figure bytes must be parsed once per load, not per build');
     });
   });
 

@@ -156,7 +156,7 @@ class _FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<void>> init() async {
-    if (throwOnInit) throw Exception('question init failed');
+    if (throwOnInit) return Result.failure('question init failed');
     return Result.success(null);
   }
 }
@@ -2581,7 +2581,7 @@ void main() {
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('throwing question repository init aborts the export with an error snackbar',
+    testWidgets('failing question repository init aborts the export with an error snackbar',
         (tester) async {
       final repo = _FakeSessionRepository(seed: [seedSession()]);
       await tester.pumpWidget(_buildTestApp(

@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -158,16 +157,15 @@ class RoadmapsTab extends ConsumerWidget {
                   return RoadmapCard(
                     roadmap: roadmap,
                     asOf: now,
-                    onToggleMilestone: (roadmapId, milestoneId, isCompleted) {
-                      ref
-                          .read(plannerProvider.notifier)
-                          .toggleMilestoneCompletion(
-                            roadmapId: roadmapId,
-                            milestoneId: milestoneId,
-                            isCompleted: isCompleted,
-                            l10n: l10n,
-                          );
-                    },
+                    onToggleMilestone: (roadmapId, milestoneId, isCompleted) =>
+                        ref
+                            .read(plannerProvider.notifier)
+                            .toggleMilestoneCompletion(
+                              roadmapId: roadmapId,
+                              milestoneId: milestoneId,
+                              isCompleted: isCompleted,
+                              l10n: l10n,
+                            ),
                     onEdit: () => onEdit(roadmap),
                     onDelete: () => onDelete(roadmap),
                   );

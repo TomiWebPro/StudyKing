@@ -359,5 +359,31 @@ void main() {
       expect(restored.tags, ['tag']);
       expect(restored.validationStatus, ValidationStatus.pending);
     });
+
+    test('srDataJson lives at field 20 and a bad validationStatus index '
+        'decodes to pending (#334, #335)', () {
+      final cache = _writtenCache(Question(
+        id: 'q-corrupt',
+        text: 'Corrupt frame',
+        type: QuestionType.essay,
+        subjectId: 'sub7',
+        topicId: 'top7',
+        createdAt: DateTime(2026, 5, 12),
+        updatedAt: DateTime(2026, 5, 12),
+        srDataJson: '{"repetitions":2,"easeFactor":2.5}',
+        validationStatus: ValidationStatus.approved,
+      ));
+
+      // Field 20 is the annotated srDataJson index in Question (#334).
+      expect(cache[_fieldSlot(cache, 20)], '{"repetitions":2,"easeFactor":2.5}');
+
+      cache[_fieldSlot(cache, 21)] = 999;
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'q-corrupt');
+      expect(restored.srDataJson, '{"repetitions":2,"easeFactor":2.5}');
+      expect(restored.validationStatus, ValidationStatus.pending);
+    });
   });
 }

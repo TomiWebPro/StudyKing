@@ -40,6 +40,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -1197,12 +1198,14 @@ void main() {
         await service.chat('new question').toList();
 
         expect(agent.capturedHistories, hasLength(1));
+        // The current turn is persisted once and sent as the message; the
+        // history must not carry a second copy of it (#2252).
+        expect(agent.capturedMessages.single, 'new question');
         expect(agent.capturedHistories.single, [
           {'role': 'system', 'content': '[schedule_lesson] executed'},
           {'role': 'assistant', 'content': 'tutor reply'},
           {'role': 'assistant', 'content': 'mentor reply'},
           {'role': 'user', 'content': 'earlier question'},
-          {'role': 'user', 'content': 'new question'},
         ]);
       });
     });
@@ -2154,7 +2157,7 @@ void main() {
         final failingRepo = _FakeSessionRepo();
         final service = createMentorService(sessionRepository: failingRepo);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data, isA<List<String>>());
+        expect(result.data, isA<List<WellbeingNudgeMessage>>());
       });
 
       test('handles mastery service failure gracefully', () async {
@@ -2170,7 +2173,7 @@ void main() {
         mastery.setWeakTopicsResult(Result.failure('Weak topics unavailable'));
         final service = createMentorService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data, isA<List<String>>());
+        expect(result.data, isA<List<WellbeingNudgeMessage>>());
       });
 
       test('generates revision nudge when 3+ at-risk questions', () async {
@@ -2185,7 +2188,7 @@ void main() {
         final service = createMentorService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('revision'));
+        expect(result.data!.first.message, contains('revision'));
       });
 
       test('does not write generated nudges into conversation memory '

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -36,6 +37,8 @@ class StudyTimerService {
   /// returning to the foreground cannot silently clear a student's pause.
   bool _lifecyclePaused = false;
   Future<Result<Session>>? _completingFuture;
+  Future<void> _pendingPersist = Future<void>.value();
+  bool _hasPendingPersist = false;
   Future<Result<Session>>? _cancellingFuture;
   /// Bounded backoff retry for a failed automatic completion (#2253):
   /// re-arming the tick timer instead would retry the save once per second
@@ -308,6 +311,9 @@ class StudyTimerService {
         _resetSessionState();
         return Result.failure(saveResult.error);
       }
+      // Only this process's running session may be counted up to "now" by
+      // the repository; a crashed row left in Hive must not (#1884).
+      _repository.registerLiveSession(session.id, at: now);
 
       _autoCompleteRetryTimer?.cancel();
       _autoCompleteRetryTimer = null;
@@ -361,7 +367,8 @@ class StudyTimerService {
   }
 
   Result<void> pauseSession() {
-    if (_currentSession == null) return Result.success(null);
+    final session = _currentSession;
+    if (session == null) return Result.success(null);
     _isPaused = true;
     // Fold the running segment now: time spent after this call (background)
     // is not study time.
@@ -369,14 +376,52 @@ class StudyTimerService {
     // A paused session must not be auto-completed behind the user's back.
     _autoCompleteRetryTimer?.cancel();
     _autoCompleteRetryTimer = null;
+    // A paused session is no longer running: persist the studied time and
+    // stop counting it up to "now" so the pause gap never counts (#1884).
+    _repository.unregisterLiveSession(session.id);
+    final paused = session.copyWith(actualDurationMs: elapsedMs);
+    _currentSession = paused;
+    _persistPausedElapsed(paused);
     _tellChange();
     _logger.i('Session paused');
     return Result.success(null);
   }
 
+  /// Fire-and-forget save of the paused row, serialized behind
+  /// [_pendingPersist] so it can never overwrite a later completion or
+  /// cancellation of the same session.
+  void _persistPausedElapsed(Session paused) {
+    _hasPendingPersist = true;
+    _pendingPersist = _pendingPersist.then((_) => _savePausedElapsed(paused));
+  }
+
+  Future<void> _savePausedElapsed(Session paused) async {
+    if (!identical(_currentSession, paused)) return;
+    try {
+      final saveResult = await _repository.save(paused.id, paused);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist paused session elapsed time',
+          saveResult.error,
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to persist paused session elapsed time', e);
+    }
+  }
+
   Result<void> resumeSession() {
-    if (_currentSession == null) return Result.success(null);
+    final session = _currentSession;
+    if (session == null) return Result.success(null);
     _isPaused = false;
+    // Continue from the studied time only: the live count is
+    // `baseElapsedMs + time since resume`, so the pause gap is excluded
+    // (#1884).
+    _repository.registerLiveSession(
+      session.id,
+      baseElapsedMs: elapsedMs,
+      at: _clock.now(),
+    );
     // Do not restart the clock while the app is still in the background:
     // the lifecycle pause owns the measurement until it is lifted.
     if (!_lifecyclePaused) _activeElapsed.resume();
@@ -409,6 +454,83 @@ class StudyTimerService {
     _tellChange();
     _logger.i('Session resumed from lifecycle');
     return Result.success(null);
+  }
+
+  /// The newest persisted running focus session for the current student,
+  /// if any - the row to re-adopt after a restart.
+  ///
+  /// Once the app process dies nothing owns a persisted in-progress row:
+  /// the in-memory timer is gone but the row still counts as running, and
+  /// the 24h stale sweep later zeroes it. The focus timer offers Resume or
+  /// Dismiss for this row instead of leaving it to that sweep (#3483).
+  Future<Result<Session?>> getRestorableSession() async {
+    try {
+      final result = await _repository.getActive(studentId);
+      if (result.isFailure) {
+        _logger.w('getRestorableSession failed', result.error);
+        return Result.failure(result.error);
+      }
+      final restorable = result.data!
+          .where((s) =>
+              s.type == SessionType.focus &&
+              s.status == SessionStatus.inProgress &&
+              s.endTime == null &&
+              !s.completed)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      return Result.success(restorable.isEmpty ? null : restorable.first);
+    } catch (e) {
+      _logger.w('getRestorableSession failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Re-adopts a persisted running [session] after a restart.
+  ///
+  /// The elapsed time is reconciled from [Session.startTime] under the
+  /// canonical study-time cap ([maxTimerSessionDuration] when no planned
+  /// duration was recorded) and never below an already recorded
+  /// [Session.actualDurationMs]. At the cap the session is adopted paused so
+  /// the student ends it explicitly instead of the first tick
+  /// auto-completing it.
+  Future<Result<Session>> adoptSession(Session session) async {
+    try {
+      if (_currentSession != null) {
+        // Restore must never clobber a live session owned by the timer
+        // (a second mounted focus screen, or one adopted a moment ago).
+        return Result.failure('Session_already_active');
+      }
+      final now = _clock.now();
+      final plannedMs =
+          (session.plannedDuration ?? maxTimerSessionDuration).inMilliseconds;
+      final elapsedMs = now.difference(session.startTime).inMilliseconds;
+      var reconciledMs = elapsedMs <= 0
+          ? 0
+          : (elapsedMs > plannedMs ? plannedMs : elapsedMs);
+      if (session.actualDurationMs > reconciledMs) {
+        reconciledMs = session.actualDurationMs;
+      }
+      _autoCompleteRetryTimer?.cancel();
+      _autoCompleteRetryTimer = null;
+      _autoCompleteFailures = 0;
+      _currentSession = session;
+      _activeElapsed.start(from: Duration(milliseconds: reconciledMs));
+      _isPaused = reconciledMs >= plannedMs;
+      if (isPaused) {
+        // At the cap: freeze the measurement so the student ends it
+        // explicitly instead of the first tick auto-completing it.
+        _activeElapsed.pause();
+        _timer?.cancel();
+        _timer = null;
+      } else {
+        _startTimer();
+      }
+      _logger.i('Adopted persisted session: ${session.id}');
+      return Result.success(session);
+    } catch (e) {
+      _logger.w('Failed to adopt persisted session', e);
+      return Result.failure(e.toString());
+    }
   }
 
   /// Completes the active session exactly once, however many callers
@@ -551,6 +673,13 @@ class StudyTimerService {
     );
     _currentSession = completingSession;
 
+    // Let a queued paused-row save land first: it must never overwrite the
+    // completed row written below.
+    if (_hasPendingPersist) {
+      await _pendingPersist;
+      _hasPendingPersist = false;
+    }
+
     final Result<void> saveResult;
     try {
       saveResult = await _repository.save(
@@ -585,6 +714,7 @@ class StudyTimerService {
 
     final completed = completingSession;
     final elapsedMs = completingSession.actualDurationMs;
+    _repository.unregisterLiveSession(completed.id);
     if (identical(_currentSession, completingSession)) {
       _currentSession = null;
       _activeElapsed.reset();
@@ -602,7 +732,7 @@ class StudyTimerService {
     // render as "0 minutes".
     if (elapsedMs >= msPerMinute) {
       final notifResult = await _notificationService?.showSessionComplete(
-        id: _clock.now().millisecondsSinceEpoch.remainder(100000),
+        id: NotificationIds.sessionCompleteId(_clock.now()),
         minutes: elapsedMs ~/ msPerMinute,
       );
       if (notifResult?.isFailure ?? true) {
@@ -668,6 +798,13 @@ class StudyTimerService {
     );
     _currentSession = cancelled;
 
+    // Let a queued paused-row save land first: it must never overwrite the
+    // cancelled row written below.
+    if (_hasPendingPersist) {
+      await _pendingPersist;
+      _hasPendingPersist = false;
+    }
+
     final Result<void> saveResult;
     try {
       saveResult = await _repository.save(cancelled.id, cancelled);
@@ -691,6 +828,7 @@ class StudyTimerService {
       );
       return Result.failure(saveResult.error);
     }
+    _repository.unregisterLiveSession(_currentSession!.id);
 
     // A newer session may have replaced this one while the save was in
     // flight; never clobber it with the stale snapshot.
@@ -814,6 +952,8 @@ class StudyTimerService {
     try {
       _timer?.cancel();
       _timer = null;
+      final session = _currentSession;
+      if (session != null) _repository.unregisterLiveSession(session.id);
       _autoCompleteRetryTimer?.cancel();
       _autoCompleteRetryTimer = null;
       return Result.success(null);

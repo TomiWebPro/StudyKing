@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
@@ -21,9 +23,11 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -115,6 +119,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   final _contentController = TextEditingController();
   final _urlController = TextEditingController();
 
+  /// Metadata captured by the last successful Fetch & Scrape, kept only
+  /// while [_scrapedMetadataUrl] still matches the submitted URL (#2483).
+  PageMetadata? _scrapedMetadata;
+  String? _scrapedMetadataUrl;
+
   String? _selectedSubjectId;
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
@@ -156,7 +165,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String? _lastSourceId;
   int _processingStageIndex = 0;
   int _processingTotalStages = 6;
-  final Stopwatch _processingStopwatch = Stopwatch();
+  /// Elapsed processing time, refreshed once per second by
+  /// [_processingElapsedTimer] so the label stays live during long stages
+  /// that emit no progress events (#1994).
+  Duration _processingElapsed = Duration.zero;
+  DateTime? _processingStartedAt;
+  Timer? _processingElapsedTimer;
+  late final Clock _clock;
   final GlobalKey _backgroundQueueKey = GlobalKey();
 
   // Read-only views of the single source, so the rest of the file keeps its
@@ -185,6 +200,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   void initState() {
     super.initState();
+    _clock = ref.read(ingestionClockProvider);
     _loadSubjects();
     // Subscribe to the background queue so the UI rebuilds as jobs transition
     // through states (pending → running → completed/failed) when the service
@@ -204,7 +220,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   @override
   void dispose() {
-    _processingStopwatch.stop();
+    _processingElapsedTimer?.cancel();
     widget.bulkIngestionService?.removeListener(_onBulkIngestionChanged);
     _titleController.dispose();
     _contentController.dispose();
@@ -212,6 +228,33 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _titleFocus.dispose();
     _contentFocus.dispose();
     super.dispose();
+  }
+
+  /// Starts the processing clock and its 1-second repaint timer. The timer
+  /// keeps the elapsed label live during long stages that emit no progress
+  /// events (#1994); every path that ends processing must call
+  /// [_stopProcessingElapsed] so it never outlives the upload.
+  void _startProcessingElapsed() {
+    _processingElapsedTimer?.cancel();
+    _processingStartedAt = _clock.now();
+    _processingElapsed = Duration.zero;
+    _processingElapsedTimer = Timer.periodic(Timeouts.second, (_) {
+      final startedAt = _processingStartedAt;
+      if (!mounted || startedAt == null) return;
+      setState(() {
+        _processingElapsed = _clock.now().difference(startedAt);
+      });
+    });
+  }
+
+  void _stopProcessingElapsed() {
+    _processingElapsedTimer?.cancel();
+    _processingElapsedTimer = null;
+    final startedAt = _processingStartedAt;
+    if (startedAt != null) {
+      _processingElapsed = _clock.now().difference(startedAt);
+    }
+    _processingStartedAt = null;
   }
 
   Future<void> _loadSubjects() async {
@@ -323,7 +366,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// deliberate user cancel is not an upload error (#2538): the progress
   /// card is cleared without an "Upload failed" banner.
   void _handlePipelineFailure(Object? error) {
-    _processingStopwatch.stop();
+    _stopProcessingElapsed();
     if (!mounted) return;
     if (_userCancelled) {
       _logger.w('Upload cancelled by user: $error');
@@ -419,6 +462,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// the run actually ends (#484): only then does its continuation clear the
   /// progress card.
   void _cancelProcessing() {
+    _stopProcessingElapsed();
     setState(() {
       _userCancelled = true;
       _isCancelling = true;
@@ -591,11 +635,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         return;
       }
       final l10n = AppLocalizations.of(context)!;
-      final scraped = result.data?.trim() ?? '';
-      if (result.isSuccess && scraped.isNotEmpty) {
+      final page = result.data;
+      if (result.isSuccess && page != null && page.content.trim().isNotEmpty) {
         setState(() {
-          _contentController.text = result.data!;
+          _contentController.text = page.content;
           _scrapedUrl = trimmedUrl;
+          // Prefill the required title from the page's own metadata so the
+          // student does not have to retype it (#2483).
+          final pageTitle = page.metadata.title?.trim() ?? '';
+          if (_titleController.text.trim().isEmpty && pageTitle.isNotEmpty) {
+            _titleController.text = pageTitle;
+          }
+          _scrapedMetadata = page.metadata;
+          _scrapedMetadataUrl = trimmedUrl;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.urlFetchSuccess)),
@@ -674,6 +726,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         ? (hasScrapedForUrl ? scrapedForUrl : urlText)
         : _contentController.text.trim();
     final sourceUrl = _useUrlInput ? urlText : '';
+    // Only attach scraped metadata when it belongs to the URL being
+    // submitted; an edited URL must not inherit the previous page's title
+    // or canonical URL (#2483). Reassigned by the scrape-on-submit path
+    // below when the page is fetched at submit time instead.
+    PageMetadata? pageMetadata =
+        _useUrlInput && hasScrapedForUrl && _scrapedMetadataUrl == urlText
+            ? _scrapedMetadata
+            : null;
 
     // The title is required on every path, including bulk file upload,
     // which returns before the legacy required-fields guard below.
@@ -720,9 +780,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _uploadSucceeded = false;
       _lastSourceId = null;
     });
-    _processingStopwatch
-      ..reset()
-      ..start();
+    _startProcessingElapsed();
 
     try {
       final l10n = AppLocalizations.of(context)!;
@@ -740,6 +798,41 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   : SourceType.webPage)
               : SourceType.externalResource;
       final sourceType = _resolveUploadSourceType(inferredType);
+
+      // Never ingest under an empty owner: a failed identity read aborts
+      // the upload with a surfaced error instead of persisting sources
+      // owned by nobody (#2208).
+      final String uploadStudentId;
+      if (widget.fixedStudentId != null) {
+        uploadStudentId = widget.fixedStudentId!;
+      } else {
+        final studentIdResult =
+            ref.read(studentIdServiceProvider).requireStudentId();
+        if (studentIdResult.isFailure) {
+          _logger.w(
+            'Cannot upload: student identity unavailable',
+            studentIdResult.error,
+          );
+          if (mounted) {
+            setState(() {
+              _error = _UploadError.studentIdUnavailable;
+              _isUploading = false;
+            });
+          }
+          return;
+        }
+        uploadStudentId = studentIdResult.data!;
+      }
+      if (uploadStudentId.isEmpty) {
+        _logger.w('Cannot upload: student identity is empty');
+        if (mounted) {
+          setState(() {
+            _error = _UploadError.studentIdUnavailable;
+            _isUploading = false;
+          });
+        }
+        return;
+      }
 
       // URL mode without a successful scrape for this exact URL (#495):
       // scrape now and submit the page text. A failed/empty scrape rejects
@@ -760,7 +853,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           !submittingMediaUrl) {
         final scrapeResult = await pipeline.fetchAndScrapeUrl(urlText);
         if (!mounted) return;
-        final scraped = scrapeResult.data?.trim() ?? '';
+        final scrapedPage = scrapeResult.data;
+        final scraped = scrapedPage?.content.trim() ?? '';
         if (scrapeResult.isFailure || scraped.isEmpty) {
           _logger.w(
             'URL scrape on submit failed for $urlText',
@@ -773,12 +867,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             );
             _isUploading = false;
           });
-          _processingStopwatch.stop();
+          _stopProcessingElapsed();
           return;
         }
         effectiveContent = scraped;
-        _contentController.text = scrapeResult.data!;
+        _contentController.text = scrapedPage!.content;
         _scrapedUrl = urlText;
+        _scrapedMetadata = scrapedPage.metadata;
+        _scrapedMetadataUrl = urlText;
+        pageMetadata = scrapedPage.metadata;
       }
 
       // Save Only (fullPipeline: false) must never run the LLM pipeline,
@@ -809,6 +906,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             _error = _UploadError.modelNotConfigured;
             _isUploading = false;
           });
+          _stopProcessingElapsed();
           return;
         }
 
@@ -847,6 +945,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               _error = null;
               _isUploading = false;
             });
+            _stopProcessingElapsed();
             return;
           }
         }
@@ -886,18 +985,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: studentId,
+          studentId: uploadStudentId,
           classificationModelId: classificationModelId,
           summarizationModelId: summarizationModelId,
           generationModelId: generationModelId,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: sourceUrl,
+          pageMetadata: pageMetadata,
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
           generateSlideDecks: _generateSlideDecks,
           generateFlashcards: _generateFlashcards,
           syllabusMode: _isSyllabus,
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
@@ -938,9 +1041,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: studentId,
+          studentId: uploadStudentId,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: sourceUrl,
+          pageMetadata: pageMetadata,
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
         );
         if (!mounted) return;
         if (result.isFailure) {
@@ -953,7 +1060,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
 
       if (!mounted) return;
-      _processingStopwatch.stop();
+      _stopProcessingElapsed();
       setState(() {
         _uploadSucceeded = true;
         _isUploading = false;
@@ -964,6 +1071,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _titleController.clear();
         _contentController.clear();
         _urlController.clear();
+        _scrapedMetadata = null;
+        _scrapedMetadataUrl = null;
         _selectedFiles = [];
         _source = _InputSource.paste;
         _scrapedUrl = null;
@@ -1012,7 +1121,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     } catch (e) {
       _logger.w('Upload failed', e);
-      _processingStopwatch.stop();
+      _stopProcessingElapsed();
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
@@ -1024,7 +1133,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _processingStageDescription = '';
       });
     } finally {
-      _processingStopwatch.stop();
       // Re-enable the buttons only once the run has actually returned
       // (#1990) - notably after a cooperative cancel resolves.
       if (mounted && _isUploading) {
@@ -1537,7 +1645,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     stageIndex: _processingStageIndex,
                     totalStages: _processingTotalStages,
                     stageDescription: _processingStageDescription,
-                    elapsedSeconds: _processingStopwatch.elapsed.inSeconds,
+                    elapsedSeconds: _processingElapsed.inSeconds,
                     isCancelling: _isCancelling,
                     onCancel: _isCancelling ? null : _cancelProcessing,
                   ),
@@ -1574,9 +1682,20 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             if (jobs.isNotEmpty) const SizedBox(height: 8),
           ],
           if (jobs.isNotEmpty) ...[
-            Text(
-              l10n.backgroundQueue,
-              style: Theme.of(context).textTheme.titleMedium,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.backgroundQueue,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                if (jobs.any((j) => !j.isPending && !j.isRunning))
+                  TextButton(
+                    onPressed: service.clearFinishedJobs,
+                    child: Text(l10n.clearFinishedJobs),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             ListView.separated(

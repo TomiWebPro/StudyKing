@@ -393,6 +393,132 @@ void main() {
       expect(result['message'], contains('No weak areas'));
     });
 
+    test('spaced_repetition read failure is not praised as nothing to review',
+        () async {
+      final sr = FakeSpacedRepetitionService(const [])..failure = 'sr box closed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: sr,
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('sr box closed'));
+      expect(result['message'], isNull);
+    });
+
+    test('spaced_repetition empty success keeps the friendly message',
+        () async {
+      final sr = FakeSpacedRepetitionService(const []);
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: sr,
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['message'], contains('No questions are due'));
+    });
+
+    test('weak_areas mastery read failure returns an error', () async {
+      mastery.weakTopicsFailure = 'mastery graph unavailable';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'weak_areas',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('mastery graph unavailable'));
+      expect(result['message'], isNull);
+    });
+
+    test('weak_areas question-bank read failure returns an error', () async {
+      mastery.weakTopics = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't1', subjectId: 's1'),
+      ];
+      questionRepo.failure = 'questions box closed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'weak_areas',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('questions box closed'));
+    });
+
+    test('at_risk mastery read failure returns an error', () async {
+      mastery.atRiskFailure = 'at-risk read failed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'mode': 'at_risk'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('at-risk read failed'));
+      expect(result['message'], isNull);
+    });
+
+    test('exam question-bank read failure returns an error', () async {
+      questionRepo.failure = 'question bank read failed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('question bank read failed'));
+      expect(result['message'], isNull);
+    });
+
     test('reports an error when no mode is supplied', () async {
       final tool = CreatePracticeSessionTool(
         questionRepo: questionRepo,
@@ -421,13 +547,6 @@ void main() {
             studentIdService: studentIdService,
           );
 
-      void expectError(Map<String, dynamic> result, String errorPart) {
-        expect(result['success'], isFalse);
-        expect(result['error'], contains(errorPart));
-        // A failed read must not look like a verified-empty session.
-        expect(result['message'], isNull);
-      }
-
       test('spaced_repetition read failure is not an empty success',
           () async {
         final tool = buildTool(
@@ -442,7 +561,10 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'Hive read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Hive read failed'));
+        // A failed read must not look like a verified-empty session.
+        expect(result['message'], isNull);
       });
 
       test('weak_areas mastery read failure is not "no weak areas"',
@@ -455,7 +577,9 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'Mastery read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Mastery read failed'));
+        expect(result['message'], isNull);
       });
 
       test('weak_areas question read failure is not "no questions"',
@@ -475,7 +599,9 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'Question bank read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Question bank read failed'));
+        expect(result['message'], isNull);
       });
 
       test('topic_focus question read failure is not "no questions"',
@@ -489,7 +615,9 @@ void main() {
           'topicId': 't1',
         });
 
-        expectError(result, 'Question bank read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Question bank read failed'));
+        expect(result['message'], isNull);
       });
 
       test('at_risk mastery read failure is not "no at-risk questions"',
@@ -499,7 +627,9 @@ void main() {
 
         final result = await tool.execute({'mode': 'at_risk'});
 
-        expectError(result, 'Mastery read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Mastery read failed'));
+        expect(result['message'], isNull);
       });
 
       test('at_risk question read failure is not "no matching questions"',
@@ -516,7 +646,9 @@ void main() {
 
         final result = await tool.execute({'mode': 'at_risk'});
 
-        expectError(result, 'Question bank read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Question bank read failed'));
+        expect(result['message'], isNull);
       });
 
       test('exam question read failure is not "no questions available"',
@@ -529,7 +661,9 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'Question bank read failed');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Question bank read failed'));
+        expect(result['message'], isNull);
       });
 
       test('student id read failure is not queried with an empty id',
@@ -542,7 +676,9 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'Student id unavailable');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('Student id unavailable'));
+        expect(result['message'], isNull);
         expect(mastery.weakTopicsCallCount, isZero);
       });
 
@@ -555,7 +691,9 @@ void main() {
           'subjectId': 's1',
         });
 
-        expectError(result, 'student id was empty');
+                expect(result['success'], isFalse);
+        expect(result['error'], contains('student id was empty'));
+        expect(result['message'], isNull);
         expect(mastery.weakTopicsCallCount, isZero);
       });
     });

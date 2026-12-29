@@ -10,6 +10,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../../../../core/utils/time_utils.dart';
 import '../../../../l10n/generated/app_localizations.dart';
+import '../../data/models/student_availability_model.dart';
 import '../../data/repositories/student_availability_repository.dart';
 import '../../services/planner_service.dart';
 
@@ -18,8 +19,9 @@ class LessonBookingSheet extends StatefulWidget {
   final String topicTitle;
   final String subjectId;
   final Future<bool> Function(DateTime scheduledTime, int durationMinutes)
-      onSchedule;
+  onSchedule;
   final PlannerService? plannerService;
+
   /// Test hook: injects the availability repository. Production builds use
   /// the Hive-backed [StudentAvailabilityRepository] when this is null.
   final StudentAvailabilityRepository? availabilityRepository;
@@ -60,7 +62,20 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _hasConflict = false;
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
+  /// Identity of the latest conflict check (#2310): every check bumps it and
+  /// only the check whose revision is still current may write
+  /// [_hasConflict] / [_conflictCheckFailed] / [_isCheckingConflict]. Without
+  /// it a slow earlier check could overwrite the result of a newer one and
+  /// clear the in-flight flag while the newer check is still running.
   int _conflictRevision = 0;
+
+  /// The student's saved availability, once loaded. Null means "unknown":
+  /// no availability constraint is invented when the read failed (#2552).
+  StudentAvailabilityModel? _availability;
+
+  /// True when the selected date/time falls outside the saved availability
+  /// (non-study day, blackout date, or outside preferred hours).
+  bool _outsideAvailability = false;
 
   @override
   void initState() {
@@ -116,9 +131,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         _logger.w('Failed to load availability', availabilityResult.error);
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorOccurred)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
         }
         // Skip applying defaults: they would silently book on invented
         // availability (#2552).
@@ -127,11 +142,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       final availability = availabilityResult.data;
       if (availability != null && mounted) {
         setState(() {
+          _availability = availability;
           // Availability defaults apply only to new bookings. On the
           // reschedule path the lesson's own time/duration (passed via
           // initialDate/initialDuration) must win, so never overwrite a
           // value the caller explicitly provided.
           if (widget.initialDate == null) {
+            _selectedDate = _nextAvailableDate(_selectedDate, availability);
             _selectedTime = TimeOfDay(
               hour: availability.preferredStartHour,
               minute: 0,
@@ -140,6 +157,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           if (widget.initialDuration == null) {
             _durationMinutes = availability.defaultSessionDurationMinutes;
           }
+          _outsideAvailability = _computeOutsideAvailability();
         });
       }
       // Conflict-check the (possibly availability-adjusted) initial
@@ -152,11 +170,54 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       _logger.w('Failed to load availability: $e');
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.errorOccurred)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     }
+  }
+
+  /// First date on/after [date] the student is available (study day and not
+  /// a blackout date), bounded so a fully-unavailable week still terminates.
+  DateTime _nextAvailableDate(
+    DateTime date,
+    StudentAvailabilityModel availability,
+  ) {
+    var candidate = date;
+    for (var i = 0; i < 366 && !availability.isAvailableOn(candidate); i++) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    return candidate;
+  }
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Whether the selected date/time violates the saved availability.
+  bool _computeOutsideAvailability() {
+    final availability = _availability;
+    if (availability == null) return false;
+    if (!availability.isAvailableOn(_selectedDate)) return true;
+    final hour = _selectedTime.hour;
+    return hour < availability.preferredStartHour ||
+        hour >= availability.preferredEndHour;
+  }
+
+  String _outsideWarningText(
+    AppLocalizations l10n,
+    StudentAvailabilityModel? availability,
+  ) {
+    // Callers only invoke this when [_outsideAvailability] is set, which
+    // requires a loaded model; the fallback keeps the warning visible
+    // rather than crashing if that invariant ever breaks.
+    if (availability == null) return l10n.availabilityUnavailableDay;
+    if (!availability.isAvailableOn(_selectedDate)) {
+      return l10n.availabilityUnavailableDay;
+    }
+    return l10n.availabilityOutsideHours(
+      availability.preferredStartHour,
+      availability.preferredEndHour,
+    );
   }
 
   @override
@@ -191,16 +252,15 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
+                color: theme.colorScheme.onSurfaceVariant.withValues(
+                  alpha: 0.3,
+                ),
                 borderRadius: BorderRadius.circular(AppRadius.mark),
               ),
             ),
           ),
           const SizedBox(height: 16),
-          Text(
-            l10n.scheduleLesson,
-            style: theme.textTheme.titleLarge,
-          ),
+          Text(l10n.scheduleLesson, style: theme.textTheme.titleLarge),
           const SizedBox(height: 4),
           Text(
             widget.topicTitle,
@@ -213,7 +273,8 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
             leading: const Icon(Icons.calendar_today),
             title: Text(l10n.date),
             subtitle: Text(
-              DateFormat.yMd(l10n.localeName).format(_selectedDate)),
+              DateFormat.yMd(l10n.localeName).format(_selectedDate),
+            ),
             trailing: TextButton(
               onPressed: () async {
                 final picked = await showDatePicker(
@@ -226,7 +287,10 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                 // resuming after that must not setState on a disposed State.
                 if (!mounted) return;
                 if (picked != null) {
-                  setState(() => _selectedDate = picked);
+                  setState(() {
+                    _selectedDate = picked;
+                    _outsideAvailability = _computeOutsideAvailability();
+                  });
                   _checkConflicts(_buildScheduledTime());
                 }
               },
@@ -245,7 +309,10 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                 );
                 if (!mounted) return;
                 if (picked != null) {
-                  setState(() => _selectedTime = picked);
+                  setState(() {
+                    _selectedTime = picked;
+                    _outsideAvailability = _computeOutsideAvailability();
+                  });
                   _checkConflicts(_buildScheduledTime());
                 }
               },
@@ -290,48 +357,87 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               ],
             ),
           ),
-          if (_hasConflict || _conflictCheckFailed)
-            // Appears after a pick, so it is announced (#4013).
-            Semantics(
-              container: true,
-              liveRegion: true,
-              child: Padding(
+          if (_outsideAvailability)
+            Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.errorContainer,
-                  borderRadius: AppRadius.circularSm,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded,
-                        size: AppIconSize.inline, color: theme.colorScheme.onErrorContainer),
+                    Icon(
+                      Icons.event_busy,
+                      size: AppIconSize.inline,
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _conflictCheckFailed
-                            ? l10n.errorOccurred
-                            : l10n.timeConflict,
+                        _outsideWarningText(l10n, _availability),
                         style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onErrorContainer),
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
+          if (_hasConflict || _conflictCheckFailed)
+            // Appears after a pick, so it is announced (#4013).
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.errorContainer,
+                    borderRadius: AppRadius.circularSm,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: AppIconSize.inline,
+                        color: theme.colorScheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _conflictCheckFailed
+                              ? l10n.errorOccurred
+                              : l10n.timeConflict,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           Semantics(
             liveRegion: true,
             child: SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _isScheduling || _isCheckingConflict ? null : _schedule,
+                onPressed: _isScheduling || _isCheckingConflict
+                    ? null
+                    : _schedule,
                 icon: _isScheduling
-                    ? ResponsiveUtils.loaderInTouchTarget(size: AppIconSize.inline)
+                    ? ResponsiveUtils.loaderInTouchTarget(
+                        size: AppIconSize.inline,
+                      )
                     : const Icon(Icons.check),
-                label: Text(_isScheduling ? l10n.scheduling : l10n.scheduleLesson),
+                label: Text(
+                  _isScheduling ? l10n.scheduling : l10n.scheduleLesson,
+                ),
               ),
             ),
           ),
@@ -363,7 +469,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
-      if (revision != _conflictRevision) return;
+      // A superseded check must not touch the state (#2310): the newest
+      // check owns _hasConflict / _conflictCheckFailed / _isCheckingConflict.
+      if (!mounted || revision != _conflictRevision) return;
       // Fail closed (#2033/#2048): a failed conflict read is not "no
       // conflict" — block booking until a check succeeds.
       if (conflictResult.isFailure) {
@@ -371,28 +479,24 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           'Failed to check scheduling conflict; blocking booking',
           conflictResult.error,
         );
-        if (mounted) {
-          setState(() {
-            _conflictCheckFailed = true;
-            _hasConflict = false;
-          });
-        }
+        setState(() {
+          _conflictCheckFailed = true;
+          _hasConflict = false;
+        });
         return;
       }
-      if (mounted) {
-        setState(() {
-          _conflictCheckFailed = false;
-          _hasConflict = conflictResult.data ?? false;
-        });
-      }
+      setState(() {
+        _conflictCheckFailed = false;
+        _hasConflict = conflictResult.data ?? false;
+      });
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
       if (mounted && revision == _conflictRevision) {
         setState(() => _conflictCheckFailed = true);
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.errorOccurred)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
     } finally {
       if (mounted && revision == _conflictRevision) {
@@ -403,6 +507,44 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
 
   Future<void> _schedule() async {
     if (_isCheckingConflict) return;
+    final l10n = AppLocalizations.of(context)!;
+    if (_outsideAvailability) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_outsideWarningText(l10n, _availability))),
+      );
+      return;
+    }
+    final availability = _availability;
+    final plannerService = widget.plannerService;
+    if (availability != null && plannerService != null) {
+      final lessonsResult = await plannerService.getScheduledLessons();
+      final lessons = lessonsResult.data;
+      if (lessons != null) {
+        final sameDayCount = lessons
+            .where(
+              (s) =>
+                  _sameDay(s.startTime, _selectedDate) &&
+                  !s.completed &&
+                  s.id != widget.excludeSessionId,
+            )
+            .length;
+        if (sameDayCount >= availability.maxSessionsPerDay) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.availabilityMaxSessionsReached(
+                    availability.maxSessionsPerDay,
+                  ),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+    }
+    if (!mounted) return;
     setState(() => _isScheduling = true);
     try {
       final scheduledTime = _buildScheduledTime();
@@ -422,9 +564,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       if (_conflictCheckFailed || _isCheckingConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorOccurred)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
         }
         setState(() => _isScheduling = false);
         return;
@@ -432,9 +574,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       if (_hasConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.timeConflict)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.timeConflict)));
         }
         return;
       }
@@ -483,9 +625,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         // Keep the sheet open so the user can retry; closing here would
         // imply the lesson was booked when the write actually failed.
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.failedToScheduleLesson)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.failedToScheduleLesson)));
       }
     } finally {
       if (mounted) {

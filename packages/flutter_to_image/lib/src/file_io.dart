@@ -21,7 +21,7 @@ import 'dart:typed_data';
 /// helper is not for release app code.
 ///
 /// ```dart
-/// final path = await savePng(renderedBytes, 'issues/open/visual-foo_actual.png');
+/// final path = await savePng(renderedBytes, 'build/visual-issues/visual-foo_actual.png');
 /// ```
 Future<String> savePng(Uint8List pngBytes, String path) async {
   try {

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
@@ -23,6 +24,10 @@ import 'package:studyking/features/quickguide/presentation/widgets/mode_navigati
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/help_dialog.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 class QuickGuideScreen extends ConsumerStatefulWidget {
   final LlmService? llmService;
@@ -314,7 +319,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           _messages[idx] = _messages[idx].copyWith(
             content: buffer.toString(),
             isStreaming: false,
-            tokenCount: buffer.length ~/ 4,
+            tokenCount: TokenEstimator.estimateText(buffer.toString()),
           );
           _isStreaming = false;
         });
@@ -547,9 +552,13 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _showSuggestions = true;
       _hasInteracted = false;
     });
-    // Clear the memory actually in use: an injected memory lives on
-    // widget.memory, and _memory stays null in that case.
-    (widget.memory ?? _memory)?.clear();
+    // An injected memory is the one actually in use and can only be cleared.
+    // The screen's own instance is dropped instead: an in-flight compression
+    // from the previous answer can still insert its summary after a clear,
+    // re-priming the freshly reset conversation. The next send gets a
+    // brand-new memory (#1367).
+    widget.memory?.clear();
+    _memory = null;
   }
 
   @override
@@ -660,12 +669,40 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final showModeNav =
         _showSuggestions && !_hasInteracted && widget.showModeNavigation;
     if (!showBanner && !showModeNav) return null;
+    // The mode-navigation leaf widget is pure presentation; this screen
+    // (the quick-guide composition root, already allowlisted for its
+    // cross-feature wiring) resolves the subject context it needs.
+    final primarySubject = showModeNav
+        ? (ref.watch(subjectListProvider).valueOrNull ?? const <Subject>[])
+              .firstOrNull
+        : null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (showBanner) _buildApiKeyBanner(l10n, theme),
-        if (showModeNav) const ModeNavigationWidget(),
+        if (showModeNav)
+          ModeNavigationWidget(
+            primarySubject: primarySubject,
+            loadTutorTopic: _loadTutorTopic,
+          ),
       ],
+    );
+  }
+
+  /// The first topic belonging to [subject], or null when the subject has
+  /// no topic or the topic read failed (logged, never masked as empty).
+  Future<Topic?> _loadTutorTopic(Subject subject) async {
+    final result = await ref.read(topicRepositoryProvider).getAll();
+    return result.when(
+      success: (topics) => topics
+          .where(
+            (t) => t.subjectId == subject.id || subject.topicIds.contains(t.id),
+          )
+          .firstOrNull,
+      failure: (error) {
+        _logger.w('Failed to load topics for AI Tutor', error);
+        return null;
+      },
     );
   }
 

@@ -152,5 +152,21 @@ if ! bash "$(dirname "$0")/check_i18n_dead_keys.sh"; then
   exit 1
 fi
 
+# ──────────────────────────────────────────────
+# Section 5: Every ARB key is covered by a test
+# (generated from the ARB by scripts/l10n_test_coverage.py)
+# ──────────────────────────────────────────────
+echo ""
+echo "Checking l10n key test coverage..."
+L10N_TEST_COVERAGE_FAILED=false
+if ! python3 scripts/l10n_test_coverage.py --check; then
+  L10N_TEST_COVERAGE_FAILED=true
+fi
+
 echo ""
 echo "i18n coverage check complete."
+
+if [ "$L10N_TEST_COVERAGE_FAILED" = true ]; then
+  echo "ERROR: l10n key test coverage is out of sync with the ARB files."
+  exit 1
+fi

@@ -378,6 +378,31 @@ void main() {
       expect(pending.data, isEmpty);
     });
 
+    test('dismissPendingAction refuses an executing action (#2302)',
+        () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-exec-dismiss',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
+      expect(
+        (await pendingActionRepo.markExecuting('action-exec-dismiss'))
+            .isSuccess,
+        isTrue,
+      );
+
+      final result =
+          await service.dismissPendingAction('action-exec-dismiss');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        (await pendingActionRepo.get('action-exec-dismiss')).data?.status,
+        'executing',
+        reason: 'an action claimed for execution must stay executing',
+      );
+    });
+
     test('returns false when action is null', () async {
       final result = await service.acceptPendingAction('nonexistent');
       expect(result.data, isFalse);
@@ -419,6 +444,12 @@ void main() {
     });
 
     test('returns failure when repo throws', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-1',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
       pendingActionRepo.throwOnMarkRejected = true;
       final result = await service.dismissPendingAction('action-1');
       expect(result.isFailure, isTrue);
@@ -1030,8 +1061,8 @@ void main() {
     });
 
     test(
-      'compressing an old plan anchors at today and keeps rest days, '
-      'question ids and completed flags',
+      'compressing an old plan anchors at today and keeps rest days '
+      'and question ids',
       () async {
         final today = DateTime(2026, 6, 10, 9);
         final clockedService = createPlannerService(
@@ -1067,7 +1098,6 @@ void main() {
                 targetQuestions: 10,
                 targetMinutes: 120,
                 isRestDay: i == 5,
-                isCompleted: i == 6,
               ),
           ],
           summary: PlanSummary(
@@ -1115,8 +1145,8 @@ void main() {
         expect(reviewIds, containsAll(['r6', 'r7', 'r8', 'r9']));
         expect(stretchIds, containsAll(['s6', 's7', 's8', 's9']));
 
-        // The completed flag of a source day is preserved on its new day.
-        expect(compressed.firstWhere((d) => !d.isRestDay).isCompleted, isTrue);
+        // Completion is not carried through compression: it is derived
+        // from adherence records on load, never stored on the day (#566).
       },
     );
 

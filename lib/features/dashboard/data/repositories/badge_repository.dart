@@ -10,9 +10,7 @@ class BadgeRepository extends Repository<BadgeModel> {
   BadgeRepository() : super(boxName: HiveBoxNames.badges);
 
   // Keep Hive open failures on the same Result path as reads (#529).
-  Future<Result<void>> init() => Result.capture(
-    () => openBox(HiveBoxNames.badges), context: 'BadgeRepository.init',
-  );
+  Future<Result<void>> init() => openBox(HiveBoxNames.badges);
 
   Future<Result<void>> create(BadgeModel badge) async {
     final result = await save(badge.id, badge);
@@ -36,7 +34,9 @@ class BadgeRepository extends Repository<BadgeModel> {
   Future<Result<bool>> hasBadge(String studentId, String badgeId) async {
     try {
       final byStudent = filterBy((b) => b.studentId, studentId);
-      return Result.success(byStudent.any((b) => b.id == badgeId));
+      // [badgeId] is a definition id; the persisted [BadgeModel.id] is an
+      // opaque storage key and must never be compared against it.
+      return Result.success(byStudent.any((b) => b.definitionId == badgeId));
     } catch (e) {
       _logger.w('Failed to hasBadge for $studentId badge $badgeId: $e', e);
       return Result.failure('Failed to hasBadge: $e');

@@ -229,6 +229,31 @@ void main() {
       expect(creditedStudyMsInWindow(future, dayStart, dayEnd, now), 0);
     });
 
+    test('caps a running timer session at its planned duration (#3483)', () {
+      // Two hours of wall clock, but the timer stops at 25 minutes: the
+      // extra time made today's total drop when the row was finalized.
+      final s = session(
+        startTime: DateTime(2026, 12, 18, 10),
+        plannedDurationMinutes: 25,
+        status: SessionStatus.inProgress,
+      );
+      expect(
+        creditedStudyMsInWindow(s, dayStart, dayEnd, now),
+        const Duration(minutes: 25).inMilliseconds,
+      );
+      // A recorded actual duration still wins over the cap.
+      final recorded = session(
+        startTime: DateTime(2026, 12, 18, 10),
+        plannedDurationMinutes: 25,
+        actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+        status: SessionStatus.inProgress,
+      );
+      expect(
+        creditedStudyMsInWindow(recorded, dayStart, dayEnd, now),
+        const Duration(minutes: 30).inMilliseconds,
+      );
+    });
+
     test('a session entirely outside the window credits 0', () {
       final s = session(
         startTime: DateTime(2026, 12, 17, 9),

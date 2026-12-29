@@ -124,7 +124,16 @@ void main() {
             expect(view.contains(tester.getCenter(cell)), isTrue);
           }
 
+          final grid = find.byKey(const ValueKey('heatmap-focus'));
+          Border? focusRing() => (tester.widget<DecoratedBox>(grid).decoration
+                  as BoxDecoration).border as Border?;
+          expect(focusRing(), isNull);
           await press(LogicalKeyboardKey.tab);
+          final colors = Theme.of(tester.element(grid)).colorScheme;
+          expect(focusRing()?.top.color, colors.onSurface);
+          final a = colors.onSurface.computeLuminance() + 0.05;
+          final b = colors.surface.computeLuminance() + 0.05;
+          expect(a > b ? a / b : b / a, greaterThanOrEqualTo(3));
           expect(
             FocusManager.instance.primaryFocus?.debugLabel,
             'DailyActivityHeatmap',

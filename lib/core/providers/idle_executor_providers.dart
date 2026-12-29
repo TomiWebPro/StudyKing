@@ -3,12 +3,14 @@ import 'dart:async';
 
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmTaskManagerProvider, llmUsageMeterProvider, systemMonitorServiceProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show
         preparationGateProvider,
         prepBudgetSettingsProvider;
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart'
     show PrepBudget, PrepBudgetService;
@@ -74,7 +76,13 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   // unawaited call instead of a discarded future.
   unawaited(executor.init());
   executor.startIdleMonitoring();
+  BoxOwnerRegistry.register(
+    HiveBoxNames.idleTasks,
+    executor,
+    executor.reloadFromBox,
+  );
   ref.onDispose(() {
+    BoxOwnerRegistry.unregister(HiveBoxNames.idleTasks, executor);
     if (taskManager.onRetry == executor.retryOwnedTask) {
       taskManager.onRetry = null;
       taskManager.retryableTask = null;

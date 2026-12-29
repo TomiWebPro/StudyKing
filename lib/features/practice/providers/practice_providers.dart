@@ -51,14 +51,10 @@ final questionEvaluationRepositoryProvider = Provider<QuestionEvaluationReposito
 final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) {
   final questionRepo = ref.watch(questionRepositoryProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
-  final srEngine = ref.watch(spacedRepetitionEngineProvider);
   return SpacedRepetitionService(
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
-    srEngine: srEngine,
     dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
-    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
-    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -84,6 +80,7 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
     minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
     maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
+    minEaseFactor: () => ref.read(settingsProvider).srMinEaseFactor,
   );
 });
 

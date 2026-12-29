@@ -55,6 +55,7 @@ void main() {
       HiveBoxNames.studentId,
       HiveBoxNames.planContext,
       HiveBoxNames.dbVersion,
+      HiveBoxNames.restoreJournal,
     });
     await HiveInitializer.initialize();
     HiveInitializer.visitBoxes(

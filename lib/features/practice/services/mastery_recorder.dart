@@ -86,6 +86,7 @@ class MasteryRecorder {
   final StudentIdService? _studentIdService;
   final int Function() _minIntervalDays;
   final int Function() _maxIntervalDays;
+  final double Function() _minEaseFactor;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -96,11 +97,14 @@ class MasteryRecorder {
     StudentIdService? studentIdService,
     int Function()? minIntervalDays,
     int Function()? maxIntervalDays,
+    double Function()? minEaseFactor,
   })  : _masteryGraphService = masteryGraphService,
         _minIntervalDays =
             minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
         _maxIntervalDays =
             maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
+        _minEaseFactor =
+            minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor),
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
@@ -155,6 +159,7 @@ class MasteryRecorder {
     required String userAnswer,
     required int timeSpentMs,
     required int confidence,
+    String? mediaType,
     DateTime? timestamp,
   }) async {
     final type = question.type;
@@ -164,7 +169,7 @@ class MasteryRecorder {
 
     EvaluationResult evaluation;
     if (_evaluator != null) {
-      final evalResult = await _evaluateRich(question, userAnswer);
+      final evalResult = await _evaluateRich(question, userAnswer, mediaType: mediaType);
       if (evalResult.isSuccess) {
         evaluation = evalResult.data!;
       } else {
@@ -235,8 +240,9 @@ class MasteryRecorder {
 
   Future<Result<EvaluationResult>> _evaluateRich(
     Question question,
-    String userAnswer,
-  ) {
+    String userAnswer, {
+    String? mediaType,
+  }) {
     switch (question.type) {
       case QuestionType.graphDrawing:
         // Typed graph descriptions (keyboard path) must not be sent to the
@@ -261,9 +267,10 @@ class MasteryRecorder {
         return _evaluator!.evaluateGraphDrawing(
           userAnswer,
           question.markscheme,
+          questionText: question.text,
         );
       case QuestionType.fileUpload:
-        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme);
+        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme, mediaType: mediaType, questionText: question.text);
       case QuestionType.audioRecording:
         return _evaluator!.evaluateAudioRecording(
           userAnswer,
@@ -346,6 +353,7 @@ class MasteryRecorder {
         now: now,
         minInterval: Duration(days: _minIntervalDays()),
         maxInterval: Duration(days: _maxIntervalDays()),
+        minEaseFactor: _minEaseFactor(),
       );
     } catch (e, stackTrace) {
       _logger.w(

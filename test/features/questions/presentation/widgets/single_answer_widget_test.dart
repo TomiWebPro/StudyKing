@@ -310,6 +310,20 @@ void main() {
     });
 
     group('accessibility semantics', () {
+      testWidgets('each option has one exact label and a working tap action',
+          (tester) async {
+        String? selected;
+        await tester.pumpWidget(buildWidget(
+          onAnswerSelected: (value) => selected = value,
+        ));
+        for (final option in testOptions) {
+          final node = find.semantics.byLabel(option);
+          expect(node, findsOne);
+          tester.semantics.tap(node);
+          expect(selected, option);
+        }
+      });
+
       testWidgets('provides button semantics for options', (tester) async {
         await tester.pumpWidget(buildWidget());
 

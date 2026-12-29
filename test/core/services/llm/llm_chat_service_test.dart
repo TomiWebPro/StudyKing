@@ -16,6 +16,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -2852,6 +2853,47 @@ void main() {
         expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
       });
 
+      test(
+          'an abandoned Ollama stream meters free tokens '
+          'without a listing fetch (#2424)', () async {
+        // Ollama streams newline-delimited JSON instead of SSE.
+        final client = _GatedStreamHttpClient(
+          firstLine: '${jsonEncode({
+                "message": {"content": "Hello"},
+                "done": false
+              })}\n',
+        );
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        await for (final chunk in service.chatStream(
+          message: 'Hi',
+          modelId: 'llama3.2',
+          feature: 'abandon-ollama',
+        )) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        // No Ollama listing ran, so the free rate must come from the
+        // stream's own provider id, not from the global fallback.
+        expect(usageMeter.getRecords(), hasLength(1));
+        final record = usageMeter.getRecords().first;
+        expect(record.outputTokens, greaterThan(0));
+        expect(record.cost, 0);
+      });
+
       group('subscription cancellation (#1414)', () {
         Future<LlmUsageMeter> expectConsumerCancelMeters({
           required LlmProvider provider,
@@ -3129,7 +3171,7 @@ void main() {
         expect(record.cost, greaterThan(0.0));
       });
 
-      test('Ollama stream parses done token counts and records cost', () async {
+      test('Ollama stream parses done token counts and records no cost', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async {
           return http.Response(
@@ -3156,7 +3198,7 @@ void main() {
 
         final task = taskManager.tasks.first;
         expect(task.tokensUsed, 13);
-        expect(task.estimatedCost, greaterThan(0.0));
+        expect(task.estimatedCost, 0.0);
       });
 
       test('falls back to chars/4 estimate when no usage payload is present', () async {
@@ -3286,7 +3328,7 @@ void main() {
         await service.chat(message: 'Hi', modelId: 'gpt-4');
 
         expect(capturedInput, 12); // reported field is kept
-        expect(capturedOutput, 'Test response'.length ~/ 4); // missing one estimated
+        expect(capturedOutput, TokenEstimator.estimateText('Test response')); // missing one estimated
       });
     });
 
@@ -3465,7 +3507,7 @@ void main() {
           (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
               4,
         );
-        expect(capturedOutput, 'No usage data'.length ~/ 4);
+        expect(capturedOutput, TokenEstimator.estimateText('No usage data'));
       });
     });
 
@@ -5317,6 +5359,51 @@ void main() {
         );
       });
 
+      test('localizes the 401 stream error for the current locale (#2440)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Unauthorized', 401);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'bad-key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          localeName: () => 'es',
+        );
+        final stream = service.chatStream(message: 'Hi', modelId: 'm');
+        await expectLater(
+          stream,
+          emitsError(
+            predicate<Exception>(
+              (error) =>
+                  error.toString() ==
+                  'La clave de API no es válida o venció. Actualízala en Ajustes.',
+            ),
+          ),
+        );
+      });
+
+      test('localizes the missing-key error for the current locale (#2440)',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        );
+        final service = LlmService(
+          config: config,
+          localeName: () => 'es',
+        );
+        final result = await service.chat(
+          message: 'Hello',
+          modelId: 'test-model',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('La clave de API está vacía'));
+      });
+
       test('Ollama non-200 emits a stream error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Not Found', 404);
@@ -5865,6 +5952,86 @@ void main() {
     });
   });
 
+  group('throttle observes portal cancel (#1672)', () {
+    Future<http.Response> ok(http.Request request) async {
+      return http.Response(
+        jsonEncode({
+          'choices': [
+            {'message': {'content': 'ok'}}
+          ],
+        }),
+        200,
+        headers: {'Content-Type': 'application/json'},
+      );
+    }
+
+    test('a portal cancel during the bucket wait aborts promptly', () async {
+      final taskManager = LlmTaskManager();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: _FakeHttpClient()..handler = ok,
+        taskManager: taskManager,
+        rateLimitCapacity: 1,
+        rateLimitRefill: const Duration(seconds: 30),
+      );
+      service.setStudentId('cancel-bucket-student');
+      // Drain the only token so the call must wait for a refill.
+      expect(
+        LlmService.debugBucketFor('cancel-bucket-student')!.tryConsume(1),
+        isTrue,
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final chatFuture = service.chat(message: 'Hi', modelId: 'm');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      taskManager.cancelTask(taskManager.tasks.single.id);
+
+      final result = await chatFuture;
+      stopwatch.stop();
+
+      expect(result.isFailure, isTrue);
+      // Without cancel-awareness the call would poll for the full 30s
+      // bucket timeout; a prompt abort is orders of magnitude faster.
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
+    test('a cancelled call does not consume a bucket token', () async {
+      final taskManager = LlmTaskManager();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: _FakeHttpClient()..handler = ok,
+        taskManager: taskManager,
+        rateLimitCapacity: 2,
+        rateLimitRefill: const Duration(seconds: 30),
+      );
+      service.setStudentId('cancel-token-student');
+      final bucket = LlmService.debugBucketFor('cancel-token-student')!;
+
+      // First call spends one token and leaves a 500ms min-interval debt.
+      final first = await service.chat(message: 'One', modelId: 'm');
+      expect(first.isSuccess, isTrue);
+
+      // Second call waits out the min interval; cancel it while waiting.
+      final secondFuture = service.chat(message: 'Two', modelId: 'm');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      taskManager.cancelTask(taskManager.tasks.last.id);
+
+      final second = await secondFuture;
+      expect(second.isFailure, isTrue);
+
+      // The remaining token is still there: the cancelled call never
+      // reached the bucket. A cancel-blind throttle would have consumed
+      // it after the 500ms interval.
+      expect(bucket.tryConsume(1), isTrue);
+    });
+  });
+
   group('mid-stream SSE provider errors (#387)', () {
     test('OpenRouter error event fails the stream and skips the cache',
         () async {
@@ -6012,7 +6179,7 @@ void main() {
       expect(records.length, 1);
       expect(records.first.feature, 'fail-meter');
       expect(records.first.success, isFalse);
-      expect(records.first.outputTokens, 'Hello'.length ~/ 4);
+      expect(records.first.outputTokens, TokenEstimator.estimateText('Hello'));
       expect(records.first.inputTokens, greaterThan(0));
     });
 
@@ -6074,7 +6241,7 @@ void main() {
         (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
             4,
       );
-      expect(records.first.outputTokens, content.length ~/ 4);
+      expect(records.first.outputTokens, TokenEstimator.estimateText(content));
     });
 
     test('input estimate includes history actually sent when usage absent (#897)', () async {

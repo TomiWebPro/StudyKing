@@ -555,6 +555,38 @@ void main() {
           rolledOver.spendingByCategory()[PrepCategory.pdfIngestion], 0);
     });
 
+    // #1673: once more than 1000 calls fell inside the window the old
+    // record-count cap silently dropped them and the category cap was
+    // bypassed. Window spend is now served from persisted buckets, so
+    // every in-window call still counts.
+    test('caps stay enforced past 1000 in-window records', () {
+      final meter = LlmUsageMeter();
+      for (var i = 0; i < 1005; i++) {
+        recordAt(meter, 'r$i', 'embeddings', 10,
+            t0.add(Duration(seconds: i)));
+      }
+      final service = PrepBudgetService(
+        meter: meter,
+        now: () => t0.add(const Duration(hours: 1)),
+      );
+
+      const spent = 1005 * 10;
+      final cap = PrepBudget.defaults.caps[PrepCategory.embeddings]!;
+      expect(
+        service.spendingByCategory()[PrepCategory.embeddings],
+        spent,
+      );
+      expect(
+        service.remainingFor(PrepCategory.embeddings),
+        cap - spent,
+      );
+      expect(service.canSpend(PrepCategory.embeddings, cap - spent), isTrue);
+      expect(
+        service.canSpend(PrepCategory.embeddings, cap - spent + 1),
+        isFalse,
+      );
+    });
+
     test('a day window ages out spend that a week window still counts', () {
       final meter = LlmUsageMeter();
       recordAt(meter, 'two-days-ago', 'background', 50000,
@@ -662,6 +694,34 @@ void main() {
       expect(preserved.quietHoursStart, 22);
       expect(preserved.quietHoursEnd, 8);
       expect(preserved.shouldDeferForQuietHours(DateTime(2025, 1, 1, 2, 0, 0)), isTrue);
+    });
+
+    // Issue #1936: an explicit null in copyWith used to mean "keep", so quiet
+    // hours could never be cleared through the obvious API.
+    test('copyWith clearQuietHours drops existing quiet hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final cleared = b.copyWith(clearQuietHours: true);
+      expect(cleared.quietHoursStart, isNull);
+      expect(cleared.quietHoursEnd, isNull);
+      expect(cleared.shouldDeferForQuietHours(DateTime(2025, 1, 1, 23, 0, 0)), isFalse);
+    });
+
+    test('copyWith clearQuietHours still applies explicitly provided hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final updated = b.copyWith(
+        clearQuietHours: true,
+        quietHoursStart: 9,
+        quietHoursEnd: 17,
+      );
+      expect(updated.quietHoursStart, 9);
+      expect(updated.quietHoursEnd, 17);
+    });
+
+    test('withoutQuietHours drops existing quiet hours', () {
+      final b = PrepBudget.defaults.copyWith(quietHoursStart: 22, quietHoursEnd: 8);
+      final cleared = b.withoutQuietHours();
+      expect(cleared.quietHoursStart, isNull);
+      expect(cleared.quietHoursEnd, isNull);
     });
   });
 

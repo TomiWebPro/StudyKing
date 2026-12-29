@@ -21,6 +21,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -213,7 +214,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final sessionRepo = ref.read(sessionRepositoryProvider);
     _sessionService = PracticeSessionService(
       sessionRepo: sessionRepo,
-      srService: _srService,
       studentIdService: _studentIdService,
       subjectId: widget.args.subjectId,
       clock: _clock,
@@ -333,8 +333,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _persistDraft() async {
     if (_isRestoringDraft || _isSessionComplete || _questions.isEmpty) return;
     if (_answerRecords.isEmpty && _draftAnswerByQuestionId.isEmpty) return;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot persist practice draft: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     _draftId ??=
         'practice_${_sessionService.sessionStartTime.millisecondsSinceEpoch}';
@@ -376,8 +383,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _maybeOfferResume() async {
     if (_resumePromptShown || !mounted || _questions.isEmpty) return;
     _resumePromptShown = true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot offer resume: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     final draftsResult = await _draftRepo.getForStudent(
       studentId,
@@ -763,12 +777,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _logger.w('Failed to load topics for create dialog', e);
     }
     try {
-      await _sourceRepo.init();
-      final sourcesResult = await _sourceRepo.getAll();
-      if (sourcesResult.isFailure) {
-        _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+      final sourceInit = await _sourceRepo.init();
+      if (sourceInit.isFailure) {
+        _logger.w('Failed to open sources box for create dialog', sourceInit.error);
       } else {
-        sources = sourcesResult.data;
+        final sourcesResult = await _sourceRepo.getAll();
+        if (sourcesResult.isFailure) {
+          _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+        } else {
+          sources = sourcesResult.data;
+        }
       }
     } catch (e) {
       _logger.w('Failed to load sources for create dialog', e);
@@ -929,6 +947,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
 
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Refusing to record attempt: student identity unavailable',
+        studentIdResult.error,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+        setState(() => _isSubmitting = false);
+      }
+      return;
+    }
+
     final userAnswer = _currentAnswer!;
     final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
     if (!mounted) return;
@@ -970,7 +1005,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     await _persistDraft();
 
     final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       questionId: question.id,
       subjectId: question.subjectId,
       topicId: question.topicId,
@@ -1258,8 +1293,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   Future<bool> _showMistakeReview() async {
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot review mistakes: student identity unavailable',
+        studentIdResult.error,
+      );
+      return false;
+    }
     final mistakesResult = await _mistakeReviewService.getMistakesFromSession(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
     );
@@ -1280,7 +1323,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       }
       return false;
     }
-    final mistakes = mistakesResult.data ?? [];
+    final mistakes = mistakesResult.requireData();
     if (!mounted || mistakes.isEmpty) return true;
     final completer = Completer<bool>();
     void completeOnce(bool value) {
@@ -1339,7 +1382,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final result = await _variantService.selectVariantForRetry(
       mistake.question,
     );
-    final question = result.data ?? mistake.question;
+    final question =
+        result.isFailure ? mistake.question : result.requireData();
     if (!mounted) return;
     setState(() {
       _questions = [question];
@@ -1456,10 +1500,18 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<bool> _recordAdherence() async {
     if (_hasRecordedAdherence) return true;
     _hasRecordedAdherence = true;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot record adherence: student identity unavailable',
+        studentIdResult.error,
+      );
+      return false;
+    }
     final elapsedMinutes = _sessionService.elapsed.inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
     final result = await planOrchestrator.recordActivity(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       // Adherence follows attempted questions only (#644): skipped or
       // never-reached questions must not be credited (#2180).
       actualQuestions: _answerRecords.length,
@@ -1658,7 +1710,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
+        SnackBar(content: Text(l10n.voiceStartFailed)),
       );
       return;
     }

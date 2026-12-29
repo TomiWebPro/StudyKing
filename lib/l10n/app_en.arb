@@ -260,7 +260,7 @@
       }
     }
   },
-  "planHoursExceedsDailyCap": "Total daily hours ({totalHours}) exceed the {cap} hour recommendation. Consider reducing study load; the plan will still be generated with the full schedule.",
+  "planHoursExceedsDailyCap": "Total daily hours ({totalHours}) exceed the {cap} hour limit. Reduce the hours per day to generate a plan.",
   "@planHoursExceedsDailyCap": {
     "description": "Warning when multi-subject daily hours exceed the 24h cap",
     "placeholders": {
@@ -270,6 +270,144 @@
       "cap": {
         "type": "int"
       }
+    }
+  },
+  "planFeasibilityTitle": "Check your plan",
+  "@planFeasibilityTitle": {
+    "description": "Title of the workload feasibility dialog shown before generating a plan"
+  },
+  "planFeasibilityTooAmbitious": "This goal looks too ambitious: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.",
+  "@planFeasibilityTooAmbitious": {
+    "description": "Feasibility warning when the plan allows much less time than the syllabus needs",
+    "placeholders": {
+      "percent": { "type": "int" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "planFeasibilityTooLight": "This goal leaves a lot of spare time: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.",
+  "@planFeasibilityTooLight": {
+    "description": "Feasibility warning when the plan allows much more time than the syllabus needs",
+    "placeholders": {
+      "percent": { "type": "int" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "letMeAdjust": "Let me adjust",
+  "@letMeAdjust": {
+    "description": "Dialog action that returns to the plan form without generating"
+  },
+  "generateAnyway": "Generate anyway",
+  "@generateAnyway": {
+    "description": "Dialog action that generates the plan despite the feasibility warning"
+  },
+  "advisorWorkloadEstimate": "Workload estimate",
+  "@advisorWorkloadEstimate": {
+    "description": "Label for the advisor's workload estimate in the plan summary"
+  },
+  "advisorPathwaySuggestion": "Suggested pathway",
+  "@advisorPathwaySuggestion": {
+    "description": "Label for the advisor's learning pathway suggestion in the plan summary"
+  },
+  "studentAvailabilityTitle": "Student availability",
+  "@studentAvailabilityTitle": {
+    "description": "Title of the availability card and editor"
+  },
+  "availabilityStudyDays": "Study days",
+  "@availabilityStudyDays": {
+    "description": "Label for the weekday selector in the availability editor"
+  },
+  "availabilityPreferredHours": "Preferred hours",
+  "@availabilityPreferredHours": {
+    "description": "Label for the preferred hour window in the availability editor"
+  },
+  "availabilityStartHour": "Start",
+  "@availabilityStartHour": {
+    "description": "Start-hour dropdown label"
+  },
+  "availabilityEndHour": "End",
+  "@availabilityEndHour": {
+    "description": "End-hour dropdown label"
+  },
+  "availabilityMaxSessionsPerDay": "Max sessions per day",
+  "@availabilityMaxSessionsPerDay": {
+    "description": "Label for the daily session cap stepper"
+  },
+  "availabilitySessionDuration": "Default session (min)",
+  "@availabilitySessionDuration": {
+    "description": "Label for the default session duration stepper"
+  },
+  "availabilityBlackoutDates": "Blackout dates",
+  "@availabilityBlackoutDates": {
+    "description": "Label for the blackout date list"
+  },
+  "availabilityAddBlackoutDate": "Add date",
+  "@availabilityAddBlackoutDate": {
+    "description": "Button that opens a date picker to add a blackout date"
+  },
+  "availabilitySave": "Save availability",
+  "@availabilitySave": {
+    "description": "Button that persists the edited availability"
+  },
+  "availabilitySaved": "Availability saved",
+  "@availabilitySaved": {
+    "description": "Snackbar after a successful availability save"
+  },
+  "availabilitySaveFailed": "Failed to save availability",
+  "@availabilitySaveFailed": {
+    "description": "Snackbar after a failed availability save"
+  },
+  "availabilityLoadFailed": "Failed to load availability",
+  "@availabilityLoadFailed": {
+    "description": "Subtitle when the availability read failed"
+  },
+  "availabilityEdit": "Edit",
+  "@availabilityEdit": {
+    "description": "Button that opens the availability editor"
+  },
+  "availabilityNone": "None",
+  "@availabilityNone": {
+    "description": "Empty-state text for missing days or blackout dates"
+  },
+  "availabilityInvalidHours": "End hour must be after start hour",
+  "@availabilityInvalidHours": {
+    "description": "Validation error for an inverted preferred-hour window"
+  },
+  "availabilitySummary": "{days} · {start}:00–{end}:00 · max {max}/day",
+  "@availabilitySummary": {
+    "description": "One-line availability summary on the card",
+    "placeholders": {
+      "days": { "type": "String" },
+      "start": { "type": "int" },
+      "end": { "type": "int" },
+      "max": { "type": "int" }
+    }
+  },
+  "availabilityOutsideHours": "Outside your availability ({start}:00–{end}:00)",
+  "@availabilityOutsideHours": {
+    "description": "Booking warning when the chosen time is outside preferred hours",
+    "placeholders": {
+      "start": { "type": "int" },
+      "end": { "type": "int" }
+    }
+  },
+  "availabilityUnavailableDay": "This day is not in your study days",
+  "@availabilityUnavailableDay": {
+    "description": "Booking warning when the chosen day is unavailable"
+  },
+  "availabilityMaxSessionsReached": "You already have {max} session(s) that day",
+  "@availabilityMaxSessionsReached": {
+    "description": "Booking warning when the daily session cap is reached",
+    "placeholders": {
+      "max": { "type": "int" }
+    }
+  },
+  "mentorScheduleOutsideAvailability": "That time is outside your availability. Next available slot: {next}.",
+  "@mentorScheduleOutsideAvailability": {
+    "description": "Mentor message when a confirmed time violates availability",
+    "placeholders": {
+      "next": { "type": "String" }
     }
   },
   "overDaysPlural": "over {count, plural, =0{no days} =1{1 day} other{{count} days}}",
@@ -900,6 +1038,53 @@
   "@deleteAccountConfirmation": {
     "description": "Confirmation text for account deletion"
   },
+  "deleteAccountPurgeIncomplete": "Partially deleted. Already deleted: {deleted}. Still present: {remaining}. Retry to delete the rest.",
+  "@deleteAccountPurgeIncomplete": {
+    "description": "Report after a partially failed account deletion; lists what was deleted and what remains retryable",
+    "placeholders": {
+      "deleted": { "type": "String" },
+      "remaining": { "type": "String" }
+    }
+  },
+  "deleteAccountPurgeFailed": "Nothing was deleted. Still present: {remaining}.",
+  "@deleteAccountPurgeFailed": {
+    "description": "Report after account deletion failed before any step succeeded",
+    "placeholders": {
+      "remaining": { "type": "String" }
+    }
+  },
+  "purgeStepNotifications": "notifications",
+  "@purgeStepNotifications": {
+    "description": "Account deletion purge step label: scheduled notifications"
+  },
+  "purgeStepStudyData": "study data",
+  "@purgeStepStudyData": {
+    "description": "Account deletion purge step label: study data"
+  },
+  "purgeStepApiKeys": "API keys",
+  "@purgeStepApiKeys": {
+    "description": "Account deletion purge step label: API keys"
+  },
+  "purgeStepSettings": "settings",
+  "@purgeStepSettings": {
+    "description": "Account deletion purge step label: settings"
+  },
+  "purgeStepProfile": "profile",
+  "@purgeStepProfile": {
+    "description": "Account deletion purge step label: profile"
+  },
+  "purgeStepBackupFiles": "backup files",
+  "@purgeStepBackupFiles": {
+    "description": "Account deletion purge step label: auto-backup files"
+  },
+  "purgeStepStudentIdentity": "student identity",
+  "@purgeStepStudentIdentity": {
+    "description": "Account deletion purge step label: student identity"
+  },
+  "purgeStepStorageKey": "storage key",
+  "@purgeStepStorageKey": {
+    "description": "Account deletion purge step label: Hive storage key"
+  },
   "save": "Save",
   "@save": {
     "description": "Save button label"
@@ -999,6 +1184,18 @@
   "requestTimeout": "Request Timeout",
   "@requestTimeout": {
     "description": "Tile title for request timeout setting"
+  },
+  "requestTimeoutOutOfRange": "The saved timeout is outside the supported {min}-{max} second range. Move the slider to choose a new value.",
+  "@requestTimeoutOutOfRange": {
+    "description": "Warning shown when the stored request timeout cannot be represented by the slider",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
   },
   "secondsValue": "{count,plural,=1{1 second} other{{count} seconds}}",
   "@secondsValue": {
@@ -1330,6 +1527,19 @@
     "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
     "placeholders": {
       "error": {
+        "type": "String"
+      }
+    }
+  },
+  "importSectionUnavailable": "Unsupported or not available on this device",
+  "@importSectionUnavailable": {
+    "description": "Subtitle of a backup section that cannot be restored on this device (unsupported box or its box is not open)"
+  },
+  "importNoSupportedBoxes": "Nothing can be restored from this backup: these sections are unsupported or not available on this device: {boxes}",
+  "@importNoSupportedBoxes": {
+    "description": "Snackbar shown when every section of the backup is unsupported or its box is not open",
+    "placeholders": {
+      "boxes": {
         "type": "String"
       }
     }
@@ -2200,6 +2410,14 @@
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
   },
+  "modelsBaseUrlRequired": "Enter the API base URL for the Custom provider before loading models.",
+  "@modelsBaseUrlRequired": {
+    "description": "Error shown when loading models for the Custom provider without a base URL"
+  },
+  "modelsInsecureEndpoint": "The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.",
+  "@modelsInsecureEndpoint": {
+    "description": "Error shown when the provider endpoint fails the allowed-endpoint check while loading models"
+  },
   "unableToSaveApiConfig": "Unable to save API configuration. Please try again.",
   "@unableToSaveApiConfig": {
     "description": "Error message when API config save fails"
@@ -2683,6 +2901,15 @@
       }
     }
   },
+  "queuedAtLabel": "Queued at {time}",
+  "@queuedAtLabel": {
+    "description": "Label showing when a queued task was created (it has not started yet)",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "endedLabel": "Ended: {time}",
   "@endedLabel": {
     "description": "Label showing end time",
@@ -3011,6 +3238,10 @@
   "noSourcesAvailable": "No sources available",
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
+  },
+  "sourcesLoadFailed": "Could not load sources",
+  "@sourcesLoadFailed": {
+    "description": "Subtitle shown when the source library count fails to load"
   },
   "noSourcesMatchFilters": "No sources match the current filters",
   "@noSourcesMatchFilters": {
@@ -3604,6 +3835,22 @@
   "@personalStudyAssistantPlanner": {
     "description": "Mode card subtitle for Mentor"
   },
+  "quickGuidePracticeSubtitle": "Adaptive question practice",
+  "@quickGuidePracticeSubtitle": {
+    "description": "Mode card subtitle for Practice"
+  },
+  "quickGuideLessonsSubtitle": "Guided lessons by topic",
+  "@quickGuideLessonsSubtitle": {
+    "description": "Mode card subtitle for Lessons"
+  },
+  "quickGuidePlannerSubtitle": "Plan and schedule study",
+  "@quickGuidePlannerSubtitle": {
+    "description": "Mode card subtitle for Planner"
+  },
+  "quickGuideFocusSubtitle": "Timed focus sessions",
+  "@quickGuideFocusSubtitle": {
+    "description": "Mode card subtitle for Focus"
+  },
   "chooseStudyMode": "Choose a study mode",
   "@chooseStudyMode": {
     "description": "Heading for mode selection cards"
@@ -4033,7 +4280,6 @@
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
   "toggleSlideControls": "Show or hide slide controls",
   "noQuestionsMatchFilters": "No questions match your filters",
-  "voiceListeningFailed": "Failed to start listening",
   "weakTopicAlerts": "Weak topic reminders",
   "weakTopicAlertsDescription": "Nudges about topics where your mastery is low.",
   "milestoneStatusOverdue": "Overdue",
@@ -4056,6 +4302,18 @@
   "notificationPreferences": "Notification Preferences",
   "@notificationPreferences": {
     "description": "Section title for notification settings"
+  },
+  "notifPlatformUnsupported": "System notifications are not supported on this platform.",
+  "@notifPlatformUnsupported": {
+    "description": "Shown in settings when the platform has no notification implementation (Windows, web)"
+  },
+  "notifPlatformLimited": "System reminders can't be scheduled on this platform; reminders only fire while the app is open.",
+  "@notifPlatformLimited": {
+    "description": "Shown in settings when notifications can be displayed but not scheduled by the OS (Linux)"
+  },
+  "notifPermissionDenied": "Notification permission is denied. Allow it in your device settings to receive reminders.",
+  "@notifPermissionDenied": {
+    "description": "Shown in settings when the user denied the Android notification permission"
   },
   "dailyReminders": "Daily Reminders",
   "@dailyReminders": {
@@ -6198,7 +6456,7 @@
   "@toolCreatePlanFail": {
     "description": "Result message when plan creation fails via tool"
   },
-  "toolModifyPlanInvalidAction": "Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.",
+  "toolModifyPlanInvalidAction": "Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.",
   "@toolModifyPlanInvalidAction": {
     "description": "Error message when an invalid modify_plan action is provided"
   },
@@ -6243,6 +6501,51 @@
   "toolModifyPlanTargetsChanged": "Daily targets updated successfully.",
   "@toolModifyPlanTargetsChanged": {
     "description": "Success message when daily targets are changed"
+  },
+  "toolModifyPlanSyllabusTargetChanged": "Daily hours for {subject} updated to {hours}.",
+  "@toolModifyPlanSyllabusTargetChanged": {
+    "description": "Success message when one subject's daily hours are changed",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "hours": { "type": "int" }
+    }
+  },
+  "toolModifyPlanNoSyllabusGoal": "No syllabus goal found for subject \"{subjectId}\" in the active plan.",
+  "@toolModifyPlanNoSyllabusGoal": {
+    "description": "Error message when a subject id does not match any syllabus goal",
+    "placeholders": {
+      "subjectId": { "type": "String" }
+    }
+  },
+  "toolUpdateRoadmapMissingParam": "Missing required parameter: {param}.",
+  "@toolUpdateRoadmapMissingParam": {
+    "description": "Error message when a required update_roadmap parameter is missing",
+    "placeholders": {
+      "param": { "type": "String" }
+    }
+  },
+  "toolUpdateRoadmapNothingToChange": "Nothing to change: provide goal and days, or milestoneId and milestoneCompleted.",
+  "@toolUpdateRoadmapNothingToChange": {
+    "description": "Error message when update_roadmap receives no change"
+  },
+  "toolUpdateRoadmapError": "Failed to update the roadmap. Please try again.",
+  "@toolUpdateRoadmapError": {
+    "description": "Generic error message when roadmap update fails"
+  },
+  "toolUpdateRoadmapNoRoadmap": "Roadmap not found.",
+  "@toolUpdateRoadmapNoRoadmap": {
+    "description": "Error message when the roadmap does not exist"
+  },
+  "toolUpdateRoadmapNoMilestone": "Roadmap or milestone not found.",
+  "@toolUpdateRoadmapNoMilestone": {
+    "description": "Error message when the milestone does not exist"
+  },
+  "toolUpdateRoadmapUpdated": "Roadmap \"{goal}\" updated.",
+  "@toolUpdateRoadmapUpdated": {
+    "description": "Success message when a roadmap is updated",
+    "placeholders": {
+      "goal": { "type": "String" }
+    }
   },
   "@mentorScheduleFail": {
     "description": "Failure message when lesson cannot be scheduled"
@@ -6885,6 +7188,10 @@
   "backupBoxFlashcards": "Flashcards",
   "@backupBoxFlashcards": {
     "description": "Backup box display name for flashcards"
+  },
+  "backupBoxFlashcardReviewStates": "Flashcard review progress",
+  "@backupBoxFlashcardReviewStates": {
+    "description": "Backup section holding each student's flashcard review schedule"
   },
   "backupBoxIdleTasks": "Idle Tasks",
   "@backupBoxIdleTasks": {
@@ -7572,6 +7879,38 @@
   "studyGuideNoContent": "This source has no extracted text yet, so a study guide cannot be generated.",
   "@studyGuideNoContent": {
     "description": "Guard message when a source has no text to build a study guide from"
+  },
+  "conceptMapSection": "Concept Map",
+  "@conceptMapSection": {
+    "description": "Section header for the generated concept map of a source"
+  },
+  "noConceptMapYet": "No concept map yet.",
+  "@noConceptMapYet": {
+    "description": "Placeholder when a source has no generated concept map"
+  },
+  "generateConceptMap": "Generate concept map",
+  "@generateConceptMap": {
+    "description": "Button that generates a concept map from the source"
+  },
+  "regenerateConceptMap": "Regenerate concept map",
+  "@regenerateConceptMap": {
+    "description": "Button that replaces the concept map with a freshly generated one"
+  },
+  "conceptMapGenerating": "Generating concept map…",
+  "@conceptMapGenerating": {
+    "description": "Progress label while the LLM builds a concept map"
+  },
+  "conceptMapReady": "Concept map ready",
+  "@conceptMapReady": {
+    "description": "Confirmation when a concept map was generated and saved"
+  },
+  "conceptMapGenerationFailed": "Could not generate a concept map. Please try again.",
+  "@conceptMapGenerationFailed": {
+    "description": "Error when concept map generation fails"
+  },
+  "conceptMapNoContent": "This source has no extracted text yet, so a concept map cannot be generated.",
+  "@conceptMapNoContent": {
+    "description": "Guard message when a source has no text to build a concept map from"
   },
   "extractedText": "Extracted Text",
   "@extractedText": {
@@ -8529,6 +8868,18 @@
     "timerOnlyDescription": "Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.",
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
+    },
+    "resumeFocusSessionTitle": "Resume focus session?",
+    "@resumeFocusSessionTitle": {
+      "description": "Title of the dialog offering to re-adopt a focus session that was still running after an app restart"
+    },
+    "resumeFocusSessionBody": "A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.",
+    "@resumeFocusSessionBody": {
+      "description": "Body of the restore dialog; dismissing finalizes the session with its studied time credited"
+    },
+    "dismissSessionKeepTime": "Dismiss and keep time",
+    "@dismissSessionKeepTime": {
+      "description": "Action that closes a restored running session once, crediting the studied time"
     },
    "generateLessonFromContent": "Generate lesson from this material",
    "@generateLessonFromContent": {
@@ -9865,6 +10216,15 @@
       }
     }
   },
+  "prepBudgetLoadError": "Couldn't load your preparation budget: {error}",
+  "@prepBudgetLoadError": {
+    "description": "Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "prepBudgetOverBudget": "Over budget",
   "@prepBudgetOverBudget": {
     "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
@@ -9897,6 +10257,10 @@
   "prepDeferredBudget": "Paused — this category's preparation budget is used up",
   "@prepDeferredBudget": {
     "description": "Reason shown for a prep job deferred because the category token cap is exhausted"
+  },
+  "prepDeferredToolRequested": "Paused — the preparation tool asked to wait",
+  "@prepDeferredToolRequested": {
+    "description": "Reason shown for a prep job deferred at the tool's request without a more specific gate"
   },
   "prepTryNow": "Try now",
   "@prepTryNow": {
@@ -9989,6 +10353,10 @@
   "bulkQueuePersistenceWarning": "Background jobs can't be saved right now. Queued jobs will not survive a restart.",
   "@bulkQueuePersistenceWarning": {
     "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
+  "clearFinishedJobs": "Clear finished",
+  "@clearFinishedJobs": {
+    "description": "Button that removes completed, failed and cancelled bulk ingestion jobs from the queue"
   },
   "removeFile": "Remove",
   "@removeFile": {
@@ -10165,6 +10533,53 @@
       "failed": { "type": "int" }
     }
   },
+  "dataFailureStorage": "Local storage is unavailable. Please restart the app.",
+  "@dataFailureStorage": {
+    "description": "Data-layer failure: a Hive/local storage operation failed"
+  },
+  "dataFailureInvalidData": "The saved data is invalid or could not be read.",
+  "@dataFailureInvalidData": {
+    "description": "Data-layer failure: stored data could not be parsed"
+  },
+  "dataFailureFileUnreadable": "The file could not be read.",
+  "@dataFailureFileUnreadable": {
+    "description": "Data-layer failure: a file could not be read"
+  },
+  "dataFailureInvalidFile": "The file format is not supported.",
+  "@dataFailureInvalidFile": {
+    "description": "Data-layer failure: the document is invalid or unsupported"
+  },
+  "dataFailureNoText": "No text could be extracted.",
+  "@dataFailureNoText": {
+    "description": "Data-layer failure: extraction produced no text"
+  },
+  "dataFailureServiceUnavailable": "A required service is unavailable. Try again.",
+  "@dataFailureServiceUnavailable": {
+    "description": "Data-layer failure: an LLM/OCR engine is not configured or unavailable"
+  },
+  "dataFailureServiceFailed": "The operation failed. Try again.",
+  "@dataFailureServiceFailed": {
+    "description": "Data-layer failure: an LLM/OCR engine failed"
+  },
+  "dataFailureNudgeCap": "Daily limit of {cap} nudges reached.",
+  "@dataFailureNudgeCap": {
+    "description": "Data-layer failure: the per-student daily nudge cap was reached",
+    "placeholders": {
+      "cap": { "type": "int" }
+    }
+  },
+  "dataFailureBackupInvalid": "The backup file is invalid.",
+  "@dataFailureBackupInvalid": {
+    "description": "Data-layer failure: the backup payload is malformed"
+  },
+  "dataFailureBackupFailed": "The backup could not be restored.",
+  "@dataFailureBackupFailed": {
+    "description": "Data-layer failure: applying a restore failed"
+  },
+  "dataFailureUnknown": "Something went wrong.",
+  "@dataFailureUnknown": {
+    "description": "Data-layer failure: unexpected exception"
+  },
   "questionTextRequired": "Question text is required",
   "@questionTextRequired": {
     "description": "Validation message shown when a question is saved with an empty stem"
@@ -10289,6 +10704,10 @@
   "@moveTopicDown": {
     "description": "Menu action that moves a topic one position down"
   },
+  "restoreRecoveryIncomplete": "An interrupted restore could not be completed. Some data may be missing - restore your latest backup from Settings if needed.",
+  "@restoreRecoveryIncomplete": {
+    "description": "Snackbar shown at startup when an interrupted backup restore could not be rolled forward or its session migration failed"
+  },
   "insertMathSymbol": "Insert {name}",
   "@insertMathSymbol": {
     "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
@@ -10371,6 +10790,51 @@
   "conversationHistoryTrimmed": "Conversation history trimmed. Older messages are no longer visible to the AI.",
   "@conversationHistoryTrimmed": {
     "description": "System notice inserted into a conversation after old messages were dropped"
-  }
-
+  },
+  "voiceStartFailed": "Could not start listening. Please try again.",
+  "@voiceStartFailed": {"description":"Snackbar shown when voice recognition fails to start"},
+  "llmApiKeyEmpty": "API key is empty",
+  "@llmApiKeyEmpty": {"description":"LLM setup error: no API key configured"},
+  "llmNoModelSelected": "No model selected. Please go to Settings and select an AI model.",
+  "@llmNoModelSelected": {"description":"LLM setup error: no model chosen"},
+  "llmApiKeyInvalid": "API key is invalid or expired. Update in Settings.",
+  "@llmApiKeyInvalid": {"description":"LLM HTTP 401 error"},
+  "llmAccessForbidden": "Access forbidden. Check your API key permissions.",
+  "@llmAccessForbidden": {"description":"LLM HTTP 403 error"},
+  "llmModelNotFound": "Model not found. Check model name in Settings.",
+  "@llmModelNotFound": {"description":"LLM HTTP 404 error"},
+  "llmTooManyRequests": "Too many requests. Wait and try again.",
+  "@llmTooManyRequests": {"description":"LLM HTTP 429 error"},
+  "llmServerError": "{provider} server error (HTTP {code}). Try again later or switch providers.",
+  "@llmServerError": {"description":"LLM provider 5xx error","placeholders":{"provider":{"type":"String"},"code":{"type":"String"}}},
+  "llmApiError": "{provider} API Error (HTTP {code})",
+  "@llmApiError": {"description":"Generic LLM provider HTTP error","placeholders":{"provider":{"type":"String"},"code":{"type":"String"}}},
+  "llmRateLimitExceeded": "Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.",
+  "@llmRateLimitExceeded": {"description":"Client-side token bucket limit exceeded"},
+  "llmBaseUrlRequired": "Base URL required for custom provider",
+  "@llmBaseUrlRequired": {"description":"Model listing error for a custom provider without a base URL"},
+  "fileSizeBytes": "{value} B",
+  "@fileSizeBytes": {"description":"File size in bytes","placeholders":{"value":{"type":"String"}}},
+  "fileSizeKilobytes": "{value} KB",
+  "@fileSizeKilobytes": {"description":"File size in kilobytes","placeholders":{"value":{"type":"String"}}},
+  "fileSizeMegabytes": "{value} MB",
+  "@fileSizeMegabytes": {"description":"File size in megabytes","placeholders":{"value":{"type":"String"}}},
+  "practiceScoreSummary": "{correct} / {total} correct",
+  "@practiceScoreSummary": {"description":"Inline practice completion score","placeholders":{"correct":{"type":"String"},"total":{"type":"String"}}},
+  "practiceTopicAccuracy": "{correct}/{total} ({percent})",
+  "@practiceTopicAccuracy": {"description":"Per-topic accuracy line in the inline practice summary","placeholders":{"correct":{"type":"String"},"total":{"type":"String"},"percent":{"type":"String"}}},
+  "inlinePracticeProgress": "{current} / {total}",
+  "@inlinePracticeProgress": {"description":"Inline practice progress header","placeholders":{"current":{"type":"String"},"total":{"type":"String"}}},
+  "practiceCorrectCount": "{count, plural, =1{1 Correct} other{{count} Correct}}",
+  "@practiceCorrectCount": {"description":"Running count of correct answers in inline practice","placeholders":{"count":{"type":"int"}}},
+  "backupNotFound": "Backup file not found",
+  "@backupNotFound": {"description":"Restore error: the backup file does not exist"},
+  "invalidBackupFormat": "The backup file has an invalid format",
+  "@invalidBackupFormat": {"description":"Restore error: the backup file cannot be parsed"},
+  "backupPasswordRequired": "This backup is protected. Enter its password.",
+  "@backupPasswordRequired": {"description":"Restore error: an encrypted backup needs a password"},
+  "backupDecryptionFailed": "Could not decrypt the backup. Check the password.",
+  "@backupDecryptionFailed": {"description":"Restore error: the backup password is wrong"},
+  "backupFromNewerSchema": "This backup was made by a newer app version. Update StudyKing and try again.",
+  "@backupFromNewerSchema": {"description":"Restore error: backup schema is newer than the app"}
 }

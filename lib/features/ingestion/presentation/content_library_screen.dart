@@ -19,7 +19,8 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
-    show contentPipelineProvider;
+    show contentPipelineProvider, sourceArtifactServiceProvider;
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -44,6 +45,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   static final Logger _logger = const Logger('ContentLibraryScreen');
   late final SourceRepository _sourceRepo;
   late final QuestionRepository _questionRepo;
+  late final SourceArtifactService _artifactService;
   List<Source> _sources = [];
   List<Subject> _subjects = [];
   bool _isLoading = true;
@@ -53,6 +55,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
   /// Undo snackbar can recreate them instead of restoring a source that
   /// still references a destroyed question bank.
   final Map<String, List<Question>> _deletedQuestionsBySourceId = {};
+
+  /// Generated learning materials deleted with a source, keyed by source id,
+  /// so Undo can restore them together with the source (#1201).
+  final Map<String, GeneratedArtifacts> _deletedArtifactsBySourceId = {};
 
   String _subjectFilter = '';
   Set<String> _typeFilters = {};
@@ -65,6 +71,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     super.initState();
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
+    _artifactService = ref.read(sourceArtifactServiceProvider);
     // Seed the visible subject filter from the route argument so the chip
     // shows the subject actually filtered on and clearing it restores every
     // source instead of intersecting two hidden constraints (#1957).
@@ -104,10 +111,24 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       _loadFailed = false;
     });
     try {
-      await _sourceRepo.init();
-      await _questionRepo.init();
       final subjectsRepo = ref.read(subjectRepositoryProvider);
-      await subjectsRepo.init();
+      final failedInits = [
+        ('sources', await _sourceRepo.init()),
+        ('questions', await _questionRepo.init()),
+        ('subjects', await subjectsRepo.init()),
+      ].where((entry) => entry.$2.isFailure).toList();
+      if (failedInits.isNotEmpty) {
+        for (final entry in failedInits) {
+          _logger.w('Failed to open ${entry.$1} box: ${entry.$2.error}');
+        }
+        if (mounted) {
+          setState(() {
+            _loadFailed = true;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
       final subjectsResult = await subjectsRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
       // Repository.getAll reports Hive failures as Result.failure instead of
@@ -320,6 +341,17 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             'Failed to cancel pipeline before deleting source ${source.id}', e);
       }
 
+      // Snapshot the generated learning materials too so Undo can restore
+      // them (#1201). A failed snapshot must not block the source delete.
+      final artifactsResult = await _artifactService.snapshotForSource(source.id);
+      final artifacts = artifactsResult.isSuccess
+        ? artifactsResult.data!
+        : const GeneratedArtifacts();
+      if (artifactsResult.isFailure) {
+        _logger.w('Failed to snapshot generated artifacts for ${source.id}',
+            artifactsResult.error);
+      }
+
       // Delete the source FIRST: if this fails the row stays and its
       // questions must not already be destroyed.
       final result = await _sourceRepo.delete(source.id);
@@ -369,6 +401,24 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             ),
           );
         }
+      }
+      // #1201: generated flashcards/study guides/concept maps must not
+      // outlive the source they were generated from.
+      final artifactsDeleted =
+          await _artifactService.deleteForSource(source.id);
+      if (artifactsDeleted.isFailure) {
+        _logger.w('Failed to delete generated artifacts for ${source.id}',
+            artifactsDeleted.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      } else if (!artifacts.isEmpty && mounted) {
+        _deletedArtifactsBySourceId[source.id] = artifacts;
       }
       return true;
     } catch (e) {
@@ -488,6 +538,23 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
               return;
             }
             _deletedQuestionsBySourceId.remove(source.id);
+            // #1201: restore the learning materials deleted with the source.
+            final deletedArtifacts =
+                _deletedArtifactsBySourceId.remove(source.id);
+            if (deletedArtifacts != null && !deletedArtifacts.isEmpty) {
+              final restoredArtifacts =
+                  await _artifactService.restore(deletedArtifacts);
+              if (restoredArtifacts.isFailure) {
+                _logger.w(
+                    'Failed to restore generated artifacts for ${source.id}',
+                    restoredArtifacts.error);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  );
+                }
+              }
+            }
             if (mounted) {
               setState(() {
                 _sources.add(sourceToRestore);

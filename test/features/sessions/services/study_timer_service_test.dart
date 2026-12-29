@@ -40,6 +40,13 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
+  Future<Result<List<Session>>> getActive(String studentId) async {
+    return Result.success(_store.values
+        .where((s) => s.studentId == studentId && s.isActive)
+        .toList());
+  }
+
+  @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -416,6 +423,212 @@ void main() {
         svc.resumeFromLifecycle(); // stray resumed event
         expect(svc.isPaused, isTrue);
         expect(svc.elapsedMs, 5000);
+      });
+
+      test('pauseSession persists the studied time to the row (#1884)', () async {
+        // Deterministic clock: with the real clock, the running segment
+        // folded by reconcileElapsedMs/pauseSession adds real milliseconds,
+        // so the stored value was 60000+elapsed and the test failed when
+        // isolated (gate-3). The #1370 sibling below uses the same pattern.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        final started =
+            (await svc.startSession(plannedDurationMinutes: 25)).data!;
+        svc.reconcileElapsedMs(60000);
+
+        svc.pauseSession();
+        // The paused-row save is queued behind the service's persist chain.
+        await Future<void>.delayed(Duration.zero);
+
+        final stored = await repository.get(started.id);
+        expect(stored.data!.actualDurationMs, 60000,
+            reason: 'a paused row must carry its studied time so the '
+                'wall-clock pause gap never counts as study time');
+        expect(svc.isPaused, isTrue);
+      });
+    });
+
+    group('restore after restart (#3483)', () {
+      test('returns the newest running focus session', () async {
+        final now = DateTime.now();
+        final rows = [
+          Session(
+            id: 'focus-old',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: now.subtract(const Duration(hours: 2)),
+            plannedDurationMinutes: 25,
+            status: SessionStatus.inProgress,
+          ),
+          Session(
+            id: 'focus-new',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: now.subtract(const Duration(minutes: 10)),
+            plannedDurationMinutes: 25,
+            status: SessionStatus.inProgress,
+          ),
+          // A booked lesson is isActive too, but never started: it must be
+          // left to the missed-lessons workflow, not adopted.
+          Session(
+            id: 'booked',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: now.add(const Duration(hours: 1)),
+            plannedDurationMinutes: 45,
+            status: SessionStatus.planned,
+          ),
+          // A running lesson belongs to the tutor, not the focus timer.
+          Session(
+            id: 'lesson',
+            studentId: 'student-1',
+            type: SessionType.tutoring,
+            startTime: now.subtract(const Duration(minutes: 5)),
+            plannedDurationMinutes: 60,
+            status: SessionStatus.inProgress,
+          ),
+          Session(
+            id: 'other-student',
+            studentId: 'student-2',
+            type: SessionType.focus,
+            startTime: now.subtract(const Duration(minutes: 1)),
+            plannedDurationMinutes: 25,
+            status: SessionStatus.inProgress,
+          ),
+        ];
+        for (final row in rows) {
+          await repository.save(row.id, row);
+        }
+        final svc = StudyTimerService(
+            repository: repository, fixedStudentId: 'student-1');
+
+        final result = await svc.getRestorableSession();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.id, 'focus-new');
+        await svc.dispose();
+      });
+
+      test('getRestorableSession is null without a running focus session', () async {
+        final svc = StudyTimerService(
+            repository: repository, fixedStudentId: 'student-1');
+        expect((await svc.getRestorableSession()).data, isNull);
+        await svc.dispose();
+      });
+
+      test('adoptSession reconciles the elapsed time from startTime', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(
+            repository: repository, clock: clock, fixedStudentId: 'student-1');
+        fakeAsync((async) {
+          final killed = Session(
+            id: 'killed',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: clock.now().subtract(const Duration(minutes: 5)),
+            plannedDurationMinutes: 25,
+            status: SessionStatus.inProgress,
+          );
+          unawaited(svc.adoptSession(killed));
+          async.flushMicrotasks();
+
+          expect(svc.hasActiveSession, isTrue);
+          expect(svc.currentSession?.id, 'killed');
+          expect(svc.elapsedMs, const Duration(minutes: 5).inMilliseconds);
+          expect(svc.isPaused, isFalse);
+          unawaited(svc.dispose());
+        });
+      });
+
+      test('adoptSession caps at the planned duration and stays paused', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(
+            repository: repository, clock: clock, fixedStudentId: 'student-1');
+        fakeAsync((async) {
+          final killed = Session(
+            id: 'killed-long',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: clock.now().subtract(const Duration(hours: 2)),
+            plannedDurationMinutes: 25,
+            status: SessionStatus.inProgress,
+          );
+          unawaited(svc.adoptSession(killed));
+          async.flushMicrotasks();
+
+          expect(svc.elapsedMs, const Duration(minutes: 25).inMilliseconds);
+          // At the cap the timer would have stopped: a tick must not
+          // auto-complete behind the student's back.
+          expect(svc.isPaused, isTrue);
+          unawaited(svc.dispose());
+        });
+      });
+
+      test('adoptSession keeps a legacy row running under the max timer cap', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(
+            repository: repository, clock: clock, fixedStudentId: 'student-1');
+        fakeAsync((async) {
+          final killed = Session(
+            id: 'killed-legacy',
+            studentId: 'student-1',
+            type: SessionType.focus,
+            startTime: clock.now().subtract(const Duration(minutes: 40)),
+            status: SessionStatus.inProgress,
+          );
+          unawaited(svc.adoptSession(killed));
+          async.flushMicrotasks();
+
+          // No planned duration: the canonical cap is the max timer
+          // duration, so 40 minutes are still a running session.
+          expect(svc.elapsedMs, const Duration(minutes: 40).inMilliseconds);
+          expect(svc.isPaused, isFalse);
+          unawaited(svc.dispose());
+        });
+      });
+
+      test('adoptSession refuses to clobber a live session', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        final row = Session(
+          id: 'other',
+          studentId: 'student-1',
+          type: SessionType.focus,
+          startTime: DateTime.now().subtract(const Duration(minutes: 5)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.inProgress,
+        );
+
+        final result = await service.adoptSession(row);
+
+        expect(result.isFailure, isTrue);
+        expect(service.currentSession?.id, isNot('other'));
+      });
+
+      test('completing an adopted session persists the reconciled credit once', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(
+            repository: repository, clock: clock, fixedStudentId: 'student-1');
+        final killed = Session(
+          id: 'killed-credit',
+          studentId: 'student-1',
+          type: SessionType.focus,
+          startTime: clock.now().subtract(const Duration(minutes: 5)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.inProgress,
+        );
+        await repository.save(killed.id, killed);
+        await svc.adoptSession(killed);
+
+        final result = await svc.completeSession();
+
+        expect(result.isSuccess, isTrue);
+        final stored = (await repository.get('killed-credit')).data!;
+        expect(stored.completed, isTrue);
+        expect(stored.status, SessionStatus.completed);
+        expect(stored.actualDurationMs, const Duration(minutes: 5).inMilliseconds);
+        expect(svc.hasActiveSession, isFalse);
+        await svc.dispose();
       });
     });
 

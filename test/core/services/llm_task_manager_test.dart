@@ -151,13 +151,30 @@ void main() {
       expect(restored.feature, original.feature);
       expect(restored.modelId, original.modelId);
       expect(restored.status, original.status);
-      expect(restored.startTime, original.startTime);
-      expect(restored.endTime, original.endTime);
+      expect(restored.startTime, original.startTime.toUtc());
+      expect(restored.endTime, original.endTime?.toUtc());
       expect(restored.tokensUsed, original.tokensUsed);
       expect(restored.estimatedCost, original.estimatedCost);
       expect(restored.error, original.error);
       expect(restored.taskType, 'tutor');
       expect(restored.parentTaskId, 'rt-parent');
+    });
+
+    test('toJson persists UTC timestamps (#2215)', () {
+      final original = LlmTask(
+        id: 'utc-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 6, 1, 12),
+        endTime: DateTime(2026, 6, 1, 12, 1),
+      );
+      final json = original.toJson();
+      expect(json['startTime'], endsWith('Z'));
+      expect(json['endTime'], endsWith('Z'));
+      final restored = LlmTask.fromJson(json);
+      expect(restored.startTime, original.startTime.toUtc());
+      expect(restored.endTime, original.endTime!.toUtc());
     });
 
     test('toJson/fromJson round-trip with null endTime and error', () {
@@ -343,6 +360,49 @@ void main() {
         throwsA(isA<JsonDecodeException>()),
       );
     });
+
+    // #2171: prep-run correlation ids are not teaching sessions.
+    test('toJson/fromJson round-trip preserves attributionId', () {
+      final original = LlmTask(
+        id: 'rt-attr',
+        feature: 'lesson_prep',
+        modelId: 'background',
+        startTime: DateTime(2026, 6, 1),
+        attributionId: 'task_17_1699999999999',
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.attributionId, equals('task_17_1699999999999'));
+      expect(restored.sessionId, isNull);
+      expect(restored.teachingSessionId, isNull);
+    });
+
+    test('fromJson migrates a legacy prep-attribution sessionId', () {
+      final legacy = LlmTask.fromJson(<String, dynamic>{
+        'id': 'child-1',
+        'feature': 'pdf_ingestion',
+        'modelId': 'background',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'sessionId': 'task_17_1699999999999',
+      });
+      expect(legacy.attributionId, equals('task_17_1699999999999'));
+      expect(legacy.sessionId, isNull);
+      expect(legacy.teachingSessionId, isNull);
+    });
+
+    test('fromJson keeps a real teaching sessionId', () {
+      final restored = LlmTask.fromJson(<String, dynamic>{
+        'id': 'tutor-task',
+        'feature': 'teaching',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'sessionId': 'tutor_1700000000000',
+      });
+      expect(restored.sessionId, equals('tutor_1700000000000'));
+      expect(restored.attributionId, isNull);
+      expect(restored.teachingSessionId, equals('tutor_1700000000000'));
+    });
   });
 
   group('LlmTaskManager', () {
@@ -475,6 +535,36 @@ void main() {
       // Final persisted state reflects the follow-up save: A, B, C and D.
       expect(fakeBox.storage.keys,
           containsAll(<String>[idA, idB, idC, idD]));
+    });
+
+    test('restored tasks survive the next persist after reloadFromBox (#557)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      final restored = LlmTask(
+        id: 'task_999',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 1, 1),
+      );
+      // A backup restore writes tasks straight to the box, behind the
+      // manager's back.
+      await box.put(restored.id, restored.toJson());
+
+      // Without the reload the next save clears the box from the stale
+      // in-memory list and permanently drops the restored task.
+      await manager.reloadFromBox();
+
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      expect(box.containsKey('task_999'), isTrue);
+      expect(manager.tasks.map((t) => t.id), contains('task_999'));
+      // A restored queued task cannot still be executing: it is reconciled
+      // to failed like on a cold start instead of staying active forever.
+      expect(
+        manager.tasks.firstWhere((t) => t.id == 'task_999').status,
+        LlmTaskStatus.failed,
+      );
     });
 
     test('startTask updates status to running', () {
@@ -856,6 +946,37 @@ void main() {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final task = manager.tasks.firstWhere((t) => t.id == taskId);
       expect(task.sessionId, isNull);
+    });
+
+    // #2171: the ambient prep attribution is an internal aggregation key and
+    // must never be stored as the teaching session id.
+    test('createTask stamps prep attribution as attributionId, not sessionId',
+        () {
+      late String taskId;
+      runZoned(() {
+        taskId = manager.createTask(
+          feature: 'pdf_ingestion',
+          modelId: 'background',
+        );
+      }, zoneValues: {prepAttributionKey: 'task_17_1699999999999'});
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.attributionId, equals('task_17_1699999999999'));
+      expect(task.sessionId, isNull);
+    });
+
+    test('createTask keeps an explicit teaching sessionId inside a prep zone',
+        () {
+      late String taskId;
+      runZoned(() {
+        taskId = manager.createTask(
+          feature: 'teaching',
+          modelId: 'gpt-4',
+          sessionId: 'tutor_1700000000000',
+        );
+      }, zoneValues: {prepAttributionKey: 'task_17_1699999999999'});
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.sessionId, equals('tutor_1700000000000'));
+      expect(task.attributionId, isNull);
     });
 
     test('retryTask hands the original task (with sessionId) to the handler',

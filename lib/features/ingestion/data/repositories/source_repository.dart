@@ -28,9 +28,7 @@ class SourceRepository extends Repository<Source> {
   SemanticChunkIndex? get semanticIndex => _semanticIndex;
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.sources);
-    }, context: 'SourceRepository.init');
+    return openBox(HiveBoxNames.sources);
   }
 
   Future<Result<void>> _ensureReady() => ensureOpen();
@@ -43,7 +41,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to open sources box for create ${source.id}', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       final result = await save(source.id, source);
       if (result.isFailure) {
@@ -87,7 +85,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to initialize sources box', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       return Result.success(filterBy((s) => s.subjectId, subjectId));
     } catch (e) {
@@ -101,7 +99,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to initialize sources box', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       return Result.success(filterBy((s) => s.topicId, topicId));
     } catch (e) {
@@ -115,7 +113,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to initialize sources box', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       return Result.success(filterBy((s) => s.studentId, studentId));
     } catch (e) {
@@ -129,7 +127,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to initialize sources box', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       return Result.success(box.values.where((s) => s.type.name == sourceType).toList());
     } catch (e) {
@@ -143,7 +141,7 @@ class SourceRepository extends Repository<Source> {
       final ready = await _ensureReady();
       if (ready.isFailure) {
         _logger.w('Failed to initialize sources box', ready.error);
-        return Result.failure(ready.error);
+        return Result.propagate(ready);
       }
       return Result.success(box.values.where((s) => s.statusEnum == status).toList());
     } catch (e) {
@@ -427,7 +425,7 @@ class SourceChunkIndex {
         degraded: true,
       );
     }
-    final queryVector = queryEmbed.data ?? const <double>[];
+    final queryVector = queryEmbed.requireData();
     final semantic = _searchSemantic(
       queryVector,
       normalizedQuery: normalizedQuery,

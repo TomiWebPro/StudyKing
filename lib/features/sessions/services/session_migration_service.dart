@@ -14,11 +14,16 @@ class SessionMigrationReport {
     this.moved = 0,
     this.skippedInvalid = 0,
     this.collisions = const [],
+    this.skippedKeys = const [],
   });
 
   final int moved;
   final int skippedInvalid;
   final List<String> collisions;
+
+  /// Source keys kept because their row could not be decoded/mapped
+  /// (#1645); the done flag stays unset while this is non-empty.
+  final List<String> skippedKeys;
 
   int get skipped => skippedInvalid + collisions.length;
   bool get hasCollisions => collisions.isNotEmpty;
@@ -42,6 +47,7 @@ class SessionMigrationService {
     var moved = 0;
     var skippedInvalid = 0;
     final collisions = <String>[];
+    final skippedKeys = <String>[];
     for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
       final box = await HiveInitializer.box<String>(source);
       final partial = await _move(
@@ -52,11 +58,23 @@ class SessionMigrationService {
       moved += partial.moved;
       skippedInvalid += partial.skippedInvalid;
       collisions.addAll(partial.collisions);
+      skippedKeys.addAll(partial.skippedKeys);
     }
-    await versions.put(flag, 1);
-    // put() only hands the frame to the OS: flush so a crash cannot bring
-    // back the drained legacy rows while the flag is already on disk (#1384).
-    await versions.flush();
+    // A row kept because it could not be decoded is not migrated: leaving
+    // the flag unset retries it on the next start, so a later, fixed decoder
+    // can still rescue it instead of it being stranded forever (#1645).
+    // Collisions do not block the flag: the session already exists in the
+    // typed box, so nothing is stranded by marking the migration done.
+    if (skippedInvalid == 0) {
+      await versions.put(flag, 1);
+      // put() only hands the frame to the OS: flush so a crash cannot bring
+      // back the drained legacy rows while the flag is already on disk (#1384).
+      await versions.flush();
+    } else {
+      _logger.w(
+        'Session migration incomplete; retrying on next start: $skippedKeys',
+      );
+    }
     if (collisions.isNotEmpty) {
       _logger.w(
         'Session migration collisions: ${collisions.length} '
@@ -65,12 +83,15 @@ class SessionMigrationService {
       );
     }
     if (skippedInvalid > 0) {
-      _logger.w('Kept $skippedInvalid invalid session row(s)');
+      _logger.w(
+        'Kept $skippedInvalid invalid session row(s): $skippedKeys',
+      );
     }
     return SessionMigrationReport(
       moved: moved,
       skippedInvalid: skippedInvalid,
       collisions: List.unmodifiable(collisions),
+      skippedKeys: List.unmodifiable(skippedKeys),
     );
   }, context: 'migrate sessions');
 
@@ -99,6 +120,7 @@ class SessionMigrationService {
     var moved = 0;
     var skippedInvalid = 0;
     final collisions = <String>[];
+    final skippedKeys = <String>[];
     // Source rows are deleted only after the target box is flushed: Hive's
     // put() just hands the frame to the OS, so deleting first could lose a
     // session permanently if the process dies before writeback (#1384).
@@ -117,6 +139,7 @@ class SessionMigrationService {
             '${raw.runtimeType}',
           );
           skippedInvalid++;
+          skippedKeys.add('$key');
           continue;
         }
         final row = jsonDecode(raw) as Map<String, dynamic>;
@@ -130,6 +153,7 @@ class SessionMigrationService {
             'Skipping invalid legacy session row $key: missing id/startTime',
           );
           skippedInvalid++;
+          skippedKeys.add('$key');
           continue;
         }
         // The live focus store also has per-topic statistics that the
@@ -150,6 +174,7 @@ class SessionMigrationService {
       } catch (e) {
         _logger.w('Skipping invalid legacy session $key', e);
         skippedInvalid++;
+        skippedKeys.add('$key');
         continue;
       }
       // Never discard an existing ID collision or swallow a storage error.
@@ -177,6 +202,7 @@ class SessionMigrationService {
       moved: moved,
       skippedInvalid: skippedInvalid,
       collisions: List.unmodifiable(collisions),
+      skippedKeys: List.unmodifiable(skippedKeys),
     );
   }
 

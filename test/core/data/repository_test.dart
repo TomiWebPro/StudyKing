@@ -185,7 +185,8 @@ void main() {
       final existing = await Hive.openBox(name);
       addTearDown(() => Hive.deleteBoxFromDisk(name));
       final other = _TestRepository();
-      await expectLater(other.openBox(name), throwsA(isA<HiveError>()));
+      final result = await other.openBox(name);
+      expect(result.isFailure, isTrue);
       expect(other.isOpen, isFalse);
       expect(existing.isOpen, isTrue);
       expect(Hive.box(name), same(existing));
@@ -204,7 +205,7 @@ void main() {
       final repo = _TestRepository();
       final result = await repo.ensureOpen();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('no box name'));
+      expect(result.failure?.technicalDetail, contains('no box name'));
       expect(repo.isOpen, isFalse);
     });
 
@@ -214,7 +215,7 @@ void main() {
       final repo = _TestRepository(boxName: HiveBoxNames.sources);
       final result = await repo.ensureOpen();
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('HiveError'));
+      expect(result.failure?.technicalDetail, contains('HiveError'));
       expect(repo.isOpen, isFalse);
     });
   });

@@ -19,9 +19,7 @@ class LessonRepository extends Repository<Lesson> {
   static final SerializedWriteQueue _writeQueue = SerializedWriteQueue();
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.lessons);
-    }, context: 'LessonRepository.init');
+    return openBox(HiveBoxNames.lessons);
   }
 
   Future<Result<void>> create(Lesson lesson) async {

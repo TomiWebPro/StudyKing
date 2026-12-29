@@ -10,10 +10,7 @@ class QuestionEvaluationRepository extends Repository<QuestionEvaluation> {
   static final Logger _logger = const Logger('QuestionEvaluationRepository');
 
   Future<Result<void>> init() async {
-    final result = await Result.capture(
-      () => openBox(HiveBoxNames.questionEvaluations),
-      context: 'QuestionEvaluationRepository.init',
-    );
+    final result = await openBox(HiveBoxNames.questionEvaluations);
     if (result.isFailure) {
       _logger.w('Failed to initialize question evaluations box', result.error);
     }

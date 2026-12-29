@@ -1,6 +1,8 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/repository.dart';
+import 'package:studyking/core/data/storage_key.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -8,10 +10,8 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
   QuestionMasteryStateRepository() : super(boxName: HiveBoxNames.questionMasteryStates);
   static final Logger _logger = const Logger('QuestionMasteryStateRepository');
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.questionMasteryStates);
-    }, context: 'QuestionMasteryStateRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.questionMasteryStates);
   }
 
   Future<Result<QuestionMasteryState>> getQuestionMasteryState(
@@ -19,7 +19,7 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
     String questionId,
   ) async {
     try {
-      final key = '${studentId}_$questionId';
+      final key = buildStorageKey([studentId, questionId]);
       final state = box.get(key);
       if (state != null) {
         return Result.success(state);
@@ -32,19 +32,25 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
           studentId: studentId, questionId: questionId, now: DateTime.now()));
     } catch (e) {
       _logger.w('Error getting question mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGet,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
   Future<Result<void>> updateQuestionMasteryState(
       QuestionMasteryState state) async {
     try {
-      final key = '${state.studentId}_${state.questionId}';
+      final key = buildStorageKey([state.studentId, state.questionId]);
       await box.put(key, state);
       return Result.success(null);
     } catch (e) {
       _logger.w('Error updating question mastery state', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -55,7 +61,10 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting all question mastery states for student', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -77,7 +86,10 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting due questions', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 
@@ -94,7 +106,10 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
       return Result.success(states);
     } catch (e) {
       _logger.w('Error getting at-risk questions', e);
-      return Result.failure(e.toString());
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageGetAll,
+        technicalDetail: e.toString(),
+      ));
     }
   }
 }

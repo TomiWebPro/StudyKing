@@ -11,14 +11,15 @@ import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
 import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
-import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_provider_profile.dart';
 export 'llm_provider_profile.dart'
     show LlmProvider, LlmProviderProfile, LlmProviderProfileX, LlmWireProtocol;
@@ -538,6 +539,16 @@ class LlmService {
   /// needs this deadline to be bounded (#3478).
   final Duration _imageBodyDeadline;
 
+  /// Resolves the live UI locale for user-facing error/setup messages (#2440).
+  /// LLM-facing prompt text stays invariant English; only strings shown to
+  /// the user are localized. Defaults to English so tests and headless
+  /// callers keep the previous behavior.
+  final String Function() _localeName;
+
+  AppLocalizations get _l10n => lookupAppLocalizations(
+        AppLocale.fromLocale(Locale(_localeName())).locale,
+      );
+
   /// Per-consumer token-usage listeners (#888).
   ///
   /// The shared app-wide service previously exposed a single mutable
@@ -663,6 +674,11 @@ class LlmService {
 
   /// Per-user token-bucket rate limiter (B3 enhancement)
   static final Map<String, TokenBucket> _userBuckets = {};
+
+  /// Monotonic suffix for task-less usage ids: two completions in the same
+  /// millisecond must never share an id, or the usage meter's id-keyed
+  /// persistence would collapse them into one record (#2217).
+  static int _usageFallbackCounter = 0;
   String _studentId = '';
 
   /// Bucket sizing for this instance. Buckets are shared per student id
@@ -719,6 +735,7 @@ class LlmService {
     LlmResponseCache? cache,
     LlmRetryConfig? retryConfig,
     PublicHostResolver? hostResolver,
+    String Function()? localeName,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
     Duration imageBodyChunkTimeout = Timeouts.apiCall,
@@ -731,6 +748,7 @@ class LlmService {
        _hostResolver = hostResolver,
        _imageBodyChunkTimeout = imageBodyChunkTimeout,
        _imageBodyDeadline = imageBodyDeadline,
+       _localeName = localeName ?? (() => 'en'),
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
@@ -889,6 +907,7 @@ class LlmService {
           modelId: model,
           inputTokens: inputTokens,
           outputTokens: outputTokens,
+          provider: config.provider.name,
         );
         taskManager!.completeTaskWithTokenSplit(
           taskId,
@@ -961,15 +980,16 @@ class LlmService {
     return '';
   }
 
-  /// Status code to typed error mapping (B2)
-  static String _errorForStatusCode(int code, String providerName) {
+  /// Status code to typed error mapping (B2), localized for the user (#2440).
+  String _errorForStatusCode(int code, String providerName) {
     return switch (code) {
-      401 => 'API key is invalid or expired. Update in Settings.',
-      403 => 'Access forbidden. Check your API key permissions.',
-      404 => 'Model not found. Check model name in Settings.',
-      429 => 'Too many requests. Wait and try again.',
-      500 || 502 || 503 => '$providerName server error (HTTP $code). Try again later or switch providers.',
-      _ => '$providerName API Error (HTTP $code)',
+      401 => _l10n.llmApiKeyInvalid,
+      403 => _l10n.llmAccessForbidden,
+      404 => _l10n.llmModelNotFound,
+      429 => _l10n.llmTooManyRequests,
+      500 || 502 || 503 =>
+        _l10n.llmServerError(providerName, code.toString()),
+      _ => _l10n.llmApiError(providerName, code.toString()),
     };
   }
 
@@ -1155,16 +1175,42 @@ class LlmService {
     }
   }
 
+  /// Waits [delay], but aborts with [_LlmTaskCancelled] as soon as the
+  /// portal-cancel completer completes. Lets a cancelled call leave a
+  /// throttle wait promptly instead of waiting out the full interval or
+  /// bucket timeout (#1672).
+  Future<void> _waitThrottleDelay(
+    Duration delay,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
+    if (cancelCompleter == null) {
+      await Future<void>.delayed(delay);
+      return;
+    }
+    _throwIfCancelled(cancelCompleter, taskId);
+    await Future.any<void>([
+      Future<void>.delayed(delay),
+      cancelCompleter.future,
+    ]);
+    _throwIfCancelled(cancelCompleter, taskId);
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  /// Returns whether this call had to wait (#1949).
-  Future<bool> _throttle() async {
+  /// Returns whether this call had to wait (#1949). Both waits observe
+  /// [cancelCompleter]: a portal cancel aborts before a bucket token is
+  /// consumed (#1672).
+  Future<bool> _throttle(
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
     var throttled = startAt > now;
     if (throttled) {
       _throttleObserved = true;
-      await Future<void>.delayed(startAt - now);
+      await _waitThrottleDelay(startAt - now, cancelCompleter, taskId);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
@@ -1176,13 +1222,12 @@ class LlmService {
       if (DateTime.now().difference(waitStart) > _bucketMaxWait) {
         _logger.w('LLM rate limit exceeded for student bucket.');
         throw StateError(
-          'Too many requests. The per-user rate limit was exceeded — '
-          'please wait a moment and try again.',
+          _l10n.llmRateLimitExceeded,
         );
       }
       throttled = true;
       _throttleObserved = true;
-      await Future.delayed(_bucketPollInterval);
+      await _waitThrottleDelay(_bucketPollInterval, cancelCompleter, taskId);
     }
     return throttled;
   }
@@ -1432,9 +1477,9 @@ class LlmService {
     if (resolvedModelId.isEmpty) {
       // Real failure (#1135), never a settings prompt streamed as content
       // and never a provider call with `modelId: ''`.
-      throw const _ProviderHttpError(
+      throw _ProviderHttpError(
         0,
-        'No model selected. Please go to Settings and select an AI model.',
+        _l10n.llmNoModelSelected,
       );
     }
     final backupConfig = LlmConfiguration(
@@ -1604,9 +1649,7 @@ class LlmService {
               'Backup provider has no model selected; '
               'not failing over with an empty model id.',
             );
-            return Result.failure(
-              'No model selected. Please go to Settings and select an AI model.',
-            );
+            return Result.failure(_l10n.llmNoModelSelected);
           }
           // Out-of-band failover signal (#1140): non-streaming callers get
           // only the backup's Result — no notice text is merged into it.
@@ -1808,14 +1851,19 @@ class LlmService {
     // providers (Ollama) need no API key, cloud providers do, and a custom
     // provider needs its own base URL (agent_must_read.md local-first +
     // offline support; dry-run scenario_new_user_learn_chemistry step 3).
+    // The typed reason is localized here (#2440) because the plain
+    // Result<String> channel has no typed event; the English defaults match
+    // LlmProviderSetupIssue.message, so headless callers/tests are unchanged.
     final setupIssue = config.providerSetupIssue;
     if (setupIssue != null) {
-      return Result.failure(setupIssue.message);
+      return Result.failure(switch (setupIssue) {
+        LlmProviderSetupIssue.missingApiKey => _l10n.llmApiKeyEmpty,
+        LlmProviderSetupIssue.missingCustomBaseUrl =>
+          _l10n.llmBaseUrlRequired,
+      });
     }
     if (modelId.isEmpty) {
-      return Result.failure(
-        'No model selected. Please go to Settings and select an AI model.',
-      );
+      return Result.failure(_l10n.llmNoModelSelected);
     }
     // Fail closed before any HTTP/cache/fallback work (#1893): a custom
     // provider without a base URL has nowhere safe to send its key. Backup
@@ -2077,9 +2125,7 @@ class LlmService {
       return;
     }
     if (modelId.isEmpty) {
-      yield const LlmStreamContent(
-        'No model selected. Please go to Settings and select an AI model.',
-      );
+      yield LlmStreamContent(_l10n.llmNoModelSelected);
       return;
     }
     // #1893 is covered above: providerSetupIssue includes
@@ -2713,6 +2759,7 @@ class LlmService {
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
+    int cachedInputTokens = 0,
     double estimatedCost = 0.0,
     String modelId = '',
   }) {
@@ -2720,8 +2767,14 @@ class LlmService {
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0,
-            modelId: modelId);
+        : TokenPricingConfig.costForModel(
+            modelId,
+            DateTime.now(),
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cachedInputTokens: cachedInputTokens,
+            provider: config.provider.name,
+          );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2739,6 +2792,7 @@ class LlmService {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedInputTokens = 0,
     int? tokensUsed,
     String? taskType,
     String? sessionId,
@@ -2749,16 +2803,19 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
       modelId: modelId,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
-          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}_${_usageFallbackCounter++}',
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
+      provider: config.provider.name,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2817,13 +2874,14 @@ class LlmService {
     final outputTokens =
         _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
-        partialContent.length ~/ 4;
+        TokenEstimator.estimateText(partialContent);
     _recordCompletion(
       taskId: taskId,
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
       success: false,
@@ -2849,15 +2907,17 @@ class LlmService {
         _tokenCount(usage?['prompt_tokens']) ??
         _estimateInputTokens(message, systemPrompt);
     final outputTokens =
-        _tokenCount(usage?['completion_tokens']) ?? partialContent.length ~/ 4;
+        _tokenCount(usage?['completion_tokens']) ?? TokenEstimator.estimateText(partialContent);
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
-          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}_${_usageFallbackCounter++}',
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
+      provider: config.provider.name,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
@@ -2973,7 +3033,7 @@ class LlmService {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrlResult = _resolvedBaseUrl();
       if (baseUrlResult.isFailure) {
@@ -3134,7 +3194,7 @@ class LlmService {
       // The task prelude is part of that setup (#1492): a _beginTask throw
       // must not escape before the finally that cancels the task.
       cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _resolvedBaseUrlOrThrow();
       final imageResult = await _resolveOptionalImage(
@@ -3255,7 +3315,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateText(fullContent),
       );
       _recordCompletion(
         taskId: taskId,
@@ -3263,6 +3323,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: _cachedTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3359,7 +3420,7 @@ class LlmService {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrlResult = _resolvedBaseUrl();
       if (baseUrlResult.isFailure) {
@@ -3442,7 +3503,7 @@ class LlmService {
             _tokenCount(data['prompt_eval_count']) ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            _tokenCount(data['eval_count']) ?? (content?.length ?? 0) ~/ 4;
+            _tokenCount(data['eval_count']) ?? TokenEstimator.estimateText(content ?? '');
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -3523,7 +3584,7 @@ class LlmService {
       // The task prelude is part of that setup (#1492): a _beginTask throw
       // must not escape before the finally that cancels the task.
       cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _resolvedBaseUrlOrThrow();
       ollamaMessages = <Map<String, dynamic>>[
@@ -3648,7 +3709,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateText(fullContent),
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
       );
@@ -3658,6 +3719,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: _cachedTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3752,7 +3814,7 @@ class LlmService {
     List<Map<String, dynamic>>? messages,
   }) {
     if (messages == null || messages.isEmpty) {
-      return (systemPrompt.length + message.length) ~/ 4;
+      return TokenEstimator.estimateText(systemPrompt + message);
     }
     var chars = 0;
     var imageTokens = 0;
@@ -3796,6 +3858,11 @@ class LlmService {
   static int? _tokenCount(Object? raw) =>
       raw is num && raw.isFinite && raw >= 0 ? raw.toInt() : null;
 
+  /// Cached prompt tokens reported in a provider usage block (a subset of
+  /// the prompt tokens, billed at the cached-input rate, #1674).
+  static int _cachedTokens(Map<String, dynamic>? usage) =>
+      _tokenCount(usage?['cached_tokens']) ?? 0;
+
   /// The transport cache for a call, or null. Agent turns may execute tools
   /// (#2749), and the cache cannot tell a usable grade from a review-only
   /// reply, so evaluations always ask again (#3937).
@@ -3838,7 +3905,7 @@ class LlmService {
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).
-      estimatedOutput: content.length ~/ 4,
+      estimatedOutput: TokenEstimator.estimateText(content),
     );
     // _recordCompletion now notifies token-usage listeners internally, so
     // we no longer call config.onTokenUsage here — that would double-count on
@@ -3849,6 +3916,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: _cachedTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
     );

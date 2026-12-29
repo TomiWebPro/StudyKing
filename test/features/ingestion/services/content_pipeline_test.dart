@@ -24,6 +24,7 @@ import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
@@ -150,6 +151,40 @@ class ModelCapturingLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake that replays a script of chat results in call order and
+/// repeats the last entry once the script is exhausted. Lets single-chunk
+/// failure-path tests (#2530) fail specific stages deterministically.
+class ScriptedLlmService extends LlmService {
+  final List<Result<String>> script;
+  int calls = 0;
+
+  ScriptedLlmService(this.script)
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    final index = calls < script.length ? calls : script.length - 1;
+    calls++;
+    return script[index];
+  }
+}
+
 class FakeOcrEngine implements OcrEngine {
   @override
   String get name => 'fake';
@@ -190,6 +225,7 @@ class FakeOcrExtractor extends OcrExtractor {
     required String rawContent,
     required String? sourceUrl,
     String? sessionId,
+    String? pickedFilePath,
   }) async =>
       const OcrExtractionResult(text: '', extractionMethod: 'x');
 }
@@ -234,6 +270,7 @@ class FakeDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     extractTextCalled = true;
     return Result.success(resultToReturn);
@@ -261,6 +298,7 @@ class FileAwareDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     if (rawContent.startsWith('file://')) {
       final file = File(rawContent.substring(7));
@@ -299,6 +337,7 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     return Result.failure('timed out');
   }
@@ -329,6 +368,7 @@ class BlockingDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     calls++;
     await gate.future;
@@ -538,6 +578,12 @@ class FakeSourceRepository extends SourceRepository {
   @override
   Future<Result<List<Source>>> getAll() async =>
       Result.success(_store.values.toList());
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async =>
+      Result.success(
+        _store.values.where((s) => s.studentId == studentId).toList(),
+      );
 
   @override
   Future<Result<Source?>> get(String key) async =>
@@ -814,6 +860,7 @@ class FakeLessonAgentService extends LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     generateFromSourceCalls++;
     lastSourceContent = sourceContent;
@@ -1059,6 +1106,76 @@ class InvalidThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Chunked processor that mixes a malformed item between valid ones (#1389):
+/// one badly typed item must be skipped without aborting the loop, and a
+/// coercible one must be salvaged.
+class MalformedThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
+  MalformedThenValidQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
+  }) async {
+    return [
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'First valid question',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'because a',
+        },
+      ),
+      // Malformed: every field is the wrong type. Coercion yields an empty
+      // text and no options, so the validator skips it - it must not throw.
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 42,
+          'type': ['not', 'a', 'string'],
+          'options': 'not-a-list',
+          'correctAnswer': {'nested': true},
+          'acceptableAnswers': [1, 2],
+          'explanation': 42,
+        },
+      ),
+      // Salvageable: non-canonical but coercible field types.
+      ChunkQuestionResult(
+        chunkIndex: 2,
+        questionData: {
+          'text': 'Second valid question',
+          'type': 'singleChoice',
+          'correctAnswer': 1,
+          'options': [1, 2],
+          'acceptableAnswers': [1],
+          'explanation': {'why': 'object'},
+        },
+      ),
+    ];
+  }
+}
+
+/// QuestionRepository whose second create throws (#1389): the ids of
+/// questions persisted before the throw must be kept and linked, never
+/// regenerated as a duplicate set.
+class ThrowingCreateQuestionRepository extends FakeQuestionRepository {
+  final List<String> createdIds = [];
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    attempts++;
+    if (attempts == 2) throw StateError('simulated storage failure');
+    createdIds.add(question.id);
+    return Result.success(null);
+  }
+}
+
 /// QuestionRepository that records every created question so tests can
 /// assert how many questions were actually persisted to the bank.
 class CountingQuestionRepository extends FakeQuestionRepository {
@@ -1230,7 +1347,6 @@ ContentPipeline buildPipeline({
   required FakeSourceRepository sourceRepo,
   required FakeTopicRepository topicRepo,
   required FakeWebScraper webScraper,
-  FakeLlmService? llmService,
   QuestionRepository? questionRepository,
   SubjectRepository? subjectRepository,
   SemanticChunkIndex? semanticIndex,
@@ -1238,6 +1354,7 @@ ContentPipeline buildPipeline({
   SlideDeckGenerator? slideDeckGenerator,
   FlashcardGenerator? flashcardGenerator,
   ContentHashFileReader? contentHashFileReader,
+  LlmService? llmService,
   String localeName = 'en',
   Future<Directory> Function()? sourceFilesDirectory,
 }) {
@@ -1316,6 +1433,97 @@ void main() {
         ),
         sourceFilesDirectory: sourceFilesDirectory,
       );
+
+  group('ContentPipeline local file trust (#3496)', () {
+    ContentPipeline trustPipeline(
+      FakeSourceRepository sourceRepo,
+      FakeDocumentExtractor docExtractor,
+    ) =>
+        buildPipeline(
+          docExtractor: docExtractor,
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+        );
+
+    test('processUpload rejects a pasted file:// content without a source',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = trustPipeline(
+        sourceRepo,
+        FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x')),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'Pasted path',
+        content: 'file:///etc/passwd',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, untrustedLocalFileUriMessage);
+      expect(sourceRepo.lastCreatedId, isNull);
+      expect((await sourceRepo.getAll()).data, isEmpty);
+    });
+
+    test('processFullPipeline rejects a pasted file:// content before extraction',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor =
+          FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'));
+      final pipeline = trustPipeline(sourceRepo, docExtractor);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Pasted path',
+        content: 'file:///etc/passwd',
+        type: SourceType.document,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, untrustedLocalFileUriMessage);
+      expect(docExtractor.extractTextCalled, isFalse);
+      expect(sourceRepo.lastCreatedId, isNull);
+    });
+
+    test('a picked file:// path still reaches extraction', () async {
+      final dir = Directory.systemTemp.createTempSync('cp_trust_3496');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/notes.txt')
+        ..writeAsStringSync('picked notes');
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor = FakeDocumentExtractor(
+        ExtractionResult(text: 'picked notes', extractionMethod: 'direct'),
+      );
+      final pipeline = trustPipeline(sourceRepo, docExtractor);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Picked file',
+        content: 'file://${file.path}',
+        type: SourceType.lectureNotes,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        pickedFilePath: file.path,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(docExtractor.extractTextCalled, isTrue);
+    });
+  });
 
   group('ContentPipeline.processUpload', () {
     test('persists the source and returns success', () async {
@@ -1466,6 +1674,210 @@ void main() {
       expect(second.error, contains('DUPLICATE'));
     });
 
+    test('persists scraped page metadata into extractionMeta (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/page',
+        pageMetadata: const PageMetadata(
+          title: 'Page Title',
+          author: 'An Author',
+          canonicalUrl: 'https://example.com/page',
+        ),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final meta =
+          jsonDecode(result.data!.extractionMeta) as Map<String, dynamic>;
+      final page = meta[ContentPipeline.pageMetadataKey] as Map<String, dynamic>;
+      expect(page['title'], 'Page Title');
+      expect(page['author'], 'An Author');
+      expect(page['canonicalUrl'], 'https://example.com/page');
+    });
+
+    test('detects duplicates by canonical URL across URL variants (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'First',
+        content: 'first content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article?id=1',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      // Only a completed source is a duplicate (#343); the first upload is
+      // pending until downstream processing completes it.
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
+      // Different content hash, same canonical page: the trailing slash and
+      // query string must not hide the duplicate.
+      final second = await pipeline.processUpload(
+        title: 'Second',
+        content: 'second content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article/',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('canonical duplicate check is student-scoped (#2483)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'A page',
+        content: 'student a content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/shared',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
+      // Every student shares one Hive box: student B's upload of the same
+      // page must not be rejected as A's duplicate, nor leak A's title.
+      final second = await pipeline.processUpload(
+        title: 'B page',
+        content: 'student b content',
+        type: SourceType.externalResource,
+        studentId: 's2',
+        sourceUrl: 'https://example.com/shared',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+      );
+      expect(second.isSuccess, isTrue);
+      expect(second.data!.studentId, 's2');
+      expect(second.data!.id, isNot(first.data!.id));
+    });
+
+    test('canonical duplicate check allows retry after a failed attempt',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'T',
+        content: 'retry page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/retry',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/retry',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.failed.name,
+        ),
+      );
+
+      // The first attempt failed downstream: retrying the same page must
+      // not be rejected as a duplicate of the failed attempt (#343).
+      final second = await pipeline.processUpload(
+        title: 'T2',
+        content: 'retry page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/retry',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/retry',
+        ),
+      );
+      expect(second.isSuccess, isTrue);
+    });
+
     test('allows re-upload after a failed attempt', () async {
       final sourceRepo = FakeSourceRepository();
       final pipeline = buildPipeline(
@@ -1526,6 +1938,7 @@ void main() {
       final firstResult = await pipeline.processUpload(
         title: 'First',
         content: 'file://${first.path}',
+        pickedFilePath: first.path,
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1540,6 +1953,7 @@ void main() {
       final secondResult = await pipeline.processUpload(
         title: 'Second',
         content: 'file://${second.path}',
+        pickedFilePath: second.path,
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1563,6 +1977,7 @@ void main() {
       final firstResult = await pipeline.processUpload(
         title: 'First',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1572,6 +1987,7 @@ void main() {
       final secondResult = await pipeline.processUpload(
         title: 'Second',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1679,6 +2095,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Big',
         content: uri,
+        pickedFilePath: '/virtual/big-video.mp4',
         type: SourceType.externalResource,
         studentId: 's1',
       );
@@ -1715,6 +2132,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Large',
         content: 'file:///virtual/large.pdf',
+        pickedFilePath: '/virtual/large.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1748,6 +2166,7 @@ void main() {
       final first = await pipeline.processUpload(
         title: 'At ceiling',
         content: 'file:///virtual/a.bin',
+        pickedFilePath: '/virtual/a.bin',
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1774,6 +2193,7 @@ void main() {
       final second = await pipeline.processUpload(
         title: 'Again',
         content: 'file:///virtual/b.bin',
+        pickedFilePath: '/virtual/b.bin',
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1794,6 +2214,7 @@ void main() {
       final result = await pipeline.processUpload(
         title: 'Gone',
         content: uri,
+        pickedFilePath: '/virtual/gone.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1816,6 +2237,7 @@ void main() {
       final readFail = await readFailPipeline.processUpload(
         title: 'Broken',
         content: uri,
+        pickedFilePath: '/virtual/gone.pdf',
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1863,6 +2285,7 @@ void main() {
       final result = await pipeline.processFullPipeline(
         title: 'Big',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
         classificationModelId: 'm',
@@ -1913,6 +2336,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
 
       expect(saved.isSuccess, isTrue, reason: saved.error);
@@ -1971,6 +2395,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
       expect(first.isSuccess, isTrue, reason: first.error);
       // Only a completed source blocks re-upload (#343).
@@ -1984,6 +2409,7 @@ void main() {
         content: 'file://${picked.path}',
         type: SourceType.document,
         studentId: 's1',
+        pickedFilePath: picked.path,
       );
 
       // Deterministic durable name keeps duplicate detection working.
@@ -2503,6 +2929,7 @@ void main() {
           title: 'Image only',
           content: 'file://$path',
           type: SourceType.document,
+          pickedFilePath: path,
           studentId: 's1',
           classificationModelId: 'm',
           summarizationModelId: 'm',
@@ -3188,6 +3615,57 @@ void main() {
       expect(stored.processingStatus, ProcessingStatus.completed.name);
     });
 
+    test('full pipeline canonical duplicate check is student-scoped (#2483)',
+        () async {
+      final existing = Source(
+        id: 'a-src',
+        title: 'A page',
+        type: SourceType.externalResource,
+        content: 'student a page',
+        studentId: 's1',
+        sourceUrl: 'https://example.com/shared',
+        processingStatus: ProcessingStatus.completed.name,
+      );
+      final sourceRepo = FakeSourceRepository();
+      await sourceRepo.create(existing);
+
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      // Same canonical page, different content hash, different student: the
+      // full pipeline must ingest it instead of rejecting A's duplicate.
+      final result = await pipeline.processFullPipeline(
+        title: 'B page',
+        content: 'student b page',
+        type: SourceType.externalResource,
+        studentId: 's2',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studentId, 's2');
+    });
+
     test('a source read failure is surfaced in the full pipeline too '
         '(#1313, #579)', () async {
       // Same fail-closed contract as processUpload: an unreadable dedupe
@@ -3629,6 +4107,98 @@ void main() {
       expect(meta['failedQuestionSaveCount'], 2);
     });
 
+    test('malformed item mid-loop neither aborts nor duplicates the question set (#1389)',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final llm = ModelCapturingLlmService();
+      final pipeline = ContentPipeline(
+        llmService: llm,
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: MalformedThenValidQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Exactly the one fully valid item: master's decoder (#2156) skips
+      // both the malformed and the mistyped items instead of salvaging
+      // them, and no single-call fallback runs.
+      expect(questionRepo.createdQuestions, hasLength(1));
+      final persistedIds =
+          questionRepo.createdQuestions.map((q) => q.id).toList();
+      expect(result.data!.generatedQuestionIds, unorderedEquals(persistedIds));
+      expect(
+        llm.capturedModelIds,
+        isEmpty,
+        reason: 'a malformed item must not trigger the single-call fallback',
+      );
+    });
+
+    test('a mid-loop throw keeps already-persisted question ids (#1389)',
+        () async {
+      final questionRepo = ThrowingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final llm = ModelCapturingLlmService();
+      final pipeline = ContentPipeline(
+        llmService: llm,
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: ChunkedQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      // The first question persisted before the second create threw: its id
+      // is kept and linked to the source instead of being regenerated.
+      expect(questionRepo.attempts, 2);
+      expect(questionRepo.createdIds, hasLength(1));
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.generatedQuestionIds, questionRepo.createdIds);
+      expect(
+        llm.capturedModelIds,
+        isEmpty,
+        reason: 'the fallback would regenerate the same material',
+      );
+    });
+
     test('partial question save failure is surfaced but persisted questions kept (#826)',
         () async {
       final questionRepo = FlakyCreateQuestionRepository(1);
@@ -3887,6 +4457,115 @@ void main() {
       expect(stored.processingStatus, ProcessingStatus.completed.name);
       expect(stored.summary, 'fake summary');
       expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+  });
+
+  // --- single-chunk LLM failure gate (issue #2530) ---
+  // With one chunk the pipeline uses the single-call helpers; a total LLM
+  // outage there must end failed, and a partial outage must still complete
+  // with the failure recorded.
+  group('ContentPipeline single-chunk failure gate (#2530)', () {
+    List<SourceChunk> oneChunk() => [
+          SourceChunk(chunkIndex: 0, text: 'single chunk text'),
+        ];
+
+    test('fails the source when every single-chunk LLM call fails', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: oneChunk(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        llmService: ScriptedLlmService([
+          Result.failure('simulated LLM outage'),
+        ]),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, isNotEmpty);
+      expect(stored.topicId, isEmpty);
+      expect(stored.summary, isEmpty);
+      expect(stored.generatedQuestionIds, isEmpty);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+
+    test('completes and records the failure when a single-chunk stage '
+        'still succeeds', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: oneChunk(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        // Master routes classification through the chunked processor, so
+        // the scripted calls are summary (succeeds) then question
+        // generation (fails) (#2530 partial outage).
+        llmService: ScriptedLlmService([
+          Result.success('partial summary'),
+          Result.failure('simulated generation failure'),
+        ]),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(stored.summary, 'partial summary');
+      expect(stored.errorMessage, contains('partial results generated'));
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta['failedChunkCount'], greaterThan(0));
     });
@@ -4591,6 +5270,7 @@ void main() {
         summarizationModelId: 'm',
         generationModelId: 'm',
         existingSourceId: 'src-fail',
+        pickedFilePath: '/tmp/x.png',
       );
 
       expect(result.isFailure, isTrue);
@@ -4856,6 +5536,7 @@ void main() {
         summarizationModelId: 'm',
         generationModelId: 'm',
         syllabusMode: true,
+        pickedFilePath: '/tmp/photo.jpg',
       );
 
       expect(result.isSuccess, isTrue);
@@ -4884,6 +5565,7 @@ void main() {
         classificationModelId: 'm',
         summarizationModelId: 'm',
         generationModelId: 'm',
+        pickedFilePath: '/tmp/photo.jpg',
       );
 
       expect(result.isSuccess, isTrue);
@@ -5862,7 +6544,10 @@ void main() {
       final result = await pipeline.fetchAndScrapeUrl('https://example.com');
 
       expect(result.isSuccess, isTrue);
-      expect(result.data, 'scraped content');
+      expect(result.data, isNotNull);
+      expect(result.data!.content, 'scraped content');
+      // The metadata is preserved instead of being dropped (#2483).
+      expect(result.data!.metadata.title, 'Scraped');
     });
   });
 
@@ -7789,6 +8474,7 @@ class CapturingLessonAgentService extends FakeLessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     capturedSourceContent = sourceContent;
     return Result.failure('captured for the prompt-bound assertion');

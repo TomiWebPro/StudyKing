@@ -41,6 +41,7 @@ import 'package:studyking/features/dashboard/data/repositories/badge_repository.
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
     show topicRepositoryProvider;
@@ -234,7 +235,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(
-        result.data!.any((b) => b.id == 'first_attempt_s1'),
+        result.data!.any((b) => b.definitionId == 'first_attempt'),
         isTrue,
       );
       expect(repo.badges, isNotEmpty);
@@ -604,6 +605,18 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(controller.currentState.ocrMode, equals('fast'));
       });
+
+      test('persists the selected LLM provider into settings state (#1545)',
+          () async {
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.llmProviderName, equals('ollama'),
+            reason: 'startup restores the provider from this field');
+      });
+
     });
 
     group('saveApiKey', () {
@@ -814,7 +827,7 @@ class _FakeBadgeRepository implements BadgeRepository {
       Result.success(_badges.length);
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<BadgeModel> box) {}
@@ -1130,7 +1143,7 @@ class _SchedulerMentor extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges({
     bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     return Result.success([]);

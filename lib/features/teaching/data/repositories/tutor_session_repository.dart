@@ -18,10 +18,7 @@ class TutorSessionRepository extends Repository<TutorSession> {
         super(boxName: HiveBoxNames.tutorSessions);
 
   Future<Result<void>> init() async {
-    final result = await Result.capture(
-      () => openBox(HiveBoxNames.tutorSessions),
-      context: 'TutorSessionRepository.init',
-    );
+    final result = await openBox(HiveBoxNames.tutorSessions);
     if (result.isFailure) {
       _logger.w('Failed to initialize tutor sessions box', result.error);
     }
@@ -43,10 +40,8 @@ class TutorSessionRepository extends Repository<TutorSession> {
   Future<Result<List<TutorSession>>> getAllSessions() async {
     final getAllResult = await getAll();
     if (getAllResult.isFailure) {
-      _logger.w('Failed to load tutor sessions: ${getAllResult.error}');
-      return Result.failure(
-        getAllResult.error ?? 'Failed to load tutor sessions',
-      );
+      _logger.w('Failed to load tutor sessions: ${getAllResult.errorMessage}');
+      return Result.propagate(getAllResult);
     }
     final all = getAllResult.data ?? [];
     all.sort((a, b) => b.startTime.compareTo(a.startTime));

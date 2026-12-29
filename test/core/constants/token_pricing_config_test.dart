@@ -118,6 +118,45 @@ void main() {
       );
     });
 
+    test('sentinel (-1) and NaN registrations are ignored (#2424)', () {
+      TokenPricingConfig.registerModelPricing(
+        'sentinel-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: -1),
+      );
+      TokenPricingConfig.registerModelPricing(
+        'nan-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: double.nan),
+      );
+      expect(
+        TokenPricingConfig.pricingFor('sentinel-model', DateTime.utc(2026)),
+        isNull,
+      );
+      expect(TokenPricingConfig.pricingFor('nan-model', DateTime.utc(2026)),
+          isNull);
+    });
+
+    test('local provider is free; explicit hosted provider bills (#2424)', () {
+      TokenPricingConfig.registerLocalModel('llama3.2');
+      expect(TokenPricingConfig.isLocal('llama3.2'), isTrue);
+      expect(
+        TokenPricingConfig.isLocal('llama3.2', provider: ' Ollama '),
+        isTrue,
+      );
+      expect(
+        TokenPricingConfig.isLocal('llama3.2', provider: 'openRouter'),
+        isFalse,
+      );
+      expect(
+        TokenPricingConfig.resolvePricing('llama3.2', provider: 'ollama'),
+        TokenPricingConfig.free,
+      );
+      expect(
+        TokenPricingConfig.resolvePricing('llama3.2', provider: 'openRouter')
+            .inputCostPerToken,
+        greaterThan(0),
+      );
+    });
+
     test('clearModelPricing drops registered models but keeps built-ins', () {
       TokenPricingConfig.registerModelPricing(
         'temp-model',

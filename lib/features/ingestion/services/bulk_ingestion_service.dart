@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show File;
 
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
@@ -13,6 +15,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 
@@ -35,6 +38,12 @@ class BulkUploadFile {
   /// extracted text is still treated as a syllabus (#2605).
   final bool syllabusMode;
 
+  /// Approximate source length in characters, used by the shared
+  /// [TokenEstimator] to reserve a realistic prep budget for this file
+  /// (#2594). When 0, the service stats the file on disk and the estimator
+  /// falls back to its representative default if that fails.
+  final int sourceChars;
+
   const BulkUploadFile({
     required this.filePath,
     required this.fileName,
@@ -47,6 +56,7 @@ class BulkUploadFile {
     this.generateFlashcards = false,
     this.fullPipeline = true,
     this.syllabusMode = false,
+    this.sourceChars = 0,
   });
 }
 
@@ -97,6 +107,11 @@ class BulkIngestionJob {
   final String summarizationModelId;
   final String generationModelId;
   final List<String> possibleTopics;
+
+  /// Source length in characters captured at enqueue time so retries keep
+  /// the same prep-budget estimate (#2594). 0 for jobs persisted before the
+  /// field existed.
+  final int sourceChars;
   final DateTime createdAt;
 
   /// Pipeline stage (extracting, classifying, ...) reported by the
@@ -139,6 +154,7 @@ class BulkIngestionJob {
     this.fullPipeline = true,
     this.syllabusMode = false,
     this.possibleTopics = const [],
+    this.sourceChars = 0,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -165,6 +181,7 @@ class BulkIngestionJob {
         'summarizationModelId': summarizationModelId,
         'generationModelId': generationModelId,
         'possibleTopics': possibleTopics,
+        'sourceChars': sourceChars,
         'createdAt': createdAt.toIso8601String(),
         'processingStage': processingStage?.name,
         'description': description,
@@ -201,6 +218,9 @@ class BulkIngestionJob {
               ?.map((e) => e as String)
               .toList() ??
           const [],
+      // Jobs persisted before #2594 have no source size; 0 lets the shared
+      // estimator fall back to its representative default.
+      sourceChars: (json['sourceChars'] as num?)?.toInt() ?? 0,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
     // Mutable pipeline state is restored via cascade (the constructor only
@@ -312,13 +332,64 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
-  /// Pre-run token estimates stamped on every enqueued `pdf_ingestion`
-  /// idle task so the executor's prep-budget gate can check the category
-  /// cap before work starts (issue #884). Aligned with
-  /// `IngestPdfToKbTool`'s estimates (10k input / 2k output) for the same
-  /// pipeline work.
-  static const int estimatedIngestionInputTokens = 10000;
-  static const int estimatedIngestionOutputTokens = 2000;
+  /// Maximum number of finished (completed/failed/cancelled) jobs retained
+  /// in memory and in Hive. Older finished jobs are pruned on init and
+  /// whenever a job finishes, so the queue and its persisted box no longer
+  /// grow without bound across runs (#2239).
+  static const int maxRetainedFinishedJobs = 10;
+
+  /// Pre-run token estimates stamped on enqueued `pdf_ingestion` idle
+  /// tasks so the executor's prep-budget gate can check the category cap
+  /// before work starts (issue #884). The numbers come from the shared
+  /// [TokenEstimator] (#2594) instead of a private constant: every file
+  /// used to reserve the same 10k/2k regardless of size or stages.
+  ///
+  /// These getters keep the representative-source view for callers that
+  /// have no file at hand; [estimateForJob] is what enqueueing uses.
+  static int get estimatedIngestionInputTokens =>
+      estimateIngestion(sourceChars: 0).input;
+  static int get estimatedIngestionOutputTokens =>
+      estimateIngestion(sourceChars: 0).output;
+
+  /// Worst-case LLM cost of processing one bulk job, from the shared
+  /// estimator (#2594). The save-only path makes no LLM call, so it
+  /// reserves nothing.
+  static TokenEstimate estimateIngestion({
+    required int sourceChars,
+    bool fullPipeline = true,
+    bool generateQuestions = false,
+  }) {
+    if (!fullPipeline) return TokenEstimate.zero;
+    return TokenEstimator.ingestion(
+      sourceChars > 0 ? sourceChars : TokenEstimator.defaultSourceChars,
+      generateQuestions: generateQuestions,
+    );
+  }
+
+  /// Estimate for an already-created [job] (enqueue, retries, manual retry).
+  static TokenEstimate estimateForJob(BulkIngestionJob job) =>
+      estimateIngestion(
+        sourceChars: job.sourceChars,
+        fullPipeline: job.fullPipeline,
+        generateQuestions: job.generateQuestions,
+      );
+
+  /// Source length in characters for [file]: the caller-supplied value
+  /// when present, otherwise the on-disk byte length as a conservative
+  /// upper bound. Returns 0 when the file cannot be read.
+  int _sourceCharsFor(BulkUploadFile file) {
+    if (file.sourceChars > 0) return file.sourceChars;
+    try {
+      return File(file.filePath).lengthSync();
+    } catch (e) {
+      _logger.w(
+        'Could not determine size of ${redactPath(file.filePath)}; '
+        'using the default token estimate',
+        e,
+      );
+      return 0;
+    }
+  }
 
   final List<BulkIngestionJob> _jobs = [];
 
@@ -428,6 +499,9 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     }
     _box = box;
     _loadJobsFromBox();
+    // Bound the restored history before persisting it back (#2239): the box
+    // used to accumulate every finished job from every previous run.
+    _pruneFinishedJobs();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
     // reach disk instead of living only in memory (issue #1899).
@@ -443,6 +517,30 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     _taskHandlersRegistered = true;
     _registerTaskReconstructor();
     _registerTaskCancellationHandler();
+  }
+
+  /// Drops the oldest finished (completed/failed/cancelled) jobs beyond
+  /// [maxRetainedFinishedJobs]. Pending/deferred/running jobs are never
+  /// pruned. Returns true when at least one job was removed.
+  bool _pruneFinishedJobs() {
+    final finished =
+        _jobs.where((j) => !j.isPending && !j.isRunning).toList();
+    if (finished.length <= maxRetainedFinishedJobs) return false;
+    finished.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final excess = finished.length - maxRetainedFinishedJobs;
+    final staleIds = finished.take(excess).map((j) => j.id).toSet();
+    _jobs.removeWhere((j) => staleIds.contains(j.id));
+    return true;
+  }
+
+  /// Removes every finished (completed/failed/cancelled) job from the list
+  /// and from the persisted box, keeping pending/running work (#2239).
+  void clearFinishedJobs() {
+    final before = _jobs.length;
+    _jobs.removeWhere((j) => !j.isPending && !j.isRunning);
+    if (_jobs.length == before) return;
+    notifyListeners();
+    _persistJobs();
   }
 
   void _loadJobsFromBox({bool replace = false}) {
@@ -525,6 +623,20 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       }
     });
     return result.future;
+  }
+
+  /// Merges jobs written to the box by an external writer (e.g. a backup
+  /// restore) into memory, then persists the merged list so a later save
+  /// cannot drop them (#557).
+  ///
+  /// Queued on the save chain so it cannot interleave with an in-flight save.
+  Future<void> reloadFromBox() {
+    if (_disposed) return Future<void>.value();
+    _saveChain = _saveChain.then((_) async {
+      _loadJobsFromBox();
+      await _saveJobsToBox();
+    });
+    return _saveChain;
   }
 
   Future<void> _saveJobsToBox() async {
@@ -675,6 +787,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
         summarizationModelId: summarizationModelId,
         generationModelId: generationModelId,
         possibleTopics: possibleTopics,
+        sourceChars: _sourceCharsFor(file),
       );
       _jobs.add(job);
       created.add(job);
@@ -687,6 +800,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
+      final estimate = estimateForJob(job);
       final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
@@ -694,8 +808,8 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
         feature: PrepCategory.pdfIngestion.taskTypeKey,
         taskType: PrepCategory.pdfIngestion.taskTypeKey,
         subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-        estimatedInputTokens: estimatedIngestionInputTokens,
-        estimatedOutputTokens: estimatedIngestionOutputTokens,
+        estimatedInputTokens: estimate.input,
+        estimatedOutputTokens: estimate.output,
         jobId: job.id,
       );
       if (enqueued.isFailure) {
@@ -757,6 +871,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
           generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
           syllabusMode: job.syllabusMode,
+          pickedFilePath: job.filePath,
           onProgress: (status, description) {
             if (job.isCancelled) return;
             job.processingStage = status;
@@ -772,6 +887,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
           type: job.sourceType,
           studentId: job.studentId,
           subjectId: job.subjectId,
+          pickedFilePath: job.filePath,
         );
       }
 
@@ -812,6 +928,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
     } finally {
       _runningRunTokens.remove(job.id);
       _runningPipelines.remove(job.id);
+      _pruneFinishedJobs();
       notifyListeners();
       _persistJobs();
     }
@@ -887,6 +1004,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   }
 
   Future<void> _enqueueRetry(BulkIngestionJob job) async {
+    final estimate = estimateForJob(job);
     await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
@@ -894,8 +1012,8 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       feature: PrepCategory.pdfIngestion.taskTypeKey,
       taskType: PrepCategory.pdfIngestion.taskTypeKey,
       subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-      estimatedInputTokens: estimatedIngestionInputTokens,
-      estimatedOutputTokens: estimatedIngestionOutputTokens,
+      estimatedInputTokens: estimate.input,
+      estimatedOutputTokens: estimate.output,
       jobId: job.id,
     );
   }
@@ -955,6 +1073,7 @@ class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
       // switch it is the resolved pipeline, not the captured one.
       (_runningPipelines[job.id] ?? _pipeline).cancelRun(runToken);
     }
+    _pruneFinishedJobs();
     notifyListeners();
     _persistJobs();
     return Result.success(null);

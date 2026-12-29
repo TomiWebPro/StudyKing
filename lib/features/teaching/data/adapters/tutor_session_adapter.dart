@@ -49,12 +49,17 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       totalMessages: fields[15] as int? ?? 0,
       totalTokensUsed: fields[16] as int? ?? 0,
       lessonId: fields[17] as String?,
+      startTimeIsUtc: fields[18] as bool?,
+      endTimeIsUtc: fields[19] as bool?,
+      // Field 20 was added with the mid-lesson checkpoint (#3495); rows
+      // written before it simply have no entry.
+      evaluatedExercisesJson: fields[20] as String? ?? '[]',
     );
   }
 
   @override
   void write(BinaryWriter writer, TutorSession obj) {
-    writer.writeByte(20);
+    writer.writeByte(21);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -94,8 +99,10 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
     writer.writeByte(17);
     writer.write(obj.lessonId);
     writer.writeByte(18);
-    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
+    writer.write(obj.startTimeIsUtc);
     writer.writeByte(19);
-    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
+    writer.write(obj.endTimeIsUtc);
+    writer.writeByte(20);
+    writer.write(obj.evaluatedExercisesJson);
   }
 }

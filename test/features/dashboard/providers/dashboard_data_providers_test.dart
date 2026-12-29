@@ -12,7 +12,6 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -47,7 +46,8 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -269,6 +269,7 @@ class _FakeSessionRepo extends SessionRepository {
   final bool _throwOnWeekly;
   SessionType? lastWeeklyType;
   String? lastWeeklyStudentId;
+  final bool _returnFailureOnGetByDate;
   bool used = false;
 
   _FakeSessionRepo({
@@ -277,11 +278,13 @@ class _FakeSessionRepo extends SessionRepository {
     int weeklyMs = 0,
     bool failWeekly = false,
     bool throwOnWeekly = false,
+    bool returnFailureOnGetByDate = false,
   })  : _sessions = sessions,
         _throwOnGetByDate = throwOnGetByDate,
         _weeklyMs = weeklyMs,
         _failWeekly = failWeekly,
-        _throwOnWeekly = throwOnWeekly;
+        _throwOnWeekly = throwOnWeekly,
+        _returnFailureOnGetByDate = returnFailureOnGetByDate;
 
   @override
   Future<Result<int>> getWeeklyDurationMs(
@@ -296,18 +299,31 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
+    if (_returnFailureOnGetByDate) {
+      return Result.failure('getByDate failure');
+    }
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
+    // Mirror the real repository: getByDate is student-scoped (#2631).
     return Result.success(_sessions.where((s) =>
+        s.studentId == studentId &&
         s.startTime.isAfter(start.subtract(const Duration(seconds: 1))) &&
         s.startTime.isBefore(end)).toList());
   }
+
 
   @override
   Future<Result<List<Session>>> getAll() async {
     used = true;
     return Result.success(_sessions);
   }
+}
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+  _FixedClock(this.fixed);
+  @override
+  DateTime now() => fixed;
 }
 
 ProviderContainer _createContainer({
@@ -326,6 +342,7 @@ ProviderContainer _createContainer({
   LearningMethodAnalyticsService? learningAnalytics,
   AttemptRepository? attemptRepo,
   int? lessonDurationMinutes,
+  Clock? clock,
   bool stubDashboardInit = true,
 }) {
   return ProviderContainer(
@@ -372,6 +389,7 @@ ProviderContainer _createContainer({
       if (lessonDurationMinutes != null)
         dashboardLessonDurationProvider
             .overrideWithValue(lessonDurationMinutes),
+      if (clock != null) clockProvider.overrideWithValue(clock),
     ],
   );
 }
@@ -408,7 +426,6 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
       : super(
           questionRepo: QuestionRepository(),
           attemptRepo: _FakeAttemptRepo(),
-          srEngine: _FakeSpacedRepetitionEngine(),
         );
 
   @override
@@ -452,38 +469,27 @@ class _FakeSubjectRepo extends SubjectRepository {
   }
 }
 
-class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
-  @override
-  SM2Result scheduleReview({
-    required String questionId,
-    required int grade,
-    QuestionSRData? currentData,
-    DateTime? now,
-    Duration? minInterval,
-    Duration? maxInterval,
-  }) {
-    return SM2Result(
-      nextReview: DateTime.now(),
-      updatedData: currentData ?? const QuestionSRData(),
-    );
-  }
-}
-
 class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
+  final bool _failOnGetByStudent;
   final List<Source> _sources;
   bool used = false;
+  int calls = 0;
 
   _FakeSourceRepo({
     bool throwOnGetByStudent = false,
+    bool failOnGetByStudent = false,
     List<Source> sources = const [],
-  }) : _throwOnGetByStudent = throwOnGetByStudent,
-       _sources = sources;
+  })  : _throwOnGetByStudent = throwOnGetByStudent,
+        _failOnGetByStudent = failOnGetByStudent,
+        _sources = sources;
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
+    calls++;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
+    if (_failOnGetByStudent) return Result.failure('sources unavailable');
     return Result.success([..._sources]);
   }
 }
@@ -715,18 +721,17 @@ void main() {
       expect(result['preferredBlockType'], 'visual');
     });
 
-    test('returns null instead of throwing when insights cannot be read',
+    test('propagates a failed insights read instead of returning null',
         () async {
       final analytics = _FakeLearningMethodAnalyticsService()
         ..failInsights = true;
       final container = _createContainer(learningAnalytics: analytics);
       addTearDown(container.dispose);
 
-      final result = await container.read(
-        dashboardLearningInsightsProvider('s1').future,
+      await expectLater(
+        container.read(dashboardLearningInsightsProvider('s1').future),
+        throwsStateError,
       );
-
-      expect(result, isNull);
     });
   });
 
@@ -791,6 +796,73 @@ void main() {
       expect(result, isNull);
     });
 
+    test('reports a failed session read instead of an empty day', () async {
+      final sessionRepo =
+          _FakeSessionRepo(returnFailureOnGetByDate: true);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(dashboardFocusStatsProvider('s1').future),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('only counts sessions of the given studentId', () async {
+      final clock = _FixedClock(DateTime(2026, 1, 15, 12));
+      final sessionRepo = _FakeSessionRepo(sessions: [
+        Session(
+          id: 'mine',
+          studentId: 's1',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 15, 9),
+          actualDurationMs: 600000,
+          completed: true,
+          plannedDurationMinutes: 10,
+        ),
+        Session(
+          id: 'other-student',
+          studentId: 's2',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 15, 10),
+          actualDurationMs: 3600000,
+          completed: true,
+          plannedDurationMinutes: 60,
+        ),
+      ]);
+      final container = _createContainer(sessionRepo: sessionRepo, clock: clock);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isA<FocusTodayStats>());
+      expect(result!.totalSeconds, 600);
+      expect(result.totalSessions, 1);
+      expect(result.completedSessions, 1);
+      expect(result.plannedMinutes, 10);
+    });
+
+    test('reads "today" from the injected clock', () async {
+      final clock = _FixedClock(DateTime(2026, 1, 15, 12));
+      final sessionRepo = _FakeSessionRepo(sessions: [
+        // Yesterday relative to the injected clock: must not count.
+        Session(
+          id: 'yesterday',
+          studentId: 's1',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 1, 14, 23),
+          actualDurationMs: 1800000,
+          completed: true,
+        ),
+      ]);
+      final container = _createContainer(sessionRepo: sessionRepo, clock: clock);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isNull);
+    });
+
     test('returns null when no focus sessions today', () async {
       final now = DateTime.now();
       final sessionRepo = _FakeSessionRepo(sessions: [
@@ -842,13 +914,15 @@ void main() {
       expect(result.plannedMinutes, 45);
     });
 
-    test('handles session repository error gracefully', () async {
+    test('propagates a session repository error', () async {
       final sessionRepo = _FakeSessionRepo(throwOnGetByDate: true);
       final container = _createContainer(sessionRepo: sessionRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardFocusStatsProvider('s1').future);
-      expect(result, isNull);
+      await expectLater(
+        container.read(dashboardFocusStatsProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
 
     test('computes totalMs and totalSeconds correctly', () async {
@@ -1221,13 +1295,16 @@ void main() {
       expect(result, isEmpty);
     });
 
-    test('returns empty list on error from tracker', () async {
+    test('propagates tracker error instead of returning an empty list',
+        () async {
       final tracker = _FakeProgressTracker(failGetBadges: true);
       final container = _createContainer(tracker: tracker);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardBadgesProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardBadgesProvider('s1').future),
+        throwsStateError,
+      );
     });
 
     test('handles badge with null fields gracefully', () async {
@@ -1565,12 +1642,50 @@ void main() {
   });
 
   group('dashboardSourceCountProvider', () {
-    test('returns 0 when source repository fails', () async {
+    test('propagates source repository failure', () async {
       final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
       final container = _createContainer(sourceRepo: sourceRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardSourceCountProvider('s1').future);
+      await expectLater(
+        container.read(dashboardSourceCountProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
+    });
+
+    test('surfaces a thrown source read as an error, not an empty library',
+        () async {
+      final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
+      final container = _createContainer(sourceRepo: sourceRepo);
+      addTearDown(container.dispose);
+
+      final provider = dashboardSourceCountProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<Exception>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('surfaces a failed source read as an error, not an empty library',
+        () async {
+      final sourceRepo = _FakeSourceRepo(failOnGetByStudent: true);
+      final container = _createContainer(sourceRepo: sourceRepo);
+      addTearDown(container.dispose);
+
+      final provider = dashboardSourceCountProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('returns 0 for an empty library', () async {
+      final sourceRepo = _FakeSourceRepo();
+      final container = _createContainer(sourceRepo: sourceRepo);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardSourceCountProvider('s1').future);
       expect(result, 0);
     });
   });
@@ -1610,13 +1725,15 @@ void main() {
       expect(result[1].subjectId, 'subj2');
     });
 
-    test('returns empty list when planner service throws', () async {
+    test('propagates planner service errors', () async {
       final plannerService = _FakePlannerService(loadExistingPlanThrows: true);
       final container = _createContainer(plannerServiceParam: plannerService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardSyllabusProgressProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardSyllabusProgressProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 
@@ -1738,7 +1855,7 @@ void main() {
   });
 
   group('dashboardChecklistProgressProvider', () {
-    test('returns default ChecklistProgress when repositories fail', () async {
+    test('propagates repository failures instead of a default', () async {
       final subjectRepo = _FakeSubjectRepo(throwOnGetAll: true);
       final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
       final sessionRepo = _FakeSessionRepo(throwOnGetByDate: true);
@@ -1749,9 +1866,10 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardChecklistProgressProvider('s1').future);
-      expect(result, isA<ChecklistProgress>());
-      expect(result.isEmpty, isTrue);
+      await expectLater(
+        container.read(dashboardChecklistProgressProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
 
     test('tells material without questions from material with some', () async {
@@ -1781,6 +1899,41 @@ void main() {
         expect(result.hasSources, isTrue);
         expect(result.hasQuestions, questions.isNotEmpty);
       }
+    });
+  });
+
+  group('dashboard refresh cascade', () {
+    test(
+        'source count and checklist recompute when dashboardInitProvider is invalidated',
+        () async {
+      // Pull-to-refresh invalidates dashboardInitProvider; these two providers
+      // must depend on it or the sources card and checklist stay stale for the
+      // life of the kept-alive dashboard tab.
+      final sourceRepo = _FakeSourceRepo();
+      final container = _createContainer(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        sessionRepo: _FakeSessionRepo(),
+        plannerServiceParam: _FakePlannerService(),
+      );
+      addTearDown(container.dispose);
+      final sourceSub =
+          container.listen(dashboardSourceCountProvider('s1'), (_, __) {});
+      final checklistSub = container.listen(
+          dashboardChecklistProgressProvider('s1'), (_, __) {});
+      addTearDown(sourceSub.close);
+      addTearDown(checklistSub.close);
+
+      await container.read(dashboardSourceCountProvider('s1').future);
+      await container.read(dashboardChecklistProgressProvider('s1').future);
+      final callsBeforeRefresh = sourceRepo.calls;
+      expect(callsBeforeRefresh, greaterThanOrEqualTo(2));
+
+      container.invalidate(dashboardInitProvider);
+      await container.read(dashboardSourceCountProvider('s1').future);
+      await container.read(dashboardChecklistProgressProvider('s1').future);
+
+      expect(sourceRepo.calls, callsBeforeRefresh + 2);
     });
   });
 
@@ -1891,13 +2044,15 @@ void main() {
       expect(result[1].compositeScore, 0.0);
     });
 
-    test('returns empty list when tracker fails', () async {
+    test('propagates tracker failure instead of an empty list', () async {
       final tracker = _FakeProgressTracker(throwOnGetDailyTrend: true);
       final container = _createContainer(tracker: tracker);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardDailyTrendProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardDailyTrendProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 }

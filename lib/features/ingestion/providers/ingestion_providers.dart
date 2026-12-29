@@ -5,6 +5,7 @@ import 'package:hive/hive.dart' show Box;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
@@ -16,7 +17,10 @@ import 'package:studyking/core/providers/llm_providers.dart'
         modelRouterProvider,
         embeddingServiceProvider,
         llmTaskManagerProvider;
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/utils/clock.dart';
+export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -25,13 +29,23 @@ import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider, slideDeckGeneratorProvider;
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show lessonAgentServiceProvider, slideDeckGeneratorProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show
+        conceptMapRepoProvider,
+        flashcardRepoProvider,
+        studyGuideRepoProvider;
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 
-export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
+/// Clock used by the ingestion UI (e.g. the upload processing stopwatch) so
+/// elapsed-time behaviour is driven by an injectable time source in tests,
+/// following the same per-feature [Clock] pattern as practice/planner/teaching.
+final ingestionClockProvider = Provider<Clock>((ref) => SystemClock());
 
 final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final llmService = ref.watch(llmServiceProvider);
@@ -39,8 +53,9 @@ final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   // Transcription LLM fallback resolves through the model router so a
   // per-task `transcriptionModelId` (multimodal-capable) is honored
   // instead of always using the globally selected model.
-  final modelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final modelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final extractor = TranscriptionExtractor(
     llmService: llmService,
@@ -73,8 +88,9 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   // OCR/transcription extraction resolves through the model router so a
   // per-task `transcriptionModelId` is honored instead of always using
   // the globally selected model.
-  final modelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final modelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final transcriptionPipeline = ref.watch(transcriptionPipelineProvider);
   final ocrMode = ref.watch(ocrModeProvider);
@@ -165,8 +181,9 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   // the model router so the per-task `transcriptionModelId` is honored.
   // Classification/summarization/generation models are resolved per call
   // by the screens via `modelRouterProvider`.
-  final transcriptionModelId =
-      ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
+  final transcriptionModelId = ref
+      .watch(modelRouterProvider)
+      .resolve(LlmTaskType.transcription);
   return ContentPipeline(
     jev: ref.watch(jevDocumentServiceProvider),
     llmService: llmService,
@@ -189,8 +206,8 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
 /// failure path (#4120).
 final bulkIngestionBoxOpenerProvider =
     Provider<Future<Box<dynamic>> Function(String name)>(
-  (ref) => HiveInitializer.box<dynamic>,
-);
+      (ref) => HiveInitializer.box<dynamic>,
+    );
 
 /// Service that manages bulk ingestion of study materials through the shared
 /// off-period idle-executor queue (from
@@ -199,8 +216,9 @@ final bulkIngestionBoxOpenerProvider =
 /// §4.2). The student can multi-select many files, leave the upload screen,
 /// and the queue continues processing in the background with per-file
 /// progress tracking and retry on transient errors.
-final bulkIngestionServiceProvider =
-    ChangeNotifierProvider<BulkIngestionService>((ref) {
+final bulkIngestionServiceProvider = ChangeNotifierProvider<BulkIngestionService>((
+  ref,
+) {
   // Capture the pipeline ONCE instead of watching it: contentPipelineProvider
   // transitively watches volatile providers (localeProvider, modelRouterProvider),
   // so watching it here rebuilt this provider - and disposed the old service
@@ -223,5 +241,23 @@ final bulkIngestionServiceProvider =
   // box-open outcome is exposed on the service (`persistenceInitResult`)
   // instead; the upload screen shows a retryable warning on failure.
   service.init();
+  BoxOwnerRegistry.register(
+    HiveBoxNames.bulkIngestionJobs,
+    service,
+    service.reloadFromBox,
+  );
+  ref.onDispose(
+    () => BoxOwnerRegistry.unregister(HiveBoxNames.bulkIngestionJobs, service),
+  );
   return service;
+});
+
+/// Cascades source/topic deletes onto the flashcards, study guides and
+/// concept maps generated from them (#1201).
+final sourceArtifactServiceProvider = Provider<SourceArtifactService>((ref) {
+  return SourceArtifactService(
+    flashcardRepo: ref.watch(flashcardRepoProvider),
+    studyGuideRepo: ref.watch(studyGuideRepoProvider),
+    conceptMapRepo: ref.watch(conceptMapRepoProvider),
+  );
 });

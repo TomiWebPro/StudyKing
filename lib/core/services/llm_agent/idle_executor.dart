@@ -102,6 +102,12 @@ enum PrepDeferralReason {
 
   /// The category's preparation token budget is exhausted (§4.2/§4.4).
   budgetExhausted,
+
+  /// A prep tool asked to be deferred without naming one of the concrete
+  /// gates above (e.g. it hit an internal condition and returned the
+  /// deferrable marker). Keeps the portal honest: the task is paused, not
+  /// queued-and-about-to-run.
+  toolRequested,
 }
 
 PrepDeferralReason? _parseDeferralReason(Object? name) {
@@ -129,13 +135,39 @@ class IdleTask {
       if (result['success'] == true) return Result.success(null);
       final error = result['error'] ?? result['message'] ?? 'Prep tool returned failure';
       if (result['deferrable'] == true) {
-        return Result.failure('$deferrableMarker $error');
+        // Preserve the tool's own gate reason (when it names one) so the
+        // portal shows *why* the task is paused instead of a generic queued
+        // state (issue #1684).
+        final reason = _parseDeferralReason(result['deferralReason']);
+        final reasonPrefix = reason != null ? '${reason.name}:' : '';
+        return Result.failure('$deferrableMarker$reasonPrefix$error');
       }
       return Result.failure(error.toString());
     } catch (e, stackTrace) {
       _logger.w('Prep tool execution failed', e, stackTrace);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes a [runPrep] deferrable failure into the tool-supplied reason
+  /// (when present) and its human-readable message.
+  ///
+  /// The encoded shape is `deferrable:<reasonName>:<message>` when the tool
+  /// named a [PrepDeferralReason], or `deferrable:<message>` otherwise.
+  static ({PrepDeferralReason? reason, String message}) parseDeferrable(
+    String error,
+  ) {
+    final rest = error.startsWith(deferrableMarker)
+        ? error.substring(deferrableMarker.length)
+        : error;
+    final separator = rest.indexOf(':');
+    if (separator > 0) {
+      final reason = _parseDeferralReason(rest.substring(0, separator).trim());
+      if (reason != null) {
+        return (reason: reason, message: rest.substring(separator + 1).trim());
+      }
+    }
+    return (reason: null, message: rest.trim());
   }
 
   final String id;
@@ -705,6 +737,19 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
     final save = _saveChain.then((_) => _saveToBox());
     _saveChain = save;
     return save;
+  }
+
+  /// Merges idle tasks written to the box by an external writer (e.g. a
+  /// backup restore) into the queue, then persists the merged list so a
+  /// later save cannot drop them (#557).
+  ///
+  /// Queued on the save chain so it cannot interleave with an in-flight save.
+  Future<void> reloadFromBox() {
+    _saveChain = _saveChain.then((_) async {
+      _loadFromBox();
+      await _saveToBox();
+    });
+    return _saveChain;
   }
 
   /// Evicts queued/persisted tasks matching [test] and persists the removal.
@@ -1337,7 +1382,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
 
       // Ownership correlation (issue #575): the prep closure runs inside a zone
       // carrying [attributionId], which LlmTaskManager.createTask stamps as the
-      // default sessionId on every child task created without an explicit one.
+      // default [LlmTask.attributionId] on every child task created without an explicit teaching session (#2171).
       // Foreground tutor/mentor calls carry their own sessionId, so the
       // aggregation below matches only this run's children — concurrent work is
       // never charged to the prep task or its budget category.
@@ -1394,11 +1439,19 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
           // The tool asked to be deferred (e.g. a budget/subject gate hit
           // inside the tool): keep the task queued for a later poll and do
           // NOT record a failed LlmTask — a deferral is not a failure.
+          final deferral = IdleTask.parseDeferrable(reason);
           _logger.d(
-            'Deferring idle task "${next.description}" (deferrable result)',
+            'Deferring idle task "${next.description}" (deferrable result: '
+            '${deferral.message})',
           );
           deferredThisRun = true;
           next.error = null;
+          // Portal-visible pause reason (issue #1684): the tool's own gate
+          // reason when it named one, otherwise a generic tool request.
+          _markDeferred(
+            next,
+            deferral.reason ?? PrepDeferralReason.toolRequested,
+          );
           // A deferral is a gate, not a failed attempt: hand back only the
           // attempt this run added, so a legitimately deferred task is never
           // killed by the retry cap while its crash history survives
@@ -1620,7 +1673,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   ) {
     for (final child in List<LlmTask>.of(manager.tasks)) {
       if (child.id == parentTaskId) continue;
-      if (child.sessionId != attributionId) continue;
+      if ((child.attributionId ?? child.sessionId) != attributionId) continue;
       if (child.status != LlmTaskStatus.queued &&
           child.status != LlmTaskStatus.running) {
         continue;
@@ -1654,7 +1707,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
     var childOutputTokens = 0;
     final childTaskIds = <String>[];
     for (final t in manager.tasks) {
-      if (t.id == parentTaskId || t.sessionId != attributionId) continue;
+      if (t.id == parentTaskId || (t.attributionId ?? t.sessionId) != attributionId) continue;
       // Nested prep parents summarize calls already counted below (#3585).
       if (t.isAggregatedParent) continue;
       totalTokens += t.tokensUsed;

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 
 void main() {
@@ -57,10 +58,19 @@ void main() {
       expect(restored.totalSessionCount, settings.totalSessionCount);
       expect(restored.totalStudyTimeMs, settings.totalStudyTimeMs);
       expect(restored.totalQuestions, settings.totalQuestions);
-      expect(restored.revisionRemindersEnabled, settings.revisionRemindersEnabled);
-      expect(restored.lessonNotificationsEnabled, settings.lessonNotificationsEnabled);
+      expect(
+        restored.revisionRemindersEnabled,
+        settings.revisionRemindersEnabled,
+      );
+      expect(
+        restored.lessonNotificationsEnabled,
+        settings.lessonNotificationsEnabled,
+      );
       expect(restored.overworkAlertsEnabled, settings.overworkAlertsEnabled);
-      expect(restored.planAdjustmentNotificationsEnabled, settings.planAdjustmentNotificationsEnabled);
+      expect(
+        restored.planAdjustmentNotificationsEnabled,
+        settings.planAdjustmentNotificationsEnabled,
+      );
     });
 
     test('serializes and deserializes notification preference fields', () {
@@ -102,7 +112,7 @@ void main() {
       final restored = SettingsBox.fromJson({});
 
       expect(restored.srMinIntervalDays, 1);
-      expect(restored.srMaxIntervalDays, 365);
+      expect(restored.srMaxIntervalDays, 200);
       expect(restored.srDailyReviewLimit, 0);
       expect(restored.dailyCapMinutes, 0);
       expect(restored.autoBackupIntervalDays, 0);
@@ -150,7 +160,11 @@ void main() {
 
     test('toString masks api key and includes readable values', () {
       final hidden = SettingsBox(apiKey: '', themeMode: 1, fontSize: 15.6);
-      final shown = SettingsBox(apiKey: 'abcdefgh12345678', themeMode: 2, fontSize: 21.2);
+      final shown = SettingsBox(
+        apiKey: 'abcdefgh12345678',
+        themeMode: 2,
+        fontSize: 21.2,
+      );
 
       expect(hidden.toString(), contains('(hidden)'));
       expect(hidden.toString(), contains('ThemeMode.light'));
@@ -172,35 +186,41 @@ void main() {
       // classification must never name a field that is not emitted, and no
       // field may be classified twice. This keeps a concurrent PR that adds
       // fields from breaking this test while still catching stale entries.
-      expect(emitted.containsAll(classified), isTrue,
-          reason: 'classified fields not emitted: '
-              '${classified.toSet().difference(emitted)}');
+      expect(
+        emitted.containsAll(classified),
+        isTrue,
+        reason:
+            'classified fields not emitted: '
+            '${classified.toSet().difference(emitted)}',
+      );
       expect(classified.length, classified.toSet().length);
     });
 
     test('credential-bound fields are the ones paired with stored keys', () {
-      expect(
-        SettingsBox.credentialBoundJsonFields,
-        {
-          'apiBaseUrl',
-          'selectedModel',
-          'llmProviderName',
-          'backupLlmProviderName',
-          'backupBaseUrl',
-          'backupModel',
-        },
-      );
+      expect(SettingsBox.credentialBoundJsonFields, {
+        'apiBaseUrl',
+        'selectedModel',
+        'llmProviderName',
+        'backupLlmProviderName',
+        'backupBaseUrl',
+        'backupModel',
+      });
       // Every credential-bound field is a real JSON field.
       final emitted = SettingsBox().toJson().keys.toSet();
-      expect(emitted.containsAll(SettingsBox.credentialBoundJsonFields), isTrue);
+      expect(
+        emitted.containsAll(SettingsBox.credentialBoundJsonFields),
+        isTrue,
+      );
     });
 
-    test('identity fields are always emitted and identify a settings payload',
-        () {
-      expect(SettingsBox.identityJsonFields, isNotEmpty);
-      final emitted = SettingsBox().toJson().keys.toSet();
-      expect(emitted.containsAll(SettingsBox.identityJsonFields), isTrue);
-    });
+    test(
+      'identity fields are always emitted and identify a settings payload',
+      () {
+        expect(SettingsBox.identityJsonFields, isNotEmpty);
+        final emitted = SettingsBox().toJson().keys.toSet();
+        expect(emitted.containsAll(SettingsBox.identityJsonFields), isTrue);
+      },
+    );
   });
 
   group('SettingsBox constructor fields', () {
@@ -256,23 +276,28 @@ void main() {
       });
 
       test('each switch gates its own type when no cause is given', () {
-        expect(SettingsBox(overworkAlertsEnabled: false).allowsNudge('overwork'),
-            isFalse);
         expect(
-            SettingsBox(revisionRemindersEnabled: false).allowsNudge('revision'),
-            isFalse);
+          SettingsBox(overworkAlertsEnabled: false).allowsNudge('overwork'),
+          isFalse,
+        );
         expect(
-            SettingsBox(planAdjustmentNotificationsEnabled: false)
-                .allowsNudge('planAdjustment'),
-            isFalse);
+          SettingsBox(revisionRemindersEnabled: false).allowsNudge('revision'),
+          isFalse,
+        );
         expect(
-            SettingsBox(lessonNotificationsEnabled: false)
-                .allowsNudge('lessonReminder'),
-            isFalse);
+          SettingsBox(planAdjustmentNotificationsEnabled: false)
+              .allowsNudge('planAdjustment'),
+          isFalse,
+        );
         expect(
-            SettingsBox(weeklyDigestEnabled: false)
-                .allowsNudge('weeklyDigest'),
-            isFalse);
+          SettingsBox(lessonNotificationsEnabled: false)
+              .allowsNudge('lessonReminder'),
+          isFalse,
+        );
+        expect(
+          SettingsBox(weeklyDigestEnabled: false).allowsNudge('weeklyDigest'),
+          isFalse,
+        );
         // Defaults allow everything.
         expect(SettingsBox().allowsNudge('overwork'), isTrue);
         expect(SettingsBox().allowsNudge('revision'), isTrue);
@@ -333,10 +358,7 @@ void main() {
         );
         // A nudge cause without a dedicated switch is not suppressed by
         // an unrelated switch.
-        expect(
-          settings.allowsNudge('revision', nudgeId: 'weak_1_s1'),
-          isTrue,
-        );
+        expect(settings.allowsNudge('revision', nudgeId: 'weak_1_s1'), isTrue);
       });
     });
   });
@@ -353,10 +375,14 @@ void main() {
       expect(settings.apiBaseUrl, 'https://legacy.url');
       expect(settings.themeMode, 1);
       expect(settings.studyRemindersEnabled, isTrue);
-      expect(settings.requestTimeoutSeconds,
-          SettingsBox.defaultRequestTimeoutSeconds);
-      expect(settings.sessionDurationMinutes,
-          SettingsBox.defaultSessionDurationMinutes);
+      expect(
+        settings.requestTimeoutSeconds,
+        SettingsBox.defaultRequestTimeoutSeconds,
+      );
+      expect(
+        settings.sessionDurationMinutes,
+        SettingsBox.defaultSessionDurationMinutes,
+      );
       expect(settings.llmProviderName, 'openRouter');
       expect(settings.firstFocusVisit, isTrue);
     });
@@ -426,7 +452,10 @@ void main() {
     });
 
     test('unknown field ids are ignored', () {
-      final result = SettingsBox.fromLegacyFields({1: 'https://x', 99: 'future'});
+      final result = SettingsBox.fromLegacyFields({
+        1: 'https://x',
+        99: 'future',
+      });
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.apiBaseUrl, 'https://x');
@@ -506,6 +535,171 @@ void main() {
       expect(restored.totalSessionCount, 12);
       expect(restored.requestTimeoutSeconds, 60);
       expect(restored.dailyReminderHour, 7);
+    });
+  });
+
+  group('Hive schema (#2773)', () {
+    Map<int, String> annotatedFields() {
+      final source = File(
+        'lib/features/settings/data/models/settings_box.dart',
+      ).readAsStringSync();
+      final matches = RegExp(
+        r'@HiveField\((\d+)\)\s*\n\s*late [\w<>?]+ (\w+);',
+      ).allMatches(source);
+      return {
+        for (final match in matches)
+          int.parse(match.group(1)!): match.group(2)!,
+      };
+    }
+
+    test('@HiveField ids are unique and match SettingsBoxAdapter', () {
+      final annotated = annotatedFields();
+      expect(
+        annotated.values.toSet().length,
+        annotated.length,
+        reason: 'duplicate @HiveField id in settings_box.dart',
+      );
+
+      // The SR settings and the experimental UI fields must never share ids:
+      // the adapter persists them under distinct keys. Ids 36-40 were
+      // already taken on master, so srMinEaseFactor landed on 41.
+      expect(annotated[34], 'experimentalModeEnabled');
+      expect(annotated[35], 'uiStyle');
+      expect(annotated[36], 'srMinIntervalDays');
+      expect(annotated[37], 'srMaxIntervalDays');
+      expect(annotated[38], 'srDailyReviewLimit');
+      expect(annotated[39], 'dailyCapMinutes');
+      expect(annotated[40], 'autoBackupIntervalDays');
+      expect(annotated[41], 'srMinEaseFactor');
+
+      final adapter = File(
+        'lib/features/settings/data/models/settings_box.g.dart',
+      ).readAsStringSync();
+      final writeBody = adapter.substring(
+        adapter.indexOf('void write(BinaryWriter writer, SettingsBox obj)'),
+      );
+      final declaredCount = int.parse(
+        RegExp(r'writeByte\((\d+)\)').firstMatch(writeBody)!.group(1)!,
+      );
+      final written = {
+        for (final match in RegExp(
+          r'writeByte\((\d+)\)\s*\n\s*\.\.write\(obj\.(\w+)\)',
+        ).allMatches(writeBody))
+          int.parse(match.group(1)!): match.group(2)!,
+      };
+      expect(written.length, declaredCount, reason: 'adapter count byte');
+      expect(written, annotated, reason: 'adapter fields must match @HiveField ids');
+    });
+
+    test('binary round-trip keeps experimental/uiStyle and SR fields apart', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_settings_fields');
+      addTearDown(() async {
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
+      Hive.init(dir.path);
+      Hive.registerAdapter<SettingsBox>(SettingsBoxAdapter(), override: true);
+
+      final written = SettingsBox(
+        experimentalModeEnabled: true,
+        uiStyle: '1999',
+        srMinIntervalDays: 5,
+        srMaxIntervalDays: 77,
+        srDailyReviewLimit: 9,
+        srMinEaseFactor: 2.5,
+      );
+      var box = await Hive.openBox<SettingsBox>('settings_fields');
+      await box.put('record', written);
+      await box.close();
+
+      box = await Hive.openBox<SettingsBox>('settings_fields');
+      final restored = box.get('record')!;
+      expect(restored.experimentalModeEnabled, isTrue);
+      expect(restored.uiStyle, '1999');
+      expect(restored.srMinIntervalDays, 5);
+      expect(restored.srMaxIntervalDays, 77);
+      expect(restored.srDailyReviewLimit, 9);
+      expect(restored.srMinEaseFactor, 2.5);
+      await box.close();
+    });
+  });
+
+  // #2364: a restored/edited map can carry an out-of-range reminder time,
+  // which used to crash the time picker (debug) or be silently normalized
+  // to a different time (release).
+  group('SettingsBox daily reminder time validation', () {
+    late List<String> logs;
+    late void Function(String? message, {int? wrapWidth}) originalDebugPrint;
+
+    setUp(() {
+      logs = [];
+      originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        logs.add(message ?? '');
+      };
+    });
+
+    tearDown(() {
+      debugPrint = originalDebugPrint;
+    });
+
+    test('keeps valid hour and minute', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': 23,
+        'dailyReminderMinute': 59,
+      });
+
+      expect(settings.dailyReminderHour, 23);
+      expect(settings.dailyReminderMinute, 59);
+      expect(logs, isEmpty);
+    });
+
+    test('falls back to defaults for hour 25 and minute 60', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': 25,
+        'dailyReminderMinute': 60,
+      });
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(
+        settings.dailyReminderMinute,
+        SettingsBox.defaultDailyReminderMinute,
+      );
+      expect(logs.any((l) => l.contains('hour 25')), isTrue);
+      expect(logs.any((l) => l.contains('minute 60')), isTrue);
+    });
+
+    test('falls back to defaults for negative values', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': -1,
+        'dailyReminderMinute': -5,
+      });
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(
+        settings.dailyReminderMinute,
+        SettingsBox.defaultDailyReminderMinute,
+      );
+      expect(logs.any((l) => l.contains('hour -1')), isTrue);
+      expect(logs.any((l) => l.contains('minute -5')), isTrue);
+    });
+
+    test('falls back to defaults for hour 24', () {
+      final settings = SettingsBox.fromJson({'dailyReminderHour': 24});
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(logs.any((l) => l.contains('hour 24')), isTrue);
+    });
+
+    test('uses defaults when the values are absent', () {
+      final settings = SettingsBox.fromJson({});
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(
+        settings.dailyReminderMinute,
+        SettingsBox.defaultDailyReminderMinute,
+      );
+      expect(logs, isEmpty);
     });
   });
 }

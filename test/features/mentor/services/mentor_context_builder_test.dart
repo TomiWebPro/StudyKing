@@ -1,3 +1,4 @@
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -180,6 +181,12 @@ class _FakePlannerService extends PlannerService {
   /// Number of plan reads issued through [loadExistingPlan], so tests can
   /// assert one read per context build (#1340).
   int planReads = 0;
+
+  List<PlanAdherenceModel> adherenceRecords = [];
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(adherenceRecords);
 
   _FakePlannerService({
     PlanAdherenceOrchestrator? planOrchestrator,
@@ -634,6 +641,113 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Plan exists'));
         expect(result.data, contains('day 1 of 7'));
+      });
+
+      test('includes remaining workload for future uncompleted days',
+          () async {
+        final planner = _FakePlannerService(
+          planOrchestrator: _FakePlanAdherenceOrchestrator(),
+        );
+        final now = DateTime.now();
+        planner.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now.subtract(const Duration(days: 1)),
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 500,
+            ),
+            DailyPlan(
+              date: now,
+              dayNumber: 2,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            ),
+            DailyPlan(
+              date: now.add(const Duration(days: 1)),
+              dayNumber: 3,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 30,
+            totalMinutes: 90,
+            newTopics: 2,
+            reviewTopics: 1,
+            estimatedCoverage: 0.7,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains('Remaining workload: 90 min over 2 day(s) (~45 min/day).'),
+          reason: 'completed and past days must not count as remaining work',
+        );
+      });
+
+      test('omits remaining workload when every day is completed', () async {
+        final planner = _FakePlannerService(
+          planOrchestrator: _FakePlanAdherenceOrchestrator(),
+        );
+        final now = DateTime.now();
+        planner.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now,
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 30,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1.0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+        planner.adherenceRecords = [
+          PlanAdherenceModel(
+            id: 'done-today',
+            studentId: 'test-student',
+            date: now,
+            adherenceScore: 1.0,
+            plannedQuestions: 10,
+            actualQuestions: 10,
+            plannedMinutes: 30,
+            actualMinutes: 30,
+          ),
+        ];
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Remaining workload')));
       });
 
       PersonalLearningPlan planFromDays(List<DateTime> dates) => PersonalLearningPlan(

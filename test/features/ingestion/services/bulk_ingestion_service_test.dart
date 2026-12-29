@@ -15,6 +15,7 @@ import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -87,6 +88,7 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -104,6 +106,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);
@@ -142,6 +145,8 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);
@@ -387,6 +392,59 @@ void main() {
         expect(service.completedCount, 3);
         expect(service.queuedCount, 0);
         expect(pipeline.callCount, 3);
+      });
+
+      test('caps finished jobs instead of growing without bound (#2239)',
+          () async {
+        final files = List.generate(
+          12,
+          (i) => BulkUploadFile(
+            filePath: '/test/cap_$i.pdf',
+            fileName: 'cap_$i.pdf',
+            title: 'Cap $i',
+            sourceType: SourceType.pdf,
+          ),
+        );
+
+        await service.enqueueBulk(
+          files: files,
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(
+          service.jobs.length,
+          BulkIngestionService.maxRetainedFinishedJobs,
+        );
+        expect(
+          service.completedCount,
+          BulkIngestionService.maxRetainedFinishedJobs,
+        );
+      });
+
+      test('clearFinishedJobs drops finished jobs and keeps pending ones (#2239)',
+          () async {
+        await service.enqueueBulk(
+          files: const [
+            BulkUploadFile(
+              filePath: '/test/done.pdf',
+              fileName: 'done.pdf',
+              title: 'Done',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        expect(service.completedCount, 1);
+
+        service.clearFinishedJobs();
+
+        expect(service.jobs, isEmpty);
       });
 
       test('Save Only bulk job stores an app-owned file path (#2471)',
@@ -1151,6 +1209,26 @@ void main() {
         );
       });
 
+      test('estimate scales with source size and save-only reserves zero '
+          '(#2594)', () {
+        final small =
+            BulkIngestionService.estimateIngestion(sourceChars: 10000);
+        final large =
+            BulkIngestionService.estimateIngestion(sourceChars: 250000);
+        expect(large.total, greaterThan(small.total));
+
+        // A no-LLM save-only job must not reserve anything.
+        final saveOnly = BulkIngestionService.estimateIngestion(
+          sourceChars: 250000,
+          fullPipeline: false,
+        );
+        expect(saveOnly.total, 0);
+
+        // The 250k-char ceiling is ~84 chunks; the old fixed 10k/2k
+        // reservation covered none of them.
+        expect(large.input, greaterThan(10000));
+      });
+
       test('passes subjectId for per-subject opt-in enforcement', () async {
         await service.enqueueBulk(
           files: [
@@ -1468,6 +1546,73 @@ void main() {
       expect(executor.taskReconstructorCount, equals(0),
           reason: 'a disposed owner must never be consulted again');
 
+      executor.dispose();
+    });
+
+    test(
+        'init prunes the oldest finished jobs beyond the cap, keeping '
+        'pending work (#2239)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      await box.clear();
+      final base = DateTime(2026, 1, 1);
+      for (var i = 0; i < 12; i++) {
+        final job = BulkIngestionJob(
+          id: 'bulk_done_$i',
+          fileName: 'done_$i.pdf',
+          title: 'Done $i',
+          filePath: '/test/done_$i.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'student-1',
+          classificationModelId: 'clf',
+          summarizationModelId: 'sum',
+          generationModelId: 'gen',
+          createdAt: base.add(Duration(minutes: i)),
+        )
+          ..status = BulkJobStatus.completed
+          ..completedAt = base.add(Duration(minutes: i));
+        await box.put(job.id, job.toPersistJson());
+      }
+      final pending = BulkIngestionJob(
+        id: 'bulk_pending',
+        fileName: 'pending.pdf',
+        title: 'Pending',
+        filePath: '/test/pending.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: base.add(const Duration(hours: 1)),
+      );
+      await box.put(pending.id, pending.toPersistJson());
+
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await service.init();
+      await service.persistenceComplete;
+
+      final finished = service.jobs.where((j) => j.isCompleted).toList();
+      expect(finished.length, BulkIngestionService.maxRetainedFinishedJobs);
+      // Oldest finished jobs are the ones dropped; newest survive.
+      expect(service.jobs.any((j) => j.id == 'bulk_done_0'), isFalse);
+      expect(service.jobs.any((j) => j.id == 'bulk_done_1'), isFalse);
+      expect(service.jobs.any((j) => j.id == 'bulk_done_11'), isTrue);
+      // Pending work is never pruned.
+      expect(service.jobs.any((j) => j.id == 'bulk_pending'), isTrue);
+      // The persisted box was rewritten to the pruned list, so it no longer
+      // grows per run.
+      expect(
+        box.length,
+        BulkIngestionService.maxRetainedFinishedJobs + 1,
+      );
+      service.dispose();
+      await service.persistenceComplete;
       executor.dispose();
     });
 

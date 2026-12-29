@@ -465,9 +465,9 @@ final result = await compareImages(expected, actual);
 if (!result.matches) {
   // Persist the expected, actual, and diff PNGs so they can be attached to
   // an issue for visual review (vision_next_term.md §1.1 agent loop).
-  await savePng(expected, 'issues/open/visual-foo_expected.png');
-  await savePng(actual, 'issues/open/visual-foo_actual.png');
-  await result.saveDiff('issues/open/visual-foo_diff.png');
+  await savePng(expected, 'build/visual-issues/visual-foo_expected.png');
+  await savePng(actual, 'build/visual-issues/visual-foo_actual.png');
+  await result.saveDiff('build/visual-issues/visual-foo_diff.png');
   print('${result.differingPixels}/${result.totalPixels} pixels differ '
         '(${result.percentDifferent}%)');
 }
@@ -509,9 +509,9 @@ final expected = await renderScreenToPng(...);
 final actual = await renderScreenToPng(...);
 final result = await compareImages(expected, actual);
 if (!result.matches) {
-  await savePng(expected, 'issues/open/visual-foo_expected.png');
-  await savePng(actual, 'issues/open/visual-foo_actual.png');
-  await result.saveDiff('issues/open/visual-foo_diff.png');
+  await savePng(expected, 'build/visual-issues/visual-foo_expected.png');
+  await savePng(actual, 'build/visual-issues/visual-foo_actual.png');
+  await result.saveDiff('build/visual-issues/visual-foo_diff.png');
 }
 ```
 

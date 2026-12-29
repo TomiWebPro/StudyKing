@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 
 void main() {
@@ -41,6 +42,23 @@ void main() {
       expect(restored.createdAt, guide.createdAt);
     });
 
+    test('round-trips generatedBy and validationStatus', () {
+      final guide = StudyGuide(
+        id: 'sg1',
+        sourceId: 's1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        title: 'Study Guide',
+        content: 'Content here',
+        createdAt: DateTime(2026, 7, 23),
+        generatedBy: GeneratedBy.ai,
+        validationStatus: ValidationStatus.approved,
+      );
+      final restored = StudyGuide.fromJson(guide.toJson());
+      expect(restored.generatedBy, GeneratedBy.ai);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
     test('fromJson handles missing optional fields with defaults', () {
       final restored = StudyGuide.fromJson({
         'id': 'sg2',
@@ -50,6 +68,8 @@ void main() {
       expect(restored.sourceId, '');
       expect(restored.title, '');
       expect(restored.content, '');
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 }

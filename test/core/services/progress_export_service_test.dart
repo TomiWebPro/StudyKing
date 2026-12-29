@@ -152,7 +152,7 @@ class _FakeAttemptRepository implements AttemptRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<StudentAttempt> box) {}
@@ -379,7 +379,7 @@ class _FailingAttemptRepository implements AttemptRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<StudentAttempt> box) {}

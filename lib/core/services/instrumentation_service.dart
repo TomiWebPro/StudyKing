@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/data/storage_key.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import '../errors/result.dart';
 import '../utils/study_utils.dart';
@@ -59,7 +60,7 @@ class MasteryImprovementTracker {
     required MasteryState currentState,
     required String studentId,
   }) async {
-    final key = '${studentId}_${currentState.topicId}';
+    final key = buildStorageKey([studentId, currentState.topicId]);
     final previousState = _previousStates[key];
 
     if (previousState != null && previousState.accuracy != currentState.accuracy) {
@@ -125,7 +126,7 @@ class MasteryImprovementTracker {
   }
 
   MasteryState? getPreviousState(String studentId, String topicId) {
-    return _previousStates['${studentId}_$topicId'];
+    return _previousStates[buildStorageKey([studentId, topicId])];
   }
 }
 
@@ -173,7 +174,9 @@ class InstrumentationService {
         actualQuestions: actualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
-        adherenceScore: score,
+        adherenceScore: score ?? 0.0,
+        // No planned workload is a not-applicable day, not a perfect one.
+        isOffPlan: score == null,
         // This path records a finished session that counted both answered
         // questions and minutes, so both dimensions are observed - state it
         // instead of leaving the row ambiguous (#1938).
@@ -235,7 +238,7 @@ class InstrumentationService {
         if (weeklyResult.isFailure) {
           _logger.w('getWeekly failed for $studentId: ${weeklyResult.error}');
         }
-        final weeklyMetrics = weeklyResult.data ?? [];
+        final weeklyMetrics = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
         weeklyMetricsCount = weeklyMetrics.length;
         weeklyAdherenceAvg = weeklyMetrics.isEmpty
             ? 0.0

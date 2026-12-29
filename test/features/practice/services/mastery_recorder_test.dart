@@ -77,6 +77,7 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
   String? lastQuestionId;
   Duration? lastMinInterval;
   Duration? lastMaxInterval;
+  double? lastMinEaseFactor;
 
   @override
   SM2Result scheduleReview({
@@ -86,11 +87,13 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     scheduleReviewCallCount++;
     lastQuestionId = questionId;
     lastMinInterval = minInterval;
     lastMaxInterval = maxInterval;
+    lastMinEaseFactor = minEaseFactor;
     return SM2Result(
       nextReview: DateTime.now().add(const Duration(days: 1)),
       updatedData: QuestionSRData(
@@ -1672,8 +1675,9 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     graphCallCount++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
@@ -1683,8 +1687,10 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateFileUpload(
     String fileData,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) async {
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -1766,6 +1772,7 @@ class _FakeSrEngine extends SpacedRepetitionEngine {
     DateTime? now,
     Duration? minInterval,
     Duration? maxInterval,
+    double? minEaseFactor,
   }) {
     scheduleReviewCallCount++;
     final reviewTime = now ?? DateTime.now();

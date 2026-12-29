@@ -13,6 +13,8 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
@@ -25,6 +27,7 @@ class _FakePlannerService extends PlannerService {
 
   int generateCalls = 0;
   int generatePlanCalls = 0;
+  int generatePlanCallCount = 0;
   int? lastDaysValue;
 
   @override
@@ -36,6 +39,7 @@ class _FakePlannerService extends PlannerService {
   }) async {
     generateCalls++;
     generatePlanCalls++;
+    generatePlanCallCount++;
     lastDaysValue = daysValue;
     return Result.success(null);
   }
@@ -74,7 +78,24 @@ class _FakePlannerService extends PlannerService {
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
     return Result.success([]);
   }
+}
 
+/// Records the hours the UI hands to plan generation so a test can prove
+/// the over-cap warning never falls through to a generation call.
+class _RecordingPlannerService extends _FakePlannerService {
+  final List<int> syllabusHours = [];
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlanFromSyllabus({
+    required List<SyllabusGoal> syllabusGoals,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+    String? existingPlanId,
+  }) async {
+    syllabusHours.add(hoursValue);
+    return Result.success(null);
+  }
 }
 
 class _TopicList extends TopicRepository {
@@ -92,6 +113,49 @@ class _TopicList extends TopicRepository {
           syllabusText: '',
         ),
       ]);
+}
+
+class _ManyTopicList extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success([
+        Topic(
+          id: 't1',
+          subjectId: subjectId,
+          title: 'Introduction',
+          description: '',
+          syllabusText: '',
+        ),
+        Topic(
+          id: 't2',
+          subjectId: subjectId,
+          title: 'Advanced',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+}
+
+/// Pumps until the workload-feasibility dialog (#1477) has had a chance to
+/// appear, then optionally confirms it ("Generate anyway") so generation
+/// proceeds. Dialog-pending pumps cannot use pumpAndSettle: the submitting
+/// button shows a perpetual progress indicator while the dialog is open.
+Future<void> _pumpForFeasibilityDialog(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (tester.any(find.text('Generate anyway'))) return;
+  }
+}
+
+Future<void> _confirmFeasibilityDialogIfShown(WidgetTester tester) async {
+  await _pumpForFeasibilityDialog(tester);
+  if (tester.any(find.text('Generate anyway'))) {
+    await tester.tap(find.text('Generate anyway'));
+    await tester.pump();
+  }
 }
 
 class _DismissFailingPlannerService extends _FakePlannerService {
@@ -117,7 +181,7 @@ class _DismissFailingPlannerService extends _FakePlannerService {
 
 class _SeededPlannerNotifier extends PlannerNotifier {
   _SeededPlannerNotifier(PlannerState initial, PlannerService service)
-      : super(service) {
+    : super(service) {
     state = initial;
   }
 }
@@ -158,11 +222,15 @@ Widget buildApp(
 }) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider
-          .overrideWithValue(plannerService ?? _FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? _FakePlannerService(),
+      ),
       if (planner != null) plannerProvider.overrideWith((ref) => planner),
       if (subjects != null)
         subjectListProvider.overrideWith((ref) => subjects()),
+      studentAvailabilityRepositoryProvider.overrideWithValue(
+        _FakeAvailabilityRepository(),
+      ),
       if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
@@ -190,7 +258,10 @@ Widget buildTabbedApp(Widget first) {
         length: 2,
         child: Scaffold(
           body: TabBarView(
-            children: [first, const Center(child: Text('Other tab'))],
+            children: [
+              first,
+              const Center(child: Text('Other tab')),
+            ],
           ),
         ),
       ),
@@ -228,6 +299,16 @@ class _ScriptedTopicRepository extends TopicRepository {
     calls++;
     return result;
   }
+}
+
+class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(
+    String studentId,
+  ) async => Result.success(null);
 }
 
 void main() {
@@ -304,6 +385,70 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('over-cap multi-syllabus hours warn without generating',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 2400);
+      addTearDown(tester.view.reset);
+      final service = _RecordingPlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [
+            Subject(
+              id: 's1',
+              name: 'Algebra',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+            Subject(
+              id: 's2',
+              name: 'Biology',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+          ],
+          topics: _TopicList(),
+          plannerService: service,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Several subjects'));
+      await tester.pumpAndSettle();
+
+      Future<void> addEntryWith(
+          String subject, String days, String hours) async {
+        await tester.ensureVisible(find.text('Add Course/Subject'));
+        await tester.tap(find.text('Add Course/Subject'));
+        await tester.pumpAndSettle();
+        final dropdowns = find.byType(DropdownButtonFormField<String>);
+        await tester.tap(dropdowns.last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(subject).last);
+        await tester.pumpAndSettle();
+        final numeric = find.byWidgetPredicate(
+          (w) => w is TextField && w.keyboardType == TextInputType.number,
+        );
+        await tester.enterText(
+            numeric.at(numeric.evaluate().length - 2), days);
+        await tester.enterText(
+            numeric.at(numeric.evaluate().length - 1), hours);
+        await tester.pumpAndSettle();
+      }
+
+      // 13h + 12h = 25h summed, over the 24h daily cap.
+      await addEntryWith('Algebra', '10', '13');
+      await addEntryWith('Biology', '10', '12');
+
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('exceed the 24 hour limit'), findsOneWidget);
+      expect(service.syllabusHours, isEmpty);
+    });
+
     testWidgets('rejects plan lengths above the cap, accepts the boundary', (
       tester,
     ) async {
@@ -331,6 +476,7 @@ void main() {
 
       await tester.enterText(fields.first, '365');
       await tester.tap(find.text('Generate Plan'));
+      await _confirmFeasibilityDialogIfShown(tester);
       await tester.pumpAndSettle();
 
       expect(planner.generatePlanCalls, 1);
@@ -378,11 +524,13 @@ void main() {
         service,
       );
 
-      await tester.pumpWidget(buildApp(
-        const StudyPlanTab(),
-        plannerService: service,
-        planner: seeded,
-      ));
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          plannerService: service,
+          planner: seeded,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Something went wrong'), findsOneWidget);
@@ -396,50 +544,54 @@ void main() {
       expect(seeded.currentState.error, isNull);
     });
 
-    testWidgets('a failed dismiss shows the error and refreshes the missed section',
-        (tester) async {
-      // #367: a failing save must not look like a successful dismissal and
-      // the section must show what actually persisted.
-      final lessons = List.generate(
-        4,
-        (i) => Session(
-          id: 'missed-$i',
-          studentId: 'student-1',
-          topicId: 'topic-$i',
-          startTime: DateTime(2026, 12, 15, 9 + i),
-        ),
-      );
-      final service = _DismissFailingPlannerService(List.of(lessons));
-      final seeded = _SeededPlannerNotifier(
-        PlannerState(missedLessons: lessons),
-        service,
-      );
+    testWidgets(
+      'a failed dismiss shows the error and refreshes the missed section',
+      (tester) async {
+        // #367: a failing save must not look like a successful dismissal and
+        // the section must show what actually persisted.
+        final lessons = List.generate(
+          4,
+          (i) => Session(
+            id: 'missed-$i',
+            studentId: 'student-1',
+            topicId: 'topic-$i',
+            startTime: DateTime(2026, 12, 15, 9 + i),
+          ),
+        );
+        final service = _DismissFailingPlannerService(List.of(lessons));
+        final seeded = _SeededPlannerNotifier(
+          PlannerState(missedLessons: lessons),
+          service,
+        );
 
-      await tester.pumpWidget(buildApp(
-        const StudyPlanTab(),
-        plannerService: service,
-        planner: seeded,
-      ));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          buildApp(
+            const StudyPlanTab(),
+            plannerService: service,
+            planner: seeded,
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Missed Lessons (4)'), findsOneWidget);
+        expect(find.text('Missed Lessons (4)'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Dismiss All Missed'));
-      await tester.tap(find.text('Dismiss All Missed'));
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Dismiss All Missed'));
+        await tester.tap(find.text('Dismiss All Missed'));
+        await tester.pumpAndSettle();
 
-      // Dismissing all missed lessons is destructive and asks first (#2134).
-      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
-      await tester.pumpAndSettle();
+        // Dismissing all missed lessons is destructive and asks first (#2134).
+        await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+        await tester.pumpAndSettle();
 
-      expect(service.dismissCalls, 1);
-      // The failed Result is surfaced by the tab error banner ...
-      expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);
-      // ... and the list was reloaded from the service instead of staying
-      // stale at 4.
-      expect(find.text('Missed Lessons (3)'), findsOneWidget);
-      expect(find.text('Missed Lessons (4)'), findsNothing);
-    });
+        expect(service.dismissCalls, 1);
+        // The failed Result is surfaced by the tab error banner ...
+        expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);
+        // ... and the list was reloaded from the service instead of staying
+        // stale at 4.
+        expect(find.text('Missed Lessons (3)'), findsOneWidget);
+        expect(find.text('Missed Lessons (4)'), findsNothing);
+      },
+    );
   });
 
   group('StudyPlanTab - disposal during generation', () {
@@ -534,6 +686,7 @@ void main() {
           ),
         ]),
       );
+      await _confirmFeasibilityDialogIfShown(tester);
       await tester.pumpAndSettle();
 
       // One topic lookup, one generation, one saved plan.
@@ -583,31 +736,41 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('a failed topic read shows an error with retry, not no-topics',
-        (tester) async {
-      final topics =
-          _ScriptedTopicRepository([Result.failure('hive read interrupted')]);
-      await tester.pumpWidget(
-        buildApp(const StudyPlanTab(),
-            subjects: () async => [_algebra], topics: topics),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      'a failed topic read shows an error with retry, not no-topics',
+      (tester) async {
+        final topics = _ScriptedTopicRepository([
+          Result.failure('hive read interrupted'),
+        ]);
+        await tester.pumpWidget(
+          buildApp(
+            const StudyPlanTab(),
+            subjects: () async => [_algebra],
+            topics: topics,
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await fillFormAndGenerate(tester);
+        await fillFormAndGenerate(tester);
 
-      expect(find.text('Failed to load topics'), findsOneWidget);
-      expect(find.text('Retry'), findsOneWidget);
-      // A failed read must never be presented as an empty subject.
-      expect(find.textContaining('has no topics'), findsNothing);
-      expect(find.text('Add Topic'), findsNothing);
-    });
+        expect(find.text('Failed to load topics'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        // A failed read must never be presented as an empty subject.
+        expect(find.textContaining('has no topics'), findsNothing);
+        expect(find.text('Add Topic'), findsNothing);
+      },
+    );
 
-    testWidgets('a successful empty read still shows the no-topics flow',
-        (tester) async {
+    testWidgets('a successful empty read still shows the no-topics flow', (
+      tester,
+    ) async {
       final topics = _ScriptedTopicRepository([Result.success(<Topic>[])]);
       await tester.pumpWidget(
-        buildApp(const StudyPlanTab(),
-            subjects: () async => [_algebra], topics: topics),
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: topics,
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -618,8 +781,9 @@ void main() {
       expect(find.text('Failed to load topics'), findsNothing);
     });
 
-    testWidgets('retry after a failed read re-reads topics and generates',
-        (tester) async {
+    testWidgets('retry after a failed read re-reads topics and generates', (
+      tester,
+    ) async {
       final planner = _FakePlannerService();
       final topics = _ScriptedTopicRepository([
         Result.failure('hive read interrupted'),
@@ -647,6 +811,7 @@ void main() {
       expect(find.text('Failed to load topics'), findsOneWidget);
 
       await tester.tap(find.text('Retry'));
+      await _confirmFeasibilityDialogIfShown(tester);
       await tester.pumpAndSettle();
 
       expect(topics.calls, 2);
@@ -677,8 +842,9 @@ void main() {
   });
 
   group('StudyPlanTab - multi syllabus validation', () {
-    testWidgets('one invalid row blocks generation and marks that row',
-        (tester) async {
+    testWidgets('one invalid row blocks generation and marks that row', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 2400);
       addTearDown(tester.view.reset);
@@ -729,6 +895,105 @@ void main() {
     });
   });
 
+  group('StudyPlanTab - workload feasibility', () {
+    Future<void> fillForm(WidgetTester tester) async {
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '1'); // days
+      await tester.enterText(fields.last, '1'); // hours per day
+    }
+
+    testWidgets('warns before generating an unrealistic plan', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: _ManyTopicList(),
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await _pumpForFeasibilityDialog(tester);
+
+      expect(find.text('Check your plan'), findsOneWidget);
+      expect(find.textContaining('too ambitious'), findsOneWidget);
+      expect(
+        planner.generatePlanCallCount,
+        0,
+        reason: 'nothing is generated while the warning is open',
+      );
+    });
+
+    testWidgets('cancelling the warning does not generate a plan', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: _ManyTopicList(),
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await _pumpForFeasibilityDialog(tester);
+
+      await tester.tap(find.text('Let me adjust'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Check your plan'), findsNothing);
+      expect(planner.generatePlanCallCount, 0);
+    });
+
+    testWidgets('confirming the warning generates the plan anyway', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: _ManyTopicList(),
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await _pumpForFeasibilityDialog(tester);
+
+      await tester.tap(find.text('Generate anyway'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCallCount, 1);
+    });
+  });
+
   group('StudyPlanTab - locale switch', () {
     testWidgets('a failed subject lookup can be retried', (tester) async {
       var calls = 0;
@@ -760,6 +1025,9 @@ void main() {
               plannerServiceProvider.overrideWithValue(_FakePlannerService()),
               subjectListProvider.overrideWith(
                 (ref) async => throw Exception('subjects unavailable'),
+              ),
+              studentAvailabilityRepositoryProvider.overrideWithValue(
+                _FakeAvailabilityRepository(),
               ),
             ],
             child: Scaffold(body: const StudyPlanTab()),

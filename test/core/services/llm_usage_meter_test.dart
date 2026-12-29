@@ -66,6 +66,7 @@ void main() {
         modelId: 'gpt-4',
         inputTokens: 150,
         outputTokens: 75,
+        cachedInputTokens: 40,
         cost: 0.002,
         timestamp: now,
         success: true,
@@ -77,9 +78,23 @@ void main() {
       expect(restored.modelId, original.modelId);
       expect(restored.inputTokens, original.inputTokens);
       expect(restored.outputTokens, original.outputTokens);
+      expect(restored.cachedInputTokens, original.cachedInputTokens);
       expect(restored.cost, original.cost);
-      expect(restored.timestamp, original.timestamp);
+      expect(restored.timestamp, original.timestamp.toUtc());
       expect(restored.success, original.success);
+    });
+
+    test('fromJson defaults cachedInputTokens to 0 for legacy records', () {
+      final json = LlmUsageRecord(
+        id: 'legacy',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      ).toJson()..remove('cachedInputTokens');
+      expect(LlmUsageRecord.fromJson(json).cachedInputTokens, 0);
     });
 
     test('toJson/fromJson round-trip with success=false', () {
@@ -214,6 +229,62 @@ void main() {
       expect(meter.getRecords(), isEmpty);
     });
 
+    test('local provider usage meters free but counts tokens (#2424)', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      final record = meter.recordUsage(
+        id: 'local1',
+        feature: 'chat',
+        modelId: 'llama3.2',
+        inputTokens: 100,
+        outputTokens: 50,
+        provider: 'ollama',
+      );
+      expect(record.cost, 0.0);
+      expect(meter.getTotalCost(), 0.0);
+      expect(meter.getTotalTokens(), 150);
+    });
+
+    test('sentinel registered price cannot poison totals (#2422/#2424)', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      TokenPricingConfig.registerModelPricing(
+        'sentinel-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: -1),
+      );
+      final record = meter.recordUsage(
+        id: 'sent1',
+        feature: 'chat',
+        modelId: 'sentinel-model',
+        inputTokens: 1000,
+        outputTokens: 500,
+      );
+      expect(record.cost.isFinite, isTrue);
+      expect(record.cost, greaterThanOrEqualTo(0.0));
+      expect(meter.getTotalCost(), greaterThanOrEqualTo(0.0));
+    });
+
+    test('local model without provider is free, with hosted provider bills',
+        () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      TokenPricingConfig.registerLocalModel('shared-model');
+      final local = meter.recordUsage(
+        id: 'shared-local',
+        feature: 'chat',
+        modelId: 'shared-model',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      final hosted = meter.recordUsage(
+        id: 'shared-hosted',
+        feature: 'chat',
+        modelId: 'shared-model',
+        inputTokens: 100,
+        outputTokens: 50,
+        provider: 'openRouter',
+      );
+      expect(local.cost, 0.0);
+      expect(hosted.cost, greaterThan(0.0));
+    });
+
     test('init skips a corrupt record and keeps the valid one', () async {
       final box = Hive.box(HiveBoxNames.llmUsageRecords);
       await box.put('good', {
@@ -313,6 +384,76 @@ void main() {
       expect(meter.getRecords(), hasLength(1));
     });
 
+    test('getRecords treats a negative limit as no limit (#2216)', () {
+      meter.recordUsage(
+        id: 'n1', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5,
+      );
+      meter.recordUsage(
+        id: 'n2', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5,
+      );
+      expect(meter.getRecords(limit: -1), hasLength(2));
+      expect(meter.getRecords(limit: -99), hasLength(2));
+      expect(meter.getRecords(limit: 0), isEmpty);
+      expect(meter.getRecords(limit: 1), hasLength(1));
+    });
+
+    test('reusing an id replaces the record instead of double-counting (#2217)',
+        () async {
+      meter.recordUsage(
+        id: 'dup', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 100, outputTokens: 50, taskType: 'tutor',
+      );
+      final replacement = meter.recordUsage(
+        id: 'dup', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 10, outputTokens: 5, taskType: 'mentor',
+      );
+      expect(meter.getRecords(), hasLength(1));
+      expect(meter.getRecords().single.id, 'dup');
+      expect(meter.getTotalTokens(), replacement.totalTokens);
+      expect(meter.getTotalCost(), closeTo(replacement.cost, 1e-12));
+      expect(meter.getTotalTokensPerTaskType(), {'mentor': 15});
+      await meter.persistenceComplete;
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords(), hasLength(1));
+      expect(reloaded.getTotalTokens(), 15);
+      expect(reloaded.getTotalTokensPerTaskType(), {'mentor': 15});
+    });
+
+    test('recordUsage stores timestamps in UTC (#2215)', () {
+      final record = meter.recordUsage(
+        id: 'utc1', feature: 'chat', modelId: 'gpt-4',
+        inputTokens: 1, outputTokens: 1,
+      );
+      expect(record.timestamp.isUtc, isTrue);
+      expect(record.toJson()['timestamp'], endsWith('Z'));
+      final restored = LlmUsageRecord.fromJson(record.toJson());
+      expect(restored.timestamp, record.timestamp);
+    });
+
+    test('reload orders records by timestamp, not box key order (#1935)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('task_10', {
+        'id': 'task_10', 'feature': 'chat', 'modelId': 'gpt-4',
+        'inputTokens': 10, 'outputTokens': 0, 'cost': 0.0,
+        'timestamp': DateTime.utc(2026, 5, 18).toIso8601String(),
+      });
+      await box.put('task_9', {
+        'id': 'task_9', 'feature': 'chat', 'modelId': 'gpt-4',
+        'inputTokens': 10, 'outputTokens': 0, 'cost': 0.0,
+        'timestamp': DateTime.utc(2026, 5, 19).toIso8601String(),
+      });
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(
+        reloaded.getRecords().map((r) => r.id).toList(),
+        ['task_9', 'task_10'],
+      );
+    });
+
     test('rapid successive recordUsage calls all persist for the next session',
         () async {
       for (var i = 0; i < 20; i++) {
@@ -397,6 +538,33 @@ void main() {
       );
       // 1M input ($6.00) + 0.5M output ($1.20) at default per-token prices.
       expect(record.cost, closeTo(7.20, 1e-9));
+    });
+
+    // #1674: cached prompt tokens bill at the cached-input rate, and the
+    // rest at the input rate, never twice.
+    test('prices cached input tokens at the cached rate', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      TokenPricingConfig.registerModelPricing(
+        'cached-model',
+        (_) => TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: 6,
+          outputPrice: 2.4,
+          cachedInputPrice: 0.6,
+        ),
+      );
+
+      final record = meter.recordUsage(
+        id: 'cached',
+        feature: 'chat',
+        modelId: 'cached-model',
+        inputTokens: 1000000,
+        cachedInputTokens: 500000,
+        outputTokens: 0,
+      );
+
+      // 0.5M uncached tokens at $6/M + 0.5M cached tokens at $0.6/M.
+      expect(record.cost, closeTo(3.3, 1e-9));
+      expect(record.cachedInputTokens, 500000);
     });
 
     test('getRecords returns most recent first', () {
@@ -687,6 +855,40 @@ void main() {
       expect(reloaded.getRecords(), isEmpty);
       expect(reloaded.getTotalTokens(), equals(0));
       expect(reloaded.getTotalCost(), equals(0.0));
+    });
+
+    test(
+        'restored records survive the next persist after reloadFromBox (#557)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      // A backup restore writes records straight to the box, behind the
+      // meter's back.
+      final restored = LlmUsageRecord(
+        id: 'restored-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(restored.id, restored.toJson());
+
+      // Without the reload the meter's next save clears the box from its
+      // stale in-memory list and permanently drops the restored record.
+      await meter.reloadFromBox();
+      meter.recordUsage(
+        id: 'live-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 1,
+        outputTokens: 1,
+      );
+      await meter.persistenceComplete;
+
+      expect(box.containsKey('restored-1'), isTrue);
+      expect(box.containsKey('live-1'), isTrue);
+      expect(meter.getRecords().map((r) => r.id), contains('restored-1'));
     });
 
     test('skips a corrupt persisted entry and keeps the good records (#2145)',
@@ -1152,6 +1354,100 @@ void main() {
           meter.getTotalTokensPerTaskTypeSince(now.add(const Duration(hours: 2))),
           isEmpty,
         );
+      });
+
+      // #1673: the overall and per-feature totals used to fold the raw
+      // records, so eviction shrank them. They now read the lifetime
+      // aggregates, like the per-task-type totals.
+      test('per-feature and overall totals keep evicted spend', () {
+        final localMeter = LlmUsageMeter();
+        final t0 = DateTime(2026, 1, 8, 12);
+        for (var i = 0; i < 1005; i++) {
+          localMeter.recordUsage(
+            id: 'r$i',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 1,
+            outputTokens: 1,
+            taskType: 'embeddings',
+            timestamp: t0.add(Duration(seconds: i)),
+          );
+        }
+        expect(localMeter.getRecords().length, lessThanOrEqualTo(1000));
+        expect(localMeter.getTotalTokens(), 2010);
+        expect(localMeter.getTotalCost(), greaterThan(0));
+        expect(localMeter.getTotalTokensPerFeature()['chat'], 2010);
+        expect(localMeter.getTotalCostPerFeature()['chat'], greaterThan(0));
+        expect(
+          localMeter.getTotalTokensPerTaskTypeSince(t0)['embeddings'],
+          2010,
+        );
+      });
+
+      test('lifetime aggregates survive a reload after eviction', () async {
+        // Relative to wall-clock now: loading prunes window buckets older
+        // than the retention horizon from the real current time.
+        final t0 = DateTime.now();
+        meter.recordUsage(
+          id: 'old',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 100,
+          outputTokens: 50,
+          taskType: 'embeddings',
+          timestamp: t0.subtract(const Duration(days: 30)),
+        );
+        meter.recordUsage(
+          id: 'fresh',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 10,
+          outputTokens: 5,
+          taskType: 'embeddings',
+          timestamp: t0,
+        );
+        await meter.persistenceComplete;
+
+        final reloaded = LlmUsageMeter();
+        await reloaded.init();
+        // Lifetime totals still know the old spend even though its window
+        // bucket has been pruned; the rolling window only counts fresh.
+        expect(reloaded.getTotalTokensPerTaskType()['embeddings'], 165);
+        expect(reloaded.getTotalTokens(), 165);
+        expect(reloaded.getTotalTokensPerFeature()['chat'], 165);
+        expect(
+          reloaded.getTotalTokensPerTaskTypeSince(
+            t0.subtract(const Duration(days: 7)),
+          )['embeddings'],
+          15,
+        );
+      });
+
+      test('rebuilds aggregates when a legacy box has no aggregate entry',
+          () async {
+        await Hive.box(HiveBoxNames.llmUsageRecords).close();
+        await Hive.deleteBoxFromDisk(HiveBoxNames.llmUsageRecords);
+        await Hive.openBox(HiveBoxNames.llmUsageRecords);
+        final box = Hive.box(HiveBoxNames.llmUsageRecords);
+        await box.put(
+          'legacy',
+          LlmUsageRecord(
+            id: 'legacy',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 10,
+            outputTokens: 5,
+            cost: 0.001,
+            timestamp: DateTime(2026, 1, 1),
+            taskType: 'embeddings',
+          ).toJson(),
+        );
+
+        final reloaded = LlmUsageMeter();
+        await reloaded.init();
+        expect(reloaded.getTotalTokensPerTaskType()['embeddings'], 15);
+        expect(reloaded.getTotalTokens(), 15);
+        expect(reloaded.getTotalTokensPerFeature()['chat'], 15);
       });
 
       test('reattributing an entry moves its aggregate too', () {

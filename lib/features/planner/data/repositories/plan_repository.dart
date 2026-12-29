@@ -24,11 +24,8 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
       : _planContextRepo = planContextRepo ?? PlanContextRepository(),
         super(boxName: HiveBoxNames.learningPlans);
 
-  Future<Result<void>> init() async {
-    return Result.capture(
-      () async => openBox(HiveBoxNames.learningPlans),
-      context: 'PlanRepository.init',
-    );
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.learningPlans);
   }
 
   Future<Result<void>> create(PersonalLearningPlan plan) async {
@@ -47,7 +44,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   /// with that key - never under a second key and never by scanning values.
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     final idResult = await _resolvePlanId(studentId);
-    if (idResult.isFailure) return Result.failure(idResult.error);
+    if (idResult.isFailure) return Result.propagate(idResult);
     return super.get(idResult.data!);
   }
 
@@ -78,7 +75,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   Future<Result<void>> deletePlan(String studentId) async {
     final idResult = await _resolvePlanId(studentId);
     if (idResult.isFailure) {
-      return Result.failure(idResult.error, errorKind: idResult.errorKind);
+      return Result.propagate(idResult);
     }
     final planId = idResult.data!;
     final planResult = (await super.get(planId)).resolveRead(
@@ -88,7 +85,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
           context: 'PlanRepository.deletePlan',
         );
     if (planResult.isFailure) {
-      return Result.failure(planResult.error, errorKind: planResult.errorKind);
+      return Result.propagate(planResult);
     }
     return super.delete(planId);
   }
@@ -119,7 +116,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
           'PlanRepository: plan context unavailable, cannot resolve plan id',
           initResult.error,
         );
-        return Result.failure(initResult.error);
+        return Result.propagate(initResult);
       }
       activeResult = await _planContextRepo.getActivePlanId(studentId);
       if (activeResult.isFailure) {
@@ -127,7 +124,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
           'PlanRepository: failed to read active plan id',
           activeResult.error,
         );
-        return Result.failure(activeResult.error);
+        return Result.propagate(activeResult);
       }
     }
     final activeId = activeResult.data;
