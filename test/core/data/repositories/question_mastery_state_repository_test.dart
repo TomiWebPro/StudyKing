@@ -28,6 +28,16 @@ class _FakeQuestionMasteryStateBox implements Box<QuestionMasteryState> {
   }
 
   @override
+  Map<dynamic, QuestionMasteryState> toMap() => Map.of(_storage);
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    for (final key in keys) {
+      _storage.remove(key.toString());
+    }
+  }
+
+  @override
   Future<int> clear() async {
     final count = _storage.length;
     _storage.clear();
@@ -275,5 +285,20 @@ void main() {
       expect(result.data?.length, 1);
       expect(result.data![0].questionId, 'q1');
     });
+  });
+
+  test('deleteByQuestionId removes every student\'s row for it (#4239)', () async {
+    final repo = QuestionMasteryStateRepository()
+      ..attachBox(_FakeQuestionMasteryStateBox());
+    for (final (student, question) in [('a', 'q1'), ('b', 'q1'), ('a', 'q2')]) {
+      await repo.updateQuestionMasteryState(QuestionMasteryState.initial(
+          studentId: student, questionId: question, now: DateTime(2024)));
+    }
+
+    final removed = await repo.deleteByQuestionId('q1');
+
+    expect(removed.data, hasLength(2));
+    expect((await repo.getAllForStudent('a')).data!.single.questionId, 'q2');
+    expect((await repo.getAllForStudent('b')).data, isEmpty);
   });
 }

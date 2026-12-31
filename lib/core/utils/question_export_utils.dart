@@ -40,6 +40,8 @@ class QuestionExportFile {
 class QuestionExportUtils {
   static final Logger _logger = const Logger('QuestionExportUtils');
 
+  static const _exportDirPrefix = 'studyking-export-';
+
   static const csvFileName = 'questions_export.csv';
   static const jsonFileName = 'questions_export.json';
   static const csvMimeType = 'text/csv';
@@ -72,10 +74,10 @@ class QuestionExportUtils {
 
   static String _csvRow(Question q) {
     final correct = q.markscheme?.correctAnswer ?? '';
-    final optionsStr = q.options.map((o) => o.replaceAll(',', ';')).join('|');
-    final sourceIdsStr = q.sourceIds.join('|');
-    final variantIdsStr = q.variantIds.join('|');
-    final tagsStr = q.tags.join(';');
+    final optionsStr = joinCsvList(q.options, '|');
+    final sourceIdsStr = joinCsvList(q.sourceIds, '|');
+    final variantIdsStr = joinCsvList(q.variantIds, '|');
+    final tagsStr = joinCsvList(q.tags, ';');
     return [
       csvCell(q.id),
       csvCell(q.text),
@@ -164,7 +166,10 @@ class QuestionExportUtils {
     try {
       final dir = directory ?? await getTemporaryDirectory();
       final uniqueName = _uniqueFileName(fileName);
-      final file = File('${dir.path}/$uniqueName');
+      // A private, randomly named directory: the temp root can be shared, and
+      // writing to a predictable path there follows planted links (#4115).
+      final exportDir = await dir.createTemp(_exportDirPrefix);
+      final file = File('${exportDir.path}/$uniqueName');
       await file.writeAsBytes(bytes);
       _logger.i(
         'Exported $questionCount questions to $uniqueName: ${redactPath(file.path)}',
@@ -220,6 +225,11 @@ class QuestionExportUtils {
       final file = File(path);
       if (await file.exists()) {
         await file.delete();
+      }
+      final parent = file.parent;
+      final parentName = parent.path.split(RegExp(r'[/\\]')).last;
+      if (parentName.startsWith(_exportDirPrefix) && await parent.exists()) {
+        await parent.delete(recursive: true);
       }
     } catch (e) {
       _logger.w('Failed to delete temporary export file', e);

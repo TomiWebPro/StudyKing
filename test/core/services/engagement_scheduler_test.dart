@@ -184,6 +184,15 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
   }
 
   List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
+
+  @override
+  Future<Result<void>> setDeliveryPending(String id, bool pending) async {
+    final nudge = _nudgesById[id];
+    if (nudge != null) {
+      _nudgesById[id] = nudge.copyWith(deliveryPending: pending);
+    }
+    return Result.success(null);
+  }
 }
 
 /// Nudge repository fake that enforces the real write policy
@@ -2225,16 +2234,16 @@ void main() {
         final result = await scheduler.runDailyChecksNow();
 
         expect(result.isSuccess, true);
-        // 3 low days also trip the auto-regeneration nudge, so filter by type.
+        // 3 low days also trip the adherence check, so filter by cause.
         expect(
           failingNudgeRepo.createAttempts
-              .where((n) => n.nudgeType == 'planAdjustment'),
+              .where((n) => n.id.startsWith('plan_')),
           hasLength(1),
         );
         expect(notif.planAdjustmentLowDays, isEmpty);
       });
 
-      test('auto-regeneration nudge failure is logged, not silently dropped',
+      test('plan adherence nudge failure is logged, not silently dropped',
           () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
@@ -2259,12 +2268,12 @@ void main() {
         expect(result.isSuccess, true);
         expect(
           failingNudgeRepo.createAttempts
-              .where((n) => n.nudgeType == 'autoRegeneration'),
+              .where((n) => n.id.startsWith('adp_reg')),
           hasLength(1),
         );
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
         expect(
-          warnings.any((l) => l.contains('Failed to persist auto-regeneration nudge')),
+          warnings.any((l) => l.contains('Failed to persist plan adherence nudge')),
           isTrue,
         );
       });
@@ -6965,11 +6974,6 @@ void main() {
           nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
           hasLength(1),
         );
-        expect(
-          nudgeRepo.storedNudges
-              .where((n) => n.nudgeType == 'autoRegeneration'),
-          hasLength(1),
-        );
         expect(notif.planAdjustmentLowDays, hasLength(1));
       });
 
@@ -7149,4 +7153,115 @@ void main() {
       expect(second, isNot(first));
     });
   });
+
+  group('nudge delivery (#2880, #2881, #4207)', () {
+    final now = DateTime.now();
+    late _FakeNudgeRepository nudgeRepo;
+    late _FlakyRevisionNotifications notifications;
+
+    setUp(() {
+      nudgeRepo = _FakeNudgeRepository();
+      notifications = _FlakyRevisionNotifications();
+    });
+
+    EngagementScheduler build({
+      bool Function(DateTime now)? isQuietHours,
+      _FakeTracker? tracker,
+    }) =>
+        EngagementScheduler(
+          tracker: tracker ?? _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler()
+            ..topicsNeedingReview.add(MasteryState(
+              studentId: 'test-student',
+              topicId: 'algebra',
+              lastAttempt: now.subtract(const Duration(days: 9)),
+              lastUpdated: now,
+            )),
+          notificationService: notifications,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(studentId: 'test-student'),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(now),
+          isQuietHours: isQuietHours,
+        );
+
+    test('a failed notification is retried exactly once', () async {
+      notifications.failures = 1;
+      final scheduler = build();
+
+      await scheduler.runMorningChecksNow();
+      expect(notifications.revisionTopicIds, isEmpty);
+      expect(nudgeRepo.storedNudges.single.deliveryPending, isTrue);
+
+      await scheduler.runMorningChecksNow();
+      await scheduler.runMorningChecksNow();
+
+      expect(notifications.revisionTopicIds, ['algebra']);
+      expect(nudgeRepo.storedNudges.single.deliveryPending, isFalse);
+    });
+
+    test('quiet hours keep the nudge and post it after the window', () async {
+      var quiet = true;
+      final scheduler = build(isQuietHours: (_) => quiet);
+
+      await scheduler.runMorningChecksNow();
+      expect(notifications.revisionTopicIds, isEmpty);
+      expect(nudgeRepo.storedNudges.single.deliveryPending, isTrue);
+
+      quiet = false;
+      await scheduler.runMorningChecksNow();
+      expect(notifications.revisionTopicIds, ['algebra']);
+    });
+
+    test('the weekly digest counts only badges of its week', () async {
+      final tracker = _BadgeTracker([
+        DateTime(2026, 6, 7, 23, 59),
+        DateTime(2026, 6, 8),
+        DateTime(2026, 6, 14, 23),
+        DateTime(2026, 6, 15),
+      ]);
+
+      final digest = await build(tracker: tracker)
+          .getWeeklyDigest('test-student', weekStart: DateTime(2026, 6, 8));
+
+      expect(digest.data, contains('2 badges'));
+    });
+  });
+}
+
+class _FlakyRevisionNotifications extends _FakeNotificationService {
+  int failures = 0;
+
+  @override
+  Future<Result<void>> showRevisionNudge({
+    required int id,
+    required String topicName,
+    String? topicId,
+    required int daysSinceLastPractice,
+  }) async {
+    if (failures > 0) {
+      failures--;
+      return Result.failure('simulated post failure');
+    }
+    return super.showRevisionNudge(
+      id: id,
+      topicName: topicName,
+      topicId: topicId,
+      daysSinceLastPractice: daysSinceLastPractice,
+    );
+  }
+}
+
+class _BadgeTracker extends _FakeTracker {
+  _BadgeTracker(this.unlocks);
+
+  final List<DateTime> unlocks;
+
+  @override
+  Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async =>
+      Result.success([
+        for (final at in unlocks) {'unlockedAt': at.toIso8601String()},
+      ]);
 }

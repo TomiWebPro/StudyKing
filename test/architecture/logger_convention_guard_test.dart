@@ -20,6 +20,8 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
       'used by top-level provider callbacks only',
   'lib/core/providers/shared_providers.dart:_localeLogger':
       'used by top-level locale resolution',
+  'lib/core/utils/csv_utils.dart:_logger':
+      'top-level CSV cell helpers; no class owns them',
   'lib/core/data/atomic_box_batch.dart:_logger':
       'used by top-level batch helpers',
   'lib/core/utils/element_wise_decode.dart:_logger':

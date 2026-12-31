@@ -40,6 +40,22 @@ class QuestionEvaluationRepository extends Repository<QuestionEvaluation> {
     }
   }
 
+  /// Removes the evaluation for [questionId] and returns it, so a deletion
+  /// can be undone (#4239).
+  Future<Result<QuestionEvaluation?>> deleteByQuestionId(
+      String questionId) async {
+    try {
+      final opened = await ensureOpen();
+      if (opened.isFailure) return Result.failure(opened.error);
+      final existing = box.get(questionId);
+      await box.delete(questionId);
+      return Result.success(existing);
+    } catch (e) {
+      _logger.w('Error deleting evaluation', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> migrateFromLegacy({
     required String questionId,
     String? markscheme,

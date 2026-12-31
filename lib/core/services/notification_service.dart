@@ -418,10 +418,39 @@ class NotificationService {
   /// bound to the zone it was armed in, so an unchanged wall-clock time in a
   /// new zone is a different schedule and has to be re-armed (#1576).
   ///
-  /// Falls back to UTC (logged) when the platform lookup fails, matching the
-  /// scheduling fallback (#881).
+  /// Falls back to a zone with the device's offset (logged) when the platform
+  /// lookup fails, matching the scheduling fallback (#881).
   Future<Result<tz.Location>> resolveLocalLocation() async {
     return Result.success(await _resolveLocalLocation());
+  }
+
+  /// A database zone that keeps the device's wall clock: same offset now,
+  /// in January and in July. A real zone id (not a synthetic one) because
+  /// the platform plugin looks the name up again. UTC only when none fits.
+  @visibleForTesting
+  static tz.Location locationMatchingDeviceClock({
+    required DateTime now,
+    required Duration Function(DateTime date) offsetAt,
+  }) {
+    final dates = [now, DateTime(now.year, 1, 1, 12), DateTime(now.year, 7, 1, 12)];
+    final wanted = [for (final date in dates) offsetAt(date)];
+    bool matches(tz.Location location, int count) {
+      for (var i = 0; i < count; i++) {
+        final there = tz.TZDateTime.from(dates[i], location).timeZoneOffset;
+        if (there != wanted[i]) return false;
+      }
+      return true;
+    }
+
+    final names = tz.timeZoneDatabase.locations.keys.toList()..sort();
+    for (final count in [dates.length, 1]) {
+      for (final name in names) {
+        final location = tz.getLocation(name);
+        if (matches(location, count)) return location;
+      }
+    }
+    _logger.w('No time zone matches the device offset, using UTC');
+    return tz.UTC;
   }
 
   /// Lazily initializes the embedded time zone database and resolves the
@@ -436,8 +465,11 @@ class NotificationService {
       final timezone = await FlutterTimezone.getLocalTimezone();
       return tz.getLocation(timezone.identifier);
     } catch (e) {
-      _logger.w('Could not resolve device time zone, defaulting to UTC', e);
-      return tz.UTC;
+      _logger.w('Could not resolve device time zone, matching by offset', e);
+      return locationMatchingDeviceClock(
+        now: _now(),
+        offsetAt: (date) => date.timeZoneOffset,
+      );
     }
   }
 
@@ -532,6 +564,10 @@ class NotificationService {
   /// adding a 24-hour duration) keeps the wall-clock time stable
   /// across DST transitions, where a calendar day is 23 or 25 hours
   /// long.
+  ///
+  /// A time skipped by spring-forward (02:30 where 02:00 jumps to 03:00)
+  /// fires that day shifted by the gap (03:30) rather than being skipped;
+  /// a time repeated by fall-back fires at its first occurrence.
   @visibleForTesting
   static tz.TZDateTime nextDailyOccurrence(
     tz.TZDateTime now,

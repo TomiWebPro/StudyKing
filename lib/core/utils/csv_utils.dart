@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'logger.dart';
+
+final _logger = const Logger('CsvUtils');
+
 /// Splits CSV text into records. A newline inside a quoted cell belongs to the
 /// cell (RFC 4180), which is how [csvCell] writes multi-line values.
 ///
@@ -45,11 +49,44 @@ List<String> splitCsvRecords(String content) {
 /// (AGENTS.md i18n convention) and pass already-formatted strings in.
 String csvCell(Object? value) {
   var s = value?.toString() ?? '';
-  if (s.isNotEmpty && '=+-@\t\r'.contains(s[0])) {
+  // Apostrophes before the trigger count too, so that [csvUncell] is an exact
+  // inverse.
+  if (_neutralizable.hasMatch(s)) {
     s = "'$s";
   }
   if (s.contains(RegExp(r'[",\n\r]'))) {
     s = '"${s.replaceAll('"', '""')}"';
   }
   return s;
+}
+
+final RegExp _neutralizable = RegExp(r"^'*[=+\-@\t\r]");
+
+/// Removes the apostrophe [csvCell] added to neutralize a formula. For reading
+/// back StudyKing's own exports.
+String csvUncell(String value) =>
+    value.startsWith("'") && _neutralizable.hasMatch(value)
+        ? value.substring(1)
+        : value;
+
+/// Joins a list into one cell. Falls back to a JSON array when an item
+/// contains [separator] (or the text would read as JSON).
+String joinCsvList(List<String> items, String separator) =>
+    items.any((i) => i.contains(separator) || i.startsWith('['))
+        ? jsonEncode(items)
+        : items.join(separator);
+
+/// Reads a cell written by [joinCsvList].
+List<String> splitCsvList(String cell, String separator) {
+  if (cell.startsWith('[')) {
+    try {
+      final decoded = jsonDecode(cell);
+      if (decoded is List && decoded.every((e) => e is String)) {
+        return decoded.cast<String>();
+      }
+    } on FormatException catch (e) {
+      _logger.w('CSV list cell is not JSON, splitting it on "$separator"', e);
+    }
+  }
+  return cell.split(separator).where((s) => s.isNotEmpty).toList();
 }
