@@ -32,7 +32,7 @@ class ConversationPromptSet {
   final int version;
   final String localeName;
 
-  const ConversationPromptSet({this.version = 2, required this.localeName});
+  const ConversationPromptSet({this.version = 3, required this.localeName});
 
   static const ConversationPromptSet defaultTemplates = ConversationPromptSet(localeName: 'en');
 

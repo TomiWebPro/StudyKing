@@ -63,7 +63,7 @@ void main() {
               width: 300,
               child: SectionHeader(
                 icon: Icons.list,
-                title: 'Modos de práctica',
+                title: 'Modo de uso libre',
                 trailing: IconButton(
                   icon: const Icon(Icons.add),
                   onPressed: () => taps++,
@@ -75,7 +75,7 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byIcon(Icons.list)), const Size.square(30));
-    final title = find.text('Modos de práctica');
+    final title = find.text('Modo de uso libre');
     final style = tester.widget<Text>(title).style!;
     final lineHeight = style.fontSize! * 2 * style.height!;
     expect(tester.getSize(title).height, greaterThan(lineHeight));
@@ -134,6 +134,43 @@ void main() {
     expect(label.center.dy, closeTo(title.top + title.height / 2, 1));
     // The whole target is inside the header, so its bottom edge is tappable.
     await tester.tapAt(Offset(button.center.dx, button.bottom - 1));
+    expect(taps, 1);
+  });
+
+  testWidgets("action moves below a title it would squeeze (#4292 #4282)", (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 343,
+                child: SectionHeader(
+                  icon: Icons.list,
+                  title: "Próximas lecciones",
+                  trailing: TextButton(
+                    onPressed: () => taps++,
+                    child: const Text("Ver todo"),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final title = tester.getRect(find.text("Próximas lecciones"));
+    final button = tester.getRect(find.byType(TextButton));
+    expect(button.top, greaterThanOrEqualTo(title.bottom));
+    expect(button.right, 343);
+    await tester.tap(find.byType(TextButton));
     expect(taps, 1);
   });
 
