@@ -1741,7 +1741,9 @@ class PersonalLearningPlanService {
   }
 
   String _classifyRecommendation(MasteryState state) {
-    if (state.reviewUrgency > 0.8) return 'review_urgent';
+    if (state.reviewUrgency > MasteryThresholds.urgentReviewThreshold) {
+      return 'review_urgent';
+    }
     if (state.accuracy < 0.6) return 'weakness';
     if (state.readinessScore > 0.8) return 'stretch';
     if (state.masteryLevel.index < MasteryLevel.developing.index) return 'foundational';

@@ -1,4 +1,5 @@
 import '../../l10n/generated/app_localizations.dart';
+import '../services/mastery_thresholds.dart';
 
 /// Locale-independent token for display strings persisted in plan models.
 ///
@@ -132,6 +133,9 @@ abstract final class PlanText {
     required double accuracy,
     required double reviewUrgency,
   }) {
+    if (reviewUrgency > MasteryThresholds.urgentReviewThreshold) {
+      return planAtRisk();
+    }
     if (accuracy >= 0.9) return planHighMastery();
     if (accuracy >= 0.8) return planGoodProgress();
     if (accuracy >= 0.6) return planDeveloping();
