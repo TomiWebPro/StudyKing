@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 
 /// A tool call recognised in model text by [ToolCallStreamParser].
 class ParsedToolCall {
@@ -361,6 +362,16 @@ class ToolCallStreamParser {
       }
       if (indent > 3) continue;
       final suffix = _buf.substring(j + indent);
+      if (suffix.length >= toolMarker.length &&
+          _startsLike(suffix, toolMarker)) {
+        // The next call starts before this one got its ARGUMENTS. Drop this
+        // marker so it can never run with a later call's arguments (#1896).
+        _toolName.clear();
+        _state = _ParserState.text;
+        _i = j;
+        _lineStart = j;
+        return true;
+      }
       if (_startsLike(suffix, argumentsMarker)) {
         if (suffix.length >= argumentsMarker.length) {
           _i = j + indent + argumentsMarker.length;
@@ -414,7 +425,8 @@ class ToolCallStreamParser {
         return false;
       }
     } catch (e) {
-      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
+      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: '
+          '${describeParseError(e)}');
     }
     _rejectedArguments = true;
     _failClosed();
@@ -445,7 +457,8 @@ class ToolCallStreamParser {
         }
       }
     } catch (e) {
-      _logger.w('Failed to parse inline JSON tool call: $e');
+      _logger.w(
+          'Failed to parse inline JSON tool call: ${describeParseError(e)}');
     }
     return null;
   }
