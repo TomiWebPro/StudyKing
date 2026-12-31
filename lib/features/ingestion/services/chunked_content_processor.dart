@@ -621,11 +621,13 @@ class ChunkedContentProcessor {
       );
       if (_cancelled) return null;
       if (decision?.data?.boilerplate == true) boilerplate.add(chunk);
-      if (possibleTopics.isEmpty)
+      if (possibleTopics.isEmpty) {
         return (chunk: chunk, answer: null, fromJev: _jev != null);
+      }
       final match = decision?.data?.topic;
-      if (match != null)
+      if (match != null) {
         return (chunk: chunk, answer: match.title, fromJev: true);
+      }
 
       // Same structured-choice contract as Jev: the model picks a candidate
       // key, never writes prose that would have to be scraped for a title.

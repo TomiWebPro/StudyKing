@@ -61,8 +61,9 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
-    if (_updateSettingsReturnsFailure)
+    if (_updateSettingsReturnsFailure) {
       return Result.failure('Simulated update settings failure');
+    }
     _currentSettings = _currentSettings.copyWith(
       studyRemindersEnabled: update.studyRemindersEnabled,
       dailyReminderEnabled: update.dailyReminderEnabled,
@@ -117,8 +118,9 @@ class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<void>> saveProfileData(UserProfile profile) {
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
-    if (_saveReturnsFailure)
+    if (_saveReturnsFailure) {
       return Future.value(Result.failure('Simulated save failure'));
+    }
     return _profileQueue.run('profile', () async {
       final legacyGate = saveGate;
       if (legacyGate != null) await legacyGate.future;

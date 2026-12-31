@@ -2259,14 +2259,11 @@ void main() {
     });
 
     group('LlmUsageMeter + LlmTaskManager audit', () {
-      test('registeredToolNames matches llmAgentToolsProvider registration count', () {
-        // The canonical tool set from fakes.dart must mirror the tools
-        // registered in llmAgentToolsProvider (llm_agent_providers.dart),
-        // including search_sources, read_source_content, revisit_sources,
-        // and reconstruct_chart (Vision Next-Term §24).
-        expect(registeredToolNames, hasLength(28));
-        // Verify no duplicate registration by checking the set size.
-        expect(registeredToolNames.length, registeredToolNames.toSet().length);
+      test('llmAgentToolsProvider registers the expected tools', () {
+        expect(expectedToolNames.difference(registeredToolNames), isEmpty,
+            reason: 'llmAgentToolsProvider no longer registers these tools');
+        expect(registeredToolNames.difference(expectedToolNames), isEmpty,
+            reason: 'add these new tools to expectedToolNames in fakes.dart');
       });
 
       test('every registered agent tool passes through the AgentLoop dispatch',
