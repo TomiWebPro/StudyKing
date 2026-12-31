@@ -8105,7 +8105,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'This document is password-protected or encrypted, so its content cannot be read.';
+      'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.';
 
   @override
   String get pipelineErrorNoTextFound =>

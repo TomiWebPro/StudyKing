@@ -25,6 +25,7 @@ import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
+import 'package:studyking/features/ingestion/services/compound_file_probe.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -352,10 +353,13 @@ class DocumentExtractor {
   /// True when [value] is a bare, scannable URL (no surrounding prose).
   /// Such values are never readable content and must never be persisted as
   /// `extractedText` (Vision Next-Term §3.1 content grounding).
-  static bool _looksLikeUrl(String value) {
-    final v = value.trim();
-    return v.startsWith('http://') || v.startsWith('https://');
-  }
+  ///
+  /// Only a value that is one link and nothing else counts (#4241): notes that
+  /// open with a citation or a shared-document link are material.
+  static bool _looksLikeUrl(String value) =>
+      _bareUrlRegex.hasMatch(value.trim());
+
+  static final _bareUrlRegex = RegExp(r'^https?://\S*$', caseSensitive: false);
 
   /// True when [value] is a `file://` URI referencing a local file. Such
   /// references are never readable content themselves (#2327): the file must
@@ -1102,6 +1106,23 @@ class DocumentExtractor {
               errorMessage: 'No readable text could be extracted from this '
                   '$extension file. It may be empty, corrupt, or in an '
                   'unsupported format.',
+            );
+          }
+
+          // #4206: Office stores a password-protected DOCX/XLSX/PPTX as a
+          // compound file, which no extractor below can read. Say so instead
+          // of advising a clearer scan.
+          if (CompoundFileProbe.isEncryptedOfficePackage(bytes)) {
+            _logger.w(
+              'Office document is password-protected: '
+              '${redactPath(filePath)}',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod: 'office_encrypted',
+              errorKind: ResultErrorKind.encryptedFile,
+              errorMessage: 'This document is password-protected. Remove the '
+                  'password or upload an unlocked copy.',
             );
           }
 
@@ -2275,6 +2296,16 @@ class DocumentExtractor {
       }
     }
 
+    final graphics = _extractOoxmlGraphicTexts(
+      archive,
+      documentFile.name,
+      document,
+      <String>{},
+    );
+    for (final text in graphics) {
+      buffer.writeln('\n$text');
+    }
+
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
@@ -2746,6 +2777,93 @@ class DocumentExtractor {
     } catch (e) {
       _logger.w('DOCX altChunk $rId extraction failed', e);
     }
+  }
+
+  /// Texts of the charts and SmartArt diagrams [part] shows, in document
+  /// order (#2330). The part itself only names them by relationship id; their
+  /// titles, labels and node texts live in parts of their own. Parts listed in
+  /// [seenParts] are skipped, so a graphic shown twice is read once. A part
+  /// that cannot be read loses only its own text.
+  static List<String> _extractOoxmlGraphicTexts(
+    Archive archive,
+    String partPath,
+    XmlDocument part,
+    Set<String> seenParts,
+  ) {
+    final relationshipIds = <String>[
+      for (final element in part.descendantElements)
+        for (final attribute in element.attributes)
+          if ((element.name.local == 'chart' && attribute.name.local == 'id') ||
+              (element.name.local == 'relIds' && attribute.name.local == 'dm'))
+            attribute.value,
+    ];
+    if (relationshipIds.isEmpty) return const [];
+
+    final fileName = partPath.split('/').last;
+    final directory =
+        partPath.substring(0, partPath.length - fileName.length);
+    final texts = <String>[];
+    try {
+      final relsFile = archive.findFile('${directory}_rels/$fileName.rels');
+      if (relsFile == null) return const [];
+      final targets = <String, String>{};
+      for (final rel in XmlDocument.parse(utf8.decode(relsFile.content))
+          .findAllElements('Relationship')) {
+        final id = rel.getAttribute('Id');
+        final target = rel.getAttribute('Target');
+        final type = rel.getAttribute('Type') ?? '';
+        if (id == null || target == null) continue;
+        if (!type.endsWith('/chart') && !type.endsWith('/diagramData')) {
+          continue;
+        }
+        targets[id] = _normalizeZipPath(
+          target.startsWith('/') ? target : '$directory$target',
+        );
+      }
+      for (final id in relationshipIds) {
+        final target = targets[id];
+        if (target == null || !seenParts.add(target)) continue;
+        final file = archive.findFile(target);
+        if (file == null) continue;
+        try {
+          final text = _ooxmlGraphicText(
+            XmlDocument.parse(utf8.decode(file.content)),
+          );
+          if (text.isNotEmpty) texts.add(text);
+        } catch (e) {
+          _logger.w('Skipping unreadable chart or diagram part $target: $e');
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to read the graphics of ${redactPath(partPath)}: $e');
+    }
+    return texts;
+  }
+
+  /// One line per title, label or SmartArt node of a chart or diagram part.
+  /// Series names and category labels are repeated for every series, so each
+  /// text is kept once. The plotted numbers are left out: without their axis
+  /// they are noise.
+  static String _ooxmlGraphicText(XmlDocument part) {
+    final lines = <String>{};
+    for (final element in part.descendantElements) {
+      final String text;
+      if (element.name.local == 'p') {
+        text = element.descendantElements
+            .where((e) => e.name.local == 't' && e.childElements.isEmpty)
+            .map((e) => e.innerText)
+            .join();
+      } else if (element.name.local == 'v' &&
+          element.ancestorElements.any(
+            (e) => e.name.local == 'tx' || e.name.local == 'cat',
+          )) {
+        text = element.innerText;
+      } else {
+        continue;
+      }
+      if (text.trim().isNotEmpty) lines.add(text.trim());
+    }
+    return lines.join('\n');
   }
 
   /// Resolves an OOXML relationship target to a normalized archive path.
@@ -3430,6 +3548,22 @@ class DocumentExtractor {
       return '';
     }
 
+    // #2330: charts and diagrams already read, as several slides may show one.
+    final seenGraphics = <String>{};
+    List<String> extractGraphicTexts(String slidePath, String xmlContent) {
+      try {
+        return _extractOoxmlGraphicTexts(
+          archive,
+          slidePath,
+          XmlDocument.parse(xmlContent),
+          seenGraphics,
+        );
+      } catch (e, stackTrace) {
+        _logger.w('Failed to extract slide graphics', e, stackTrace);
+        return const [];
+      }
+    }
+
     final buffer = StringBuffer();
     final figures = <SourceFigure>[];
     final slideFiles = archive.files
@@ -3460,6 +3594,8 @@ class DocumentExtractor {
       if (text.isNotEmpty) {
         buffer.writeln(text);
       }
+
+      extractGraphicTexts(slideFile.name, xmlContent).forEach(buffer.writeln);
 
       final notes = extractNotesText(slideFile.name);
       if (notes.isNotEmpty) {

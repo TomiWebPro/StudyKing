@@ -10019,7 +10019,7 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
-  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.",
   "@pipelineErrorEncryptedFile": {
     "description": "Content pipeline error: encrypted source file"
   },

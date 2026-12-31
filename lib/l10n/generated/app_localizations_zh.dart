@@ -7738,7 +7738,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pipelineErrorUnreadableFile => '无法读取此文件。请确认它是有效的 PDF 或文档。';
 
   @override
-  String get pipelineErrorEncryptedFile => '此文档受密码保护或已加密，无法读取内容。';
+  String get pipelineErrorEncryptedFile =>
+      '此文档受密码保护或已加密，无法读取内容。请移除密码，或上传未加密的副本。';
 
   @override
   String get pipelineErrorNoTextFound => '此文件中没有可读取的文本，可能是扫描件或纯图片文档。';

@@ -10219,7 +10219,7 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
-  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read.",
+  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.",
   "@pipelineErrorEncryptedFile": {
     "description": "Content pipeline error: encrypted source file"
   },

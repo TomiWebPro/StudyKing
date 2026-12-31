@@ -2003,7 +2003,7 @@
   "pipelineErrorModelNotFound": "找不到所选模型，请换一个模型。",
   "pipelineErrorMalformedResponse": "AI 的回答格式有误，请重新处理。",
   "pipelineErrorUnreadableFile": "无法读取此文件。请确认它是有效的 PDF 或文档。",
-  "pipelineErrorEncryptedFile": "此文档受密码保护或已加密，无法读取内容。",
+  "pipelineErrorEncryptedFile": "此文档受密码保护或已加密，无法读取内容。请移除密码，或上传未加密的副本。",
   "pipelineErrorNoTextFound": "此文件中没有可读取的文本，可能是扫描件或纯图片文档。",
   "pipelineErrorDuplicate": "此内容已经上传过，没有重复上传。",
   "pipelineErrorDuplicateTitle": "此内容已经以“{title}”上传过，没有重复上传。",

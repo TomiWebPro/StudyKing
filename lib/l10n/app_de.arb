@@ -2003,7 +2003,7 @@
   "pipelineErrorModelNotFound": "Das gewählte Modell wurde nicht gefunden. Versuche ein anderes.",
   "pipelineErrorMalformedResponse": "Die Antwort der KI war fehlerhaft. Verarbeite die Quelle noch einmal.",
   "pipelineErrorUnreadableFile": "Diese Datei konnte nicht gelesen werden. Prüfe, ob es ein gültiges PDF oder Dokument ist.",
-  "pipelineErrorEncryptedFile": "Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden.",
+  "pipelineErrorEncryptedFile": "Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden. Entferne das Passwort oder lade eine ungeschützte Kopie hoch.",
   "pipelineErrorNoTextFound": "In dieser Datei wurde kein lesbarer Text gefunden. Vielleicht ist sie eingescannt oder enthält nur Bilder.",
   "pipelineErrorDuplicate": "Dieser Inhalt wurde schon hochgeladen und nicht noch einmal übernommen.",
   "pipelineErrorDuplicateTitle": "Dieser Inhalt wurde schon als „{title}“ hochgeladen und nicht noch einmal übernommen.",

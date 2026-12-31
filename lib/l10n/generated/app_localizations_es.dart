@@ -8203,7 +8203,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.';
+      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.';
 
   @override
   String get pipelineErrorNoTextFound =>

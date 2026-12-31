@@ -12956,7 +12956,7 @@ abstract class AppLocalizations {
   /// Content pipeline error: encrypted source file
   ///
   /// In en, this message translates to:
-  /// **'This document is password-protected or encrypted, so its content cannot be read.'**
+  /// **'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.'**
   String get pipelineErrorEncryptedFile;
 
   /// Content pipeline error: file has no extractable text

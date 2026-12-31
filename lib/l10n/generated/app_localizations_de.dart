@@ -8160,7 +8160,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden.';
+      'Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden. Entferne das Passwort oder lade eine ungeschützte Kopie hoch.';
 
   @override
   String get pipelineErrorNoTextFound =>

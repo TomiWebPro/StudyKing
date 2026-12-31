@@ -1460,7 +1460,7 @@ void main() {
     test('pipelineErrorCancelled', () => expect(l10n.pipelineErrorCancelled, 'Processing was cancelled.'));
     test('pipelineErrorDuplicate', () => expect(l10n.pipelineErrorDuplicate, 'This content was already uploaded. It was not uploaded again.'));
     test('pipelineErrorDuplicateTitle', () => expect(l10n.pipelineErrorDuplicateTitle('test_title'), isNotEmpty));
-    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'This document is password-protected or encrypted, so its content cannot be read.'));
+    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.'));
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Your API key is invalid or expired. Update it in Settings.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'The AI response was malformed. Try reprocessing.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'The selected model wasn\'t found. Try a different model.'));
@@ -3789,7 +3789,7 @@ void main() {
     test('pipelineErrorCancelled', () => expect(l10n.pipelineErrorCancelled, 'El procesamiento fue cancelado.'));
     test('pipelineErrorDuplicate', () => expect(l10n.pipelineErrorDuplicate, 'Este contenido ya se había subido. No se volvió a subir.'));
     test('pipelineErrorDuplicateTitle', () => expect(l10n.pipelineErrorDuplicateTitle('test_title'), isNotEmpty));
-    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.'));
+    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.'));
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Su clave de API no es válida o expiró. Actualícela en Ajustes.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'La respuesta de la IA tenía un formato incorrecto. Intente reprocesarla.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'No se encontró el modelo seleccionado. Pruebe con otro modelo.'));
