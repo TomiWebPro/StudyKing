@@ -547,7 +547,7 @@ class EngagementScheduler {
         return;
       }
       final cutoff = _clock.now().subtract(const Duration(hours: 24));
-      for (final nudge in result.data ?? <EngagementNudgeModel>[]) {
+      for (final nudge in result.requireData()) {
         if (!nudge.deliveryPending || nudge.sentAt.isBefore(cutoff)) continue;
         if (!(_settingsBox?.allowsNudge(nudge.nudgeType, nudgeId: nudge.id) ??
             true)) {
