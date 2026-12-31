@@ -1,7 +1,10 @@
 #!/bin/bash
 # Check i18n coverage: validate that all keys in app_en.arb exist in every locale ARB file.
 # Usage: ./scripts/check_i18n_coverage.sh
-# Returns exit code 1 if any locale has missing keys.
+# Exit code 1: toStringAsFixed in UI code, a locale with missing keys, a dead
+# key or a key without a test. The hardcoded-string scan only warns: it is a
+# heuristic with known false hits. Run by hand; CI runs the dead-key and
+# key-test checks on their own.
 
 set -euo pipefail
 
@@ -10,6 +13,38 @@ TEMPLATE="$ARB_DIR/app_en.arb"
 
 if [ ! -f "$TEMPLATE" ]; then
   echo "ERROR: Template file $TEMPLATE not found. Run this script from the project root."
+  exit 1
+fi
+
+# ──────────────────────────────────────────────
+# Section 1: toStringAsFixed in presentation UI code fails the check
+# (CSV exports and LLM-facing code are exempt)
+# ──────────────────────────────────────────────
+echo ""
+echo "Checking for toStringAsFixed in presentation code..."
+TOSFI_FOUND=false
+while IFS=':' read -r file line content; do
+  [ -z "$file" ] && continue
+  # Skip CSV export files
+  case "$file" in
+    *export*|*progress_tracker*) continue ;;
+  esac
+  # Skip LLM-facing code (mentor context, prompts)
+  case "$file" in
+    *mentor_service*|*prompts*) continue ;;
+  esac
+  # Only check presentation directories and screens
+  case "$file" in
+    */presentation/*|*/screens/*|*/widgets/*)
+      echo "  FAIL: $file:$line — toStringAsFixed in UI code: $content"
+      TOSFI_FOUND=true
+      ;;
+  esac
+done < <(grep -rn 'toStringAsFixed' lib/ 2>/dev/null || true)
+
+if [ "$TOSFI_FOUND" = true ]; then
+  echo ""
+  echo "ERROR: toStringAsFixed found in UI code — use formatDecimal/formatPercent from number_format_utils.dart instead."
   exit 1
 fi
 
@@ -106,37 +141,6 @@ if [ "$HARDCODED" = true ]; then
   echo ""
   echo "WARNING: Potential hardcoded user-facing strings found (see above)."
   echo "These should use l10n.* or AppLocalizations.of(context)!.* instead."
-fi
-
-# ──────────────────────────────────────────────
-# Section 3: Detect toStringAsFixed in presentation UI code
-# (CSV exports and LLM-facing code are exempt)
-# ──────────────────────────────────────────────
-echo ""
-echo "Checking for toStringAsFixed in presentation code..."
-TOSFI_FOUND=false
-while IFS=':' read -r file line content; do
-  [ -z "$file" ] && continue
-  # Skip CSV export files
-  case "$file" in
-    *export*|*progress_tracker*) continue ;;
-  esac
-  # Skip LLM-facing code (mentor context, prompts)
-  case "$file" in
-    *mentor_service*|*prompts*) continue ;;
-  esac
-  # Only check presentation directories and screens
-  case "$file" in
-    */presentation/*|*/screens/*|*/widgets/*)
-      echo "  WARN: $file:$line — toStringAsFixed in UI code: $content"
-      TOSFI_FOUND=true
-      ;;
-  esac
-done < <(grep -rn 'toStringAsFixed' lib/ features/ 2>/dev/null || true)
-
-if [ "$TOSFI_FOUND" = true ]; then
-  echo ""
-  echo "WARNING: toStringAsFixed found in UI code — use formatDecimal/formatPercent from number_format_utils.dart instead."
 fi
 
 # ──────────────────────────────────────────────
