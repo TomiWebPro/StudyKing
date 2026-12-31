@@ -109,6 +109,18 @@ void main() {
       expect(result.data!.masteryProgress, closeTo((2 + 0.5) / 5, 0.0001));
     });
 
+    test('records outliving their topics do not inflate progress (#1740)', () {
+      const record = RemainingLessonsTopicInput(
+        masteryLevel: MasteryLevel.developing,
+        accuracy: 0.5,
+      );
+      final result = MasteryRemainingLessonsEstimator.estimateForSubject(
+        [record, record],
+        syllabusTopicCount: 1,
+      );
+      expect(result.data!.masteryProgress, closeTo((2 + 0.5) / 5, 0.0001));
+    });
+
     test('syllabus coverage adds full lessons for uncovered topics', () {
       final result = MasteryRemainingLessonsEstimator.estimateForSubject(
         [

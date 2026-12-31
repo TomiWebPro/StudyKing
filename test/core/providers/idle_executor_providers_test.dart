@@ -207,6 +207,43 @@ void main() {
           reason: 'the provider owns the polling timer lifecycle');
     });
 
+    // Issue #1763: the executor uses the app-wide PrepBudgetService, so an
+    // override of it changes the executor's budget decision.
+    test('an overridden prepBudgetServiceProvider gates the executor',
+        () async {
+      final meter = _FakeMeter();
+      final container = ProviderContainer(
+        overrides: [
+          llmTaskManagerProvider.overrideWithValue(_FakeTaskManager()),
+          llmUsageMeterProvider.overrideWithValue(meter),
+          systemMonitorServiceProvider
+              .overrideWithValue(const NoopSystemMonitorService()),
+          prepBudgetRepositoryProvider.overrideWithValue(
+              _SeededBudgetRepository(PrepBudget.defaults)),
+          prepBudgetServiceProvider.overrideWithValue(
+              PrepBudgetService(meter: meter, budget: PrepBudget.denyAll)),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(prepBudgetSettingsProvider);
+      await _drainBudgetLoad();
+
+      final executor = container.read(idleExecutorProvider);
+      await executor.initComplete;
+      executor.removeTasksWhere((_) => true);
+      await executor.enqueuePrepTool(
+        'prep over the overridden budget',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+        estimatedInputTokens: 100,
+        estimatedOutputTokens: 100,
+      );
+
+      expect(executor.queuedTasks.single.deferredReason, isNotNull);
+    });
+
     test('budget edits keep the same executor instance and take effect in place',
         () async {
       final container = await _readyContainer(PrepBudget.defaults);

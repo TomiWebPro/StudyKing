@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -511,6 +512,77 @@ class _FakeSwitchProviderTool extends AgentTool {
   }
 }
 
+/// Creates and completes one per-call task per LLM call, like the real service,
+/// but only after [gate] opens so a test can interleave another run's task.
+class _GatedLlmService extends LlmService {
+  _GatedLlmService(this.taskManager)
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  final LlmTaskManager taskManager;
+  final gate = Completer<void>();
+
+  Future<String> _call() async {
+    await gate.future;
+    final id = taskManager.createTask(
+      feature: 'mentor',
+      modelId: 'm',
+      sessionId: 'session-1',
+    );
+    taskManager.startTask(id);
+    taskManager.completeTask(id, tokensUsed: 100, estimatedCost: 0.5);
+    return 'Done.';
+  }
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async =>
+      Result.success(await _call());
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+    String? imageDataUrl,
+  }) async* {
+    yield await _call();
+  }
+}
+
+class _HugeOutputTool extends AgentTool {
+  @override
+  String get name => 'huge';
+  @override
+  String get description => 'Returns a very large result';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async => 'x' * 100000;
+}
+
 /// Hand-written fake that records every invocation's arguments and echoes
 /// them back, so tests can assert each sequential tool call ran with its
 /// own arguments.
@@ -563,6 +635,132 @@ class _SwitchingProviderTool extends AgentTool {
 }
 
 void main() {
+  group('run-scoped token attribution (#1761)', () {
+    for (final streaming in [false, true]) {
+      test('a concurrent run is never charged to this turn '
+          '(streaming: $streaming)', () async {
+        final taskManager = LlmTaskManager();
+        final llm = _GatedLlmService(taskManager);
+        final loop = AgentLoop(
+          llmService: llm,
+          modelId: 'm',
+          toolRegistry: ToolRegistry(),
+          taskManager: taskManager,
+        );
+
+        final turn = streaming
+            ? loop
+                .runStream(
+                    userMessage: 'hi', studentId: 's1', systemPrompt: 'p')
+                .drain<void>()
+            : loop.run(userMessage: 'hi', studentId: 's1', systemPrompt: 'p');
+        await Future<void>.delayed(Duration.zero);
+        final other = taskManager.createTask(feature: 'tutor', modelId: 'm');
+        taskManager.startTask(other);
+        taskManager.completeTask(other, tokensUsed: 999, estimatedCost: 9);
+        llm.gate.complete();
+        await turn;
+
+        final parent = taskManager.tasks.first;
+        expect(parent.isAggregatedParent, isTrue);
+        expect(parent.tokensUsed, 100);
+        expect(parent.estimatedCost, 0.5);
+      });
+    }
+  });
+
+  group('context budget (#1768)', () {
+    test('oversized tool output stays under the request budget', () async {
+      const call = 'TOOL_CALL: huge\nARGUMENTS: {}';
+      final llm = _FakeLlmService([call, call, call, 'Done.']);
+      final loop = AgentLoop(
+        llmService: llm,
+        modelId: 'm',
+        toolRegistry: ToolRegistry()..register(_HugeOutputTool()),
+        maxToolResultChars: 4000,
+        maxContextTokens: 2000,
+      );
+
+      final response = await loop.run(
+          userMessage: 'go', studentId: 's1', systemPrompt: 'p');
+
+      expect(response.content, 'Done.');
+      expect(llm.messageCalls[1], contains('[truncated 96000 characters]'));
+      for (var i = 1; i < llm.messageCalls.length; i++) {
+        final chars = llm.messageCalls[i].length +
+            llm.historyCalls[i]
+                .fold<int>(0, (sum, m) => sum + m['content']!.length);
+        expect(TokenEstimator.estimateText('x' * chars), lessThan(2000));
+      }
+      expect(llm.historyCalls.last.map((m) => m['content']),
+          contains(contains('omitted to fit the context budget')));
+      expect(response.toolCalls.first.result, hasLength(100000));
+    });
+  });
+
+  group('no key in logs or echoes (#1333)', () {
+    const key = 'sk-live-SECRETVALUE123';
+
+    for (final reply in [
+      'TOOL_CALL: switch_provider\n'
+          'ARGUMENTS: {"provider":"openAI","apiKey":"$key","model":}',
+      r'{"tool": "switch_provider", "arguments": "{\"apiKey\":\"'
+          '$key'
+          r'\",}"}',
+    ]) {
+      test('malformed switch_provider arguments: ${reply.substring(0, 9)}',
+          () async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint =
+            (String? message, {int? wrapWidth}) => logs.add(message ?? '');
+        addTearDown(() => debugPrint = original);
+        final llm = _FakeLlmService([reply, 'Done.']);
+        final loop = AgentLoop(
+          llmService: llm,
+          modelId: 'm',
+          toolRegistry: ToolRegistry()..register(_FakeSwitchProviderTool()),
+        );
+
+        final response = await loop.run(
+            userMessage: 'switch', studentId: 's1', systemPrompt: 'p');
+
+        expect(response.toolCalls, isEmpty);
+        expect(logs.join('\n'), isNot(contains('SECRETVALUE')));
+        expect(llm.messageCalls[1], contains('were not valid JSON'));
+        final echoed = llm.historyCalls[1].map((m) => m['content']).join() +
+            llm.messageCalls[1];
+        expect(echoed, isNot(contains('SECRETVALUE')));
+      });
+    }
+  });
+
+  group('cross-bound ARGUMENTS (#1896)', () {
+    test('a marker without arguments never runs with the next call\'s',
+        () async {
+      final record = _RecordingTool();
+      final echo = _EchoTool();
+      final llm = _FakeLlmService([
+        'TOOL_CALL: record\nTOOL_CALL: echo\nARGUMENTS: {"days": 5}',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: llm,
+        modelId: 'm',
+        toolRegistry: ToolRegistry()
+          ..register(record)
+          ..register(echo),
+      );
+
+      await loop.run(userMessage: 'go', studentId: 's1', systemPrompt: 'p');
+
+      expect(record.receivedArgs, isEmpty);
+      expect(echo.receivedArgs, [
+        {'days': 5}
+      ]);
+    });
+  });
+
   group('ToolRegistry integration', () {
     test('searchQuestions tool executes', () async {
       final registry = ToolRegistry();
@@ -3243,6 +3441,31 @@ void main() {
       );
 
       expect(response.content, "I didn't receive a response. Please try again.");
+    });
+  });
+
+  group('missing model (#4216)', () {
+    test('runStream fails the turn instead of answering', () async {
+      final taskManager = LlmTaskManager();
+      final loop = AgentLoop(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+        ),
+        modelId: '',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      await expectLater(
+        loop
+            .runStream(userMessage: 'hi', studentId: 's1', systemPrompt: 'p')
+            .toList(),
+        throwsA(isA<LlmSetupException>()),
+      );
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
     });
   });
 }

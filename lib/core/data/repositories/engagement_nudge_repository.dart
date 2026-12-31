@@ -217,6 +217,21 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
     }
   }
 
+  /// Records whether the notification of nudge [id] is still owed.
+  Future<Result<void>> setDeliveryPending(String id, bool pending) async {
+    try {
+      final nudge = box.get(id);
+      if (nudge == null) return Result.success(null);
+      return await super.put(id, nudge.copyWith(deliveryPending: pending));
+    } catch (e) {
+      _logger.w('setDeliveryPending failed for nudge $id', e);
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storagePut,
+        technicalDetail: e.toString(),
+      ));
+    }
+  }
+
   Future<Result<int>> getTodayCount(String studentId) async {
     return Result.capture(() async {
       final now = _clock.now();

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
-import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -78,8 +78,33 @@ class PlanSummaryCard extends StatelessWidget {
     final hasAdvisorOutput =
         workloadEstimate != null || pathwaySuggestion != null;
 
-    Widget buildSummaryChip(String value, String label) {
-      return StatusBadge(label: '$value · $label');
+    final theme = Theme.of(context);
+    // The figure leads and its name stays quiet, so the numbers can be
+    // scanned (#4262).
+    Widget metric(String value, String label) {
+      return MergeSemantics(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 96),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                value,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: AppWeight.title,
+                ),
+              ),
+              Text(
+                label,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     return Card(
@@ -96,26 +121,32 @@ class PlanSummaryCard extends StatelessWidget {
               ),
             const Divider(),
             Wrap(
-              spacing: 16,
-              runSpacing: ResponsiveUtils.verticalSpacing(context),
+              spacing: 24,
+              runSpacing: 16,
               children: [
-                buildSummaryChip(
-                  l10n.questionsAbbreviation(summary.totalQuestions),
-                  l10n.total,
+                metric(
+                  formatDecimal(
+                    summary.totalQuestions.toDouble(),
+                    l10n.localeName,
+                  ),
+                  l10n.totalQuestions,
                 ),
-                buildSummaryChip(
+                metric(
                   l10n.minutesCountMetric(summary.totalMinutes),
                   l10n.totalTime,
                 ),
-                buildSummaryChip(
-                  '${formatDecimal(summary.newTopics.toDouble(), l10n.localeName)} ${l10n.newTopics}',
-                  l10n.topics,
+                metric(
+                  formatDecimal(summary.newTopics.toDouble(), l10n.localeName),
+                  l10n.summaryNewTopics,
                 ),
-                buildSummaryChip(
-                  '${formatDecimal(summary.reviewTopics.toDouble(), l10n.localeName)} ${l10n.reviewTopics}',
-                  l10n.topics,
+                metric(
+                  formatDecimal(
+                    summary.reviewTopics.toDouble(),
+                    l10n.localeName,
+                  ),
+                  l10n.summaryReviewTopics,
                 ),
-                buildSummaryChip(
+                metric(
                   formatPercent(
                     summary.estimatedCoverage * 100,
                     l10n.localeName,
@@ -127,7 +158,7 @@ class PlanSummaryCard extends StatelessWidget {
               ],
             ),
             if (summary.focusAreas.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 16),
               Text(
                 l10n.focusLabel(summary.focusAreas.join(', ')),
                 style: Theme.of(context).textTheme.bodySmall,

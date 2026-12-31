@@ -432,6 +432,8 @@ class PlanAdherenceOrchestrator {
         maxQuestionsPerTopic: 10,
         includeRestDays: restDaySettings.includeRestDays,
         restDayFrequency: restDaySettings.restDayFrequency,
+        // _preservePlanIdentity is the writer when a plan already exists.
+        persist: existingPlan == null,
       );
 
       return await _regenerations.run('plan-regeneration', () async {

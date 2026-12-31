@@ -37,6 +37,19 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
     with AutomaticKeepAliveClientMixin {
   late DateTime _currentMonth;
 
+  /// The day shown under the grid when cells are too small for durations.
+  DateTime? _selectedDay;
+
+  /// Tallest week row on a wide layout: the number, the duration and the
+  /// milestone dot need no more (#4308).
+  static const double _wideRowExtent = 72;
+
+  /// Whether enlarged text no longer fits a duration inside one column.
+  bool _detailBelow(BuildContext context, double cellWidth) {
+    final scaled = MediaQuery.textScalerOf(context).scale(11);
+    return scaled > 14 && cellWidth < scaled * 5;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -75,8 +88,9 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
       // the grid's height contract (mainAxisExtent from bounds.maxHeight)
       // is unchanged.
       child: Padding(
-        padding: ResponsiveUtils.screenPadding(context)
-            .copyWith(top: 0, bottom: 0),
+        padding: ResponsiveUtils.screenPadding(
+          context,
+        ).copyWith(top: 0, bottom: 0),
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             maxWidth: ResponsiveUtils.formMaxWidth,
@@ -96,10 +110,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                     final cellWidth = bounds.maxWidth / 7;
                     final preferred = ResponsiveUtils.breakpointOf(context).isXs
                         ? cellWidth / .85
-                        : math.min(cellWidth, bounds.maxHeight / rows);
+                        : math.min(
+                            math.min(cellWidth, bounds.maxHeight / rows),
+                            _wideRowExtent,
+                          );
                     final minimum =
                         MediaQuery.textScalerOf(context).scale(32) + 16;
-                    return GridView.builder(
+                    final detailBelow = _detailBelow(context, cellWidth);
+                    final grid = GridView.builder(
                       padding: EdgeInsets.zero,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: 7,
@@ -124,8 +142,34 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                           day,
                           milestoneDates,
                           dailyPlansByDate,
+                          detailBelow,
                         );
                       },
+                    );
+                    if (!detailBelow) return grid;
+                    final today = (widget.asOf ?? SystemClock().now()).dateOnly;
+                    final selected = _selectedDay ?? today;
+                    final shown =
+                        selected.year == _currentMonth.year &&
+                        selected.month == _currentMonth.month;
+                    if (!shown) return grid;
+                    return Column(
+                      children: [
+                        Expanded(child: grid),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: bounds.maxHeight / 2,
+                          ),
+                          child: SingleChildScrollView(
+                            child: _buildDayDetail(
+                              theme,
+                              l10n,
+                              selected,
+                              dailyPlansByDate[selected],
+                            ),
+                          ),
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -205,11 +249,15 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
     );
     final full = DateFormat.EEEE(l10n.localeName);
     final short = DateFormat.E(l10n.localeName);
+    final initial = DateFormat('EEEEE', l10n.localeName);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact =
-            constraints.maxWidth / 7 <
-            MediaQuery.textScalerOf(context).scale(90);
+        final slot = constraints.maxWidth / 7;
+        final scaler = MediaQuery.textScalerOf(context);
+        final compact = slot < scaler.scale(90);
+        // "Mon Tue Wed" run together at large text: single letters keep the
+        // columns apart (#4286).
+        final narrow = slot < scaler.scale(34);
         return Row(
           children: List.generate(7, (i) {
             final day = DateTime(
@@ -223,7 +271,11 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    compact ? short.format(day) : name,
+                    narrow
+                        ? initial.format(day)
+                        : compact
+                        ? short.format(day)
+                        : name,
                     semanticsLabel: name,
                     maxLines: 1,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -268,6 +320,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
     int day,
     Set<DateTime> milestoneDates,
     Map<DateTime, DailyPlan> dailyPlansByDate,
+    bool detailBelow,
   ) {
     final now = widget.asOf ?? SystemClock().now();
     final today = now.dateOnly;
@@ -278,32 +331,33 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
 
     final isRestDay = dailyPlan?.isRestDay ?? false;
     final hasTopics = (dailyPlan?.priorityTopics.length ?? 0) > 0;
-    final isTappable =
+    final startsTutoring =
         dailyPlan != null &&
         dailyPlan.priorityTopics.isNotEmpty &&
         widget.onDayTap != null;
+    // With the detail row a tap selects the day, and the row starts it.
+    final isTappable = detailBelow || startsTutoring;
+    final isSelected = detailBelow && date == (_selectedDay ?? today);
+    final hasStudy = dailyPlan != null && !dailyPlan.isRestDay;
     // Carry the state the pixels carry (today, rest day, milestone deadline)
     // into the semantics label so screen readers announce it (#3536).
     final dayLabel = <String>[
       DateFormat.MMMMd(l10n.localeName).format(date),
       if (isToday) l10n.today,
       if (isRestDay) l10n.calendarRestDay,
+      if (hasStudy) l10n.minutesCountMetric(dailyPlan.targetMinutes),
       if (hasMilestone) l10n.calendarMilestoneDeadline,
     ].join(', ');
 
     return Semantics(
       button: isTappable,
+      selected: detailBelow ? isSelected : null,
       label: dayLabel,
       child: InkWell(
-        onTap: isTappable
-            ? () {
-                final first = dailyPlan.priorityTopics.first;
-                widget.onDayTap!(
-                  first.topicId,
-                  first.topicTitle,
-                  first.subjectId,
-                );
-              }
+        onTap: detailBelow
+            ? () => setState(() => _selectedDay = date)
+            : startsTutoring
+            ? () => _startDay(dailyPlan)
             : null,
         borderRadius: AppRadius.circularSm,
         child: Container(
@@ -321,10 +375,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
             borderRadius: AppRadius.circularSm,
             border: isToday
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
+                : isSelected
+                ? Border.all(color: theme.colorScheme.onSurface, width: 2)
                 : null,
           ),
           // Reserve the same inset as today's border in every cell.
-          padding: isToday ? EdgeInsets.zero : const EdgeInsets.all(2),
+          padding: isToday || isSelected
+              ? EdgeInsets.zero
+              : const EdgeInsets.all(2),
           child: Column(
             children: [
               SizedBox(
@@ -345,7 +403,20 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                   ),
                 ),
               ),
-              if (dailyPlan != null && !dailyPlan.isRestDay)
+              if (hasStudy && detailBelow)
+                // The full duration is in the row below (#4276).
+                ExcludeSemantics(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    width: 16,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      borderRadius: BorderRadius.circular(AppRadius.mark),
+                    ),
+                  ),
+                )
+              else if (hasStudy)
                 Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -372,6 +443,51 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget>
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  void _startDay(DailyPlan plan) {
+    final first = plan.priorityTopics.first;
+    widget.onDayTap!(first.topicId, first.topicTitle, first.subjectId);
+  }
+
+  Widget _buildDayDetail(
+    ThemeData theme,
+    AppLocalizations l10n,
+    DateTime date,
+    DailyPlan? plan,
+  ) {
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Wrap(
+          spacing: 16,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              [
+                DateFormat.MMMd(l10n.localeName).format(date),
+                if (plan != null && plan.isRestDay) l10n.calendarRestDay,
+                if (plan != null && !plan.isRestDay)
+                  l10n.minutesCountMetric(plan.targetMinutes),
+              ].join(' · '),
+              style: theme.textTheme.titleSmall,
+            ),
+            if (plan != null &&
+                plan.priorityTopics.isNotEmpty &&
+                widget.onDayTap != null)
+              TextButton.icon(
+                onPressed: () => _startDay(plan),
+                icon: const Icon(Icons.smart_toy_outlined),
+                label: Text(l10n.startTutoring),
+              ),
+          ],
         ),
       ),
     );

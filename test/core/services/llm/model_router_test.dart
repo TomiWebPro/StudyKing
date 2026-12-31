@@ -330,6 +330,24 @@ void main() {
     });
   });
 
+  group('Ollama with only the selected model pulled (#4229)', () {
+    const router = ModelRouter(
+      config: TaskModelConfig(),
+      fallbackModelId: 'qwen3:8b',
+      provider: LlmProvider.ollama,
+      modelMetadata: {
+        'qwen3:8b': AiModel(id: 'qwen3:8b', name: 'qwen3', provider: 'ollama'),
+      },
+    );
+
+    test('no task targets a model that is not installed', () {
+      for (final task in LlmTaskType.values) {
+        expect(router.resolve(task), 'qwen3:8b', reason: task.name);
+      }
+      expect(router.resolveMultimodal(), 'qwen3:8b');
+    });
+  });
+
   group('LlmTaskType.fromFeature', () {
     test('maps known feature strings', () {
       expect(

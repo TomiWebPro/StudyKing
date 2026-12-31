@@ -629,8 +629,19 @@ void main() {
               final bar = tester.widget<ScreenAppBar>(
                 find.byType(ScreenAppBar),
               );
-              // The switcher squeezes the title, so two lines are reserved.
-              expect(bar.titleLines, 2);
+              // The switcher moves under the title, which gets the line.
+              expect(bar.titleLines, 1);
+              expect(
+                find.descendant(
+                  of: find.byType(ScreenAppBar),
+                  matching: find.byTooltip(
+                    AppLocalizations.of(
+                      tester.element(find.byType(ScreenAppBar)),
+                    )!.switchStudyPlan,
+                  ),
+                ),
+                findsOneWidget,
+              );
               final l10n = AppLocalizations.of(
                 tester.element(find.byType(ScreenAppBar)),
               )!;
@@ -640,7 +651,7 @@ void main() {
                   matching: find.text(l10n.studyPlannerShort),
                 ),
               );
-              expect(paragraph.maxLines, 2);
+              expect(paragraph.maxLines, 1);
               expect(paragraph.didExceedMaxLines, isFalse);
             },
           );
@@ -807,7 +818,7 @@ void main() {
         }
 
         // 30 days * 15 questions/day = 450; 120 min/day * 30 days = 3600
-        expect(find.textContaining('450Q'), findsOneWidget);
+        expect(find.text('450'), findsOneWidget);
         expect(find.textContaining('3600 min'), findsOneWidget);
 
         final plan = await planRepo.getAllPlans();
@@ -968,7 +979,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.planSummary), findsOneWidget);
-        expect(find.textContaining('50Q'), findsOneWidget);
+        expect(find.text('50'), findsOneWidget);
         expect(find.textContaining('1200 min'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text(_l10n.yourStudySchedule),

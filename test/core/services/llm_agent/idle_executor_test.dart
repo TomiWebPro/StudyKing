@@ -29,6 +29,20 @@ void main() {
       expect(executor.queue.first.description, 'test task');
     });
 
+    test('a listener that removes itself does not skip the next (#1932)',
+        () async {
+      final executor = IdleExecutor();
+      var later = 0;
+      late void Function() once;
+      once = () => executor.removeListener(once);
+      executor.addListener(once);
+      executor.addListener(() => later++);
+
+      await executor.enqueue('test task', () async {});
+
+      expect(later, greaterThan(0));
+    });
+
     test('dispose cleans up', () {
       final executor = IdleExecutor();
       executor.dispose();

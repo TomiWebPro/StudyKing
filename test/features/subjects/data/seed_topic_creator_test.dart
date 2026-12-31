@@ -26,6 +26,9 @@ class _FakeTopicRepository extends TopicRepository {
 }
 
 class _FakeTopicBoxTarget implements AtomicBoxTarget {
+  @override
+  Future<void> flush() async {}
+
   _FakeTopicBoxTarget(this.repo);
 
   final _FakeTopicRepository repo;

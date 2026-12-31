@@ -551,6 +551,7 @@
     "description": "Subtitle for topic focus mode"
   },
   "dashboardLoadFailed": "No se pudo cargar el panel.",
+  "planSwitchFailed": "No se pudo cambiar de plan de estudio.",
   "plannerLoadFailed": "No se pudo cargar el planificador.",
   "practiceLoadFailed": "No se pudo cargar la práctica.",
   "tutorLoadFailed": "No se pudo iniciar el tutor.",
@@ -2784,6 +2785,8 @@
   "@coverage": {
     "description": "Label for coverage percentage"
   },
+  "summaryReviewTopics": "Temas de repaso",
+  "summaryNewTopics": "Temas nuevos",
   "focusLabel": "Enfoque: {areas}",
   "@focusLabel": {
     "description": "Label showing focus areas",
@@ -3320,15 +3323,6 @@
   "questionsCountMetric": "{count, plural, =1{1 pregunta} other{{count} preguntas}}",
   "@questionsCountMetric": {
     "description": "Metric label for question count",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "questionsAbbreviation": "{count}P",
-  "@questionsAbbreviation": {
-    "description": "Abbreviated question count (e.g., 5P)",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4165,10 +4159,6 @@
   "generateRoadmap": "Generar ruta de aprendizaje",
   "@generateRoadmap": {
     "description": "Button to generate a roadmap"
-  },
-  "myRoadmaps": "Mis rutas de aprendizaje",
-  "@myRoadmaps": {
-    "description": "Title for list of roadmaps"
   },
   "milestones": "Hitos",
   "@milestones": {
@@ -5525,6 +5515,7 @@
   "@timeConflict": {
     "description": "Error message when a lesson time conflicts with an existing scheduled lesson"
   },
+  "lessonTimeInPast": "Esa hora ya ha pasado. Elija una hora posterior.",
   "planGeneratedSuccessfully": "Plan generado exitosamente",
   "@planGeneratedSuccessfully": {
     "description": "Success message when plan is generated"
@@ -5570,6 +5561,7 @@
   "@milestoneUpdated": {
     "description": "Success message when milestone is toggled"
   },
+  "roadmapDaysRange": "Introduzca un número de días entre 1 y 365.",
   "enterValidNumber": "Ingrese un número válido",
   "@enterValidNumber": {
     "description": "Validation error for numeric input"
@@ -6158,6 +6150,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up sheet"
   },
+  "catchUpApply": "Aplicar",
   "catchUpDescription": "Estuvo ausente durante {days, plural, =1{1 día} other{{days} días}}. Elija una estrategia:",
   "@catchUpDescription": {
     "description": "Description for catch-up sheet",
@@ -6169,6 +6162,7 @@
   "@catchUpRedistribute": {
     "description": "Opción de redistribuir carga de trabajo"
   },
+  "catchUpRedistributeHint": "Reparte el trabajo pendiente entre los días restantes. La fecha final no cambia.",
   "catchUpExtend": "Extender plan por {days, plural, =1{1 día} other{{days} días}}",
   "@catchUpExtend": {
     "description": "Opción de extender el plan",
@@ -6176,6 +6170,8 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpRegenerateHint": "Crea un plan nuevo a partir de hoy y sustituye su calendario actual.",
+  "catchUpExtendHint": "{days, plural, =1{Añade 1 día} other{Añade {days} días}} al final de su plan para el trabajo pendiente.",
   "planExtended": "Plan de estudio extendido por {days, plural, =1{1 día} other{{days} días}}",
   "@planExtended": {
     "description": "Success message after extending plan",
@@ -6892,6 +6888,7 @@
       }
     }
   },
+  "backupExportTooLarge": "No se creó la copia de seguridad: sus datos superan el tamaño que la aplicación puede restaurar. Se conservó la copia anterior.",
   "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
   "@backupPartialWarning": {
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
@@ -7325,6 +7322,7 @@
   "@deleteSourceTitle": {
     "description": "Title for delete source confirmation dialog"
   },
+  "deleteSourceLessonsNotice": "También se eliminarán las lecciones generadas a partir de esta fuente.",
   "deleteSourceBody": "¿Está seguro de que desea eliminar esta fuente?",
   "@deleteSourceBody": {
     "description": "Body for delete source confirmation dialog"
@@ -8312,7 +8310,7 @@
   "@includeSensitiveData": {
     "description": "Explicit opt-in action to keep credentials in the backup export"
   },
-  "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.",
+  "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos: su clave API, perfil, memoria del mentor e historial de chat no se incluyen, por lo que restaurar esta copia no los recuperará.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
   },
@@ -8451,6 +8449,7 @@
       "error": { "type": "String" }
     }
   },
+  "scheduleTimeInPast": "Elija una hora futura.",
   "scheduleTimeLabel": "Hora: {time}",
   "@scheduleTimeLabel": {
     "description": "Label for scheduled time",
@@ -9936,6 +9935,7 @@
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
+  "pipelineErrorNoQuestionsGenerated": "No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.",
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {
     "description": "Content pipeline error: generated questions were persisted without topic attribution",

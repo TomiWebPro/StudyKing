@@ -402,11 +402,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
       ResponsiveUtils.formMaxWidth,
     );
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
-      // Beside the figure every page begins at the same height.
+      // The form starts under its tabs at any window height (#4272).
       return Align(
-        alignment: hasRoomBehind(context)
-            ? Alignment.topCenter
-            : Alignment.center,
+        alignment: Alignment.topCenter,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
@@ -738,7 +736,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                     switch (state.error) {
                       'failedToLoadPlan' ||
                       'failedToLoadRoadmaps' ||
+                      'failedToLoadPendingActions' ||
                       'failedToCheckAdherence' => l10n.plannerLoadFailed,
+                      'failedToSwitchPlan' => l10n.planSwitchFailed,
                       _ => state.error!,
                     },
                     style: TextStyle(
@@ -747,11 +747,14 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                   ),
                 ),
                 if (state.error == 'failedToLoadPlan' ||
-                    state.error == 'failedToLoadRoadmaps')
+                    state.error == 'failedToLoadRoadmaps' ||
+                    state.error == 'failedToLoadPendingActions')
                   TextButton(
                     onPressed: () {
                       final notifier = ref.read(plannerProvider.notifier);
-                      if (state.error == 'failedToLoadRoadmaps') {
+                      if (state.error == 'failedToLoadPendingActions') {
+                        unawaited(notifier.loadPendingActions());
+                      } else if (state.error == 'failedToLoadRoadmaps') {
                         unawaited(notifier.loadRoadmaps());
                       } else {
                         unawaited(notifier.loadExistingPlan());

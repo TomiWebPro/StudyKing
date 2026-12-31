@@ -736,11 +736,14 @@ class ChunkedContentProcessor {
         );
         if (result.isFailure) {
           _logger.w('Summary consolidation failed: ${result.error}');
+          // #1110: a lost summary counts like a lost chunk.
+          if (!_cancelled) failedChunkCount++;
           return Result.failure(result.error ?? 'Failed to consolidate summary');
         }
         return Result.success(result.data!.trim());
       } catch (e, stack) {
         _logger.w('Summary consolidation failed', e, stack);
+        failedChunkCount++;
         return Result.failure(e.toString());
       }
     } catch (e, stack) {

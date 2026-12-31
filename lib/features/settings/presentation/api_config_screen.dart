@@ -87,6 +87,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   bool _hasUnsavedChanges = false;
   final GlobalKey<FormFieldState<String>> _modelFieldKey =
       GlobalKey<FormFieldState<String>>();
+  final _providerFieldKey = GlobalKey<FormFieldState<LlmProvider>>();
+  final _backupProviderFieldKey = GlobalKey<FormFieldState<LlmProvider>>();
 
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
@@ -96,6 +98,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   /// Monotonic id of the latest model listing request: a completion from an
   /// older request must not touch state owned by a newer one.
   int _modelRequestId = 0;
+
+  bool _isSavableBaseUrl(LlmProvider provider, String url) =>
+      url.isEmpty ||
+      provider.profile
+          .isEndpointAllowed(provider.profile.normalizeBaseUrl(url));
 
   String _urlHintFor(LlmProvider provider) {
     final url = provider.profile.defaultBaseUrl;
@@ -233,6 +240,21 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.customBackupProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
+    // Never persist an endpoint the runtime would refuse (#2624, #2750): an
+    // empty field means "use the provider default".
+    if (!_isSavableBaseUrl(_selectedProvider, _baseUrlController.text.trim()) ||
+        !_isSavableBaseUrl(
+            _selectedBackupProvider, _backupBaseUrlController.text.trim())) {
+      _logger.w('Save rejected: disallowed provider base URL');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.secureEndpointRequired),
           backgroundColor: errorColor,
         ),
       );
@@ -994,6 +1016,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           label: l10n.aiProvider,
           child: DropdownButtonFormField<LlmProvider>(
+            key: _providerFieldKey,
             initialValue: providerDropdown.value,
             // Allow the recommendation badge to wrap at large text scales
             // in both the closed field and the open menu.
@@ -1026,6 +1049,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               if (!mounted) return;
               if (switched.isFailure) {
                 _logger.w('Failed to rotate the provider key', switched.error);
+                // The field already shows the tapped provider; put the one
+                // Save will persist back (#4168).
+                _providerFieldKey.currentState?.reset();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(AppLocalizations.of(context)!
@@ -1242,6 +1268,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           label: l10n.backupProvider,
           child: DropdownButtonFormField<LlmProvider>(
+            key: _backupProviderFieldKey,
             initialValue: backupProviderDropdown.value,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
@@ -1269,6 +1296,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               if (switched.isFailure) {
                 _logger.w('Failed to rotate the backup provider key',
                     switched.error);
+                _backupProviderFieldKey.currentState?.reset();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(AppLocalizations.of(context)!

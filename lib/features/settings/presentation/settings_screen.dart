@@ -1949,8 +1949,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text(l10n.backupExportFailedWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+                content: Text(result.error == DataBackupService.backupTooLarge
+                    ? l10n.backupExportTooLarge
+                    : l10n.backupExportFailedWithError(
+                        result.error ?? l10n.somethingWentWrong))),
           );
         }
       }
