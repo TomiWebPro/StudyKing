@@ -18,15 +18,7 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'package:studyking/core/utils/plan_text.dart';
 import 'planner_service_test_helpers.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York.
-/// The DST regression tests below can only reproduce the
-/// elapsed-time date-skipping under such a zone; in zones
-/// without that transition they are skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
-      const Duration(hours: 23);
-}
+import '../../../helpers/dst_zone.dart';
 
 /// Clock that always reports [fixed], for pinning the
 /// roadmap-creation anchor in DST regression tests.
@@ -438,7 +430,7 @@ void main() {
       // roadmap reported a 2026-03-22 target and
       // 2026-03-15/2026-03-22 deadlines — each one
       // calendar day late.
-      if (!_zoneObserves2026UsSpringForward()) return;
+      if (skipOutsideDstZone(observesUsSpringForward)) return;
 
       final dstService = createPlannerService(
         repository: masteryRepo,
@@ -702,7 +694,7 @@ void main() {
       // which lands one calendar day late when the anchor's
       // time-of-day is at/after 23:00 on the eve of a
       // spring-forward transition.
-      if (!_zoneObserves2026UsSpringForward()) return;
+      if (skipOutsideDstZone(observesUsSpringForward)) return;
 
       final roadmap = await service.createRoadmap(
         goal: 'Original goal',

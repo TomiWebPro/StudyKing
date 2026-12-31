@@ -556,7 +556,7 @@
   "practiceLoadFailed": "No se pudo cargar la práctica.",
   "tutorLoadFailed": "No se pudo iniciar el tutor.",
   "mentorLoadFailed": "No se pudo iniciar el mentor.",
-  "checkApiSettingsHint": "Revisa la configuración de la API en Ajustes e inténtalo de nuevo.",
+  "checkApiSettingsHint": "Revise la configuración de la API en Ajustes e inténtelo de nuevo.",
   "weakAreasLoadFailed": "No se pudieron cargar las áreas débiles.",
   "@weakAreasLoadFailed": {"description": "Failure to retrieve weak topics"},
   "chartData": "Ver datos",
@@ -609,7 +609,7 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
-  "createQuestionsFirst": "Aún no hay preguntas. Crea algunas primero.",
+  "createQuestionsFirst": "Aún no hay preguntas. Cree algunas primero.",
   "@createQuestionsFirst": {
     "description": "What is missing before practice can start: there is material, but no question"
   },
@@ -617,7 +617,7 @@
   "@topicsStudied": {
     "description": "Label of the number of topics that were studied"
   },
-  "noAnswersForWeakAreas": "Responde primero algunas preguntas para poder encontrar tus puntos débiles.",
+  "noAnswersForWeakAreas": "Responda primero algunas preguntas para poder encontrar sus puntos débiles.",
   "@noAnswersForWeakAreas": {
     "description": "Shown instead of weak areas while no question has been answered yet"
   },
@@ -633,7 +633,7 @@
   "@atRiskQuestions": {
     "description": "Title for at-risk practice mode"
   },
-  "atRiskQuestionsDescription": "Practica preguntas con puntuaciones de dominio más bajas",
+  "atRiskQuestionsDescription": "Practique preguntas con puntuaciones de dominio más bajas",
   "@atRiskQuestionsDescription": {
     "description": "Description for at-risk practice mode"
   },
@@ -641,7 +641,7 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
-  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "selectSyllabusToPracticeWeakAreas": "Seleccione un plan de estudios para practicar todas sus áreas por mejorar.",
   "@selectSyllabusToPracticeWeakAreas": {
     "description": "Message when the weak areas span several subjects and a practice session needs one subject"
   },
@@ -1290,7 +1290,7 @@
   "@searchModels": {
     "description": "Hint text for model search field"
   },
-  "noModelsMatch": "Ningún modelo coincide con tu búsqueda",
+  "noModelsMatch": "Ningún modelo coincide con su búsqueda",
   "@noModelsMatch": {
     "description": "Empty state shown when the model search filters out every model"
   },
@@ -1309,7 +1309,7 @@
       "price": { "type": "String" }
     }
   },
-  "mentorInitFailed": "Inicialización del mentor falló: {error}. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.",
+  "mentorInitFailed": "Inicialización del mentor falló: {error}. Vaya a Ajustes para configurar su proveedor de IA, o reintente.",
   "@mentorInitFailed": {
     "description": "Error message when mentor initialisation fails",
     "placeholders": {
@@ -1322,7 +1322,7 @@
   "@contentPipelineNotAvailable": {
     "description": "Message shown when content pipeline is null"
   },
-  "mentorInitFailedHint": "Problema de conexión — configura el proveedor de IA en Ajustes",
+  "mentorInitFailedHint": "Problema de conexión — configure el proveedor de IA en Ajustes",
   "@mentorInitFailedHint": {
     "description": "Hint text in the input field when mentor init failed"
   },
@@ -1330,7 +1330,7 @@
   "@mentorNudgesUnavailable": {
     "description": "Banner shown when the nudge subsystem failed to initialize; the mentor chat stays usable"
   },
-  "tutorInitFailed": "Inicialización del tutor falló: {error}. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.",
+  "tutorInitFailed": "Inicialización del tutor falló: {error}. Vaya a Ajustes para configurar su proveedor de IA, o reintente.",
   "@tutorInitFailed": {
     "description": "Error message when tutor initialisation fails",
     "placeholders": {
@@ -1445,7 +1445,7 @@
   "@exportBackup": {
     "description": "Tile title for exporting backup"
   },
-  "exportAllDataDescription": "Exportar todos tus datos de estudio",
+  "exportAllDataDescription": "Exportar todos sus datos de estudio",
   "@exportAllDataDescription": {
     "description": "Tile subtitle for export backup"
   },
@@ -3479,7 +3479,7 @@
   "@lessonFallbackTitle": {
     "description": "Fallback title for a lesson when name is missing"
   },
-  "lessonFallbackContent": "Estudia los conceptos clave de {topicTitle}. Concéntrate en entender los principios fundamentales.",
+  "lessonFallbackContent": "Estudie los conceptos clave de {topicTitle}. Concéntrese en entender los principios fundamentales.",
   "@lessonFallbackContent": {
     "description": "Fallback content template for a lesson when LLM generation fails",
     "placeholders": {
@@ -3739,7 +3739,7 @@
   "@goToSettings": {
     "description": "Button label to navigate to settings"
   },
-  "failedToLoadLesson": "Error al cargar la lección. Verifica tu conexión e intenta de nuevo.",
+  "failedToLoadLesson": "Error al cargar la lección. Verifique su conexión e intente de nuevo.",
   "@failedToLoadLesson": {
     "description": "Error message when lesson fails to load"
   },
@@ -4129,7 +4129,7 @@
   "@mentorApiKeyMissing": {
     "description": "Message when API key is missing for mentor chat"
   },
-  "mentorFirstSteps": "• Crear un plan de estudio. Prueba con «Organiza mis estudios para 30 días».\n• Empezar con un programa estándar. Prueba con «Sugiere un programa».\n• Subir el temario o tus apuntes.\n\n¿Qué opción prefieres?",
+  "mentorFirstSteps": "• Crear un plan de estudio. Pruebe con «Organiza mis estudios para 30 días».\n• Empezar con un programa estándar. Pruebe con «Sugiere un programa».\n• Subir el temario o sus apuntes.\n\n¿Qué opción prefiere?",
   "mentorNoSubjects": "Aún no ha añadido ninguna materia. ¿Le gustaría ayuda para configurar su primera materia?",
   "@mentorNoSubjects": {
     "description": "Mentor message when no subjects exist"
@@ -4520,7 +4520,7 @@
   "@focusStorageUnavailable": {
     "description": "Title of the error card shown when the focus session storage could not be opened"
   },
-  "focusStorageUnavailableBody": "Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.",
+  "focusStorageUnavailableBody": "Sus resultados de práctica no se pueden guardar en este momento. Verifique el almacenamiento del dispositivo e inténtelo de nuevo.",
   "@focusStorageUnavailableBody": {
     "description": "Body of the error card shown when the focus session storage could not be opened"
   },
@@ -5228,7 +5228,7 @@
   "@weeklyDigest": {
     "description": "Settings toggle label for the weekly accountability digest"
   },
-  "weeklyDigestDescription": "Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.",
+  "weeklyDigestDescription": "Un resumen semanal de su tiempo de estudio, precisión, áreas por mejorar e insignias.",
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
   },
@@ -5592,7 +5592,7 @@
   "@failedToScheduleLesson": {
     "description": "Error message when lesson scheduling fails"
   },
-  "planRegeneratedFromAdherence": "Plan regenerado según tu cumplimiento",
+  "planRegeneratedFromAdherence": "Plan regenerado según su cumplimiento",
   "@planRegeneratedFromAdherence": {
     "description": "Success message when plan is regenerated from adherence"
   },
@@ -5885,7 +5885,7 @@
   "@welcomeToStudyKing": {
     "description": "Onboarding dialog title"
   },
-  "onboardingDescription": "Tu compañero de aprendizaje con IA. StudyKing te ayuda a dominar cualquier materia con planificación inteligente, práctica adaptativa y tutoría con IA.",
+  "onboardingDescription": "Su compañero de aprendizaje con IA. StudyKing le ayuda a dominar cualquier materia con planificación inteligente, práctica adaptativa y tutoría con IA.",
   "@onboardingDescription": {
     "description": "Onboarding description"
   },
@@ -5893,7 +5893,7 @@
   "@onboardingSubjectsDesc": {
     "description": "Subjects tab description in onboarding"
   },
-  "onboardingPracticeDesc": "Practica con preguntas adaptativas y repaso espaciado",
+  "onboardingPracticeDesc": "Practique con preguntas adaptativas y repaso espaciado",
   "@onboardingPracticeDesc": {
     "description": "Practice tab description in onboarding"
   },
@@ -5934,7 +5934,7 @@
   "@dataStorageNotice": {
     "description": "Data storage notice title"
   },
-  "dataStorageDescription": "StudyKing almacena todos tus datos localmente en este dispositivo. Para evitar la pérdida de datos, usa la función de Copia de Seguridad en Ajustes (Ajustes > Copia de Seguridad y Restauración).",
+  "dataStorageDescription": "StudyKing almacena todos sus datos localmente en este dispositivo. Para evitar la pérdida de datos, use la función de Copia de Seguridad en Ajustes (Ajustes > Copia de Seguridad y Restauración).",
   "@dataStorageDescription": {
     "description": "Data storage explanation"
   },
@@ -5950,7 +5950,7 @@
   "@iUnderstand": {
     "description": "Acknowledgement button"
   },
-  "tutorNeedsSubject": "Por favor, crea primero una materia y un plan de estudio antes de usar el Tutor de IA. El tutor necesita el contexto de un tema para proporcionar lecciones efectivas.",
+  "tutorNeedsSubject": "Por favor, cree primero una materia y un plan de estudio antes de usar el Tutor de IA. El tutor necesita el contexto de un tema para proporcionar lecciones efectivas.",
   "@tutorNeedsSubject": {
     "description": "Message when AI Tutor is accessed without a subject context"
   },
@@ -5986,7 +5986,7 @@
       "minAttempts": { "type": "int" }
     }
   },
-  "endLessonConfirmation": "¿Finalizar tu lección? Tu progreso se guardará.",
+  "endLessonConfirmation": "¿Finalizar su lección? Su progreso se guardará.",
   "@endLessonConfirmation": {
     "description": "Confirmation dialog text when ending a lesson"
   },
@@ -6006,7 +6006,7 @@
   "@saveAndExit": {
     "description": "Button to save lesson progress and exit"
   },
-  "lessonSavedMessage": "Tu lección se ha guardado correctamente.",
+  "lessonSavedMessage": "Su lección se ha guardado correctamente.",
   "@lessonSavedMessage": {
     "description": "Message shown after lesson is saved successfully"
   },
@@ -6314,7 +6314,7 @@
   "@toolScheduleRestDayLessonsUnreadable": {
     "description": "Error message when schedule_rest_day cannot read the day's booked lessons"
   },
-  "toolWellbeingReminderInvalidType": "Tipo de recordatorio no válido. Usa uno de: bedtime, break, pacing.",
+  "toolWellbeingReminderInvalidType": "Tipo de recordatorio no válido. Use uno de: bedtime, break, pacing.",
   "@toolWellbeingReminderInvalidType": {
     "description": "Error message when wellbeing_adjust_schedule receives an unknown reminderType"
   },
@@ -6322,7 +6322,7 @@
   "@toolWellbeingReminderInvalidTime": {
     "description": "Error message when wellbeing_adjust_schedule receives an unparseable time"
   },
-  "toolWellbeingReminderResult": "He establecido un recordatorio de {reminderType} para las {time}. Te enviaré un recordatorio cuando sea el momento.",
+  "toolWellbeingReminderResult": "He establecido un recordatorio de {reminderType} para las {time}. Le enviaré un recordatorio cuando sea el momento.",
   "@toolWellbeingReminderResult": {
     "description": "Success message when a wellbeing reminder is set via tool",
     "placeholders": {
@@ -6337,7 +6337,7 @@
       "reminderType": { "type": "String" }
     }
   },
-  "toolWellbeingReminderFail": "No se pudo establecer el recordatorio de bienestar. Por favor, inténtalo de nuevo.",
+  "toolWellbeingReminderFail": "No se pudo establecer el recordatorio de bienestar. Por favor, inténtelo de nuevo.",
   "@toolWellbeingReminderFail": {
     "description": "Failure message when setting a wellbeing reminder"
   },
@@ -6668,7 +6668,7 @@
     "description": "Hint text for the question generation checkbox"
   },
 
-  "uploadMaterialsToCreateQuestions": "Sube materiales para crear preguntas",
+  "uploadMaterialsToCreateQuestions": "Suba materiales para crear preguntas",
   "@uploadMaterialsToCreateQuestions": {
     "description": "Subtitle shown when no questions exist yet"
   },
@@ -6692,11 +6692,11 @@
   "@dueForReview": {
     "description": "Label for spaced repetition due count"
   },
-  "practiceAtLeastTen": "Practica al menos 10 preguntas para identificar áreas débiles",
+  "practiceAtLeastTen": "Practique al menos 10 preguntas para identificar áreas débiles",
   "@practiceAtLeastTen": {
     "description": "Message shown when user has too few attempts to determine weak areas"
   },
-  "uploadMaterialsToGenerateTopics": "Sube materiales para generar temas",
+  "uploadMaterialsToGenerateTopics": "Suba materiales para generar temas",
   "@uploadMaterialsToGenerateTopics": {
     "description": "Message shown when no topics are available yet"
   },
@@ -6716,7 +6716,7 @@
   "@exit": {
     "description": "Button to exit current session"
   },
-  "noQuestionsForSubject": "No se encontraron preguntas de práctica para esta materia. Intenta subir materiales de estudio primero.",
+  "noQuestionsForSubject": "No se encontraron preguntas de práctica para esta materia. Intente subir materiales de estudio primero.",
   "@noQuestionsForSubject": {
     "description": "Message shown when a subject has no questions"
   },
@@ -6732,7 +6732,7 @@
   "@endSession": {
     "description": "Button to end the current session"
   },
-  "sourceWithNoQuestions": "0 preguntas — genera preguntas desde esta fuente",
+  "sourceWithNoQuestions": "0 preguntas — genere preguntas desde esta fuente",
   "@sourceWithNoQuestions": {
     "description": "Label shown for sources that have no generated questions"
   },
@@ -7090,7 +7090,7 @@
   "backupBoxPlanContext": "Contexto del plan",
   "backupBoxChunkEmbeddings": "Embeddings de fragmentos",
   "backupBoxStudyGuides": "Guías de estudio",
-  "apiKeyPlaintextWarning": "Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.",
+  "apiKeyPlaintextWarning": "Sus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar sus claves API.",
   "@apiKeyPlaintextWarning": {
     "description": "Warning when exporting backup with sensitive data included"
   },
@@ -7124,7 +7124,7 @@
   "@signOutClearsAiModel": {
     "description": "Item in sign-out clear list: AI model selection"
   },
-  "signOutPreservesStudyData": "Tus datos de estudio se conservarán.",
+  "signOutPreservesStudyData": "Sus datos de estudio se conservarán.",
   "@signOutPreservesStudyData": {
     "description": "Reassurance that study data is not deleted on sign out"
   },
@@ -7185,7 +7185,7 @@
   "@pageNotFound": {
     "description": "Title shown when a route is not found"
   },
-  "pageNotFoundDescription": "La página que buscas no existe o el enlace no es válido.",
+  "pageNotFoundDescription": "La página que busca no existe o el enlace no es válido.",
   "@pageNotFoundDescription": {
     "description": "Description shown on the not-found page"
   },
@@ -7723,7 +7723,7 @@
   "@studyGuideReady": {
     "description": "Confirmation when a study guide was generated and saved"
   },
-  "studyGuideGenerationFailed": "No se pudo generar una guía de estudio. Inténtalo de nuevo.",
+  "studyGuideGenerationFailed": "No se pudo generar una guía de estudio. Inténtelo de nuevo.",
   "@studyGuideGenerationFailed": {
     "description": "Error when study guide generation fails"
   },
@@ -7755,7 +7755,7 @@
   "@conceptMapReady": {
     "description": "Confirmation when a concept map was generated and saved"
   },
-  "conceptMapGenerationFailed": "No se pudo generar un mapa conceptual. Inténtalo de nuevo.",
+  "conceptMapGenerationFailed": "No se pudo generar un mapa conceptual. Inténtelo de nuevo.",
   "@conceptMapGenerationFailed": {
     "description": "Error when concept map generation fails"
   },
@@ -8213,7 +8213,7 @@
       "count": { "type": "int" }
     }
   },
-  "mentorContextStreakAtRisk": "Tu racha de {count} días está en riesgo — no has estudiado hoy. Una revisión rápida mantendrá la racha.",
+  "mentorContextStreakAtRisk": "Su racha de {count} días está en riesgo — no ha estudiado hoy. Una revisión rápida mantendrá la racha.",
   "@mentorContextStreakAtRisk": {
     "description": "Warning for streak at risk in mentor context — student has a streak but hasn't studied today",
     "placeholders": {
@@ -8727,7 +8727,7 @@
       "description": "Description shown in the mode toggle when timer mode is selected"
     },
     "resumeFocusSessionTitle": "¿Reanudar la sesión de concentración?",
-    "resumeFocusSessionBody": "Una sesión de concentración anterior sigue en curso. Reanúdala para continuar o descártala para cerrarla conservando el tiempo que ya estudió.",
+    "resumeFocusSessionBody": "Una sesión de concentración anterior sigue en curso. Reanúdela para continuar o descártela para cerrarla conservando el tiempo que ya estudió.",
     "dismissSessionKeepTime": "Descartar y conservar el tiempo",
    "generateLessonFromContent": "Generar lección desde este material",
    "@generateLessonFromContent": {
@@ -8959,7 +8959,7 @@
     "@graphCanvas": {
       "description": "Accessibility label for graph drawing canvas"
     },
-    "drawYourGraphHere": "Dibuja tu gráfico aquí",
+    "drawYourGraphHere": "Dibuje su gráfico aquí",
     "@drawYourGraphHere": {
       "description": "Hint text for graph drawing area"
     },
@@ -9148,7 +9148,7 @@
     "@syllabusUploadToggle": {
       "description": "Checkbox label to upload content as a syllabus"
     },
-    "syllabusUploadToggleHint": "Marca esta carga como un plan de estudios para la generación estructurada de temas",
+    "syllabusUploadToggleHint": "Marque esta carga como un plan de estudios para la generación estructurada de temas",
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
@@ -9240,7 +9240,7 @@
     "@whatIsApiKeyDescription": {
       "description": "Explanation of what an API key is for onboarding"
     },
-    "statsAppearAfterLearning": "¡Verás tus estadísticas aquí una vez que empieces a aprender!",
+    "statsAppearAfterLearning": "¡Verá sus estadísticas aquí una vez que empiece a aprender!",
     "@statsAppearAfterLearning": {
       "description": "Placeholder shown in empty dashboard cards for first-time users"
     },
@@ -9301,11 +9301,11 @@
     "@recommendedForBeginners": {
       "description": "Badge text for beginner-friendly options"
     },
-    "letsCreatePlanTitle": "¡Creemos tu plan de estudio!",
+    "letsCreatePlanTitle": "¡Creemos su plan de estudio!",
     "@letsCreatePlanTitle": {
       "description": "Welcome card title on planner for first-time visitors"
     },
-    "letsCreatePlanDesc": "Dime qué quieres aprender y por cuánto tiempo. Crearé un plan personalizado.",
+    "letsCreatePlanDesc": "Dígame qué quiere aprender y por cuánto tiempo. Crearé un plan personalizado.",
     "@letsCreatePlanDesc": {
       "description": "Welcome card description on planner"
     },
@@ -9321,7 +9321,7 @@
     "@setupCompleteTitle": {
       "description": "Celebration title when checklist completes"
     },
-    "setupCompleteDesc": "Estás listo para empezar a aprender. Esto es lo que puedes hacer a continuación:",
+    "setupCompleteDesc": "Ya está listo para empezar a aprender. Esto es lo que puede hacer a continuación:",
     "@setupCompleteDesc": {
       "description": "Celebration description when checklist completes"
     },
@@ -9338,11 +9338,11 @@
         }
       }
     },
-    "curriculumBasedTopics": "Estos temas se basan en nuestro plan de estudios estándar. Puedes editarlos en cualquier momento.",
+    "curriculumBasedTopics": "Estos temas se basan en nuestro plan de estudios estándar. Puede editarlos en cualquier momento.",
     "@curriculumBasedTopics": {
       "description": "Hint text shown with auto-created topics"
     },
-    "pleaseWait": "Espera un momento…",
+    "pleaseWait": "Espere un momento…",
     "@pleaseWait": {
       "description": "Transient indicator shown when a message was rate-limited"
     },
@@ -9392,7 +9392,7 @@
     "@backupPasswordMismatch": {
       "description": "Inline error when the backup password and its confirmation differ"
     },
-    "backupPasswordTooShort": "Usa al menos {minLength} caracteres",
+    "backupPasswordTooShort": "Use al menos {minLength} caracteres",
     "@backupPasswordTooShort": {
       "description": "Inline error when the backup encryption password is too short",
       "placeholders": {
@@ -9409,7 +9409,7 @@
     "@hidePassword": {
       "description": "Tooltip for the button that hides a password field"
     },
-    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.",
+    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Use la app móvil o de escritorio.",
     "@backupUnavailableOnWeb": {
       "description": "Explains why backup actions are disabled on web"
     },
@@ -9433,12 +9433,12 @@
     "@tagline": {
       "description": "Tagline shown on splash screen"
     },
-    "preparingTutorLesson": "Preparando tu lección...",
+    "preparingTutorLesson": "Preparando su lección...",
     "@preparingTutorLesson": {
       "description": "Loading message shown while tutor initializes"
     },
 
-    "mentorStartPracticing": "¡Empieza una sesión de práctica para ver tus estadísticas!",
+    "mentorStartPracticing": "¡Empiece una sesión de práctica para ver sus estadísticas!",
     "@mentorStartPracticing": {
       "description": "Mentor suggestion action for new users with no practice data"
     },
@@ -9454,7 +9454,7 @@
     "@mentorHelpTitle": {
       "description": "Title for the mentor capabilities help dialog"
     },
-    "mentorCapabilitiesIntro": "Soy tu asistente académico IA. Esto es en lo que puedo ayudarte:",
+    "mentorCapabilitiesIntro": "Soy su asistente académico IA. Esto es en lo que puedo ayudarle:",
     "@mentorCapabilitiesIntro": {
       "description": "Intro text for the mentor help capabilities dialog"
     },
@@ -9530,7 +9530,7 @@
   "@startLesson": {
     "description": "ActionChip label to start a lesson"
   },
-  "feedbackSectionTitle": "¿Te fue útil?",
+  "feedbackSectionTitle": "¿Le fue útil?",
   "@feedbackSectionTitle": {
     "description": "Title shown above the lesson/explanation feedback controls"
   },
@@ -9554,7 +9554,7 @@
   "@feedbackReportIncorrect": {
     "description": "Label for the report-incorrect-content toggle"
   },
-  "feedbackReportIncorrectHint": "Marca esta explicación o contenido como incorrecto para que lo revisemos.",
+  "feedbackReportIncorrectHint": "Marque esta explicación o contenido como incorrecto para que lo revisemos.",
   "@feedbackReportIncorrectHint": {
     "description": "Helper text explaining the report-incorrect action"
   },
@@ -9562,7 +9562,7 @@
   "@feedbackSubmit": {
     "description": "Label for the submit feedback button"
   },
-  "feedbackThanks": "¡Gracias por tus comentarios!",
+  "feedbackThanks": "¡Gracias por sus comentarios!",
   "@feedbackThanks": {
     "description": "Confirmation message shown after feedback is submitted"
   },
@@ -9626,7 +9626,7 @@
       }
     }
   },
-  "lessonPaceAssumed": "Se asume un ritmo típico: practica más para una estimación personal",
+  "lessonPaceAssumed": "Se asume un ritmo típico: practique más para una estimación personal",
   "@lessonPaceAssumed": {
     "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
   },
@@ -9658,11 +9658,11 @@
   "@noStudyPlanSelected": {
     "description": "Shown when no active study plan is selected"
   },
-  "uploadPhotoOfWork": "Sube una foto de tu trabajo",
+  "uploadPhotoOfWork": "Suba una foto de su trabajo",
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
   },
-  "describeYourGraphAnswer": "Describe tu gráfico con texto...",
+  "describeYourGraphAnswer": "Describa su gráfico con texto...",
   "@describeYourGraphAnswer": {
     "description": "Hint text for the typed alternative when answering a graph drawing question"
   },
@@ -9670,11 +9670,11 @@
   "@interpretingImage": {
     "description": "Status label shown while a student-uploaded image is being interpreted by vision"
   },
-  "visionInterpretationFailed": "No se pudo leer la imagen. Inténtalo de nuevo o escribe tu respuesta.",
+  "visionInterpretationFailed": "No se pudo leer la imagen. Inténtelo de nuevo o escriba su respuesta.",
   "@visionInterpretationFailed": {
     "description": "Error shown when vision interpretation of an uploaded image fails"
   },
-  "visionUnavailable": "La interpretación de imágenes no está disponible. Configura un modelo de IA para activarla.",
+  "visionUnavailable": "La interpretación de imágenes no está disponible. Configure un modelo de IA para activarla.",
   "@visionUnavailable": {
     "description": "Message shown when vision interpretation is requested but no model is configured"
   },
@@ -9843,14 +9843,14 @@
   "@noProgressYet": {
     "description": "Shown on the syllabus progress card before any topic is mastered"
   },
-  "subjectNotPracticedYet": "Aún no has practicado {subjectTitle}. Empieza subiendo materiales o programando una lección.",
+  "subjectNotPracticedYet": "Aún no ha practicado {subjectTitle}. Empiece subiendo materiales o programando una lección.",
   "@subjectNotPracticedYet": {
     "description": "Hint on the syllabus progress card when no topic is mastered yet",
     "placeholders": {
       "subjectTitle": { "type": "String" }
     }
   },
-  "moveLessonConfirm": "¿Mover la lección de {topicTitle} de {oldTime} a {newTime}?\n\nEsto actualizará tu horario.",
+  "moveLessonConfirm": "¿Mover la lección de {topicTitle} de {oldTime} a {newTime}?\n\nEsto actualizará su horario.",
   "@moveLessonConfirm": {
     "description": "Reschedule confirmation dialog content",
     "placeholders": {
@@ -10066,7 +10066,7 @@
       }
     }
   },
-  "prepBudgetLoadError": "No se pudo cargar tu presupuesto de preparación: {error}",
+  "prepBudgetLoadError": "No se pudo cargar su presupuesto de preparación: {error}",
   "@prepBudgetLoadError": {
     "description": "Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds",
     "placeholders": {
@@ -10342,7 +10342,7 @@
   "@localProviderNoKeyHint": {
     "description": "API key field hint for the local Ollama provider"
   },
-  "apiKeyHintCustom": "tu-clave-api",
+  "apiKeyHintCustom": "su-clave-api",
   "@apiKeyHintCustom": {
     "description": "API key field hint for a custom provider"
   },
@@ -10366,12 +10366,12 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
-  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
+  "secureEndpointRequired": "Introduzca un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
   },
-  "correctAnswerRequired": "Ingresa la respuesta correcta",
+  "correctAnswerRequired": "Ingrese la respuesta correcta",
   "@correctAnswerRequired": {
     "description": "Validation message shown when a non-choice question is saved without a correct answer"
   },
@@ -10462,16 +10462,16 @@
   "agentPrepDeferred": "Prepararé esto mientras usted está ausente y lo tendré listo antes de su próxima lección.",
   "agentMalformedReply": "No pude completar su solicitud porque mi respuesta no era válida. Inténtelo de nuevo.",
   "conversationHistoryTrimmed": "Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA.",
-  "voiceStartFailed": "No se pudo iniciar la escucha. Inténtalo de nuevo.",
+  "voiceStartFailed": "No se pudo iniciar la escucha. Inténtelo de nuevo.",
   "llmApiKeyEmpty": "La clave de API está vacía",
-  "llmNoModelSelected": "Ningún modelo seleccionado. Ve a Ajustes y elige un modelo de IA.",
+  "llmNoModelSelected": "Ningún modelo seleccionado. Vaya a Ajustes y elija un modelo de IA.",
   "llmApiKeyInvalid": "La clave de API no es válida o venció. Actualízala en Ajustes.",
-  "llmAccessForbidden": "Acceso denegado. Revisa los permisos de tu clave de API.",
-  "llmModelNotFound": "Modelo no encontrado. Revisa el nombre del modelo en Ajustes.",
-  "llmTooManyRequests": "Demasiadas solicitudes. Espera e inténtalo de nuevo.",
-  "llmServerError": "{provider}: error del servidor (HTTP {code}). Inténtalo más tarde o cambia de proveedor.",
+  "llmAccessForbidden": "Acceso denegado. Revise los permisos de su clave de API.",
+  "llmModelNotFound": "Modelo no encontrado. Revise el nombre del modelo en Ajustes.",
+  "llmTooManyRequests": "Demasiadas solicitudes. Espere e inténtelo de nuevo.",
+  "llmServerError": "{provider}: error del servidor (HTTP {code}). Inténtelo más tarde o cambie de proveedor.",
   "llmApiError": "Error de API de {provider} (HTTP {code})",
-  "llmRateLimitExceeded": "Demasiadas solicitudes. Se superó el límite por usuario; espera un momento e inténtalo de nuevo.",
+  "llmRateLimitExceeded": "Demasiadas solicitudes. Se superó el límite por usuario; espere un momento e inténtelo de nuevo.",
   "llmBaseUrlRequired": "Se requiere la URL base para el proveedor personalizado",
   "fileSizeBytes": "{value} B",
   "fileSizeKilobytes": "{value} KB",
@@ -10482,7 +10482,7 @@
   "practiceCorrectCount": "{count, plural, =1{1 Correcta} other{{count} Correctas}}",
   "backupNotFound": "No se encontró el archivo de copia de seguridad",
   "invalidBackupFormat": "El archivo de copia de seguridad tiene un formato no válido",
-  "backupPasswordRequired": "Esta copia está protegida. Ingresa su contraseña.",
-  "backupDecryptionFailed": "No se pudo descifrar la copia. Revisa la contraseña.",
-  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualiza StudyKing e inténtalo de nuevo."
+  "backupPasswordRequired": "Esta copia está protegida. Ingrese su contraseña.",
+  "backupDecryptionFailed": "No se pudo descifrar la copia. Revise la contraseña.",
+  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo."
 }

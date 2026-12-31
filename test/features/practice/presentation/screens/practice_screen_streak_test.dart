@@ -3,21 +3,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 
-/// True when the local zone observes the 2026-03-29 spring-forward
-/// (a 23h day), e.g. Europe/Berlin. The DST regression tests below
-/// can only reproduce the elapsed-time bug under such a zone; in
-/// zones without the transition they are skipped.
-bool _zoneObservesBerlinSpringForward() {
-  return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
-      const Duration(hours: 23);
-}
-
-/// True when the local zone observes the 2026-10-25 fall-back
-/// (a 25h day), e.g. Europe/Berlin.
-bool _zoneObservesBerlinFallBack() {
-  return DateTime(2026, 10, 26).difference(DateTime(2026, 10, 25)) ==
-      const Duration(hours: 25);
-}
+import '../../../../helpers/dst_zone.dart';
 
 Session _sessionOn(int day, {bool completed = true}) => Session(
       id: 's$day',
@@ -75,7 +61,7 @@ void main() {
       // lands on 2026-03-28 23:00 for i = 2, so the transition
       // day was never tested and the streak broke one day early
       // (reported 2 instead of 3).
-      if (!_zoneObservesBerlinSpringForward()) return;
+      if (skipOutsideDstZone(observesBerlinSpringForward)) return;
       final sessions = [
         for (final day in [29, 30, 31]) _sessionOn(day),
       ];
@@ -95,7 +81,7 @@ void main() {
       // transition day. The correct streak is 2 (03-31, 03-30). The
       // elapsed-time walk landed i = 2 on 2026-03-28 23:00, matched
       // the 03-28 session, and overcounted to 3.
-      if (!_zoneObservesBerlinSpringForward()) return;
+      if (skipOutsideDstZone(observesBerlinSpringForward)) return;
       final sessions = [
         _sessionOn(28),
         _sessionOn(30),
@@ -112,7 +98,7 @@ void main() {
     });
 
     test('counts mastery attempts as activity across the transition', () {
-      if (!_zoneObservesBerlinSpringForward()) return;
+      if (skipOutsideDstZone(observesBerlinSpringForward)) return;
       final allMastery = [
         for (final day in [29, 30, 31]) _masteryOn(day),
       ];
@@ -130,7 +116,7 @@ void main() {
       // Europe/Berlin falls back on 2026-10-25 (25h day). The
       // elapsed-time walk happens to land on 01:00 of the intended
       // day there, but the calendar walk must keep counting it too.
-      if (!_zoneObservesBerlinFallBack()) return;
+      if (skipOutsideDstZone(observesBerlinFallBack)) return;
       final sessions = [
         for (final day in [25, 26, 27])
           Session(

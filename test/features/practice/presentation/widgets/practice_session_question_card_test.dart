@@ -1327,7 +1327,7 @@ void main() {
 
         expect(
           find.text(
-            'No se pudo leer la imagen. Inténtalo de nuevo o escribe tu respuesta.',
+            'No se pudo leer la imagen. Inténtelo de nuevo o escriba su respuesta.',
           ),
           findsOneWidget,
         );
