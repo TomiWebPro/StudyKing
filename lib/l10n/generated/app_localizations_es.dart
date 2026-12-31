@@ -8962,4 +8962,64 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get backupFromNewerSchema =>
       'Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo.';
+
+  @override
+  String get taskModels => 'Modelos por tarea';
+
+  @override
+  String get taskModelsHint =>
+      'Cada tarea usa un modelo adecuado de forma predeterminada. Elija uno aquí solo si quiere otro más barato o más potente para ese tipo de trabajo.';
+
+  @override
+  String get taskModelsDefault => 'Todas con el valor predeterminado';
+
+  @override
+  String taskModelsChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tareas con modelo propio',
+      one: '1 tarea con modelo propio',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String taskModelDefault(String model) {
+    return 'Predeterminado: $model';
+  }
+
+  @override
+  String taskModelReplaced(String chosen, String used) {
+    return '$chosen no puede hacer esto. Se usa $used en su lugar.';
+  }
+
+  @override
+  String taskModelReset(String task) {
+    return 'Usar el valor predeterminado para: $task';
+  }
+
+  @override
+  String get taskModelTutor => 'Lecciones con el tutor';
+
+  @override
+  String get taskModelMentor => 'Mentor y plan de estudio';
+
+  @override
+  String get taskModelClassification => 'Comprender solicitudes';
+
+  @override
+  String get taskModelGeneration => 'Crear preguntas y lecciones';
+
+  @override
+  String get taskModelSummarization => 'Resúmenes';
+
+  @override
+  String get taskModelEvaluation => 'Corregir respuestas';
+
+  @override
+  String get taskModelTranscription => 'Leer imágenes y escaneos';
+
+  @override
+  String get taskModelBackground => 'Preparar en segundo plano';
 }

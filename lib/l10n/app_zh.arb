@@ -2328,5 +2328,20 @@
   "dataFailureBackupInvalid": "备份文件无效。",
   "dataFailureBackupFailed": "无法恢复备份。",
   "dataFailureUnknown": "出了点问题。",
-  "restoreRecoveryIncomplete": "中断的恢复操作未能完成。部分数据可能缺失——如有需要，请在设置中恢复最新备份。"
+  "restoreRecoveryIncomplete": "中断的恢复操作未能完成。部分数据可能缺失——如有需要，请在设置中恢复最新备份。",
+  "taskModels": "各任务的模型",
+  "taskModelsHint": "每类任务都有合适的默认模型。只有想换更便宜或更强的模型时，才需要在这里选择。",
+  "taskModelsDefault": "全部使用默认",
+  "taskModelsChanged": "{count, plural, other{{count} 类任务单独选了模型}}",
+  "taskModelDefault": "默认：{model}",
+  "taskModelReplaced": "{chosen} 做不了这类任务，改用 {used}。",
+  "taskModelReset": "恢复默认：{task}",
+  "taskModelTutor": "导师授课",
+  "taskModelMentor": "学习顾问与计划",
+  "taskModelClassification": "理解请求",
+  "taskModelGeneration": "生成题目与课程",
+  "taskModelSummarization": "总结",
+  "taskModelEvaluation": "批改答案",
+  "taskModelTranscription": "识别图片与扫描件",
+  "taskModelBackground": "后台准备"
 }

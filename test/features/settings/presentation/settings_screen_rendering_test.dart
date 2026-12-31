@@ -27,6 +27,7 @@ void main() {
       expect(find.text('Appearance'), findsOneWidget);
       expect(find.text('AI Configuration'), findsOneWidget);
       expect(find.text('Study Preferences'), findsOneWidget);
+      await scrollToWidget(tester, find.text('Study Analytics'));
       expect(find.text('Study Analytics'), findsOneWidget);
       await scrollToWidget(tester, find.text('About'));
       expect(find.text('About'), findsOneWidget);
@@ -162,6 +163,7 @@ void main() {
     testWidgets('shows total study sessions tile', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(totalSessionCount: 10));
 
+      await scrollToWidget(tester, find.text('Total Study Sessions'));
       expect(find.text('Total Study Sessions'), findsOneWidget);
       expect(find.text('10 sessions'), findsOneWidget);
     });
@@ -169,6 +171,7 @@ void main() {
     testWidgets('shows total study time tile', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(totalStudyTimeMs: 7200000));
 
+      await scrollToWidget(tester, find.text('Total Study Time'));
       expect(find.text('Total Study Time'), findsOneWidget);
       expect(find.text('2h 0m 0s'), findsOneWidget);
     });
@@ -323,6 +326,7 @@ void main() {
     testWidgets('renders Study Analytics section', (tester) async {
       await pumpWithSettings(tester);
 
+      await scrollToWidget(tester, find.text('Study Analytics'));
       expect(find.text('Study Analytics'), findsOneWidget);
     });
 

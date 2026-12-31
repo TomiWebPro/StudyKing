@@ -5,6 +5,25 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
 void main() {
   group('TaskModelConfig', () {
+    test('every task keeps its own model through storage (#1072)', () {
+      var config = const TaskModelConfig(providerName: 'openRouter');
+      for (final task in LlmTaskType.values) {
+        config = config.withModel(task, 'model-${task.name}');
+      }
+      final restored = TaskModelConfig.decode(config.encode());
+      expect(restored, config);
+      for (final task in LlmTaskType.values) {
+        expect(restored.modelFor(task), 'model-${task.name}');
+      }
+    });
+
+    test('defaults are stored as nothing, damage reads as defaults', () {
+      expect(const TaskModelConfig(providerName: 'openAI').encode(), isEmpty);
+      for (final stored in ['', '{', '[]', '7']) {
+        expect(TaskModelConfig.decode(stored), const TaskModelConfig());
+      }
+    });
+
     test('defaults are all empty with local background disabled', () {
       const config = TaskModelConfig();
       expect(config.tutorModelId, isEmpty);

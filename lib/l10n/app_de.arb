@@ -2328,5 +2328,20 @@
   "dataFailureBackupInvalid": "Die Sicherungsdatei ist ungültig.",
   "dataFailureBackupFailed": "Die Sicherung konnte nicht wiederhergestellt werden.",
   "dataFailureUnknown": "Etwas ist schiefgelaufen.",
-  "restoreRecoveryIncomplete": "Eine unterbrochene Wiederherstellung konnte nicht abgeschlossen werden. Einige Daten fehlen möglicherweise – stelle bei Bedarf in den Einstellungen deine neueste Sicherung wieder her."
+  "restoreRecoveryIncomplete": "Eine unterbrochene Wiederherstellung konnte nicht abgeschlossen werden. Einige Daten fehlen möglicherweise – stelle bei Bedarf in den Einstellungen deine neueste Sicherung wieder her.",
+  "taskModels": "Modelle je Aufgabe",
+  "taskModelsHint": "Jede Aufgabe nutzt eine sinnvolle Vorgabe. Wähle hier nur dann ein Modell, wenn du für diese Arbeit ein günstigeres oder stärkeres willst.",
+  "taskModelsDefault": "Alle auf Vorgabe",
+  "taskModelsChanged": "{count, plural, =1{1 Aufgabe mit eigenem Modell} other{{count} Aufgaben mit eigenem Modell}}",
+  "taskModelDefault": "Vorgabe: {model}",
+  "taskModelReplaced": "{chosen} kann das nicht. Stattdessen läuft {used}.",
+  "taskModelReset": "Vorgabe nutzen für: {task}",
+  "taskModelTutor": "Lektionen mit dem Tutor",
+  "taskModelMentor": "Mentor und Lernplan",
+  "taskModelClassification": "Anfragen verstehen",
+  "taskModelGeneration": "Fragen und Lektionen erstellen",
+  "taskModelSummarization": "Zusammenfassungen",
+  "taskModelEvaluation": "Antworten bewerten",
+  "taskModelTranscription": "Bilder und Scans lesen",
+  "taskModelBackground": "Vorbereiten im Hintergrund"
 }

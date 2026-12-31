@@ -179,8 +179,8 @@ final availableModelsProvider = StateProvider<List<AiModel>>(
 /// Routes each [LlmTaskType] to a concrete model ID, applying capability-based
 /// fallback when a configured model lacks the required capability.
 final modelRouterProvider = Provider<ModelRouter>((ref) {
-  final config = ref.watch(taskModelConfigProvider);
   final provider = ref.watch(llmProviderProvider);
+  final config = ref.watch(taskModelConfigProvider).forProvider(provider);
   final selected = ref.watch(selectedModelProvider);
   final models = ref.watch(availableModelsProvider);
   final fallback = selected.isNotEmpty ? selected : defaultModelForProvider(provider);

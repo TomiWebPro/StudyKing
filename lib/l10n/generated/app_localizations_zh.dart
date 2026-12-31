@@ -8416,4 +8416,62 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupFromNewerSchema => '此备份由较新版本的 App 创建。请更新 StudyKing 后重试。';
+
+  @override
+  String get taskModels => '各任务的模型';
+
+  @override
+  String get taskModelsHint => '每类任务都有合适的默认模型。只有想换更便宜或更强的模型时，才需要在这里选择。';
+
+  @override
+  String get taskModelsDefault => '全部使用默认';
+
+  @override
+  String taskModelsChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 类任务单独选了模型',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String taskModelDefault(String model) {
+    return '默认：$model';
+  }
+
+  @override
+  String taskModelReplaced(String chosen, String used) {
+    return '$chosen 做不了这类任务，改用 $used。';
+  }
+
+  @override
+  String taskModelReset(String task) {
+    return '恢复默认：$task';
+  }
+
+  @override
+  String get taskModelTutor => '导师授课';
+
+  @override
+  String get taskModelMentor => '学习顾问与计划';
+
+  @override
+  String get taskModelClassification => '理解请求';
+
+  @override
+  String get taskModelGeneration => '生成题目与课程';
+
+  @override
+  String get taskModelSummarization => '总结';
+
+  @override
+  String get taskModelEvaluation => '批改答案';
+
+  @override
+  String get taskModelTranscription => '识别图片与扫描件';
+
+  @override
+  String get taskModelBackground => '后台准备';
 }

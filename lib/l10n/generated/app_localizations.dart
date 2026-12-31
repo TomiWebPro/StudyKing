@@ -14092,6 +14092,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
   String get backupFromNewerSchema;
+
+  /// Settings row and screen title: choose an AI model for single kinds of work
+  ///
+  /// In en, this message translates to:
+  /// **'Models per task'**
+  String get taskModels;
+
+  /// Explains the screen for choosing models per task
+  ///
+  /// In en, this message translates to:
+  /// **'Every task uses a sensible default. Choose a model here only if you want a cheaper or a stronger one for that kind of work.'**
+  String get taskModelsHint;
+
+  /// Settings row: no task has its own model
+  ///
+  /// In en, this message translates to:
+  /// **'All on default'**
+  String get taskModelsDefault;
+
+  /// Settings row: how many tasks have their own model
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 task with its own model} other{{count} tasks with their own model}}'**
+  String taskModelsChanged(int count);
+
+  /// The model a task uses without a choice
+  ///
+  /// In en, this message translates to:
+  /// **'Default: {model}'**
+  String taskModelDefault(String model);
+
+  /// The chosen model lacks an ability, so another is used
+  ///
+  /// In en, this message translates to:
+  /// **'{chosen} cannot do this. {used} is used instead.'**
+  String taskModelReplaced(String chosen, String used);
+
+  /// Tooltip of the reset button of one task
+  ///
+  /// In en, this message translates to:
+  /// **'Use the default for: {task}'**
+  String taskModelReset(String task);
+
+  /// AI task: tutoring
+  ///
+  /// In en, this message translates to:
+  /// **'Lessons with the tutor'**
+  String get taskModelTutor;
+
+  /// AI task: mentor and planner
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor and study plan'**
+  String get taskModelMentor;
+
+  /// AI task: classification of short texts
+  ///
+  /// In en, this message translates to:
+  /// **'Understanding requests'**
+  String get taskModelClassification;
+
+  /// AI task: content generation
+  ///
+  /// In en, this message translates to:
+  /// **'Creating questions and lessons'**
+  String get taskModelGeneration;
+
+  /// AI task: summaries
+  ///
+  /// In en, this message translates to:
+  /// **'Summaries'**
+  String get taskModelSummarization;
+
+  /// AI task: grading
+  ///
+  /// In en, this message translates to:
+  /// **'Grading answers'**
+  String get taskModelEvaluation;
+
+  /// AI task: reading images
+  ///
+  /// In en, this message translates to:
+  /// **'Reading pictures and scans'**
+  String get taskModelTranscription;
+
+  /// AI task: background preparation
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing in the background'**
+  String get taskModelBackground;
 }
 
 class _AppLocalizationsDelegate

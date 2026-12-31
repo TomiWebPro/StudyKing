@@ -8853,4 +8853,64 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get backupFromNewerSchema =>
       'This backup was made by a newer app version. Update StudyKing and try again.';
+
+  @override
+  String get taskModels => 'Models per task';
+
+  @override
+  String get taskModelsHint =>
+      'Every task uses a sensible default. Choose a model here only if you want a cheaper or a stronger one for that kind of work.';
+
+  @override
+  String get taskModelsDefault => 'All on default';
+
+  @override
+  String taskModelsChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tasks with their own model',
+      one: '1 task with its own model',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String taskModelDefault(String model) {
+    return 'Default: $model';
+  }
+
+  @override
+  String taskModelReplaced(String chosen, String used) {
+    return '$chosen cannot do this. $used is used instead.';
+  }
+
+  @override
+  String taskModelReset(String task) {
+    return 'Use the default for: $task';
+  }
+
+  @override
+  String get taskModelTutor => 'Lessons with the tutor';
+
+  @override
+  String get taskModelMentor => 'Mentor and study plan';
+
+  @override
+  String get taskModelClassification => 'Understanding requests';
+
+  @override
+  String get taskModelGeneration => 'Creating questions and lessons';
+
+  @override
+  String get taskModelSummarization => 'Summaries';
+
+  @override
+  String get taskModelEvaluation => 'Grading answers';
+
+  @override
+  String get taskModelTranscription => 'Reading pictures and scans';
+
+  @override
+  String get taskModelBackground => 'Preparing in the background';
 }
