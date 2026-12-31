@@ -25,13 +25,14 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
       hoursStudied: fields[9] as double?,
       // Absent in records written before field 10 existed.
       dayCount: fields[10] as int?,
+      deliveryPending: fields[11] as bool? ?? false,
     );
   }
 
 
   @override
   void write(BinaryWriter writer, EngagementNudgeModel obj) {
-    writer.writeByte(11);
+    writer.writeByte(12);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -54,5 +55,7 @@ class EngagementNudgeModelAdapter extends TypeAdapter<EngagementNudgeModel> {
     writer.write(obj.hoursStudied);
     writer.writeByte(10);
     writer.write(obj.dayCount);
+    writer.writeByte(11);
+    writer.write(obj.deliveryPending);
   }
 }

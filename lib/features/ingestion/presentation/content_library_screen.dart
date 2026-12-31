@@ -276,6 +276,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(l10n.deleteSourceBody),
+              if (source.generatedLessonIds.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(l10n.deleteSourceLessonsNotice),
+              ],
               if (deleteQuestions) ...[
                 const SizedBox(height: 12),
                 CheckboxListTile(
@@ -343,7 +347,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
 
       // Snapshot the generated learning materials too so Undo can restore
       // them (#1201). A failed snapshot must not block the source delete.
-      final artifactsResult = await _artifactService.snapshotForSource(source.id);
+      final artifactsResult = await _artifactService.snapshotForSource(
+        source.id,
+        lessonIds: source.generatedLessonIds,
+      );
       final artifacts = artifactsResult.isSuccess
         ? artifactsResult.data!
         : const GeneratedArtifacts();
@@ -405,7 +412,10 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       // #1201: generated flashcards/study guides/concept maps must not
       // outlive the source they were generated from.
       final artifactsDeleted =
-          await _artifactService.deleteForSource(source.id);
+          await _artifactService.deleteForSource(
+        source.id,
+        lessonIds: source.generatedLessonIds,
+      );
       if (artifactsDeleted.isFailure) {
         _logger.w('Failed to delete generated artifacts for ${source.id}',
             artifactsDeleted.error);

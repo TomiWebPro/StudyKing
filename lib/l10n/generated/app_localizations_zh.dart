@@ -2197,6 +2197,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get coverage => '覆盖率';
 
   @override
+  String get summaryReviewTopics => '复习主题';
+
+  @override
+  String get summaryNewTopics => '新主题';
+
+  @override
   String focusLabel(String areas) {
     return '重点：$areas';
   }
@@ -2574,11 +2580,6 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '$count 道题',
     );
     return '$_temp0';
-  }
-
-  @override
-  String questionsAbbreviation(int count) {
-    return '$count 题';
   }
 
   @override
@@ -3245,9 +3246,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get generateRoadmap => '生成路线图';
-
-  @override
-  String get myRoadmaps => '我的路线图';
 
   @override
   String get milestones => '里程碑';
@@ -4360,6 +4358,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get timeConflict => '与已安排的课程时间冲突';
 
   @override
+  String get lessonTimeInPast => '该时间已经过去，请选择更晚的时间。';
+
+  @override
   String get planGeneratedSuccessfully => '计划已生成';
 
   @override
@@ -4835,6 +4836,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get catchUpTitle => '你想怎么补上进度？';
 
   @override
+  String get catchUpApply => '应用';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4848,6 +4852,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get catchUpRedistribute => '分配到剩余的日子里';
 
   @override
+  String get catchUpRedistributeHint => '将落下的任务分摊到剩余的日子里，结束日期不变。';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4855,6 +4862,20 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '$days 天',
     );
     return '将计划延长 $_temp0';
+  }
+
+  @override
+  String get catchUpRegenerateHint => '从今天起生成新计划，替换当前的日程。';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '在计划末尾增加 $days 天',
+      one: '在计划末尾增加 1 天',
+    );
+    return '$_temp0来完成落下的任务。';
   }
 
   @override
@@ -5744,6 +5765,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deleteSourceTitle => '删除资料';
+
+  @override
+  String get deleteSourceLessonsNotice => '同时会删除由该资料生成的课程。';
 
   @override
   String get deleteSourceBody => '确定要删除这份资料吗？';
@@ -7725,6 +7749,10 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      '未能从该资料生成可用的问题。请重试，或选择其他生成模型。';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

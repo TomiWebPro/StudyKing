@@ -48,65 +48,91 @@ class DailyPlanCard extends StatelessWidget {
     final isPast = day.date.isBefore(today);
     final isToday = DateUtils.isSameDay(day.date, today);
     return Card(
-      margin: EdgeInsets.only(
-        bottom: ResponsiveUtils.verticalSpacing(context),
-      ),
+      margin: EdgeInsets.only(bottom: ResponsiveUtils.verticalSpacing(context)),
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                RowLeading.avatar(
-                  compact: true,
-                  backgroundColor: isCompleted
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.primaryContainer,
-                  child: isCompleted
-                      ? Icon(
-                          Icons.check,
-                          size: AppIconSize.small,
-                          color: theme.colorScheme.onPrimary,
-                        )
-                      : Text(
-                          '${day.dayNumber}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _focusLabel(l10n),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      decoration: isCompleted
-                          ? TextDecoration.lineThrough
-                          : null,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                // One row while there is room; otherwise the title keeps the
+                // full line and the badge and totals wrap under it (#4273).
+                final inline =
+                    constraints.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(380);
+                final title = Text(
+                  _focusLabel(l10n),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    decoration: isCompleted ? TextDecoration.lineThrough : null,
+                  ),
+                );
+                final meta = <Widget>[
+                  if (isToday && !isCompleted)
+                    StatusBadge(
+                      label: l10n.today,
+                      background: theme.colorScheme.primaryContainer,
+                      foreground: theme.colorScheme.onPrimaryContainer,
                     ),
-                  ),
-                ),
-                if (isToday && !isCompleted)
-                  StatusBadge(
-                    label: l10n.today,
-                    background: theme.colorScheme.primaryContainer,
-                    foreground: theme.colorScheme.onPrimaryContainer,
-                  ),
-                if (isPast && !isCompleted && !day.isRestDay)
-                  StatusBadge(
-                    label: l10n.missedLessonLabel,
-                    background: theme.colorScheme.errorContainer,
-                    foreground: theme.colorScheme.onErrorContainer,
-                  ),
-                if (day.isRestDay) StatusBadge(label: l10n.rest),
-                if (!day.isRestDay)
-                  Text(
-                    l10n.questionsAndMinutes(
-                      day.targetQuestions,
-                      day.targetMinutes,
+                  if (isPast && !isCompleted && !day.isRestDay)
+                    StatusBadge(
+                      label: l10n.missedLessonLabel,
+                      background: theme.colorScheme.errorContainer,
+                      foreground: theme.colorScheme.onErrorContainer,
                     ),
-                    style: theme.textTheme.bodySmall,
-                  ),
-              ],
+                  if (day.isRestDay) StatusBadge(label: l10n.rest),
+                  if (!day.isRestDay)
+                    Text(
+                      l10n.questionsAndMinutes(
+                        day.targetQuestions,
+                        day.targetMinutes,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                ];
+                Widget wrap() => Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: meta,
+                );
+                return Row(
+                  children: [
+                    RowLeading.avatar(
+                      compact: true,
+                      backgroundColor: isCompleted
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.primaryContainer,
+                      child: isCompleted
+                          ? Icon(
+                              Icons.check,
+                              size: AppIconSize.small,
+                              color: theme.colorScheme.onPrimary,
+                            )
+                          : Text(
+                              '${day.dayNumber}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: inline
+                          ? title
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                title,
+                                const SizedBox(height: 4),
+                                wrap(),
+                              ],
+                            ),
+                    ),
+                    if (inline) ...[const SizedBox(width: 8), wrap()],
+                  ],
+                );
+              },
             ),
             if (!day.isRestDay && day.priorityTopics.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -124,13 +150,20 @@ class DailyPlanCard extends StatelessWidget {
                       topic.topicTitle,
                       style: theme.textTheme.bodyMedium,
                     ),
-                    subtitle: Text(
-                      l10n.topicQuestionsAndMinutes(
-                        topic.estimatedQuestions,
-                        topic.estimatedMinutes,
-                      ),
-                      style: theme.textTheme.bodySmall,
-                    ),
+                    // A single topic with the day's own totals would only
+                    // repeat the header (#4269).
+                    subtitle:
+                        day.priorityTopics.length == 1 &&
+                            topic.estimatedQuestions == day.targetQuestions &&
+                            topic.estimatedMinutes == day.targetMinutes
+                        ? null
+                        : Text(
+                            l10n.topicQuestionsAndMinutes(
+                              topic.estimatedQuestions,
+                              topic.estimatedMinutes,
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
                     trailing: topic.topicId.isNotEmpty && !isPast
                         ? onScheduleLesson == null
                               ? IconButton(

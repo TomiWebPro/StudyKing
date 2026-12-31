@@ -192,8 +192,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Plan Summary'), findsOneWidget);
-      expect(find.text('50Q · Total'), findsOneWidget);
-      expect(find.text('1200 min · Total Time'), findsOneWidget);
+      expect(find.text('50'), findsOneWidget);
+      expect(find.text('1200 min'), findsOneWidget);
+      expect(find.text('Total Time'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
@@ -208,8 +209,9 @@ void main() {
 
       // The loaded plan's stats stay on screen while the next plan runs.
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(find.text('50Q · Total'), findsOneWidget);
-      expect(find.text('1200 min · Total Time'), findsOneWidget);
+      expect(find.text('50'), findsOneWidget);
+      expect(find.text('1200 min'), findsOneWidget);
+      expect(find.text('Total Time'), findsOneWidget);
 
       masteryRepo.generateCompleter!.complete(
         Result.failure('Simulated generation error'),
@@ -396,8 +398,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Plan Summary'), findsOneWidget);
-      expect(find.text('50Q · Total'), findsOneWidget);
-      expect(find.text('1200 min · Total Time'), findsOneWidget);
+      expect(find.text('50'), findsOneWidget);
+      expect(find.text('1200 min'), findsOneWidget);
+      expect(find.text('Total Time'), findsOneWidget);
       // The schedule section sits below the fold of the tall plan header.
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
       await tester.pumpAndSettle();

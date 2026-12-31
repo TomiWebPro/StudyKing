@@ -301,9 +301,13 @@ void main() {
     test('canvasIsEmpty', () => expect(l10n.canvasIsEmpty, 'Canvas is empty'));
     test('captureImage', () => expect(l10n.captureImage, 'Capture Image'));
     test('catchUp', () => expect(l10n.catchUp, 'Catch Up'));
+    test('catchUpApply', () => expect(l10n.catchUpApply, 'Apply'));
     test('catchUpDescription', () => expect(l10n.catchUpDescription(3), isNotEmpty));
     test('catchUpExtend', () => expect(l10n.catchUpExtend(3), isNotEmpty));
+    test('catchUpExtendHint', () => expect(l10n.catchUpExtendHint(3), isNotEmpty));
     test('catchUpRedistribute', () => expect(l10n.catchUpRedistribute, 'Redistribute across remaining days'));
+    test('catchUpRedistributeHint', () => expect(l10n.catchUpRedistributeHint, 'Spreads the missed work over the remaining days. Your end date stays the same.'));
+    test('catchUpRegenerateHint', () => expect(l10n.catchUpRegenerateHint, 'Builds a new plan from today and replaces your current schedule.'));
     test('catchUpTitle', () => expect(l10n.catchUpTitle, 'How would you like to catch up?'));
     test('change', () => expect(l10n.change, 'Change'));
     test('changePlanActionTitle', () => expect(l10n.changePlanActionTitle, 'Change study plan'));
@@ -512,6 +516,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Delete Session'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, 'Are you sure you want to delete this session?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, 'Are you sure you want to delete this source?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'This also removes the lessons generated from this source.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Delete Source'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Delete study plan'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Delete Subject'));
@@ -949,6 +954,7 @@ void main() {
     test('lessonStatusesLoadFailed', () => expect(l10n.lessonStatusesLoadFailed, 'Could not load lesson progress.'));
     test('lessonSystemPrompt', () => expect(l10n.lessonSystemPrompt('test_localeName'), isNotEmpty));
     test('lessonTimeEnded', () => expect(l10n.lessonTimeEnded, 'Lesson time has ended. Click \'End Lesson\' to finish.'));
+    test('lessonTimeInPast', () => expect(l10n.lessonTimeInPast, 'That time has already passed. Choose a later time.'));
     test('lessonTimeStatus', () => expect(l10n.lessonTimeStatus('test_topicId', 'test_time', 'test_completedSuffix'), isNotEmpty));
     test('lessonUnavailable', () => expect(l10n.lessonUnavailable, 'No content yet'));
     test('lessonsCount', () => expect(l10n.lessonsCount(3), isNotEmpty));
@@ -1222,7 +1228,6 @@ void main() {
     test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Move up'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Multiple Choice'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Multiple Select'));
-    test('myRoadmaps', () => expect(l10n.myRoadmaps, 'My Roadmaps'));
     test('mySubjects', () => expect(l10n.mySubjects, 'My Subjects'));
     test('myUploads', () => expect(l10n.myUploads, 'My Uploads'));
     test('nameIsRequired', () => expect(l10n.nameIsRequired, 'Name is required'));
@@ -1453,6 +1458,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Your API key is invalid or expired. Update it in Settings.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'The AI response was malformed. Try reprocessing.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'The selected model wasn\'t found. Try a different model.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No usable questions were generated from this material. Please try again, or choose a different generation model.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No readable text was found in this file. It may be a scanned or image-only document.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'You\'ve been rate-limited. Please wait a moment and try again.'));
@@ -1634,7 +1640,6 @@ void main() {
     test('questionTextRequired', () => expect(l10n.questionTextRequired, 'Question text is required'));
     test('questionTypeNotSupported', () => expect(l10n.questionTypeNotSupported, 'This question type is not yet supported in this view.'));
     test('questions', () => expect(l10n.questions, 'Questions'));
-    test('questionsAbbreviation', () => expect(l10n.questionsAbbreviation(3), isNotEmpty));
     test('questionsAndMinutes', () => expect(l10n.questionsAndMinutes(3, 3), isNotEmpty));
     test('questionsAnswered', () => expect(l10n.questionsAnswered, 'Questions Answered'));
     test('questionsAtAGlance', () => expect(l10n.questionsAtAGlance, 'Questions at a glance'));
@@ -2034,6 +2039,8 @@ void main() {
     test('summarizeUserPrompt', () => expect(l10n.summarizeUserPrompt('test_content'), isNotEmpty));
     test('summarizing', () => expect(l10n.summarizing, 'Summarizing'));
     test('summary', () => expect(l10n.summary, 'Summary'));
+    test('summaryNewTopics', () => expect(l10n.summaryNewTopics, 'New topics'));
+    test('summaryReviewTopics', () => expect(l10n.summaryReviewTopics, 'Review topics'));
     test('summarySection', () => expect(l10n.summarySection, 'Summary'));
     test('summarySystemPrompt', () => expect(l10n.summarySystemPrompt, 'You are a tutor writing lesson notes.'));
     test('summaryUserPrompt', () => expect(l10n.summaryUserPrompt('test_topicTitle', 3, 3, 3, 'test_adaptivePace'), isNotEmpty));
@@ -2617,9 +2624,13 @@ void main() {
     test('canvasIsEmpty', () => expect(l10n.canvasIsEmpty, 'El lienzo está vacío'));
     test('captureImage', () => expect(l10n.captureImage, 'Capturar imagen'));
     test('catchUp', () => expect(l10n.catchUp, 'Ponerse al día'));
+    test('catchUpApply', () => expect(l10n.catchUpApply, 'Aplicar'));
     test('catchUpDescription', () => expect(l10n.catchUpDescription(3), isNotEmpty));
     test('catchUpExtend', () => expect(l10n.catchUpExtend(3), isNotEmpty));
+    test('catchUpExtendHint', () => expect(l10n.catchUpExtendHint(3), isNotEmpty));
     test('catchUpRedistribute', () => expect(l10n.catchUpRedistribute, 'Redistribuir en los días restantes'));
+    test('catchUpRedistributeHint', () => expect(l10n.catchUpRedistributeHint, 'Reparte el trabajo pendiente entre los días restantes. La fecha final no cambia.'));
+    test('catchUpRegenerateHint', () => expect(l10n.catchUpRegenerateHint, 'Crea un plan nuevo a partir de hoy y sustituye su calendario actual.'));
     test('catchUpTitle', () => expect(l10n.catchUpTitle, '¿Cómo le gustaría ponerse al día?'));
     test('change', () => expect(l10n.change, 'Cambiar'));
     test('changePlanActionTitle', () => expect(l10n.changePlanActionTitle, 'Modificar plan de estudio'));
@@ -2828,6 +2839,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Eliminar sesión'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, '¿Está seguro de que desea eliminar esta sesión?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, '¿Está seguro de que desea eliminar esta fuente?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'También se eliminarán las lecciones generadas a partir de esta fuente.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Eliminar fuente'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Eliminar plan de estudio'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Eliminar materia'));
@@ -3265,6 +3277,7 @@ void main() {
     test('lessonStatusesLoadFailed', () => expect(l10n.lessonStatusesLoadFailed, 'No se pudo cargar el progreso de las lecciones.'));
     test('lessonSystemPrompt', () => expect(l10n.lessonSystemPrompt('test_localeName'), isNotEmpty));
     test('lessonTimeEnded', () => expect(l10n.lessonTimeEnded, 'El tiempo de lección terminó. Toque \'Finalizar Lección\' para terminar.'));
+    test('lessonTimeInPast', () => expect(l10n.lessonTimeInPast, 'Esa hora ya ha pasado. Elija una hora posterior.'));
     test('lessonTimeStatus', () => expect(l10n.lessonTimeStatus('test_topicId', 'test_time', 'test_completedSuffix'), isNotEmpty));
     test('lessonUnavailable', () => expect(l10n.lessonUnavailable, 'Sin contenido aún'));
     test('lessonsCount', () => expect(l10n.lessonsCount(3), isNotEmpty));
@@ -3538,7 +3551,6 @@ void main() {
     test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Mover hacia arriba'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Opción múltiple'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Selección múltiple'));
-    test('myRoadmaps', () => expect(l10n.myRoadmaps, 'Mis rutas de aprendizaje'));
     test('mySubjects', () => expect(l10n.mySubjects, 'Mis materias'));
     test('myUploads', () => expect(l10n.myUploads, 'Mis cargas'));
     test('nameIsRequired', () => expect(l10n.nameIsRequired, 'El nombre es obligatorio'));
@@ -3769,6 +3781,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Su clave de API no es válida o expiró. Actualícela en Ajustes.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'La respuesta de la IA tenía un formato incorrecto. Intente reprocesarla.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'No se encontró el modelo seleccionado. Pruebe con otro modelo.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'Ha superado el límite de solicitudes. Espere un momento e inténtelo de nuevo.'));
@@ -3950,7 +3963,6 @@ void main() {
     test('questionTextRequired', () => expect(l10n.questionTextRequired, 'El texto de la pregunta es obligatorio'));
     test('questionTypeNotSupported', () => expect(l10n.questionTypeNotSupported, 'Este tipo de pregunta aún no es compatible en esta vista.'));
     test('questions', () => expect(l10n.questions, 'Preguntas'));
-    test('questionsAbbreviation', () => expect(l10n.questionsAbbreviation(3), isNotEmpty));
     test('questionsAndMinutes', () => expect(l10n.questionsAndMinutes(3, 3), isNotEmpty));
     test('questionsAnswered', () => expect(l10n.questionsAnswered, 'Preguntas respondidas'));
     test('questionsAtAGlance', () => expect(l10n.questionsAtAGlance, 'Preguntas de un vistazo'));
@@ -4350,6 +4362,8 @@ void main() {
     test('summarizeUserPrompt', () => expect(l10n.summarizeUserPrompt('test_content'), isNotEmpty));
     test('summarizing', () => expect(l10n.summarizing, 'Resumiendo'));
     test('summary', () => expect(l10n.summary, 'Resumen'));
+    test('summaryNewTopics', () => expect(l10n.summaryNewTopics, 'Temas nuevos'));
+    test('summaryReviewTopics', () => expect(l10n.summaryReviewTopics, 'Temas de repaso'));
     test('summarySection', () => expect(l10n.summarySection, 'Resumen'));
     test('summarySystemPrompt', () => expect(l10n.summarySystemPrompt, 'Usted es un tutor escribiendo notas de lección.'));
     test('summaryUserPrompt', () => expect(l10n.summaryUserPrompt('test_topicTitle', 3, 3, 3, 'test_adaptivePace'), isNotEmpty));

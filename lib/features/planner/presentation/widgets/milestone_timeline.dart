@@ -209,7 +209,7 @@ class MilestoneTimeline extends StatelessWidget {
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        '${PlanText.resolve(ms.title, l10n)}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
+                        '${l10n.milestoneShort(ms.order)} · ${PlanText.resolve(ms.title, l10n)}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
                         style: Theme.of(context)
                             .textTheme
                             .labelSmall

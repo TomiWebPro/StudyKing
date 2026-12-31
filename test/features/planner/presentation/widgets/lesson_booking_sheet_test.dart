@@ -45,6 +45,109 @@ Future<void> _showSheet(WidgetTester tester, LessonBookingSheet sheet,
 
 void main() {
   group('LessonBookingSheet', () {
+    testWidgets('a preferred hour already past today books tomorrow', (
+      tester,
+    ) async {
+      DateTime? booked;
+      await _showSheet(
+        tester,
+        LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          clock: _FakeClock(DateTime(2026, 10, 12, 16)),
+          availabilityRepository: _FakeAvailabilityRepository(
+            availability: StudentAvailabilityModel(
+              studentId: '',
+              preferredStartHour: 8,
+              preferredEndHour: 20,
+            ),
+          ),
+          onSchedule: (time, _) async {
+            booked = time;
+            return true;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+      await tester.pumpAndSettle();
+
+      expect(booked, DateTime(2026, 10, 13, 8));
+    });
+
+    testWidgets('a time in the past is never booked', (tester) async {
+      var calls = 0;
+      await _showSheet(
+        tester,
+        LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          clock: _FakeClock(DateTime(2026, 10, 12, 16)),
+          initialDate: DateTime(2026, 10, 12, 8),
+          onSchedule: (_, __) async {
+            calls++;
+            return true;
+          },
+        ),
+      );
+      await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+      await tester.pumpAndSettle();
+
+      expect(calls, 0);
+      expect(
+        find.text('That time has already passed. Choose a later time.'),
+        findsOneWidget,
+      );
+    });
+
+    for (final size in const [Size(375, 667), Size(800, 375)]) {
+      testWidgets('2x text with a keyboard inset scrolls to Schedule ($size)', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.viewInsets = FakeViewPadding(
+          bottom: size.height > 500 ? 300 : 0,
+        );
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => const LessonBookingSheet(
+                      topicId: 'topic-1',
+                      topicTitle: 'Algebra Basics',
+                      subjectId: 'subj-1',
+                      onSchedule: _fakeSchedule,
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final button = find.widgetWithIcon(FilledButton, Icons.check);
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(button.hitTestable(), findsOneWidget);
+      });
+    }
+
     testWidgets('renders title and topic title', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
         topicId: 'topic-1',
@@ -678,6 +781,7 @@ void main() {
             topicTitle: 'Algebra Basics',
             subjectId: 'subj-1',
             initialDate: DateTime(2026, 1, 10, 10, 0),
+            clock: _FakeClock(DateTime(2026, 1, 9)),
             excludeSessionId: 'session-1',
             onSchedule: _fakeSchedule,
           ),
@@ -724,6 +828,7 @@ void main() {
                         topicTitle: 'Algebra Basics',
                         subjectId: 'subj-1',
                         initialDate: DateTime(2026, 1, 10, 10, 0),
+                        clock: _FakeClock(DateTime(2026, 1, 9)),
                         excludeSessionId: 'session-1',
                         onSchedule: _fakeSchedule,
                       ),
@@ -788,6 +893,7 @@ void main() {
                         topicTitle: 'Algebra Basics',
                         subjectId: 'subj-1',
                         initialDate: DateTime(2026, 1, 10, 10, 0),
+                        clock: _FakeClock(DateTime(2026, 1, 9)),
                         onSchedule: _fakeSchedule,
                       ),
                     ),
@@ -860,6 +966,7 @@ void main() {
                           ),
                         ),
                         initialDate: DateTime(2026, 1, 10, 15, 0),
+                        clock: _FakeClock(DateTime(2026, 1, 9)),
                         initialDuration: 45,
                         excludeSessionId: 'session-1',
                         onSchedule: (time, duration) async {
