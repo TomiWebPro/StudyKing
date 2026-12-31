@@ -2934,8 +2934,10 @@ class PlannerService {
   }
 
   /// Sets the plan's daily question target to [newTargetQuestionsPerDay]
-  /// and persists it (#1864). Mirrors [adjustPace]'s load/copyWith/save
-  /// path for minutes, but touches only the question target so a
+  /// and persists it (#1864), in the header and in every study day (#4109):
+  /// adherence and the plan totals read the days, so a header alone would
+  /// leave the student measured against the old number. Mirrors [adjustPace]'s
+  /// load/copyWith/save path for minutes, but touches only questions so a
   /// questions-only change (or the exact question half of a combined
   /// change, applied after [adjustPace] has rescaled proportionally) is
   /// actually written instead of merely reported.
@@ -2961,8 +2963,19 @@ class PlannerService {
         return Result.failure('No plan found for student $studentId');
       }
 
+      final updatedDays = [
+        for (final day in plan.dailyPlans)
+          day.isRestDay
+              ? day
+              : day.copyWith(targetQuestions: newTargetQuestionsPerDay),
+      ];
       final updatedPlan = plan.copyWith(
         targetQuestionsPerDay: newTargetQuestionsPerDay,
+        dailyPlans: updatedDays,
+        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+          plan.summary,
+          updatedDays,
+        ),
       );
       final saveResult = await planRepo.savePlan(updatedPlan);
       if (saveResult.isFailure) {
@@ -3271,6 +3284,12 @@ class PlannerService {
       }
 
       final target = date.dateOnly;
+      if (target.isBefore(_clock.now().dateOnly)) {
+        // What happened on an elapsed day is history (#2290): clearing its
+        // targets would count a missed day as completed.
+        _logger.w('markRestDay refused elapsed day $target');
+        return Result.failure('A rest day cannot be set for a past date');
+      }
       final matches = plan.dailyPlans.where((d) => d.date.dateOnly == target);
       if (matches.isEmpty) {
         // No daily plan exists for that calendar day (plan ended or date out
