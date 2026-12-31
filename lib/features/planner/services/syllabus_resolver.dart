@@ -52,6 +52,13 @@ class SyllabusResolver {
         return Result.failure(topicInit.error, errorKind: topicInit.errorKind);
       }
       final topicsResult = await _topicRepository.getBySubject(subjectId);
+      if (topicsResult.isFailure) {
+        _logger.w('Failed to read subject topics', topicsResult.error);
+        return Result.failure(
+          l10n?.failedToResolveSyllabus(topicsResult.error ?? 'unknown') ??
+              'Failed to resolve syllabus: ${topicsResult.error}',
+        );
+      }
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
         return Result.failure(
@@ -77,10 +84,15 @@ class SyllabusResolver {
       Map<String, MasteryState> masteryMap = {};
       if (studentId != null) {
         final masteryResult = await _masteryRepository.getAllMasteryStates(studentId);
-        if (masteryResult.isSuccess) {
-          for (final state in masteryResult.data!) {
-            masteryMap[state.topicId] = state;
-          }
+        if (masteryResult.isFailure) {
+          _logger.w('Failed to read mastery states', masteryResult.error);
+          return Result.failure(
+            l10n?.failedToResolveSyllabus(masteryResult.error ?? 'unknown') ??
+                'Failed to resolve syllabus: ${masteryResult.error}',
+          );
+        }
+        for (final state in masteryResult.data!) {
+          masteryMap[state.topicId] = state;
         }
       }
 
@@ -148,6 +160,14 @@ class SyllabusResolver {
         );
       }
       final allQuestionsResult = await _questionRepository.getAll();
+      if (allQuestionsResult.isFailure) {
+        _logger.w('Failed to read questions', allQuestionsResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopic(
+                  allQuestionsResult.error ?? 'unknown') ??
+              'Failed to get questions for topic: ${allQuestionsResult.error}',
+        );
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final questions = allQuestions
           .where((q) => q.topicId == topicId)
@@ -175,6 +195,14 @@ class SyllabusResolver {
         );
       }
       final allQuestionsResult = await _questionRepository.getAll();
+      if (allQuestionsResult.isFailure) {
+        _logger.w('Failed to read questions', allQuestionsResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopics(
+                  allQuestionsResult.error ?? 'unknown') ??
+              'Failed to get questions for topics: ${allQuestionsResult.error}',
+        );
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final result = <String, List<Question>>{};
       for (final topicId in topicIds) {

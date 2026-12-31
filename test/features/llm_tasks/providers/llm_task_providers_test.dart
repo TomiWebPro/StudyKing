@@ -480,11 +480,17 @@ void main() {
       expect(filter.status, LlmTaskStatus.done);
     });
 
-    test('uses identity equality (non-const different instances are not equal)', () {
+    test('equal filters share one family entry (#1766)', () {
       final a = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
       final b = LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.done);
-      expect(a == b, isFalse);
       expect(identical(a, b), isFalse);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      expect(filteredTasksProvider(a), filteredTasksProvider(b));
+      expect(
+        a,
+        isNot(LlmTaskFilter(feature: 'chat', status: LlmTaskStatus.failed)),
+      );
     });
 
     test('can be used as a family provider argument', () {

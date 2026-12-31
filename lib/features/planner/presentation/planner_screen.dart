@@ -1,10 +1,12 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
-import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
@@ -22,6 +24,8 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'widgets/study_plan_tab.dart';
 import 'widgets/calendar_view_widget.dart';
 import 'widgets/roadmaps_tab.dart';
+import 'widgets/planner_commands.dart';
+import 'widgets/overflow_cue_tab_bar.dart';
 import '../../../l10n/generated/app_localizations.dart';
 
 /// Calendar-day difference `a - b` in whole days. Both arguments are
@@ -280,6 +284,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   });
                   return;
                 }
+                if (days != null && (days < 1 || days > 365)) {
+                  setDialogState(() {
+                    daysError = l10n.roadmapDaysRange;
+                  });
+                  return;
+                }
                 Navigator.pop(ctx, {
                   'goal': goal,
                   'days': daysStr.isNotEmpty ? daysStr : '30',
@@ -352,12 +362,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   // brand-new plan, redistribute rewrites upcoming days), so they must
   // ask first and do nothing on cancel — mirroring _confirmDeleteRoadmap.
   Future<void> _confirmRegeneratePlan(AppLocalizations l10n) async {
-    final confirmed = await showConfirmationDialog(
+    final confirmed = await confirmPlannerCommand(
       context,
-      title: l10n.regeneratePlan,
-      message: l10n.regeneratePlanConfirm,
-      confirmLabel: l10n.regeneratePlan,
-      destructive: true,
+      PlannerCommand.regenerate,
     );
     if (confirmed && mounted) {
       await ref.read(plannerProvider.notifier).regenerateFromAdherence(l10n);
@@ -383,12 +390,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       );
       return;
     }
-    final confirmed = await showConfirmationDialog(
+    final confirmed = await confirmPlannerCommand(
       context,
-      title: l10n.redistribute,
-      message: l10n.redistributeConfirm,
-      confirmLabel: l10n.redistribute,
-      destructive: false,
+      PlannerCommand.redistribute,
     );
     if (confirmed && mounted) {
       await ref
@@ -407,16 +411,33 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     final hasPlanSwitcher =
         (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
             .isNotEmpty;
-    final titleLines = isXs && !hasPlanSwitcher ? 1 : 2;
+    // Beside a large title on a phone the switcher leaves the title no room,
+    // so it takes its own row under it (#4266).
+    final switcherBelow =
+        hasPlanSwitcher &&
+        ResponsiveUtils.breakpointOf(context).isMobile &&
+        MediaQuery.textScalerOf(context).scale(16) > 20 &&
+        N77Style.maybeOf(context) == null &&
+        R99Style.maybeOf(context) == null;
+    final switcherInBar = hasPlanSwitcher && !switcherBelow;
+    final titleLines = isXs && !switcherInBar ? 1 : 2;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
         final l = AppLocalizations.of(context)!;
         showAppSnackBar(
           context,
-          next.error!.contains('{') || next.error!.contains('Exception')
-              ? l.somethingWentWrong
-              : next.error!,
+          switch (next.error!) {
+            'failedToLoadPlan' ||
+            'failedToLoadRoadmaps' ||
+            'failedToLoadPendingActions' ||
+            'failedToCheckAdherence' => l.plannerLoadFailed,
+            'failedToSwitchPlan' => l.planSwitchFailed,
+            final message
+                when message.contains('{') || message.contains('Exception') =>
+              l.somethingWentWrong,
+            final message => message,
+          },
           kind: AppSnackBarKind.error,
         );
         ref.read(plannerProvider.notifier).clearMessages();
@@ -461,6 +482,52 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       labelPadding: filledLabelPadding,
     );
 
+    final tabBar = TabBar(
+      textScaler: textScaler,
+      labelStyle: Theme.of(context).textTheme.labelLarge,
+      padding: tabBarPadding,
+      isScrollable: !tabLabelsFit,
+      tabAlignment: tabLabelsFit ? TabAlignment.fill : TabAlignment.start,
+      labelPadding: EdgeInsets.symmetric(
+        horizontal: tabLabelsFit ? filledLabelPadding : scrollableLabelPadding,
+      ),
+      controller: _tabController,
+      tabs: [for (final label in tabLabels) Tab(text: label)],
+    );
+    PreferredSizeWidget bottom = tabBar;
+    if (N77Style.maybeOf(context) == null &&
+        R99Style.maybeOf(context) == null) {
+      bottom = OverflowCueTabBar(
+        tabBar: tabBar,
+        background:
+            Theme.of(context).appBarTheme.backgroundColor ??
+            Theme.of(context).colorScheme.surface,
+      );
+    }
+    if (switcherBelow) {
+      final height = math.max(
+        kMinInteractiveDimension,
+        textScaler.scale(Theme.of(context).textTheme.labelLarge!.fontSize!) *
+                1.5 +
+            16,
+      );
+      bottom = PreferredSize(
+        preferredSize: Size.fromHeight(height + bottom.preferredSize.height),
+        child: Column(
+          children: [
+            SizedBox(
+              height: height,
+              child: Padding(
+                padding: tabBarPadding,
+                child: _PlanRow(),
+              ),
+            ),
+            bottom,
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: ScreenAppBar(
         // At XS the title is the short form, so one line is enough at large
@@ -477,7 +544,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
               ? null
               : _PlanSwitcher.nameOf(ref, l10n),
         ),
-        actions: [_PlanSwitcher()],
+        actions: [if (!switcherBelow) _PlanSwitcher()],
         commands: [
           if (state.plan != null) ...[
             AppBarAction(
@@ -498,20 +565,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             ),
           ],
         ],
-        bottom: TabBar(
-          textScaler: textScaler,
-          labelStyle: Theme.of(context).textTheme.labelLarge,
-          padding: tabBarPadding,
-          isScrollable: !tabLabelsFit,
-          tabAlignment: tabLabelsFit ? TabAlignment.fill : TabAlignment.start,
-          labelPadding: EdgeInsets.symmetric(
-            horizontal: tabLabelsFit
-                ? filledLabelPadding
-                : scrollableLabelPadding,
-          ),
-          controller: _tabController,
-          tabs: [for (final label in tabLabels) Tab(text: label)],
-        ),
+        bottom: bottom,
       ),
       body: TabBarView(
         controller: _tabController,
@@ -548,6 +602,55 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             onDelete: (roadmap) => _confirmDeleteRoadmap(roadmap, l10n),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The plan switcher as a full-width row naming the current plan.
+class _PlanRow extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final plans = ref.watch(plansProvider).value;
+    if (plans == null || plans.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: PopupMenuButton<String>(
+        tooltip: l10n.switchStudyPlan,
+        initialValue: ref.watch(activePlanIdProvider) ?? plans.first.planId,
+        onSelected: (planId) =>
+            ref.read(plannerProvider.notifier).switchActivePlan(planId),
+        itemBuilder: (_) => [
+          for (final plan in plans)
+            PopupMenuItem(
+              value: plan.planId,
+              child: Text(
+                _PlanSwitcher._planLabel(plan, l10n),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  _PlanSwitcher.nameOf(ref, l10n)!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.swap_horiz),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -913,6 +913,30 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('counts a failed consolidation as a failed chunk (#1110)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ScriptedLlmService([
+          Result.success('summary one'),
+          Result.success('summary two'),
+          Result.failure('consolidation down'),
+        ]),
+        localeName: 'en',
+        maxRetryAttempts: 1,
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.generateConsolidatedSummary(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'one'),
+          SourceChunk(chunkIndex: 1, text: 'two'),
+        ],
+        modelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(processor.failedChunkCount, 1);
+    });
+
     test('retries a transient failure of the consolidation call (#2482)',
         () async {
       // Two chunk summaries succeed; the consolidation call fails once

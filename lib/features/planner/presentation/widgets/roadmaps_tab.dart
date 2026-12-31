@@ -53,19 +53,6 @@ class RoadmapsTab extends ConsumerWidget {
                 ),
               ),
             ),
-          if (state.roadmaps.isNotEmpty)
-            Padding(
-              padding: padding.copyWith(top: 4, bottom: 4),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  l10n.myRoadmaps,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: AppWeight.title,
-                  ),
-                ),
-              ),
-            ),
           if (state.isLoadingRoadmaps)
             const Expanded(child: LoadingScreen())
           else if (state.roadmaps.isEmpty)
@@ -92,13 +79,13 @@ class RoadmapsTab extends ConsumerWidget {
                   if (activeRoadmaps.isNotEmpty) {
                     if (index == 0) {
                       return Padding(
-                        padding: const EdgeInsets.only(top: 4, bottom: 4),
+                        padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
                           '${l10n.activeRoadmaps} (${activeRoadmaps.length})',
                           style: Theme.of(context).textTheme.titleSmall
                               ?.copyWith(
                                 fontWeight: AppWeight.title,
-                                color: Theme.of(context).colorScheme.primary,
+                                color: Theme.of(context).colorScheme.onSurface,
                               ),
                         ),
                       );
@@ -108,12 +95,12 @@ class RoadmapsTab extends ConsumerWidget {
                   if (completedRoadmapsList.isNotEmpty &&
                       index == activeRoadmaps.length + offset) {
                     return Padding(
-                      padding: const EdgeInsets.only(top: 12, bottom: 4),
+                      padding: const EdgeInsets.only(top: 16, bottom: 8),
                       child: Text(
                         '${l10n.completedRoadmaps} (${completedRoadmapsList.length})',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           fontWeight: AppWeight.title,
-                          color: Theme.of(context).colorScheme.tertiary,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     );

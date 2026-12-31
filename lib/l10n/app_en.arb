@@ -552,6 +552,8 @@
   },
   "dashboardLoadFailed": "Could not load the dashboard.",
   "@dashboardLoadFailed": {"description": "Localized load error for dashboardLoadFailed"},
+  "planSwitchFailed": "Could not switch the study plan.",
+  "@planSwitchFailed": {"description": "Shown when switching the active study plan fails"},
   "plannerLoadFailed": "Could not load the planner.",
   "@plannerLoadFailed": {"description": "Localized load error for plannerLoadFailed"},
   "practiceLoadFailed": "Could not load practice.",
@@ -2825,6 +2827,10 @@
   "@coverage": {
     "description": "Label for coverage percentage"
   },
+  "summaryReviewTopics": "Review topics",
+  "@summaryReviewTopics": {"description":"Plan summary metric label"},
+  "summaryNewTopics": "New topics",
+  "@summaryNewTopics": {"description":"Plan summary metric label"},
   "focusLabel": "Focus: {areas}",
   "@focusLabel": {
     "description": "Label showing focus areas",
@@ -3357,15 +3363,6 @@
   "questionsCountMetric": "{count, plural, =1{1 question} other{{count} questions}}",
   "@questionsCountMetric": {
     "description": "Metric label for question count",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "questionsAbbreviation": "{count}Q",
-  "@questionsAbbreviation": {
-    "description": "Abbreviated question count (e.g., 5Q)",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4238,10 +4235,6 @@
   "generateRoadmap": "Generate Roadmap",
   "@generateRoadmap": {
     "description": "Button to generate a roadmap"
-  },
-  "myRoadmaps": "My Roadmaps",
-  "@myRoadmaps": {
-    "description": "Title for list of roadmaps"
   },
   "milestones": "Milestones",
   "@milestones": {
@@ -5622,6 +5615,8 @@
   "@timeConflict": {
     "description": "Error message when a lesson time conflicts with an existing scheduled lesson"
   },
+  "lessonTimeInPast": "That time has already passed. Choose a later time.",
+  "@lessonTimeInPast": {"description":"Booking a lesson in the past is refused"},
   "planGeneratedSuccessfully": "Plan generated successfully",
   "@planGeneratedSuccessfully": {
     "description": "Success message when plan is generated"
@@ -5667,6 +5662,8 @@
   "@milestoneUpdated": {
     "description": "Success message when milestone is toggled"
   },
+  "roadmapDaysRange": "Enter a number of days from 1 to 365.",
+  "@roadmapDaysRange": {"description": "Error for a roadmap length outside the allowed range"},
   "enterValidNumber": "Enter a valid number",
   "@enterValidNumber": {
     "description": "Validation error for numeric input"
@@ -6263,6 +6260,8 @@
   "@catchUpTitle": {
     "description": "Title for catch-up bottom sheet"
   },
+  "catchUpApply": "Apply",
+  "@catchUpApply": {"description":"Commits the selected catch-up strategy"},
   "catchUpDescription": "You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:",
   "@catchUpDescription": {
     "description": "Description for catch-up bottom sheet",
@@ -6274,6 +6273,8 @@
   "@catchUpRedistribute": {
     "description": "Redistribute workload option in catch-up sheet"
   },
+  "catchUpRedistributeHint": "Spreads the missed work over the remaining days. Your end date stays the same.",
+  "@catchUpRedistributeHint": {"description":"Effect of redistributing missed work"},
   "catchUpExtend": "Extend plan by {days, plural, =1{1 day} other{{days} days}}",
   "@catchUpExtend": {
     "description": "Extend plan option in catch-up sheet",
@@ -6281,6 +6282,10 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpRegenerateHint": "Builds a new plan from today and replaces your current schedule.",
+  "@catchUpRegenerateHint": {"description":"Effect of regenerating the plan"},
+  "catchUpExtendHint": "{days, plural, =1{Adds 1 day} other{Adds {days} days}} to the end of your plan for the missed work.",
+  "@catchUpExtendHint": {"description":"Effect of extending the plan","placeholders":{"days":{"type":"int"}}},
   "planExtended": "Study plan extended by {days, plural, =1{1 day} other{{days} days}}",
   "@planExtended": {
     "description": "Success message after extending plan",
@@ -6997,6 +7002,10 @@
       }
     }
   },
+  "backupExportTooLarge": "Backup not created: your data is larger than the app can restore. Your previous backup was kept.",
+  "@backupExportTooLarge": {
+    "description": "Export refused because restore would reject the file as too large"
+  },
   "backupPartialWarning": "These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?",
   "@backupPartialWarning": {
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
@@ -7477,6 +7486,10 @@
   "deleteSourceTitle": "Delete Source",
   "@deleteSourceTitle": {
     "description": "Title for delete source confirmation dialog"
+  },
+  "deleteSourceLessonsNotice": "This also removes the lessons generated from this source.",
+  "@deleteSourceLessonsNotice": {
+    "description": "Shown in the delete source dialog when lessons were generated from it"
   },
   "deleteSourceBody": "Are you sure you want to delete this source?",
   "@deleteSourceBody": {
@@ -8460,7 +8473,7 @@
   "@includeSensitiveData": {
     "description": "Explicit opt-in action to keep credentials in the backup export"
   },
-  "sensitiveDataWillBeExcluded": "Sensitive data will be excluded. You will need to re-enter your API key after restore.",
+  "sensitiveDataWillBeExcluded": "Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
   },
@@ -8598,6 +8611,10 @@
     "placeholders": {
       "error": { "type": "String" }
     }
+  },
+  "scheduleTimeInPast": "Pick a time in the future.",
+  "@scheduleTimeInPast": {
+    "description": "Shown when the chosen lesson time has already passed"
   },
   "scheduleTimeLabel": "Time: {time}",
   "@scheduleTimeLabel": {
@@ -10096,6 +10113,10 @@
   "pipelineErrorTopicSuggestionFailed": "No topics exist for this subject and none could be proposed from the content; questions may be unlinked.",
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
+  "pipelineErrorNoQuestionsGenerated": "No usable questions were generated from this material. Please try again, or choose a different generation model.",
+  "@pipelineErrorNoQuestionsGenerated": {
+    "description": "Error when question generation produced no usable question"
   },
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generated question was saved without a topic} other{{count} generated questions were saved without a topic}}; they will not update topic mastery.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {

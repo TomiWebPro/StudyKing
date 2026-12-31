@@ -410,7 +410,10 @@ class DataBackupService {
         backupRecordTypeKey: masteryMetricRecordType,
       };
     } else if (value is Map) {
-      record = Map<String, dynamic>.from(value);
+      record = {
+        for (final entry in Map<String, dynamic>.from(value).entries)
+          _escapeField(entry.key): entry.value,
+      };
     } else if (value is LearningPreference) {
       record = value.toMap();
     } else if (value is DateTime) {
@@ -433,6 +436,24 @@ class DataBackupService {
     return {...record, '_backupKey': key};
   }
 
+  /// Prefix of a stored map's own field whose name collides with the record
+  /// envelope (`_backupKey`, `_backupValue`, ...), so restore neither drops it
+  /// nor mistakes the map for a wrapped scalar (#2579).
+  static const _escapePrefix = '_skEscaped:';
+
+  static String _escapeField(String field) =>
+      field.startsWith('_backup') || field.startsWith(_escapePrefix)
+      ? '$_escapePrefix$field'
+      : field;
+
+  static Map<String, dynamic> _unescapeFields(Map<String, dynamic> record) => {
+    for (final entry in record.entries)
+      entry.key.startsWith(_escapePrefix)
+              ? entry.key.substring(_escapePrefix.length)
+              : entry.key:
+          entry.value,
+  };
+
   /// Box data for an automatic backup.
   ///
   /// The settings box is included: since API keys moved to secure storage it
@@ -444,6 +465,8 @@ class DataBackupService {
   /// plaintext files and the profile box carries the student's name, student
   /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
+    // Not excludeSensitive: the automatic backup is the disaster copy, so it
+    // keeps chat history and mentor memory; only profile and credentials go.
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
@@ -583,6 +606,9 @@ class DataBackupService {
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
+        // Whether the record kept at a key was moved there from the backup
+        // owner's id.
+        final reassignedByKey = <dynamic, bool>{};
         var boxSkipped = 0;
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
@@ -622,12 +648,15 @@ class DataBackupService {
             _ =>
               storedKey ?? _legacyRestoreKey(entry.key, record) ?? record['id'],
           };
+          var reassigned = _reassignedRecords[source] ?? false;
           if (studentIdRemap != null) {
+            final original = key;
             key = _reconciledRestoreKey(
               boxName: entry.key,
               storedKey: key,
               remap: studentIdRemap,
             );
+            reassigned = reassigned || key != original;
           }
           if (key is! String && key is! int) {
             // Old backups did not retain the storage key for these records
@@ -667,7 +696,15 @@ class DataBackupService {
             boxSkipped++;
             continue;
           }
-          if (records.containsKey(key)) {
+          if (records.containsKey(key) &&
+              (reassignedByKey[key] ?? reassigned) != reassigned) {
+            // The owner's record and the signed-in student's own record now
+            // share a key (#4224): merge keeps the student's own, overwrite
+            // takes the reassigned one. Either way one record is skipped, and
+            // nothing is unrestorable, so the box is not preserved.
+            skippedRecords++;
+            if (merge != reassignedByKey[key]) continue;
+          } else if (records.containsKey(key)) {
             // An old backup's second unidentifiable settings record is
             // counted as skipped rather than failing everything (#563).
             if (storedKey == null && entry.key == HiveBoxNames.settings) {
@@ -699,13 +736,14 @@ class DataBackupService {
             // Bookkeeping aggregates are stored as plain maps beside the
             // box's records: keep them verbatim so a restore neither aborts
             // on them (replace) nor loses them (merge).
-            final value = Map<String, dynamic>.from(record);
+            final value = _unescapeFields(record);
             if (!target.accepts(key, value)) {
               return Result.failure(
                 'Invalid backup record in ${entry.key} ($key)',
               );
             }
             records[key] = value;
+            reassignedByKey[key] = reassigned;
             continue;
           }
           Object? value;
@@ -716,7 +754,7 @@ class DataBackupService {
                     boxName: entry.key,
                     studentIdRemap: studentIdRemap,
                   )
-                : deserialize(entry.key, record);
+                : deserialize(entry.key, _unescapeFields(record));
           } catch (e, stackTrace) {
             if (merge) {
               _logger.w(
@@ -750,6 +788,7 @@ class DataBackupService {
             );
           }
           records[key] = value;
+          reassignedByKey[key] = reassigned;
         }
         if (boxSkipped > 0) skippedBoxes.add(entry.key);
         if (records.isEmpty && boxSkipped > 0) {
@@ -913,6 +952,10 @@ class DataBackupService {
     return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
   }
 
+  /// Records [reassignOwner] moved to another student, so [applyRestore] can
+  /// tell them from that student's own records.
+  static final _reassignedRecords = Expando<bool>();
+
   /// Moves the owner's records, and unowned ones, to [currentId]. Records of
   /// other students keep their id: rewriting them too collapses two profiles
   /// onto the same storage keys (#4024).
@@ -925,6 +968,7 @@ class DataBackupService {
       final id = record['studentId'];
       if (id is String && (id == ownerId || id.isEmpty)) {
         record['studentId'] = currentId;
+        if (id != currentId) _reassignedRecords[record] = true;
       }
     }
   }
@@ -1363,6 +1407,14 @@ class DataBackupService {
     // does not decide who owns the backup (#4024).
     final owner = backupOwnerId(data);
     if (owner != null && owner.isNotEmpty) return owner;
+    final embedded = backupOwnerId({
+      'embedded': [
+        for (final boxName in _jsonStudentIdBoxes)
+          for (final record in data[boxName] ?? const [])
+            ?_embeddedRecord(record),
+      ],
+    });
+    if (embedded != null && embedded.isNotEmpty) return embedded;
     for (final entry in data.entries) {
       for (final record in entry.value) {
         final storedKey = record['_backupKey'];
@@ -1379,6 +1431,22 @@ class DataBackupService {
       }
     }
     return null;
+  }
+
+  /// The JSON object a focus or legacy session record wraps, or null.
+  static Map<String, dynamic>? _embeddedRecord(Map<String, dynamic> record) {
+    final value = record['_backupValue'];
+    if (value is! String) return null;
+    try {
+      final decoded = jsonDecode(value);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException catch (e) {
+      _logger.w(
+        'Could not read the student id of a backup value '
+        '(${_safeErrorSummary(e)})',
+      );
+      return null;
+    }
   }
 
   /// Extracts the student id embedded in an agent-memory storage key
@@ -2061,7 +2129,7 @@ class DataBackupService {
       return Result.failure('Invalid backup filename');
     }
     try {
-      final backup = {
+      final backup = <String, dynamic>{
         'version': encrypted ? 3 : (compress ? 2 : 1),
         // Schema version of the data, so restore can refuse a backup from a
         // newer app and re-run migrations for an older one (#2610).
@@ -2070,7 +2138,6 @@ class DataBackupService {
         'boxes': boxData,
       };
 
-      final json = const JsonEncoder.withIndent('  ').convert(backup);
       final dir = switch (outputDir) {
         BackupDirectory.persistent => await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
@@ -2089,17 +2156,22 @@ class DataBackupService {
         final stagingDir = await dir.createTemp('.studyking-backup-');
         final stagingFile = File(path.join(stagingDir.path, 'backup'));
         try {
-          if (compress) {
-            var data = Uint8List.fromList(
-              GZipEncoder().encode(utf8.encode(json))!,
-            );
-            if (encrypted) {
-              data = await compute(_encryptData, (data, password));
-            }
-            await stagingFile.writeAsBytes(data, flush: true);
-          } else {
-            await stagingFile.writeAsString(json, flush: true);
+          // Encoding, compression and encryption all run off the UI isolate
+          // (#1079).
+          final (json, payload) = await compute(_encodeBackup, (
+            backup,
+            compress,
+            password,
+            maxCompressedBackupBytes,
+            maxDecompressedBackupBytes,
+          ));
+          if (payload == null) {
+            // Checked before rotation: never replace a restorable backup with
+            // one this service would refuse to restore (#4064).
+            _logger.w('Backup exceeds the restore size limit; not written');
+            return Result.failure(backupTooLarge);
           }
+          await stagingFile.writeAsBytes(payload, flush: true);
           // Prove the staged payload decrypts with the password that was just
           // used before it replaces anything: a broken or mismatched password
           // must never destroy the previous restorable backup (#1387).
@@ -2146,6 +2218,24 @@ class DataBackupService {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// The JSON text of [backup] and the bytes to write for it, or null bytes
+  /// when [restoreData] would reject the file as too large.
+  static (String, Uint8List?) _encodeBackup(
+    (Map<String, dynamic>, bool, String?, int, int) input,
+  ) {
+    final (backup, compress, password, maxCompressed, maxDecompressed) = input;
+    final json = const JsonEncoder.withIndent('  ').convert(backup);
+    final jsonBytes = utf8.encode(json);
+    if (jsonBytes.length > maxDecompressed) return (json, null);
+    if (!compress) return (json, jsonBytes);
+    var data = Uint8List.fromList(GZipEncoder().encode(jsonBytes)!);
+    if (password != null && password.isNotEmpty) {
+      if (data.length > maxDecompressed) return (json, null);
+      data = _encryptData((data, password));
+    }
+    return (json, data.length > maxCompressed ? null : data);
   }
 
   /// Restricts the finished archive to owner-only access (0600) on POSIX.
@@ -2609,22 +2699,10 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          final decoded = await _decodeGzipWithLimit(
-            Stream<List<int>>.value(bytes),
-          );
-          if (decoded == null) {
-            _logger.w(
-              'Backup decompressed payload exceeds '
-              '$maxDecompressedBackupBytes byte limit',
-            );
-            return Result.failure(backupTooLarge);
-          }
-          final decodedJson = _decodeBackupJson(
-            utf8.decode(decoded),
-            'Encrypted backup payload',
-          );
-          if (decodedJson == null) return Result.failure(invalidBackupFormat);
-          data = decodedJson;
+          final (:tooLarge, :json) = await _decodePayload(bytes, gzipped: true);
+          if (tooLarge) return Result.failure(backupTooLarge);
+          if (json == null) return Result.failure(invalidBackupFormat);
+          data = json;
         } else {
           // No declared magic: either a plain gzip backup or a legacy CBC
           // ciphertext. The legacy IV is random, so its first bytes can
@@ -2632,20 +2710,12 @@ class DataBackupService {
           // it really decodes to a backup envelope (#570).
           Map<String, dynamic>? plain;
           try {
-            final plainBytes = await _decodeGzipWithLimit(
-              Stream<List<int>>.value(bytes),
+            final (:tooLarge, :json) = await _decodePayload(
+              bytes,
+              gzipped: true,
             );
-            if (plainBytes == null) {
-              _logger.w(
-                'Backup decompressed payload exceeds '
-                '$maxDecompressedBackupBytes byte limit',
-              );
-              return Result.failure(backupTooLarge);
-            }
-            plain = _decodeBackupJson(
-              utf8.decode(plainBytes),
-              'Backup payload',
-            );
+            if (tooLarge) return Result.failure(backupTooLarge);
+            plain = json;
           } catch (e) {
             _logger.w(
               'Backup payload is not gzip-compressed JSON '
@@ -2668,20 +2738,12 @@ class DataBackupService {
             }
             Map<String, dynamic>? legacy;
             try {
-              final decoded = await _decodeGzipWithLimit(
-                Stream<List<int>>.value(decrypted),
+              final (:tooLarge, :json) = await _decodePayload(
+                decrypted,
+                gzipped: true,
               );
-              if (decoded == null) {
-                _logger.w(
-                  'Backup decompressed payload exceeds '
-                  '$maxDecompressedBackupBytes byte limit',
-                );
-                return Result.failure(backupTooLarge);
-              }
-              legacy = _decodeBackupJson(
-                utf8.decode(decoded),
-                'Legacy backup payload',
-              );
+              if (tooLarge) return Result.failure(backupTooLarge);
+              legacy = json;
             } catch (e) {
               _logger.w(
                 'Failed to decode legacy backup payload '
@@ -2707,10 +2769,12 @@ class DataBackupService {
         // Decode explicitly so an undecodable file surfaces as a
         // [FormatException] (mapped to the stable sentinel below) instead of
         // a raw [FileSystemException] carrying decoder text to the UI.
-        final json = utf8.decode(await file.readAsBytes());
-        final decodedJson = _decodeBackupJson(json, 'Backup file');
-        if (decodedJson == null) return Result.failure(invalidBackupFormat);
-        data = decodedJson;
+        final (tooLarge: _, :json) = await _decodePayload(
+          await file.readAsBytes(),
+          gzipped: false,
+        );
+        if (json == null) return Result.failure(invalidBackupFormat);
+        data = json;
       }
 
       if (!_isBackupEnvelope(data)) {
@@ -2770,22 +2834,6 @@ class DataBackupService {
     }
   }
 
-  /// Decodes [text] as a backup JSON object without letting the decoder's
-  /// [FormatException] text escape into logs or [Result] errors: its
-  /// `toString()` embeds the offending source line, which can contain API
-  /// keys from the backup (#4078).
-  Map<String, dynamic>? _decodeBackupJson(String text, String what) {
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is Map<String, dynamic>) return decoded;
-      _logger.w('$what is not a JSON object');
-      return null;
-    } on FormatException catch (e) {
-      _logger.w('$what is not valid JSON (${_safeErrorSummary(e)})');
-      return null;
-    }
-  }
-
   /// Type-only summary of [error] for logging: the raw exception text can
   /// embed backup contents, so only the type and a [FormatException] offset
   /// are kept (#4078).
@@ -2799,20 +2847,60 @@ class DataBackupService {
     return error.runtimeType.toString();
   }
 
-  /// Gunzips [input] chunk by chunk, aborting as soon as the decompressed
-  /// total exceeds [maxDecompressedBackupBytes] instead of expanding the
-  /// whole payload into memory first. Returns null when the limit is hit.
-  Future<Uint8List?> _decodeGzipWithLimit(Stream<List<int>> input) async {
-    final builder = BytesBuilder(copy: false);
-    var total = 0;
-    await for (final chunk in input.transform(gzip.decoder)) {
-      total += chunk.length;
-      if (total > maxDecompressedBackupBytes) return null;
-      builder.add(chunk);
+  /// Gunzips (when [gzipped]) and parses a backup payload off the UI isolate
+  /// (#1079). `json` is null when the payload is not a JSON object. A decoder
+  /// [FormatException] is rethrown; only log it through [_safeErrorSummary],
+  /// its text can embed API keys from the backup (#4078).
+  Future<({bool tooLarge, Map<String, dynamic>? json})> _decodePayload(
+    Uint8List bytes, {
+    required bool gzipped,
+  }) async {
+    final result = await compute(_parsePayload, (
+      bytes,
+      gzipped,
+      maxDecompressedBackupBytes,
+    ));
+    if (result.tooLarge) {
+      _logger.w(
+        'Backup decompressed payload exceeds '
+        '$maxDecompressedBackupBytes byte limit',
+      );
+    } else if (result.json == null) {
+      _logger.w('Backup payload is not a JSON object');
     }
-    return builder.takeBytes();
+    return result;
   }
 
+  static ({bool tooLarge, Map<String, dynamic>? json}) _parsePayload(
+    (Uint8List, bool, int) input,
+  ) {
+    var (bytes, gzipped, limit) = input;
+    if (gzipped) {
+      // Chunk by chunk, so a gzip bomb is dropped as soon as it passes the
+      // limit instead of being expanded into memory first.
+      final builder = BytesBuilder(copy: false);
+      var total = 0;
+      final input = gzip.decoder.startChunkedConversion(
+        _LimitedSink((chunk) {
+          total += chunk.length;
+          if (total > limit) return;
+          builder.add(chunk);
+        }),
+      );
+      for (var i = 0; i < bytes.length && total <= limit; i += 16 * 1024) {
+        input.add(bytes.sublist(i, i + 16 * 1024 < bytes.length ? i + 16 * 1024 : bytes.length));
+      }
+      if (total > limit) return (tooLarge: true, json: null);
+      input.close();
+      if (total > limit) return (tooLarge: true, json: null);
+      bytes = builder.takeBytes();
+    }
+    final decoded = jsonDecode(utf8.decode(bytes));
+    return (
+      tooLarge: false,
+      json: decoded is Map<String, dynamic> ? decoded : null,
+    );
+  }
   static Object? _decodeBackupValue(
     Map<String, dynamic> record, {
     String? boxName,
@@ -2984,6 +3072,19 @@ class DataBackupService {
       SettingsBox.identityJsonFields.any(record.containsKey);
 }
 
+/// Hands every decompressed chunk to [_onChunk] as the decoder produces it.
+class _LimitedSink implements Sink<List<int>> {
+  const _LimitedSink(this._onChunk);
+
+  final void Function(List<int> chunk) _onChunk;
+
+  @override
+  void add(List<int> chunk) => _onChunk(chunk);
+
+  @override
+  void close() {}
+}
+
 class _BackupBox<T> {
   const _BackupBox(this.box, {this.contract});
 
@@ -3097,6 +3198,9 @@ class _HiveRestoreTarget implements RestoreTarget {
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>
       _box.box.deleteAll(keys.toList());
+
+  @override
+  Future<void> flush() => _box.box.flush();
 }
 
 class _RestoreWrite {

@@ -82,6 +82,45 @@ class FakeLlmService extends LlmService {
   }
 }
 
+/// Default pipeline model: one usable question for generation prompts, so a
+/// run that asks for questions is productive (#4199).
+class QuestionAnsweringLlmService extends FakeLlmService {
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    final generation =
+        lookupAppLocalizations(const Locale('en')).generateQuestionSystemPrompt;
+    final spanish =
+        lookupAppLocalizations(const Locale('es')).generateQuestionSystemPrompt;
+    return Result.success(
+      systemPrompt == generation || systemPrompt == spanish
+          ? usableQuestionReply
+          : response,
+    );
+  }
+}
+
+final usableQuestionReply = jsonEncode([
+  {
+    'text': 'What does photosynthesis produce?',
+    'type': 'singleChoice',
+    'options': ['Glucose', 'Iron'],
+    'correctAnswer': 'Glucose',
+    'explanation': 'Plants make glucose.',
+    'difficulty': 1,
+  }
+]);
+
 class PromptCapturingLlmService extends FakeLlmService {
   PromptCapturingLlmService(super.response);
   final List<String> prompts = [];
@@ -126,7 +165,7 @@ String topicChoiceAnswer(
 
 /// Hand-written fake that records the model ID and feature of every
 /// chat call so tests can assert per-task model routing.
-class ModelCapturingLlmService extends FakeLlmService {
+class ModelCapturingLlmService extends QuestionAnsweringLlmService {
   final List<String> capturedModelIds = [];
   final List<String> prompts = [];
   final List<String> capturedFeatures = [];
@@ -147,7 +186,11 @@ class ModelCapturingLlmService extends FakeLlmService {
     capturedModelIds.add(modelId);
     prompts.add(message);
     capturedFeatures.add(feature);
-    return Result.success('llm-response');
+    return super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+    );
   }
 }
 
@@ -1359,7 +1402,7 @@ ContentPipeline buildPipeline({
   Future<Directory> Function()? sourceFilesDirectory,
 }) {
   return ContentPipeline(
-    llmService: llmService ?? FakeLlmService(),
+    llmService: llmService ?? QuestionAnsweringLlmService(),
     sourceRepository: sourceRepo,
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
@@ -1407,6 +1450,53 @@ ContentPipeline _fullPipelineWithStubIndex(StubSemanticChunkIndex stub) {
     ),
     semanticIndex: stub,
   );
+}
+
+/// Rejects any syllabus prompt above a small model's context (#4231).
+class BoundedSyllabusLlmService extends FakeLlmService {
+  int syllabusCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    if (!message.startsWith('Extract a list of topic names')) {
+      return Result.success(response);
+    }
+    if (message.length > 8000) return Result.failure('context length exceeded');
+    syllabusCalls++;
+    return Result.success(jsonEncode(['Unit $syllabusCalls', 'shared topic']));
+  }
+}
+
+class WindowingChunkedProcessor extends FakeChunkedContentProcessor {
+  WindowingChunkedProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  List<SourceChunk> splitIntoChunks(String text) => [
+        for (var i = 0; i < text.length; i += 3000)
+          SourceChunk(
+            chunkIndex: i ~/ 3000,
+            text: text.substring(
+                i, i + 3000 > text.length ? text.length : i + 3000),
+          ),
+      ];
+}
+
+class FailingReadTopicRepository extends StoringTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getAll() async =>
+      Result.failure('topic box unreadable');
 }
 
 void main() {
@@ -3457,11 +3547,11 @@ void main() {
         generateQuestions: true,
       );
 
-      expect(result.isSuccess, isTrue);
-      final src = result.data!;
-      // Pipeline still completes (partial results generated) but the
-      // failure must be surfaced — never silently swallowed.
-      expect(src.processingStatus, ProcessingStatus.completed.name);
+      expect(result.isFailure, isTrue);
+      final src = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      // No question was produced, so the run fails (#1989) and the
+      // chunk failures stay visible.
+      expect(src.processingStatus, ProcessingStatus.failed.name);
       expect(src.errorMessage, contains('3 chunk(s) failed'));
       final stored = sourceRepo.getStored(src.id)!;
       final meta = jsonDecode(stored.extractionMeta);
@@ -3974,7 +4064,7 @@ void main() {
       expect(meta.containsKey('lessonGenerationFailed'), isFalse);
     });
 
-    test('reprocessing replaces the lesson backlink instead of accumulating it (#3479)',
+    test('reprocessing keeps earlier lesson links while their rows exist (#4110)',
         () async {
       final sourceRepo = FakeSourceRepository();
       final lesson = Lesson(
@@ -4021,8 +4111,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored('src-1')!;
-      expect(stored.generatedLessonIds, ['lesson-new']);
-      expect(stored.generatedLessonIds, isNot(contains('lesson-old')));
+      expect(stored.generatedLessonIds, ['lesson-old', 'lesson-new']);
     });
 
     test('all question saves failing surfaces a failure, not silent completion (#826)',
@@ -4519,8 +4608,8 @@ void main() {
       expect(meta['failedChunkCount'], greaterThan(0));
     });
 
-    test('completes and records the failure when a single-chunk stage '
-        'still succeeds', () async {
+    test('keeps the summary but fails when question '
+        'generation fails (#1989)', () async {
       final sourceRepo = FakeSourceRepository();
       final pipeline = buildPipeline(
         docExtractor: FakeDocumentExtractor(
@@ -4561,11 +4650,11 @@ void main() {
         generateQuestions: true,
       );
 
-      expect(result.isSuccess, isTrue);
-      final stored = sourceRepo.getStored(result.data!.id)!;
-      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
       expect(stored.summary, 'partial summary');
-      expect(stored.errorMessage, contains('partial results generated'));
+      expect(stored.errorMessage, contains('no questions were generated'));
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta['failedChunkCount'], greaterThan(0));
     });
@@ -4962,6 +5051,7 @@ void main() {
           )),
         ),
         questionRepository: questionRepo,
+        llmService: FakeLlmService(),
       );
       final existing = Source(
         id: 'src-1',
@@ -8385,6 +8475,184 @@ void main() {
       expect(questionRepo.createdQuestions.single.text, 'wrapped question');
     });
   });
+
+  group('ContentPipeline batch regressions', () {
+    Future<Result<Source>> run(
+      ContentPipeline pipeline, {
+      SourceType type = SourceType.pdf,
+      String content = 'some content',
+      String subjectId = '',
+      bool generateQuestions = true,
+      bool generateSlideDecks = false,
+      String topicId = '',
+    }) =>
+        pipeline.processFullPipeline(
+          title: 'T',
+          content: content,
+          type: type,
+          studentId: 's1',
+          subjectId: subjectId,
+          topicId: topicId,
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          generateQuestions: generateQuestions,
+          generateSlideDecks: generateSlideDecks,
+        );
+
+    ContentPipeline pipelineWith({
+      required FakeSourceRepository sources,
+      LlmService? llm,
+      DocumentExtractor? extractor,
+      FakeChunkedContentProcessor? chunked,
+      FakeTopicRepository? topics,
+      SubjectRepository? subjects,
+      SlideDeckGenerator? deck,
+    }) =>
+        buildPipeline(
+          docExtractor: extractor ??
+              FakeDocumentExtractor(ExtractionResult(
+                text: 'extracted text',
+                extractionMethod: 'pdf_text_direct',
+              )),
+          chunked: chunked ??
+              FakeChunkedContentProcessor(
+                ClassificationResult(topicId: '', confidence: 0),
+              ),
+          sourceRepo: sources,
+          topicRepo: topics ?? FakeTopicRepository([]),
+          subjectRepository: subjects,
+          slideDeckGenerator: deck,
+          llmService: llm,
+          webScraper: FakeWebScraper(Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          )),
+        );
+
+    test('a first run without any usable question fails (#4199)', () async {
+      final sources = FakeSourceRepository();
+      final result = await run(
+          pipelineWith(sources: sources, llm: FakeLlmService('[]')));
+
+      expect(result.isFailure, isTrue);
+      final stored = sources.getStored(sources.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, isNotEmpty);
+    });
+
+    test('a retry keeps what the failed source already stored (#4146)',
+        () async {
+      final sources = FakeSourceRepository();
+      final first = await run(
+          pipelineWith(sources: sources, llm: FakeLlmService('[]')));
+      expect(first.isFailure, isTrue);
+      final id = sources.lastCreatedId!;
+      final created = DateTime(2020);
+      final seeded = sources.getStored(id)!;
+      await sources.save(
+        id,
+        Source(
+          id: id,
+          title: seeded.title,
+          type: seeded.type,
+          content: seeded.content,
+          studentId: 's1',
+          contentHash: seeded.contentHash,
+          processingStatus: ProcessingStatus.failed.name,
+          extractedText: 'hello',
+          generatedQuestionIds: ['q1'],
+          createdAt: created,
+        ),
+      );
+
+      await run(pipelineWith(
+        sources: sources,
+        extractor: ThrowingDocumentExtractor(),
+      ));
+
+      final stored = sources.getStored(id)!;
+      expect(stored.extractedText, 'hello');
+      expect(stored.generatedQuestionIds, ['q1']);
+      expect(stored.createdAt, created);
+    });
+
+    test('a long syllabus is extracted in bounded windows (#4231)', () async {
+      final llm = BoundedSyllabusLlmService();
+      final topics = StoringTopicRepository();
+      final syllabus = 'x' * 20000;
+      final result = await run(
+        pipelineWith(
+          sources: FakeSourceRepository(),
+          llm: llm,
+          extractor: FakeDocumentExtractor(ExtractionResult(
+            text: syllabus,
+            extractionMethod: 'pdf_text_direct',
+          )),
+          chunked: WindowingChunkedProcessor(),
+          topics: topics,
+          subjects: RecordingSubjectRepository(),
+        ),
+        type: SourceType.syllabus,
+        subjectId: 'sub1',
+        generateQuestions: false,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(llm.syllabusCalls, 7);
+      expect(topics.stored.map((t) => t.title),
+          containsAll(['Unit 1', 'Unit 7', 'shared topic']));
+      expect(topics.stored, hasLength(8));
+      expect(result.data!.extractionMeta,
+          isNot(contains('syllabusTopicExtractionFailed')));
+    });
+
+    test('a failed topic read creates no syllabus topic (#1639)', () async {
+      final topics = FailingReadTopicRepository();
+      final result = await run(
+        pipelineWith(
+          sources: FakeSourceRepository(),
+          llm: FakeLlmService('["Algebra"]'),
+          topics: topics,
+          subjects: RecordingSubjectRepository(),
+        ),
+        type: SourceType.syllabus,
+        subjectId: 'sub1',
+        generateQuestions: false,
+      );
+
+      expect(topics.stored, isEmpty);
+      expect(result.data?.extractionMeta,
+          contains('syllabusTopicExtractionFailed'));
+    });
+
+    test('slide deck lessons are linked to the source (#4110)', () async {
+      final deck = FakeSlideDeckGenerator(Result.success([
+        Lesson(
+          id: 'toc',
+          subjectId: '',
+          title: 'Contents',
+          topicId: 'bio',
+          createdAt: DateTime(2026),
+        ),
+        Lesson(
+          id: 'chapter-1',
+          subjectId: '',
+          title: 'One',
+          topicId: 'bio',
+          createdAt: DateTime(2026),
+        ),
+      ]));
+      final result = await run(
+        pipelineWith(sources: FakeSourceRepository(), deck: deck),
+        topicId: 'bio',
+        generateQuestions: false,
+        generateSlideDecks: true,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.generatedLessonIds, ['toc', 'chapter-1']);
+    });
+  });
 }
 
 /// Builds a JSON array of [n] minimal, valid question objects for cap tests.
@@ -8598,4 +8866,5 @@ class CountingLlmService extends FakeLlmService {
       cacheable: cacheable,
     );
   }
+
 }

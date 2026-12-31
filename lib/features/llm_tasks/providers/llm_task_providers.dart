@@ -67,4 +67,13 @@ class LlmTaskFilter {
   final LlmTaskStatus? status;
 
   const LlmTaskFilter({this.feature, this.status});
+
+  @override
+  bool operator ==(Object other) =>
+      other is LlmTaskFilter &&
+      other.feature == feature &&
+      other.status == status;
+
+  @override
+  int get hashCode => Object.hash(feature, status);
 }

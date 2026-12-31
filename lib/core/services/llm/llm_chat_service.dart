@@ -39,7 +39,12 @@ enum LlmProviderSetupIssue {
 
   /// A custom provider has no base URL of its own, so there is nowhere
   /// safe to send its key (#1923).
-  missingCustomBaseUrl('Base URL required for custom provider');
+  missingCustomBaseUrl('Base URL required for custom provider'),
+
+  /// No model id was supplied for the request (#4216). A property of the
+  /// call rather than of the configuration, so
+  /// [LlmConfiguration.providerSetupIssue] never reports it.
+  missingModel('No model selected. Please go to Settings and select an AI model.');
 
   const LlmProviderSetupIssue(this.message);
 
@@ -60,6 +65,7 @@ extension LlmProviderSetupIssueL10n on LlmProviderSetupIssue {
         LlmProviderSetupIssue.missingApiKey => l10n.llmSetupMissingApiKey,
         LlmProviderSetupIssue.missingCustomBaseUrl =>
           l10n.llmSetupMissingCustomBaseUrl,
+        LlmProviderSetupIssue.missingModel => l10n.llmNoModelSelected,
       };
 }
 
@@ -98,6 +104,7 @@ class LlmSetupException implements Exception {
         LlmProviderSetupIssue.missingApiKey => LlmSetupReason.apiKeyMissing,
         LlmProviderSetupIssue.missingCustomBaseUrl =>
           LlmSetupReason.customBaseUrlMissing,
+        LlmProviderSetupIssue.missingModel => LlmSetupReason.modelMissing,
       });
 }
 
@@ -367,6 +374,12 @@ class _ProviderHttpError implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A failure the provider reported inside an already open stream (#1823).
+/// [statusCode] is the provider's numeric error code, or 0 when it sent none.
+class _ProviderStreamError extends _ProviderHttpError {
+  const _ProviderStreamError(super.statusCode, super.message);
 }
 
 /// Setup failure for a provider endpoint that cannot be resolved safely.
@@ -1006,7 +1019,9 @@ class LlmService {
     final detail = streamError is Map
         ? (streamError['message']?.toString() ?? streamError.toString())
         : streamError.toString();
-    throw _ProviderHttpError(0, '$providerName stream error: $detail');
+    final code = streamError is Map ? streamError['code'] : null;
+    final status = code is num ? code.toInt() : int.tryParse('$code') ?? 0;
+    throw _ProviderStreamError(status, '$providerName stream error: $detail');
   }
 
   /// Feeds one SSE [line] into [pending] and returns the completed event
@@ -1046,6 +1061,79 @@ class LlmService {
     } on FormatException {
       return false;
     }
+  }
+
+  /// Request timeouts without a data line before a stream that is still
+  /// sending bytes is given up on.
+  static const int _dataStallFactor = 4;
+
+  static bool _isSseData(String line) =>
+      line.startsWith('data:') && line.substring(5).trim().isNotEmpty;
+
+  static bool _isNdjsonRecord(String line) =>
+      line.trim().isNotEmpty && !line.startsWith(':');
+
+  /// Bounds how long [lines] may go without a line matching [isData] (#4131).
+  ///
+  /// The byte-level idle timeout restarts on keep-alive comments, so a
+  /// provider or proxy that only pings would hold the turn open forever.
+  /// Providers also ping while a slow model is still thinking, so the bound is
+  /// a multiple of the request timeout. Every line is still passed through.
+  Stream<String> _failOnDataStall(
+    Stream<String> lines,
+    bool Function(String line) isData,
+  ) {
+    final limit = _requestTimeout * _dataStallFactor;
+    final controller = StreamController<String>(sync: true);
+    StreamSubscription<String>? subscription;
+    Timer? timer;
+    var waited = Duration.zero;
+    final waiting = Stopwatch();
+    // Time the consumer spends paused between reads is not the provider's.
+    void arm() {
+      timer?.cancel();
+      waiting
+        ..reset()
+        ..start();
+      timer = Timer(limit - waited, () {
+        controller.addError(
+          TimeoutException('No response data from the provider', limit),
+        );
+      });
+    }
+
+    controller
+      ..onListen = () {
+        subscription = lines.listen(
+          (line) {
+            if (isData(line)) {
+              waited = Duration.zero;
+              arm();
+            }
+            controller.add(line);
+          },
+          onError: controller.addError,
+          onDone: () {
+            timer?.cancel();
+            unawaited(controller.close());
+          },
+        );
+        arm();
+      }
+      ..onPause = () {
+        timer?.cancel();
+        waited += waiting.elapsed;
+        subscription?.pause();
+      }
+      ..onResume = () {
+        arm();
+        subscription?.resume();
+      }
+      ..onCancel = () {
+        timer?.cancel();
+        return subscription?.cancel();
+      };
+    return controller.stream;
   }
 
   /// Releases the listener chain that every raced read attaches to
@@ -1384,9 +1472,18 @@ class LlmService {
         final errorStr = e.toString();
         // Prefer the typed status code when available: 429 is retryable even
         // though its display text never mentions the status (#1412).
-        final isTransient = e is _ProviderHttpError
-            ? _isRetryableStatusCode(e.statusCode)
-            : _isTransientError(errorStr);
+        // An in-band error without a code is treated as transient (#1823);
+        // one with a code is retried only for server-side failures, so auth,
+        // quota and rate-limit codes are not.
+        final bool isTransient;
+        if (e is _ProviderStreamError) {
+          isTransient = e.statusCode == 0 ||
+              (e.statusCode >= 500 && e.statusCode <= 599);
+        } else if (e is _ProviderHttpError) {
+          isTransient = _isRetryableStatusCode(e.statusCode);
+        } else {
+          isTransient = _isTransientError(errorStr);
+        }
 
         // Non-transient errors (auth, quota, model-not-found) are not retried.
         if (!isTransient) {
@@ -1860,6 +1957,7 @@ class LlmService {
         LlmProviderSetupIssue.missingApiKey => _l10n.llmApiKeyEmpty,
         LlmProviderSetupIssue.missingCustomBaseUrl =>
           _l10n.llmBaseUrlRequired,
+        LlmProviderSetupIssue.missingModel => _l10n.llmNoModelSelected,
       });
     }
     if (modelId.isEmpty) {
@@ -2125,7 +2223,7 @@ class LlmService {
       return;
     }
     if (modelId.isEmpty) {
-      yield LlmStreamContent(_l10n.llmNoModelSelected);
+      yield const LlmStreamSetupError(LlmProviderSetupIssue.missingModel);
       return;
     }
     // #1893 is covered above: providerSetupIssue includes
@@ -3247,10 +3345,13 @@ class LlmService {
           retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
         );
       }
-      final lines = streamedResponse.stream
-          .timeout(_requestTimeout)
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
+      final lines = _failOnDataStall(
+        streamedResponse.stream
+            .timeout(_requestTimeout)
+            .transform(utf8.decoder)
+            .transform(const LineSplitter()),
+        _isSseData,
+      );
 
       // StreamIterator + raced moveNext (#728): a portal cancel must
       // interrupt an idle stream, not wait for the next SSE line, and
@@ -3638,10 +3739,13 @@ class LlmService {
           retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
         );
       }
-      final lines = streamedResponse.stream
-          .timeout(_requestTimeout)
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
+      final lines = _failOnDataStall(
+        streamedResponse.stream
+            .timeout(_requestTimeout)
+            .transform(utf8.decoder)
+            .transform(const LineSplitter()),
+        _isNdjsonRecord,
+      );
 
       // StreamIterator + raced moveNext (#728): see _streamOpenRouter.
       final lineIterator = StreamIterator<String>(lines);

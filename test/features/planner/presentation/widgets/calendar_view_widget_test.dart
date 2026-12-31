@@ -309,14 +309,72 @@ void main() {
             final minutes = lookupAppLocalizations(
               locale,
             ).minutesCountMetric(30);
-            expect(
-              tester.getBottomLeft(find.text(minutes)).dy,
-              lessThan(tester.getTopLeft(find.text('21')).dy),
-            );
+            if (width < 600 && scale > 1) {
+              // Too narrow for a duration per cell: it is below the grid.
+              expect(find.text(minutes), findsNothing);
+              expect(find.textContaining(minutes), findsOneWidget);
+            } else {
+              expect(
+                tester.getBottomLeft(find.text(minutes)).dy,
+                lessThan(tester.getTopLeft(find.text('21')).dy),
+              );
+            }
             expect(tester.takeException(), isNull);
           }
         }
       }
+    });
+
+    testWidgets('large text on a phone: distinct headings and a day detail', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final date = DateTime(2026, 1, 14);
+      var started = 0;
+      await tester.pumpWidget(buildApp(
+        CalendarViewWidget(
+          plan: createPlan(start: date),
+          asOf: date,
+          onDayTap: (_, __, ___) => started++,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mon'), findsNothing);
+      expect(find.text('M'), findsOneWidget);
+      expect(find.textContaining('Jan 14 · 30 min'), findsOneWidget);
+
+      await tester.tap(find.text('15'));
+      await tester.pumpAndSettle();
+      expect(started, 0, reason: 'a tap selects the day');
+      expect(find.textContaining('Jan 15'), findsOneWidget);
+
+      await tester.tap(find.text('14'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start tutoring'));
+      expect(started, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('week rows stay compact on a wide screen', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final date = DateTime(2026, 1, 14);
+      await tester.pumpWidget(buildApp(
+        CalendarViewWidget(plan: createPlan(start: date), asOf: date),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('21')).dy -
+            tester.getTopLeft(find.text('14')).dy,
+        lessThanOrEqualTo(72),
+      );
     });
 
     testWidgets('renders month header', (tester) async {

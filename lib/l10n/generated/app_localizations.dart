@@ -831,6 +831,12 @@ abstract class AppLocalizations {
   /// **'Could not load the dashboard.'**
   String get dashboardLoadFailed;
 
+  /// Shown when switching the active study plan fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not switch the study plan.'**
+  String get planSwitchFailed;
+
   /// Localized load error for plannerLoadFailed
   ///
   /// In en, this message translates to:
@@ -3839,6 +3845,18 @@ abstract class AppLocalizations {
   /// **'Coverage'**
   String get coverage;
 
+  /// Plan summary metric label
+  ///
+  /// In en, this message translates to:
+  /// **'Review topics'**
+  String get summaryReviewTopics;
+
+  /// Plan summary metric label
+  ///
+  /// In en, this message translates to:
+  /// **'New topics'**
+  String get summaryNewTopics;
+
   /// Label showing focus areas
   ///
   /// In en, this message translates to:
@@ -4450,12 +4468,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 question} other{{count} questions}}'**
   String questionsCountMetric(int count);
-
-  /// Abbreviated question count (e.g., 5Q)
-  ///
-  /// In en, this message translates to:
-  /// **'{count}Q'**
-  String questionsAbbreviation(int count);
 
   /// Metric label for minutes
   ///
@@ -5571,12 +5583,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Generate Roadmap'**
   String get generateRoadmap;
-
-  /// Title for list of roadmaps
-  ///
-  /// In en, this message translates to:
-  /// **'My Roadmaps'**
-  String get myRoadmaps;
 
   /// Section title for milestones
   ///
@@ -7294,6 +7300,12 @@ abstract class AppLocalizations {
   /// **'Time conflict with existing scheduled lesson'**
   String get timeConflict;
 
+  /// Booking a lesson in the past is refused
+  ///
+  /// In en, this message translates to:
+  /// **'That time has already passed. Choose a later time.'**
+  String get lessonTimeInPast;
+
   /// Success message when plan is generated
   ///
   /// In en, this message translates to:
@@ -7353,6 +7365,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Milestone updated'**
   String get milestoneUpdated;
+
+  /// Error for a roadmap length outside the allowed range
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number of days from 1 to 365.'**
+  String get roadmapDaysRange;
 
   /// Validation error for numeric input
   ///
@@ -8050,6 +8068,12 @@ abstract class AppLocalizations {
   /// **'How would you like to catch up?'**
   String get catchUpTitle;
 
+  /// Commits the selected catch-up strategy
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get catchUpApply;
+
   /// Description for catch-up bottom sheet
   ///
   /// In en, this message translates to:
@@ -8062,11 +8086,29 @@ abstract class AppLocalizations {
   /// **'Redistribute across remaining days'**
   String get catchUpRedistribute;
 
+  /// Effect of redistributing missed work
+  ///
+  /// In en, this message translates to:
+  /// **'Spreads the missed work over the remaining days. Your end date stays the same.'**
+  String get catchUpRedistributeHint;
+
   /// Extend plan option in catch-up sheet
   ///
   /// In en, this message translates to:
   /// **'Extend plan by {days, plural, =1{1 day} other{{days} days}}'**
   String catchUpExtend(int days);
+
+  /// Effect of regenerating the plan
+  ///
+  /// In en, this message translates to:
+  /// **'Builds a new plan from today and replaces your current schedule.'**
+  String get catchUpRegenerateHint;
+
+  /// Effect of extending the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{Adds 1 day} other{Adds {days} days}} to the end of your plan for the missed work.'**
+  String catchUpExtendHint(int days);
 
   /// Success message after extending plan
   ///
@@ -8888,6 +8930,12 @@ abstract class AppLocalizations {
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
 
+  /// Export refused because restore would reject the file as too large
+  ///
+  /// In en, this message translates to:
+  /// **'Backup not created: your data is larger than the app can restore. Your previous backup was kept.'**
+  String get backupExportTooLarge;
+
   /// Warning shown before exporting a backup that skipped unopened data boxes
   ///
   /// In en, this message translates to:
@@ -9529,6 +9577,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete Source'**
   String get deleteSourceTitle;
+
+  /// Shown in the delete source dialog when lessons were generated from it
+  ///
+  /// In en, this message translates to:
+  /// **'This also removes the lessons generated from this source.'**
+  String get deleteSourceLessonsNotice;
 
   /// Body for delete source confirmation dialog
   ///
@@ -10690,7 +10744,7 @@ abstract class AppLocalizations {
   /// Info about sensitive data exclusion
   ///
   /// In en, this message translates to:
-  /// **'Sensitive data will be excluded. You will need to re-enter your API key after restore.'**
+  /// **'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.'**
   String get sensitiveDataWillBeExcluded;
 
   /// Prompt to select restore sections
@@ -10860,6 +10914,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
   String legacyApiKeysNotPreserved(String error);
+
+  /// Shown when the chosen lesson time has already passed
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a time in the future.'**
+  String get scheduleTimeInPast;
 
   /// Label for scheduled time
   ///
@@ -12784,6 +12844,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
   String get pipelineErrorTopicSuggestionFailed;
+
+  /// Error when question generation produced no usable question
+  ///
+  /// In en, this message translates to:
+  /// **'No usable questions were generated from this material. Please try again, or choose a different generation model.'**
+  String get pipelineErrorNoQuestionsGenerated;
 
   /// Content pipeline error: generated questions were persisted without topic attribution
   ///

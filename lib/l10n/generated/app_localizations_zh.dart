@@ -497,6 +497,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboardLoadFailed => '无法加载仪表盘。';
 
   @override
+  String get planSwitchFailed => '无法切换学习计划。';
+
+  @override
   String get plannerLoadFailed => '无法加载计划。';
 
   @override
@@ -2194,6 +2197,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get coverage => '覆盖率';
 
   @override
+  String get summaryReviewTopics => '复习主题';
+
+  @override
+  String get summaryNewTopics => '新主题';
+
+  @override
   String focusLabel(String areas) {
     return '重点：$areas';
   }
@@ -2568,11 +2577,6 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '$count 道题',
     );
     return '$_temp0';
-  }
-
-  @override
-  String questionsAbbreviation(int count) {
-    return '$count 题';
   }
 
   @override
@@ -3239,9 +3243,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get generateRoadmap => '生成路线图';
-
-  @override
-  String get myRoadmaps => '我的路线图';
 
   @override
   String get milestones => '里程碑';
@@ -4213,6 +4214,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get timeConflict => '与已安排的课程时间冲突';
 
   @override
+  String get lessonTimeInPast => '该时间已经过去，请选择更晚的时间。';
+
+  @override
   String get planGeneratedSuccessfully => '计划已生成';
 
   @override
@@ -4243,6 +4247,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get milestoneUpdated => '里程碑已更新';
+
+  @override
+  String get roadmapDaysRange => '请输入 1 到 365 之间的天数。';
 
   @override
   String get enterValidNumber => '请输入有效的数字';
@@ -4685,6 +4692,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get catchUpTitle => '你想怎么补上进度？';
 
   @override
+  String get catchUpApply => '应用';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4698,6 +4708,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get catchUpRedistribute => '分配到剩余的日子里';
 
   @override
+  String get catchUpRedistributeHint => '将落下的任务分摊到剩余的日子里，结束日期不变。';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4705,6 +4718,20 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '$days 天',
     );
     return '将计划延长 $_temp0';
+  }
+
+  @override
+  String get catchUpRegenerateHint => '从今天起生成新计划，替换当前的日程。';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '在计划末尾增加 $days 天',
+      one: '在计划末尾增加 1 天',
+    );
+    return '$_temp0来完成落下的任务。';
   }
 
   @override
@@ -5228,6 +5255,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge => '未创建备份：数据超过了应用可恢复的大小。之前的备份已保留。';
+
+  @override
   String backupPartialWarning(String boxes) {
     return '以下数据部分无法打开，将不会包含在此备份中：$boxes。仍要导出吗？';
   }
@@ -5591,6 +5621,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deleteSourceTitle => '删除资料';
+
+  @override
+  String get deleteSourceLessonsNotice => '同时会删除由该资料生成的课程。';
 
   @override
   String get deleteSourceBody => '确定要删除这份资料吗？';
@@ -6307,7 +6340,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get includeSensitiveData => '包含敏感数据';
 
   @override
-  String get sensitiveDataWillBeExcluded => '敏感数据将被排除。恢复后需要重新输入 API 密钥。';
+  String get sensitiveDataWillBeExcluded =>
+      '敏感数据将被排除：备份不包含 API 密钥、个人资料、导师记忆和聊天记录，恢复此备份不会找回它们。';
 
   @override
   String get selectBoxesToRestore => '选择要恢复的部分';
@@ -6403,6 +6437,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return '备份已恢复，但无法保存其中的旧版 API 密钥：$error';
   }
+
+  @override
+  String get scheduleTimeInPast => '请选择将来的时间。';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -7571,6 +7608,10 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      '未能从该资料生成可用的问题。请重试，或选择其他生成模型。';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

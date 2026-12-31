@@ -30,7 +30,10 @@ import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart'
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart'
-    show lessonAgentServiceProvider, slideDeckGeneratorProvider;
+    show
+        lessonAgentServiceProvider,
+        lessonRepositoryProvider,
+        slideDeckGeneratorProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
@@ -259,5 +262,6 @@ final sourceArtifactServiceProvider = Provider<SourceArtifactService>((ref) {
     flashcardRepo: ref.watch(flashcardRepoProvider),
     studyGuideRepo: ref.watch(studyGuideRepoProvider),
     conceptMapRepo: ref.watch(conceptMapRepoProvider),
+    lessonRepo: ref.watch(lessonRepositoryProvider),
   );
 });

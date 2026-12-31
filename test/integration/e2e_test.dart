@@ -339,8 +339,9 @@ void main() {
 
       planRepo.failSaves = false;
       await tester.pump(const Duration(seconds: 5));
-      await generateUntil(find.text('Active study plan'));
-      expect((await planRepo.getAllPlans()).data, isNotEmpty);
+      await generateUntil(find.text('Plan generated successfully'));
+      // One plan, not a second copy under the student id (#660).
+      expect((await planRepo.getAllPlans()).data, hasLength(1));
     });
   });
 
