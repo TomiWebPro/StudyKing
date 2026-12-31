@@ -203,6 +203,7 @@ class FakeMistakeReviewService extends MistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async {
     if (throwError) return Result.failure('mistake_review_unavailable');
     return Result.success(mistakes);
