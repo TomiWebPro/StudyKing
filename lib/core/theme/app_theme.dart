@@ -509,7 +509,7 @@ class AppTheme {
         side: standard && !highContrast
             ? BorderSide(color: colorScheme.outlineVariant)
             : null,
-        labelStyle: (standard ? text.labelMedium : text.labelSmall)?.copyWith(
+        labelStyle: text.labelSmall?.copyWith(
           color: _ChipLabelColor(
             defaultColor: colorScheme.onSurfaceVariant,
             selectedColor: colorScheme.onSecondaryContainer,
