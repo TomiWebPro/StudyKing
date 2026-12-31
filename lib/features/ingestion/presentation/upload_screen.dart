@@ -1296,11 +1296,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   initialValue: subjectDropdown.value,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
-                    helperText: _subjects.isNotEmpty &&
+                    // Set off from the outline, which otherwise crowds the
+                    // small text.
+                    helper: _subjects.isNotEmpty &&
                             (_selectedSubjectId ?? '').isEmpty
-                        ? l10n.subjectAutoDetectHint
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              l10n.subjectAutoDetectHint,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                            ),
+                          )
                         : null,
-                    helperMaxLines: 3,
                     border: const OutlineInputBorder(),
                   ),
                   items: subjectDropdown.items,
