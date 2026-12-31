@@ -632,7 +632,7 @@ void main() {
       expect(scheduler.modelAtInit, 'stored-model');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 1));
-      tester.takeException();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets(
