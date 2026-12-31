@@ -730,6 +730,42 @@ void main() {
       });
     }
 
+    testWidgets("axis labels keep 2x text and the date stands out (#4297 #4271)", (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 900);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+                child: DailyActivityHeatmap(
+                  now: DateTime(2026, 10, 10),
+                  dailyTrend: const [],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.text("M")).textScaler,
+        const TextScaler.linear(2),
+      );
+      final readout = tester.widget<Text>(find.textContaining("Oct 10, 2026"));
+      final date = (readout.textSpan! as TextSpan).children!.first as TextSpan;
+      expect(date.text, "Oct 10, 2026");
+      expect(date.style!.fontWeight, FontWeight.w700);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders day-of-week labels', (tester) async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);

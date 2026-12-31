@@ -712,6 +712,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get practiceAgain => '再练一次';
 
   @override
+  String get nextUpLessonsUnavailable => '无法加载即将开始的课程。';
+
+  @override
+  String get nextUpWeakTopicsUnavailable => '无法加载薄弱主题。';
+
+  @override
   String get allCaughtUp => '全部完成！';
 
   @override
@@ -3380,7 +3386,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shareResultUnavailable => '已分享，但此设备无法确认结果';
 
   @override
-  String get backupRestoreHint => '要完整备份数据（科目、题目、设置），请前往“设置”→“备份与恢复”。';
+  String get exportFullReportHint =>
+      '包含所有作答、主题掌握度、每周趋势和徽章，可导出为 PDF、CSV 或 JSON。';
+
+  @override
+  String get exportProgressOnlyTitle => '仅进度摘要';
+
+  @override
+  String get exportProgressOnlyHint => '不含逐题作答的汇总统计，CSV 格式。';
+
+  @override
+  String get exportOtherTitle => '历史、分析与备份';
+
+  @override
+  String get backupRestoreHint => '要完整备份数据（科目、题目、设置），请前往“设置”>“备份与恢复”。';
 
   @override
   String get activeRoadmaps => '进行中的路线图';

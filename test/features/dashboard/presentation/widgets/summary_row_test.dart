@@ -20,6 +20,28 @@ Widget _buildTestApp(Widget child) {
 }
 
 void main() {
+  testWidgets("figures keep their unit order in a right-to-left layout (#4301 #4288)", (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _buildTestApp(
+        const Directionality(
+          textDirection: TextDirection.rtl,
+          child: SummaryRow(
+            overallStats: OverallStats(accuracy: 85, totalAttempts: 3, totalStudyTimeHours: 12),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final values = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .where((t) => t.text.toPlainText().contains(RegExp(r"[0-9]")));
+    expect(values, isNotEmpty);
+    expect(values.map((t) => t.textDirection).toSet(), {TextDirection.ltr});
+  });
+
   group('SummaryRow', () {
     testWidgets('column count follows card width across window breakpoints', (
       tester,

@@ -273,7 +273,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
   WidgetGoldenEntry(
     name: 'study_chart',
     files: ['study_chart.dart'],
-    height: 540,
+    height: 620,
     build: (context, l10n) => StudyChart(
       data: StudyChartData.parse(PlotKind.line, l10n.weeklyActivity, [
         [l10n.sessionsLabel, l10n.actual, l10n.planned],

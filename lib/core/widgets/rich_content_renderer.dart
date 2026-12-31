@@ -76,15 +76,19 @@ class RichContentRenderer extends StatelessWidget {
             language == 'tex') {
           blocks.add(_formula(context, raw, true, style));
         } else if (kind != null || language == 'table') {
-          final rows = raw
-              .split('\n')
-              .where((s) => s.trim().isNotEmpty)
+          final source = raw.split('\n');
+          // "y: Distance (m)" above the table labels the vertical axis.
+          final axis = kind == null
+              ? null
+              : source.map(_yAxis.firstMatch).nonNulls.firstOrNull;
+          final rows = source
+              .where((s) => s.trim().isNotEmpty && !_yAxis.hasMatch(s))
               .map(tableCells)
               .where((cells) => !tableDivider(cells))
               .toList();
           final chart = kind == null
               ? null
-              : StudyChartData.parse(kind, title, rows);
+              : StudyChartData.parse(kind, title, rows, yLabel: axis?[1]);
           if (chart != null) {
             blocks.add(StudyChart(data: chart));
           } else if (rows.isNotEmpty &&
@@ -152,6 +156,7 @@ class RichContentRenderer extends StatelessWidget {
   }
 
   static final _fence = RegExp(r'^```\s*(\S*)\s*(.*)$');
+  static final _yAxis = RegExp(r'^\s*y\s*:\s*([^|]*[^|\s])\s*$');
   static final _heading = RegExp(r'^#{1,4}\s+(.+)$');
   static final _display = RegExp(
     r'(?<!\\)\$\$(.+?)\$\$|\\\[(.+?)\\\]',

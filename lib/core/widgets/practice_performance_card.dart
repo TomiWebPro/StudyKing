@@ -71,26 +71,47 @@ class PracticePerformanceCard extends StatelessWidget {
           ...session.topicBreakdown.entries.map((entry) {
             final tp = entry.value;
             final color = tp.accuracyPercent >= 80 ? cs.primary : cs.error;
+            final valueStyle = theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            );
             return Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ChartLegendEntry.compact(
-                      label:
-                          '${_count(tp.correct, l10n)}/${_count(tp.total, l10n)} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                width: double.infinity,
+                // The figures sit at the end of the title's line, or below
+                // it when both do not fit.
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    ChartLegendEntry.compact(
+                      label: topicTitles[entry.key] ?? entry.key,
                       color: color,
                     ),
-                  ),
-                  if (tp.masteryDelta != 0.0)
-                    Text(
-                      '${tp.masteryDelta >= 0 ? "+" : ""}${formatDecimal(tp.masteryDelta * 100, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)}%',
-                      style: (compact ? theme.textTheme.bodySmall : theme.textTheme.bodySmall)?.copyWith(
-                        color: tp.masteryDelta >= 0 ? cs.primary : cs.error,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        Text(
+                          '${_count(tp.correct, l10n)}/${_count(tp.total, l10n)} (${formatPercent(tp.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+                          style: valueStyle,
+                        ),
+                        if (tp.masteryDelta != 0.0)
+                          Text(
+                            '${tp.masteryDelta >= 0 ? "+" : ""}${formatDecimal(tp.masteryDelta * 100, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)}%',
+                            style: valueStyle?.copyWith(
+                              color: tp.masteryDelta >= 0
+                                  ? cs.primary
+                                  : cs.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
                     ),
-                ],
+                  ],
+                ),
               ),
             );
           }),

@@ -834,6 +834,14 @@
   "@practiceAgain": {
     "description": "Button label to restart practice"
   },
+  "nextUpLessonsUnavailable": "Couldn't load your upcoming lessons.",
+  "@nextUpLessonsUnavailable": {
+    "description": "Next Up card: the read of lessons failed"
+  },
+  "nextUpWeakTopicsUnavailable": "Couldn't load your weak topics.",
+  "@nextUpWeakTopicsUnavailable": {
+    "description": "Next Up card: the read of weak topics failed"
+  },
   "allCaughtUp": "All caught up!",
   "@allCaughtUp": {
     "description": "Message when no questions are due for review"
@@ -4410,7 +4418,23 @@
   "@shareResultUnavailable": {
     "description": "Message when the platform cannot report the share outcome"
   },
-  "backupRestoreHint": "For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.",
+  "exportFullReportHint": "Every attempt, topic mastery, weekly trend and badges, as PDF, CSV or JSON.",
+  "@exportFullReportHint": {
+    "description": "Dashboard export section: explanation of a group of exports"
+  },
+  "exportProgressOnlyTitle": "Progress summary only",
+  "@exportProgressOnlyTitle": {
+    "description": "Dashboard export section: group heading"
+  },
+  "exportProgressOnlyHint": "Summary statistics without individual attempts, as CSV.",
+  "@exportProgressOnlyHint": {
+    "description": "Dashboard export section: explanation of a group of exports"
+  },
+  "exportOtherTitle": "History, analytics and backup",
+  "@exportOtherTitle": {
+    "description": "Dashboard export section: group heading"
+  },
+  "backupRestoreHint": "For a full data backup (subjects, questions, settings), go to Settings > Backup & Restore.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
   },

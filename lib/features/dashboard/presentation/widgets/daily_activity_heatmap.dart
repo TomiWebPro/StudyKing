@@ -182,11 +182,9 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
     final labelStyle = theme.textTheme.labelSmall!.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    // Keep seven rows compact at large scales. Only the short axis labels
-    // are capped. Full dates, day details and the legend keep the user's scale.
-    final axisScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(maxScaleFactor: 1.4);
+    // Axis labels keep the user's text scale; the cells grow with them and
+    // the grid scrolls, leaving out months that have no room.
+    final axisScaler = MediaQuery.textScalerOf(context);
     final labelPainter = TextPainter(
       textDirection: Directionality.of(context),
       textScaler: axisScaler,
@@ -206,8 +204,10 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
         .map((label) => labelSize(label.text).width.ceilToDouble())
         .toList();
     labelPainter.dispose();
-    final cellSize = math.max(14.0, lineHeight);
-    final rowPitch = math.max(24.0, cellSize + _cellGap);
+    // Only every second row is named, so a tall label may reach into the
+    // rows beside it instead of stretching the grid.
+    final rowPitch = math.max(24.0, (lineHeight * .75).ceilToDouble());
+    final cellSize = math.min(math.max(14.0, lineHeight), rowPitch - _cellGap);
     // Put endpoints on a separate baseline. A partial month may share
     // its only week with the first day of the next month.
     final monthHeight = lineHeight * 2 + 4;
@@ -423,7 +423,8 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                           SizedBox(
                             height: rowPitch,
                             width: dayWidth,
-                            child: Center(
+                            child: OverflowBox(
+                              maxHeight: rowPitch * 2,
                               child: Text(
                                 label,
                                 style: labelStyle,
@@ -486,9 +487,11 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                 Expanded(
                   child: Semantics(
                     liveRegion: true,
-                    child: Text(
-                      _semanticLabel(selected, l10n),
-                      style: labelStyle,
+                    child: Text.rich(
+                      _readout(selected, l10n),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -503,6 +506,22 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
           ],
         ),
       ),
+    );
+  }
+
+  /// The selected day in words, with its date set apart from the figures.
+  TextSpan _readout(DailyTrendEntry entry, AppLocalizations l10n) {
+    final text = _semanticLabel(entry, l10n);
+    final date = DateFormat.yMMMd(l10n.localeName).format(entry.date);
+    if (!text.startsWith(date)) return TextSpan(text: text);
+    return TextSpan(
+      children: [
+        TextSpan(
+          text: date,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        TextSpan(text: text.substring(date.length)),
+      ],
     );
   }
 
