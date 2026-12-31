@@ -1281,6 +1281,10 @@ class HiveInitializer {
     }
   }
 
+  /// Replaces the box-file deletion of [clearStorageKey] to force failures.
+  @visibleForTesting
+  static Future<void> Function(String name)? deleteBoxForTest;
+
   /// Deletes the Hive data key and every encrypted box file from this device.
   ///
   /// [Box.clear] only removes records: the encrypted box files stay on disk
@@ -1288,10 +1292,14 @@ class HiveInitializer {
   /// calls this after clearing the study data, so neither the ciphertext nor
   /// the key survives (#1184).
   ///
-  /// Closes all boxes first, deletes every known box file (manifest, migration
-  /// staging and quarantine included), then removes the key from the isolated
-  /// and legacy secure storages. A fresh key is provisioned the next time a
-  /// box is opened.
+  /// Closes all boxes first, deletes every known box file (migration staging
+  /// and quarantine included), then the manifest, then removes the key from
+  /// the isolated and legacy secure storages. A fresh key is provisioned the
+  /// next time a box is opened.
+  ///
+  /// If any box file cannot be deleted, the manifest and the key are both
+  /// kept and the failure is rethrown: the surviving ciphertext stays
+  /// readable and a later reset can retry (#4118).
   static Future<void> clearStorageKey() async {
     await closeAll();
     final failures = <(Object, StackTrace)>[];
@@ -1301,17 +1309,26 @@ class HiveInitializer {
         '${name}_sk_staging',
         _quarantineName(name),
       ],
-      _manifestName,
     };
-    for (final name in boxNames) {
+    Future<void> deleteBox(String name) async {
       try {
         if (await Hive.boxExists(name)) {
-          await Hive.deleteBoxFromDisk(name);
+          await (deleteBoxForTest ?? Hive.deleteBoxFromDisk)(name);
         }
       } catch (e, stack) {
         _logger.w('Failed to delete the Hive box file $name', e, stack);
         failures.add((e, stack));
       }
+    }
+
+    for (final name in boxNames) {
+      await deleteBox(name);
+    }
+    // Last: a missing manifest next to surviving ciphertext blocks startup.
+    if (failures.isEmpty) await deleteBox(_manifestName);
+    if (failures.isNotEmpty) {
+      _logger.w('Keeping the Hive data key: box files survived the reset');
+      Error.throwWithStackTrace(failures.first.$1, failures.first.$2);
     }
     for (final storage in [dataKeyStorage, _legacyDataKeyStorage]) {
       try {
