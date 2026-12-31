@@ -356,11 +356,31 @@ class PlannerService {
             result.error);
         return Result.failure(result.error);
       }
-      return Result.success(result.data ?? []);
+      return Result.success(await _dropLegacyDuplicate(result.data ?? []));
     } catch (e) {
       _logger.w('getPlans failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Older builds stored every generated plan twice: under the student id and
+  /// under a UUID, with the same `generatedAt`. Removes the student-id copy so
+  /// the switcher lists the plan once and deleting it cannot bring it back
+  /// (#660). A legacy plan without a twin is the student's only copy and stays.
+  Future<List<PersonalLearningPlan>> _dropLegacyDuplicate(
+      List<PersonalLearningPlan> plans) async {
+    final legacy = plans.where((p) => p.planId == studentId).firstOrNull;
+    if (legacy == null ||
+        !plans.any((p) =>
+            p.planId != studentId && p.generatedAt == legacy.generatedAt)) {
+      return plans;
+    }
+    final deleted = await planRepo.deletePlanById(legacy.planId);
+    if (deleted.isFailure) {
+      _logger.w('Failed to remove the duplicate legacy plan', deleted.error);
+      return plans;
+    }
+    return plans.where((p) => p.planId != legacy.planId).toList();
   }
 
   Future<Result<String?>> getActivePlanId() async {
@@ -415,7 +435,7 @@ class PlannerService {
             plansResult.error);
         return Result.failure(plansResult.error);
       }
-      final plans = plansResult.data ?? [];
+      final plans = await _dropLegacyDuplicate(plansResult.data ?? []);
       final target = plans.where((p) => p.planId == planId).firstOrNull;
       if (target == null) {
         return Result.failure('Plan $planId does not belong to student');
@@ -560,6 +580,7 @@ class PlannerService {
       await roadmapRepo.init();
 
       planService.config = PlanGenerationConfig(
+        persist: false,
         planDurationDays: daysValue,
         targetMinutesPerDay: (hoursValue * 60).toDouble(),
         targetQuestionsPerDay: defaultQuestionsPerDay,
@@ -598,6 +619,7 @@ class PlannerService {
       await roadmapRepo.init();
 
       planService.config = PlanGenerationConfig(
+        persist: false,
         planDurationDays: daysValue,
         targetMinutesPerDay: (hoursValue * 60).toDouble(),
         targetQuestionsPerDay: defaultQuestionsPerDay,
@@ -735,6 +757,7 @@ class PlannerService {
       }
 
       planService.config = PlanGenerationConfig(
+        persist: false,
         planDurationDays: dims.days.clamp(1, 365),
         targetMinutesPerDay: targetMinutesPerDay,
         targetQuestionsPerDay: defaultQuestionsPerDay,

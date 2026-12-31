@@ -44,7 +44,13 @@ class PlanGenerationConfig {
   final bool includeRestDays;
   final int restDayFrequency;
 
+  /// Whether generation writes the plan itself. A caller that stores the
+  /// result under its own plan id passes false, so one generation leaves
+  /// exactly one record (#660).
+  final bool persist;
+
   PlanGenerationConfig({
+    this.persist = true,
     int planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
@@ -477,6 +483,7 @@ class PersonalLearningPlanService {
       metadata: metadata,
     );
 
+    if (!config.persist) return Result.success(plan);
     try {
       await _planRepository.init();
       final saveResult = await _planRepository.savePlan(plan);
@@ -663,6 +670,7 @@ class PersonalLearningPlanService {
       metadata: metadata,
     );
 
+    if (!config.persist) return Result.success(plan);
     try {
       await _planRepository.init();
       final saveResult = await _planRepository.savePlan(plan);
