@@ -119,7 +119,9 @@ class ProviderSwitchController {
   /// Resolves the complete provider-scoped state for switching from [from] to
   /// [to]: the active key is remembered under [from], the key stored for [to]
   /// is restored, the model follows the reset policy, and the base URL
-  /// follows the provider defaults unless the current custom host is kept.
+  /// resets to the provider default. Keeping the current custom host is
+  /// opt-in via [keepCustomBaseUrl]: otherwise the incoming provider's key
+  /// would be sent to the outgoing provider's host (#4221).
   ///
   /// An explicit [apiKey], [baseUrl] or [model] wins over stored state. Only
   /// credentials are persisted here; applying the result to the live
@@ -135,7 +137,7 @@ class ProviderSwitchController {
     String? baseUrl,
     String? model,
     bool resetModel = true,
-    bool keepCustomBaseUrl = true,
+    bool keepCustomBaseUrl = false,
   }) async {
     final remembered = await rememberKey(
       provider: from,

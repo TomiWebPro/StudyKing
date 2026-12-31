@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -31,6 +32,13 @@ class AgentLoop {
   static const int _maxIterations = maxIterations;
 
   final LlmService _llmService;
+
+  /// Longest tool result, in characters, that enters the history (#1768).
+  final int maxToolResultChars;
+
+  /// Estimated token budget of one request's prompt (#1768). Older tool
+  /// results are elided first, then older history.
+  final int maxContextTokens;
 
   /// Optional live resolver for the [LlmService] and model id to use on the
   /// next LLM call.
@@ -76,6 +84,8 @@ class AgentLoop {
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
     AppLocalizations? l10n,
+    this.maxToolResultChars = 12000,
+    this.maxContextTokens = 32000,
   })  : _llmService = llmService,
         _llmRuntimeResolver = llmRuntimeResolver,
         _modelId = modelId,
@@ -106,12 +116,9 @@ class AgentLoop {
     ) ?? '';
     _taskManager?.startTask(taskId);
 
-    // Snapshot task IDs that already existed before this run so we can
-    // aggregate token counts from the LLM service's per-call tasks after
-    // the loop finishes (they share the same [LlmTaskManager]).
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
+    // Collects the per-call tasks this run creates, so their tokens can be
+    // aggregated onto the agent-turn task after the loop (#1761).
+    final scope = RunTaskScope();
 
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
@@ -122,6 +129,7 @@ class AgentLoop {
       messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
+    var turnStart = messages.length - 1;
 
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
@@ -136,7 +144,8 @@ class AgentLoop {
         // Resolve the service and its model together: a switch_provider tool
         // call in the previous iteration rebuilt both (#2168, #3762).
         final runtime = _liveRuntime;
-        final result = await runtime.service.chat(
+        turnStart = _fitToBudget(messages, turnStart);
+        final result = await scope.run(() => runtime.service.chat(
           message: messages.last['content']!,
           modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
@@ -150,7 +159,7 @@ class AgentLoop {
           // This reply may be parsed into a tool call and executed (#2749):
           // the transport cache must neither serve nor store it.
           cacheable: false,
-        );
+        ));
 
         if (result.isFailure) {
           _taskManager?.failTask(taskId, result.error!);
@@ -256,7 +265,7 @@ class AgentLoop {
                 'tool_call_id': toolCallId,
                 'arguments': parsed.toolArguments,
               })});
-              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $errorStr'});
+              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: ${_capResult(errorStr)}'});
               toolCalls.last.result = errorStr;
               continue;
             }
@@ -268,10 +277,11 @@ class AgentLoop {
 
           dynamic toolResult;
           try {
-            toolResult = await tool.execute(toolArgs);
+            toolResult = await scope.run(() => tool.execute(toolArgs));
           } catch (e) {
-            _logger.w('Tool execution failed: $e');
-            toolResult = {'error': e.toString()};
+            final error = redactApiKeyValues(e.toString());
+            _logger.w('Tool execution failed: $error');
+            toolResult = {'error': error};
           }
 
           var resultStr = _encodeToolResult(toolResult, parsed.toolName);
@@ -290,7 +300,7 @@ class AgentLoop {
             'tool_call_id': toolCallId,
             'arguments': recordArguments,
           })});
-          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: ${_capResult(resultStr)}'});
 
           toolCalls.last.result = resultStr;
         }
@@ -329,7 +339,11 @@ class AgentLoop {
       final childTaskIds = <String>[];
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
+          if (!scope.taskIds.contains(t.id) ||
+              t.id == taskId ||
+              t.isAggregatedParent) {
+            continue;
+          }
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
           childTaskIds.add(t.id);
@@ -391,9 +405,7 @@ class AgentLoop {
         '';
     _taskManager?.startTask(taskId);
 
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
+    final scope = RunTaskScope();
 
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
@@ -404,6 +416,7 @@ class AgentLoop {
       messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
+    var turnStart = messages.length - 1;
 
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
@@ -453,7 +466,10 @@ class AgentLoop {
         // Same pairing rule as [run]: the streamed turn uses the service and
         // the model id resolved together (#2168, #3762).
         final runtime = _liveRuntime;
-        await for (final chunk in runtime.service.chatStream(
+        turnStart = _fitToBudget(messages, turnStart);
+        // Read through an iterator so each pull, the first of which starts
+        // the call, runs inside this run's task scope.
+        final chunks = StreamIterator<String>(runtime.service.chatStream(
           message: messages.last['content']!,
           modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
@@ -462,42 +478,48 @@ class AgentLoop {
           sessionId: sessionId,
           // Same #2749 boundary as run(): the stream may produce a tool call.
           cacheable: false,
-        )) {
-          buffer.write(chunk);
-          final current = buffer.toString();
+        ));
+        try {
+          while (await scope.run(chunks.moveNext)) {
+            final chunk = chunks.current;
+            buffer.write(chunk);
+            final current = buffer.toString();
 
-          // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
-          // its text until the fence closes (illustration) or the stream ends
-          // (fail closed below). Recomputing per chunk releases the text if
-          // the model does close the fence later. Only a backtick or the
-          // marker's colon can change the answer, so other chunks skip the
-          // full-buffer scan (#1828).
-          if (chunk.contains('`') || chunk.contains(':')) {
-            fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
-          }
+            // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
+            // its text until the fence closes (illustration) or the stream ends
+            // (fail closed below). Recomputing per chunk releases the text if
+            // the model does close the fence later. Only a backtick or the
+            // marker's colon can change the answer, so other chunks skip the
+            // full-buffer scan (#1828).
+            if (chunk.contains('`') || chunk.contains(':')) {
+              fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
+            }
 
-          final hadMarker = markerSeen;
-          final safeText = parser.add(chunk);
-          markerSeen = parser.sawMarker;
-          // Text after the first marker is never surfaced - neither the
-          // marker grammar nor the JSON payload nor whatever follows the
-          // call - matching the single-call holdback. Multi-call mode keeps
-          // scanning for later calls, but only text before the first marker
-          // is yielded.
-          if (!hadMarker) {
-            emittedCount += safeText.length;
-            // Never surface text held pending the unclosed-fence decision
-            // (#2212). The parser output is a contiguous prefix of [current],
-            // so the held slice can be released later from the raw buffer.
-            final availableEnd =
-                min(emittedCount, fenceHeldFrom ?? current.length);
-            if (availableEnd > yieldedCount) {
-              final remaining = current.substring(yieldedCount, availableEnd);
-              yield remaining;
-              finalContent += remaining;
-              yieldedCount = availableEnd;
+            final hadMarker = markerSeen;
+            final safeText = parser.add(chunk);
+            markerSeen = parser.sawMarker;
+            // Text after the first marker is never surfaced - neither the
+            // marker grammar nor the JSON payload nor whatever follows the
+            // call - matching the single-call holdback. Multi-call mode keeps
+            // scanning for later calls, but only text before the first marker
+            // is yielded.
+            if (!hadMarker) {
+              emittedCount += safeText.length;
+              // Never surface text held pending the unclosed-fence decision
+              // (#2212). The parser output is a contiguous prefix of [current],
+              // so the held slice can be released later from the raw buffer.
+              final availableEnd =
+                  min(emittedCount, fenceHeldFrom ?? current.length);
+              if (availableEnd > yieldedCount) {
+                final remaining = current.substring(yieldedCount, availableEnd);
+                yield remaining;
+                finalContent += remaining;
+                yieldedCount = availableEnd;
+              }
             }
           }
+        } finally {
+          await chunks.cancel();
         }
 
         final response = buffer.toString();
@@ -628,7 +650,7 @@ class AgentLoop {
                 'tool_call_id': toolCallId,
                 'arguments': parsed.toolArguments,
               })});
-              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $errorStr'});
+              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: ${_capResult(errorStr)}'});
               continue;
             }
 
@@ -650,10 +672,11 @@ class AgentLoop {
 
           dynamic toolResult;
           try {
-            toolResult = await tool.execute(toolArgs);
+            toolResult = await scope.run(() => tool.execute(toolArgs));
           } catch (e) {
-            _logger.w('Tool execution failed: $e');
-            toolResult = {'error': e.toString()};
+            final error = redactApiKeyValues(e.toString());
+            _logger.w('Tool execution failed: $error');
+            toolResult = {'error': error};
           }
 
           var resultStr = _encodeToolResult(toolResult, parsed.toolName);
@@ -676,7 +699,7 @@ class AgentLoop {
             'tool_call_id': toolCallId,
             'arguments': recordArguments,
           })});
-          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: ${_capResult(resultStr)}'});
         }
         if (turnComplete || deferred) break;
       }
@@ -716,7 +739,11 @@ class AgentLoop {
       final childTaskIds = <String>[];
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
+          if (!scope.taskIds.contains(t.id) ||
+              t.id == taskId ||
+              t.isAggregatedParent) {
+            continue;
+          }
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
           childTaskIds.add(t.id);
@@ -971,6 +998,46 @@ class AgentLoop {
     );
   }
 
+  /// Cuts [result] to [maxToolResultChars] with an explicit marker (#1768).
+  String _capResult(String result) {
+    if (result.length <= maxToolResultChars) return result;
+    var end = maxToolResultChars;
+    // Never split a surrogate pair.
+    if (end > 0 && (result.codeUnitAt(end - 1) & 0xFC00) == 0xD800) end--;
+    return '${result.substring(0, end)}\n'
+        '[truncated ${result.length - end} characters]';
+  }
+
+  static const String _elidedMarker = '[omitted to fit the context budget]';
+
+  /// Keeps the estimated prompt within [maxContextTokens]: the oldest tool
+  /// results of this turn are elided first, then the oldest history entries.
+  /// The system prompt, the student's message and the newest entry always
+  /// stay. Returns the new index of the student's message.
+  int _fitToBudget(List<Map<String, String>> messages, int turnStart) {
+    int size(Map<String, String> m) =>
+        TokenEstimator.estimateText(m['content']!);
+    var total = messages.fold<int>(0, (sum, m) => sum + size(m));
+    for (var i = turnStart + 1;
+        total > maxContextTokens && i < messages.length - 1;
+        i++) {
+      final content = messages[i]['content']!;
+      if (messages[i]['role'] != 'user' || content.endsWith(_elidedMarker)) {
+        continue;
+      }
+      final label = content.substring(0, content.indexOf(':') + 1);
+      final elided = {'role': 'user', 'content': '$label $_elidedMarker'};
+      total += size(elided) - size(messages[i]);
+      messages[i] = elided;
+    }
+    var start = turnStart;
+    while (total > maxContextTokens && start > 1) {
+      total -= size(messages.removeAt(1));
+      start--;
+    }
+    return start;
+  }
+
   /// Tells the model its TOOL_CALL never decoded so it can retry (#396).
   void _addCallParseError(
     List<Map<String, String>> messages,
@@ -1016,16 +1083,21 @@ class AgentLoop {
           failure = 'arguments JSON was not an object';
         }
       } catch (e) {
-        failure = e.toString();
+        failure = describeParseError(e);
       }
     }
     if (decodedArgs != null) return decodedArgs;
     _logger.w(
         'Tool arguments for "${parsed.toolName}" were not valid JSON '
         'and the tool was not executed: $failure');
+    // Undecodable text cannot be redacted reliably, so arguments that carry
+    // a key are not echoed back at all (#1333).
+    final echoed = parsed.toolName == 'switch_provider'
+        ? redactedApiKeyValue
+        : redactApiKeyValues(parsed.toolArguments);
     messages.add({'role': 'assistant', 'content': jsonEncode({
       'tool_call': parsed.toolName,
-      'arguments': parsed.toolArguments,
+      'arguments': _capResult(echoed),
       'status': 'arguments_parse_error',
     })});
     messages.add({'role': 'user', 'content':

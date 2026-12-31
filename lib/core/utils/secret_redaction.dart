@@ -29,6 +29,13 @@ const String redactedApiKeyValue = '[REDACTED]';
 /// patterns so escaped quotes cannot leave part of a value behind.
 String redactApiKeyValues(String input) => _SecretRedactor.redactText(input);
 
+/// Describes a decode [error] without its source text. A [FormatException]
+/// prints the payload that failed to parse, which can carry an API key, and
+/// pattern redaction cannot be trusted on a truncated window of it (#1333).
+String describeParseError(Object error) => error is FormatException
+    ? '${error.message} (offset ${error.offset})'
+    : error.runtimeType.toString();
+
 /// Replaces every API key entry in [args] with the redacted marker, in place,
 /// so in-memory tool-call records no longer carry key material. Key names are
 /// matched case-insensitively and nested maps/lists are scrubbed too. Entries
