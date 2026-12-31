@@ -1650,8 +1650,10 @@ class _PdfParser {
     final pageDict = _parseDict(pageObj.dict);
     final contentRefs = _resolveContentRefs(pageDict['/Contents']);
 
-    final buffer = StringBuffer();
-    final out = _TextAccumulator(buffer);
+    // #1970: the streams of a `/Contents` array are one stream (PDF 32000-1
+    // §7.8.2), so the font and saved graphics state carry over from one to
+    // the next. They only split between tokens, hence the line break.
+    final content = StringBuffer();
     for (final ref in contentRefs) {
       final contentObj = _resolveObject(ref, 'page /Contents');
       if (contentObj == null) continue;
@@ -1670,15 +1672,18 @@ class _PdfParser {
         );
         continue;
       }
-      _appendTextFromContent(
-        String.fromCharCodes(decoded),
-        resources,
-        <int>{},
-        invokedXObjects,
-        0,
-        out,
-      );
+      content.writeln(String.fromCharCodes(decoded));
     }
+
+    final buffer = StringBuffer();
+    _appendTextFromContent(
+      content.toString(),
+      resources,
+      <int>{},
+      invokedXObjects,
+      0,
+      _TextAccumulator(buffer),
+    );
     _appendAnnotationTexts(pageDict, resources, buffer);
     // NULs are never legitimate extracted text; unmapped CID bytes would
     // otherwise survive as NUL-laden garbage reported as success (#817).

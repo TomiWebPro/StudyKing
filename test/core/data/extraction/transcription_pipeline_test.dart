@@ -2715,11 +2715,16 @@ void main() {
     // #934: an MP3 whose ID3v2 tag pushes the first frame beyond the 64KB
     // sniff prefix must not be falsely rejected as unsupported — the
     // header-derived frame offset is sniffed instead.
-    test('sniffs MP3 frames past a large ID3 tag and still chunks', () async {
+    // #4185: the same holds when the tag ends inside the 64 KB prefix but the
+    // first 417-byte frame crosses its end.
+    const prefixBytes = 64 * 1024;
+    const exactFit = prefixBytes - 10 - 417;
+    for (final tagBody in [exactFit, exactFit + 1, prefixBytes - 200, 70000]) {
+      test('sniffs MP3 frames past a $tagBody byte ID3 tag and still chunks', () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_id3_sniff_');
       addTearDown(() => dir.deleteSync(recursive: true));
       final largeFile = File('${dir.path}/tagged.mp3');
-      await largeFile.writeAsBytes(_buildMp3WithId3Tag(1200, 70000));
+      await largeFile.writeAsBytes(_buildMp3WithId3Tag(1200, tagBody));
 
       var callCount = 0;
       final asrEngine = _FakeAsrEngine(
@@ -2751,6 +2756,44 @@ void main() {
       expect(result.extractionMethod, 'chunked_asr');
       expect(result.text, isNotEmpty);
       expect(callCount, greaterThan(0));
+      pipeline.dispose();
+      });
+    }
+
+    test('an ID3 tag without audio frames behind it is still rejected', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_id3_sniff_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/tagged.mp3');
+      await file.writeAsBytes([
+        ..._buildMp3WithId3Tag(0, exactFit + 1),
+        ...List.filled(2000, 0x20),
+      ]);
+      var callCount = 0;
+      final pipeline = TranscriptionPipeline(
+        extractor: TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        ),
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            callCount++;
+            return const TranscriptionResult(
+              text: 'never',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = (await pipeline.transcribe(
+        rawContent: 'file://${file.path}',
+      )).data!;
+
+      expect(result.extractionMethod, 'asr_unsupported_format');
+      expect(callCount, 0);
       pipeline.dispose();
     });
   });

@@ -408,7 +408,7 @@ class TranscriptionPipeline {
       '${formatDecimal(bytes / (1024 * 1024), localeName ?? 'en', minFractionDigits: 1, maxFractionDigits: 1)}MB';
 
   /// Detects the audio container from a bounded prefix of [file] (plus, for
-  /// an ID3v2-tagged MP3 whose tag pushes the first frame beyond the prefix,
+  /// an ID3v2-tagged MP3 whose tag pushes the first frame out of the prefix,
   /// a second bounded slice at the first-frame offset derived from the
   /// header) without reading the whole file (#934).
   Future<AudioContainer> _sniffContainer(File file, int fileSizeBytes) async {
@@ -416,11 +416,14 @@ class TranscriptionPipeline {
     try {
       final prefixLength = min(fileSizeBytes, _sniffPrefixBytes);
       final prefix = Uint8List.fromList(await raf.read(prefixLength));
+      final container = AudioChunker.detectContainer(prefix);
+      if (container != AudioContainer.unknown) return container;
 
       // ID3v2: 10-byte header + synchsafe tag size, then the first frame.
-      // If the tag extends beyond the sniffed prefix, seek to the frame
-      // offset from the header and sniff a bounded slice there instead of
-      // falsely rejecting a large-tagged MP3 as unsupported.
+      // If the first frame does not lie completely inside the sniffed prefix
+      // (#4185), seek to the frame offset from the header and sniff a bounded
+      // slice there instead of falsely rejecting a large-tagged MP3 as
+      // unsupported.
       if (prefix.length >= 10 &&
           prefix[0] == 0x49 && // 'I'
           prefix[1] == 0x44 && // 'D'
@@ -433,7 +436,7 @@ class TranscriptionPipeline {
         // Flag 0x10 adds a 10-byte footer after the tag body (#2152).
         final frameOffset =
             10 + tagSize + ((prefix[5] & 0x10) != 0 ? 10 : 0);
-        if (frameOffset >= prefix.length && frameOffset < fileSizeBytes) {
+        if (frameOffset < fileSizeBytes) {
           await raf.setPosition(frameOffset);
           final sliceLength =
               min(fileSizeBytes - frameOffset, _sniffPrefixBytes);
@@ -441,7 +444,7 @@ class TranscriptionPipeline {
           return AudioChunker.detectContainer(slice);
         }
       }
-      return AudioChunker.detectContainer(prefix);
+      return AudioContainer.unknown;
     } catch (e, st) {
       _logger.w(
         'Pipeline: failed to sniff audio header for '
