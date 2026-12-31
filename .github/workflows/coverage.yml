@@ -52,6 +52,7 @@ jobs:
       # daylight-saving regressions are skipped. Run them in the zones they
       # need; REQUIRE_DST_ZONE turns a skip into a failure.
       - name: Run daylight-saving tests in their time zones
+        if: ${{ !cancelled() }}
         env:
           REQUIRE_DST_ZONE: 'true'
         run: |

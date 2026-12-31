@@ -797,7 +797,7 @@ void main() {
           find.textContaining('¿Mover la lección de Algebra Basics de'),
           findsOneWidget,
         );
-        expect(find.textContaining('Esto actualizará tu horario.'), findsOneWidget);
+        expect(find.textContaining('Esto actualizará su horario.'), findsOneWidget);
 
         await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
         await tester.pump();

@@ -101,8 +101,8 @@ void main() {
       expect(find.text('Sin progreso aún'), findsOneWidget);
       expect(
         find.text(
-          'Aún no has practicado Mathematics. '
-          'Empieza subiendo materiales o programando una lección.',
+          'Aún no ha practicado Mathematics. '
+          'Empiece subiendo materiales o programando una lección.',
         ),
         findsOneWidget,
       );

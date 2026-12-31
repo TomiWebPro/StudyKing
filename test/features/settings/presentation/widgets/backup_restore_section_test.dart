@@ -95,7 +95,7 @@ void main() {
 
       expect(
         find.text('La copia de seguridad y la restauración no están '
-            'disponibles en la versión web. Usa la app móvil o de escritorio.'),
+            'disponibles en la versión web. Use la app móvil o de escritorio.'),
         findsOneWidget,
       );
     });
