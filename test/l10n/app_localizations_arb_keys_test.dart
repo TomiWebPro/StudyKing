@@ -296,9 +296,13 @@ void main() {
     test('canvasIsEmpty', () => expect(l10n.canvasIsEmpty, 'Canvas is empty'));
     test('captureImage', () => expect(l10n.captureImage, 'Capture Image'));
     test('catchUp', () => expect(l10n.catchUp, 'Catch Up'));
+    test('catchUpApply', () => expect(l10n.catchUpApply, 'Apply'));
     test('catchUpDescription', () => expect(l10n.catchUpDescription(3), isNotEmpty));
     test('catchUpExtend', () => expect(l10n.catchUpExtend(3), isNotEmpty));
+    test('catchUpExtendHint', () => expect(l10n.catchUpExtendHint(3), isNotEmpty));
     test('catchUpRedistribute', () => expect(l10n.catchUpRedistribute, 'Redistribute across remaining days'));
+    test('catchUpRedistributeHint', () => expect(l10n.catchUpRedistributeHint, 'Spreads the missed work over the remaining days. Your end date stays the same.'));
+    test('catchUpRegenerateHint', () => expect(l10n.catchUpRegenerateHint, 'Builds a new plan from today and replaces your current schedule.'));
     test('catchUpTitle', () => expect(l10n.catchUpTitle, 'How would you like to catch up?'));
     test('change', () => expect(l10n.change, 'Change'));
     test('chartData', () => expect(l10n.chartData, 'View data'));
@@ -936,6 +940,7 @@ void main() {
     test('lessonStatusesLoadFailed', () => expect(l10n.lessonStatusesLoadFailed, 'Could not load lesson progress.'));
     test('lessonSystemPrompt', () => expect(l10n.lessonSystemPrompt('test_localeName'), isNotEmpty));
     test('lessonTimeEnded', () => expect(l10n.lessonTimeEnded, 'Lesson time has ended. Click \'End Lesson\' to finish.'));
+    test('lessonTimeInPast', () => expect(l10n.lessonTimeInPast, 'That time has already passed. Choose a later time.'));
     test('lessonTimeStatus', () => expect(l10n.lessonTimeStatus('test_topicId', 'test_time', 'test_completedSuffix'), isNotEmpty));
     test('lessonUnavailable', () => expect(l10n.lessonUnavailable, 'No content yet'));
     test('lessonsCount', () => expect(l10n.lessonsCount(3), isNotEmpty));
@@ -2010,6 +2015,8 @@ void main() {
     test('summarizeUserPrompt', () => expect(l10n.summarizeUserPrompt('test_content'), isNotEmpty));
     test('summarizing', () => expect(l10n.summarizing, 'Summarizing'));
     test('summary', () => expect(l10n.summary, 'Summary'));
+    test('summaryNewTopics', () => expect(l10n.summaryNewTopics, 'New topics'));
+    test('summaryReviewTopics', () => expect(l10n.summaryReviewTopics, 'Review topics'));
     test('summarySection', () => expect(l10n.summarySection, 'Summary'));
     test('summarySystemPrompt', () => expect(l10n.summarySystemPrompt, 'You are a tutor writing lesson notes.'));
     test('summaryUserPrompt', () => expect(l10n.summaryUserPrompt('test_topicTitle', 3, 3, 3, 'test_adaptivePace'), isNotEmpty));
@@ -2586,9 +2593,13 @@ void main() {
     test('canvasIsEmpty', () => expect(l10n.canvasIsEmpty, 'El lienzo está vacío'));
     test('captureImage', () => expect(l10n.captureImage, 'Capturar imagen'));
     test('catchUp', () => expect(l10n.catchUp, 'Ponerse al día'));
+    test('catchUpApply', () => expect(l10n.catchUpApply, 'Aplicar'));
     test('catchUpDescription', () => expect(l10n.catchUpDescription(3), isNotEmpty));
     test('catchUpExtend', () => expect(l10n.catchUpExtend(3), isNotEmpty));
+    test('catchUpExtendHint', () => expect(l10n.catchUpExtendHint(3), isNotEmpty));
     test('catchUpRedistribute', () => expect(l10n.catchUpRedistribute, 'Redistribuir en los días restantes'));
+    test('catchUpRedistributeHint', () => expect(l10n.catchUpRedistributeHint, 'Reparte el trabajo pendiente entre los días restantes. La fecha final no cambia.'));
+    test('catchUpRegenerateHint', () => expect(l10n.catchUpRegenerateHint, 'Crea un plan nuevo a partir de hoy y sustituye su calendario actual.'));
     test('catchUpTitle', () => expect(l10n.catchUpTitle, '¿Cómo le gustaría ponerse al día?'));
     test('change', () => expect(l10n.change, 'Cambiar'));
     test('chartData', () => expect(l10n.chartData, 'Ver datos'));
@@ -3226,6 +3237,7 @@ void main() {
     test('lessonStatusesLoadFailed', () => expect(l10n.lessonStatusesLoadFailed, 'No se pudo cargar el progreso de las lecciones.'));
     test('lessonSystemPrompt', () => expect(l10n.lessonSystemPrompt('test_localeName'), isNotEmpty));
     test('lessonTimeEnded', () => expect(l10n.lessonTimeEnded, 'El tiempo de lección terminó. Toque \'Finalizar Lección\' para terminar.'));
+    test('lessonTimeInPast', () => expect(l10n.lessonTimeInPast, 'Esa hora ya ha pasado. Elija una hora posterior.'));
     test('lessonTimeStatus', () => expect(l10n.lessonTimeStatus('test_topicId', 'test_time', 'test_completedSuffix'), isNotEmpty));
     test('lessonUnavailable', () => expect(l10n.lessonUnavailable, 'Sin contenido aún'));
     test('lessonsCount', () => expect(l10n.lessonsCount(3), isNotEmpty));
@@ -4300,6 +4312,8 @@ void main() {
     test('summarizeUserPrompt', () => expect(l10n.summarizeUserPrompt('test_content'), isNotEmpty));
     test('summarizing', () => expect(l10n.summarizing, 'Resumiendo'));
     test('summary', () => expect(l10n.summary, 'Resumen'));
+    test('summaryNewTopics', () => expect(l10n.summaryNewTopics, 'Temas nuevos'));
+    test('summaryReviewTopics', () => expect(l10n.summaryReviewTopics, 'Temas de repaso'));
     test('summarySection', () => expect(l10n.summarySection, 'Resumen'));
     test('summarySystemPrompt', () => expect(l10n.summarySystemPrompt, 'Usted es un tutor escribiendo notas de lección.'));
     test('summaryUserPrompt', () => expect(l10n.summaryUserPrompt('test_topicTitle', 3, 3, 3, 'test_adaptivePace'), isNotEmpty));
