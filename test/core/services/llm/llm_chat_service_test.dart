@@ -6639,6 +6639,30 @@ void main() {
       expect(client.callCount, 0);
       expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
     });
+
+    test('failover to an invalid backup base URL fails instead of throwing '
+        '(#2750)', () async {
+      final client = _FakeHttpClient()..statusCode = 500;
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.openAI,
+          backupApiKey: 'backup-key',
+          backupBaseUrl: 'http://192.168.1.5:8080',
+          backupModel: 'm',
+        ),
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Insecure or invalid provider endpoint');
+      expect(client.callCount, 1,
+          reason: 'only the primary is called, never the invalid backup');
+    });
   });
 
   group('unterminated stream is not success (#1136)', () {
