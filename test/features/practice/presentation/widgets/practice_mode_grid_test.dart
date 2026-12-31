@@ -240,7 +240,7 @@ void main() {
       expect(called, isTrue);
     });
 
-    testWidgets('shows badge on spaced repetition when due count > 0', (tester) async {
+    testWidgets('says the due count once, in the subtitle (#4284)', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeModeGrid(
           isLoadingDueCounts: false,
@@ -255,7 +255,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('7'), findsOneWidget);
+      expect(find.text('7'), findsNothing);
       expect(find.text('7 due'), findsOneWidget);
     });
 

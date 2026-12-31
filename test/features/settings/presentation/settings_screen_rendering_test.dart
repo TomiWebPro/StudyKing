@@ -192,7 +192,9 @@ void main() {
       await pumpWithSettings(tester, selectedModel: '');
 
       expect(find.text('AI Model'), findsOneWidget);
-      expect(find.text('⚠ Select a model from API'), findsOneWidget);
+      expect(find.text('Select a model from API'), findsOneWidget);
+      // A drawn warning, not a character a font may lack (#4291).
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     });
 
     testWidgets('AI model label parses model path correctly', (tester) async {

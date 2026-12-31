@@ -3081,10 +3081,6 @@
   "@mentorGreeting": {
     "description": "Welcome title for mentor screen"
   },
-  "mentorSubtitle": "Su asistente académico personal IA",
-  "@mentorSubtitle": {
-    "description": "Subtitle for mentor screen"
-  },
   "tutorEmptyTitle": "¿Qué le gustaría aprender?",
   "@tutorEmptyTitle": {
     "description": "Heading for an empty tutor conversation"

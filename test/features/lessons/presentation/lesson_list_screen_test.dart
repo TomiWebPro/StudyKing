@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
-import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -177,7 +176,7 @@ void main() {
             ],
           ),
         );
-        final rows = find.byType(ShimmerWidget);
+        final rows = find.byType(SkeletonCard);
         final first = tester.getRect(rows.first);
         final second = tester.getRect(rows.at(1));
         // The skeleton reserves the tile's one-line height at this scale.
@@ -255,7 +254,7 @@ void main() {
       expect(find.text('Intro to Algebra'), findsOneWidget);
       expect(find.text('Equations'), findsOneWidget);
       expect(find.text('1 block').first, findsOneWidget);
-      expect(find.text('0 blocks'), findsOneWidget);
+      expect(find.text('0 blocks'), findsNothing);
       expect(find.text('No content yet'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsOneWidget);
       await tester.tap(find.text('Equations'));

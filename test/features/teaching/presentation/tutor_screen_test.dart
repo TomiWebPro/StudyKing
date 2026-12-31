@@ -1337,7 +1337,8 @@ void main() {
       expect(find.byType(TutorScreen), findsNothing);
     });
 
-    testWidgets('empty conversation action focuses the composer', (tester) async {
+    testWidgets('empty conversation leaves the composer as the one start (#4270)',
+        (tester) async {
       final focus = FocusNode();
       addTearDown(focus.dispose);
       await tester.pumpWidget(_wrapApp(Scaffold(
@@ -1349,8 +1350,8 @@ void main() {
         ),
       )));
       await tester.pumpAndSettle();
-      expect(focus.hasFocus, isFalse);
-      await tester.tap(find.text('Ask a question'));
+      expect(find.text('Ask a question'), findsNothing);
+      await tester.tap(find.byType(TextField));
       await tester.pumpAndSettle();
       expect(focus.hasFocus, isTrue);
     });

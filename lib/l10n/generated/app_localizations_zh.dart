@@ -2393,9 +2393,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mentorGreeting => 'AI 导师';
 
   @override
-  String get mentorSubtitle => '你的专属 AI 学业助手';
-
-  @override
   String get tutorEmptyTitle => '你想学什么？';
 
   @override

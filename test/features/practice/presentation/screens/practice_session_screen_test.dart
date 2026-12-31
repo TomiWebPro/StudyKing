@@ -452,9 +452,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.ensureVisible(find.widgetWithText(OutlinedButton, _l10n.previous));
     await tester.pump();
-    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.tap(find.widgetWithText(OutlinedButton, _l10n.previous));
     await tester.pumpAndSettle();
 
     // q1 is restored as already submitted, not as a fresh editable answer.
@@ -1643,8 +1643,8 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        ElevatedButton previousButton() => tester.widget<ElevatedButton>(
-              find.widgetWithText(ElevatedButton, _l10n.previous),
+        OutlinedButton previousButton() => tester.widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, _l10n.previous),
             );
         Future<void> answer(String text) async {
           await tester.enterText(find.byType(TextField).first, text);

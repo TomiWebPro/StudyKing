@@ -28,7 +28,6 @@ void main() {
                     Text(l.progressReport),
                     Text(l.askMentorAnything),
                     Text(l.mentorGreeting),
-                    Text(l.mentorSubtitle),
                     Text(l.startingLesson),
                     Text(l.lessonComplete),
                     Text(l.inProgress),

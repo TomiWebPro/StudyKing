@@ -139,10 +139,15 @@ void main() {
       await tester.tap(find.byIcon(Icons.send_rounded));
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 50));
-        if (find.text('Sorry, I encountered an error. Please try again.').evaluate().isNotEmpty) break;
+        if (find.text('Your message could not be sent.').evaluate().isNotEmpty) break;
       }
 
-      expect(find.text('Sorry, I encountered an error. Please try again.'), findsOneWidget);
+      expect(find.text('Your message could not be sent.'), findsOneWidget);
+      // One failure, one explanation: no second error in the talk (#4296).
+      expect(
+        find.text('Sorry, I encountered an error. Please try again.'),
+        findsNothing,
+      );
     });
 
     testWidgets('shows stop control while sending', (tester) async {

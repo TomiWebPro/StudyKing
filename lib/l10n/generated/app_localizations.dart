@@ -4139,12 +4139,6 @@ abstract class AppLocalizations {
   /// **'AI Mentor'**
   String get mentorGreeting;
 
-  /// Subtitle for mentor screen
-  ///
-  /// In en, this message translates to:
-  /// **'Your personal AI academic assistant'**
-  String get mentorSubtitle;
-
   /// Heading for an empty tutor conversation
   ///
   /// In en, this message translates to:

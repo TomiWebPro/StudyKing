@@ -3122,10 +3122,6 @@
   "@mentorGreeting": {
     "description": "Welcome title for mentor screen"
   },
-  "mentorSubtitle": "Your personal AI academic assistant",
-  "@mentorSubtitle": {
-    "description": "Subtitle for mentor screen"
-  },
   "tutorEmptyTitle": "What would you like to learn?",
   "@tutorEmptyTitle": {
     "description": "Heading for an empty tutor conversation"

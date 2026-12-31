@@ -2463,9 +2463,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mentorGreeting => 'AI Mentor';
 
   @override
-  String get mentorSubtitle => 'Your personal AI academic assistant';
-
-  @override
   String get tutorEmptyTitle => 'What would you like to learn?';
 
   @override
