@@ -1460,7 +1460,7 @@ void main() {
     test('pipelineErrorCancelled', () => expect(l10n.pipelineErrorCancelled, 'Processing was cancelled.'));
     test('pipelineErrorDuplicate', () => expect(l10n.pipelineErrorDuplicate, 'This content was already uploaded. It was not uploaded again.'));
     test('pipelineErrorDuplicateTitle', () => expect(l10n.pipelineErrorDuplicateTitle('test_title'), isNotEmpty));
-    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'This document is password-protected or encrypted, so its content cannot be read.'));
+    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.'));
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Your API key is invalid or expired. Update it in Settings.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'The AI response was malformed. Try reprocessing.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'The selected model wasn\'t found. Try a different model.'));
@@ -2019,9 +2019,11 @@ void main() {
     test('subject', () => expect(l10n.subject, 'Subject'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Subject added to plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'Subject already in plan'));
+    test('subjectAutoDetectHint', () => expect(l10n.subjectAutoDetectHint, 'Without a subject, the AI looks for the one that fits.'));
     test('subjectCodeHint', () => expect(l10n.subjectCodeHint, 'e.g., BIO-101'));
     test('subjectCodeOptional', () => expect(l10n.subjectCodeOptional, 'Subject Code (Optional)'));
     test('subjectColor', () => expect(l10n.subjectColor, 'Subject Color'));
+    test('subjectCreatedApiKeyUnreadable', () => expect(l10n.subjectCreatedApiKeyUnreadable, 'Subject created, but your saved API key could not be read. Check it in Settings. You can still upload material.'));
     test('subjectCreatedSuccessfully', () => expect(l10n.subjectCreatedSuccessfully, 'Subject created successfully'));
     test('subjectDue', () => expect(l10n.subjectDue, 'Due'));
     test('subjectIdHint', () => expect(l10n.subjectIdHint, 'e.g. sub_physics'));
@@ -2233,6 +2235,7 @@ void main() {
     test('unableToLoadModelsTryAgain', () => expect(l10n.unableToLoadModelsTryAgain, 'Unable to load models. Please try again.'));
     test('unableToResolveSubject', () => expect(l10n.unableToResolveSubject, 'Could not find subject for this topic.'));
     test('unableToSaveApiConfig', () => expect(l10n.unableToSaveApiConfig, 'Unable to save API configuration. Please try again.'));
+    test('unassignedQuestionsFilter', () => expect(l10n.unassignedQuestionsFilter(3), isNotEmpty));
     test('undo', () => expect(l10n.undo, 'Undo'));
     test('undoLastStroke', () => expect(l10n.undoLastStroke, 'Undo last stroke'));
     test('undoSkippedSourceExists', () => expect(l10n.undoSkippedSourceExists, 'Undo skipped: this source already exists again.'));
@@ -2264,6 +2267,7 @@ void main() {
     test('uploadOrPasteData', () => expect(l10n.uploadOrPasteData, 'Upload or paste data to visualize'));
     test('uploadPhotoOfWork', () => expect(l10n.uploadPhotoOfWork, 'Upload a photo of your work'));
     test('uploadPrompt', () => expect(l10n.uploadPrompt('test_subject'), isNotEmpty));
+    test('uploadTopicsUnavailable', () => expect(l10n.uploadTopicsUnavailable, 'The topics of this subject could not be read, so nothing was uploaded. Try again, or save the material without analysis.'));
     test('uploaded', () => expect(l10n.uploaded, 'Uploaded'));
     test('uploading', () => expect(l10n.uploading, 'Uploading...'));
     test('urlFetchError', () => expect(l10n.urlFetchError('test_error'), isNotEmpty));
@@ -3791,7 +3795,7 @@ void main() {
     test('pipelineErrorCancelled', () => expect(l10n.pipelineErrorCancelled, 'El procesamiento fue cancelado.'));
     test('pipelineErrorDuplicate', () => expect(l10n.pipelineErrorDuplicate, 'Este contenido ya se había subido. No se volvió a subir.'));
     test('pipelineErrorDuplicateTitle', () => expect(l10n.pipelineErrorDuplicateTitle('test_title'), isNotEmpty));
-    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.'));
+    test('pipelineErrorEncryptedFile', () => expect(l10n.pipelineErrorEncryptedFile, 'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.'));
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Su clave de API no es válida o expiró. Actualícela en Ajustes.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'La respuesta de la IA tenía un formato incorrecto. Intente reprocesarla.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'No se encontró el modelo seleccionado. Pruebe con otro modelo.'));
@@ -4350,9 +4354,11 @@ void main() {
     test('subject', () => expect(l10n.subject, 'Materia'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Materia añadida al plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'La materia ya está en el plan'));
+    test('subjectAutoDetectHint', () => expect(l10n.subjectAutoDetectHint, 'Si no elige una materia, la IA busca la que corresponde.'));
     test('subjectCodeHint', () => expect(l10n.subjectCodeHint, 'p. ej., BIO-101'));
     test('subjectCodeOptional', () => expect(l10n.subjectCodeOptional, 'Código de materia (opcional)'));
     test('subjectColor', () => expect(l10n.subjectColor, 'Color de la materia'));
+    test('subjectCreatedApiKeyUnreadable', () => expect(l10n.subjectCreatedApiKeyUnreadable, 'La materia se creó, pero no se pudo leer su clave de API guardada. Revísela en Configuración. Aún puede subir material.'));
     test('subjectCreatedSuccessfully', () => expect(l10n.subjectCreatedSuccessfully, 'Materia creada exitosamente'));
     test('subjectDue', () => expect(l10n.subjectDue, 'Pendientes'));
     test('subjectIdHint', () => expect(l10n.subjectIdHint, 'p. ej. sub_física'));
@@ -4564,6 +4570,7 @@ void main() {
     test('unableToLoadModelsTryAgain', () => expect(l10n.unableToLoadModelsTryAgain, 'No se pueden cargar los modelos. Intente de nuevo.'));
     test('unableToResolveSubject', () => expect(l10n.unableToResolveSubject, 'No se pudo encontrar la materia para este tema.'));
     test('unableToSaveApiConfig', () => expect(l10n.unableToSaveApiConfig, 'No se puede guardar la configuración de API. Intente de nuevo.'));
+    test('unassignedQuestionsFilter', () => expect(l10n.unassignedQuestionsFilter(3), isNotEmpty));
     test('undo', () => expect(l10n.undo, 'Deshacer'));
     test('undoLastStroke', () => expect(l10n.undoLastStroke, 'Deshacer último trazo'));
     test('undoSkippedSourceExists', () => expect(l10n.undoSkippedSourceExists, 'Deshacer omitido: este recurso ya existe de nuevo.'));
@@ -4595,6 +4602,7 @@ void main() {
     test('uploadOrPasteData', () => expect(l10n.uploadOrPasteData, 'Suba o pegue datos para visualizar'));
     test('uploadPhotoOfWork', () => expect(l10n.uploadPhotoOfWork, 'Suba una foto de su trabajo'));
     test('uploadPrompt', () => expect(l10n.uploadPrompt('test_subject'), isNotEmpty));
+    test('uploadTopicsUnavailable', () => expect(l10n.uploadTopicsUnavailable, 'No se pudieron leer los temas de esta materia, así que no se subió nada. Inténtelo de nuevo o guarde el material sin analizarlo.'));
     test('uploaded', () => expect(l10n.uploaded, 'Subido'));
     test('uploading', () => expect(l10n.uploading, 'Subiendo...'));
     test('urlFetchError', () => expect(l10n.urlFetchError('test_error'), isNotEmpty));

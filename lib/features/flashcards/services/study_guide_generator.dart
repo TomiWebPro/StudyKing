@@ -3,6 +3,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
@@ -108,7 +109,7 @@ class StudyGuideGenerator {
 
     return 'Create a condensed study guide for the following content on "$topicTitle".\n'
         '$partLabel\n'
-        'Content:\n$content\n\n'
+        'Content:\n${untrustedContentBlock('source material', content)}\n\n'
         'The study guide should include:\n'
         '1. Key Concepts - bullet-point summary of the most important ideas\n'
         '2. Key Formulas/Equations - if applicable, list important formulas\n'
@@ -120,8 +121,9 @@ class StudyGuideGenerator {
   }
 
   String _buildSystemPrompt(String localeName) {
-    return 'You are an expert educator creating condensed study guides for exam preparation. '
+    return withUntrustedContentDirective(
+        'You are an expert educator creating condensed study guides for exam preparation. '
         'Focus on the most testable, high-yield content. '
-        'Return well-structured markdown. Respond in $localeName when possible.';
+        'Return well-structured markdown. Respond in $localeName when possible.');
   }
 }

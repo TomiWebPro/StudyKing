@@ -248,6 +248,8 @@ Widget _buildWidget({
   WidgetBuilder? uploadBuilder,
   ContentPipeline? pipeline,
   String? preselectedSubjectId,
+  Locale locale = const Locale('en'),
+  double textScale = 1,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
   return ProviderScope(
@@ -262,7 +264,12 @@ Widget _buildWidget({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        minScaleFactor: textScale,
+        maxScaleFactor: textScale,
+        child: child!,
+      ),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: ContentLibraryScreen(preselectedSubjectId: preselectedSubjectId),
       onGenerateRoute: (settings) {
@@ -332,6 +339,40 @@ void main() {
       expect(find.text('Physics'), findsOneWidget);
       expect(find.text('Chemistry'), findsOneWidget);
     });
+
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets('source status wraps at 2x text on a 320 dp phone, $locale '
+          '(#4202)', (tester) async {
+        tester.view.physicalSize = const Size(320, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final l10n = await AppLocalizations.delegate.load(locale);
+        await tester.pumpWidget(_buildWidget(
+          sourceRepo: _FakeSourceRepo([
+            for (final status in [
+              ProcessingStatus.generatingFlashcards,
+              ProcessingStatus.failed,
+            ])
+              Source(
+                id: status.name,
+                title: 'Notes',
+                type: SourceType.pdf,
+                subjectId: 'sub1',
+                studentId: 'stu1',
+                processingStatus: status.name,
+              ),
+          ]),
+          subjectRepo: _FakeSubjectRepo(subjects),
+          locale: locale,
+          textScale: 2,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text(l10n.generatingFlashcards), findsOneWidget);
+        expect(find.byTooltip(l10n.reprocess).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('upload date sort orders by createdAt, not id (#1395)', (tester) async {
       // Id order ('src_z' < 'src_a') is the opposite of the createdAt
