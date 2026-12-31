@@ -2,6 +2,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 
 void main() {
+  test('pooledAccuracy weighs a topic by its attempts (#1739)', () {
+    MasteryState state(String topic, int correct, int total) => MasteryState(
+          studentId: 's1',
+          topicId: topic,
+          correctAttempts: correct,
+          totalAttempts: total,
+          accuracy: total == 0 ? 1.0 : correct / total,
+          lastAttempt: DateTime(2026),
+          lastUpdated: DateTime(2026),
+        );
+
+    expect(
+      MasteryState.pooledAccuracy([state('a', 90, 100), state('b', 0, 1)]),
+      closeTo(90 / 101, 1e-9),
+    );
+    // Nothing attempted says nothing, whatever a restored row claims.
+    expect(MasteryState.pooledAccuracy([state('c', 0, 0)]), 0.0);
+    expect(MasteryState.pooledAccuracy(const []), 0.0);
+  });
+
   group('MasteryState', () {
     final baseTime = DateTime(2025, 1, 15, 10, 0, 0);
 
