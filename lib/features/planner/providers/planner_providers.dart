@@ -532,6 +532,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     required int hoursValue,
     required AppLocalizations l10n,
     String? name,
+    String? subjectId,
   }) async {
     // #3454: a second call while one generation is in flight would persist a
     // second plan and race the active-plan pointer; keep the first run.
@@ -544,6 +545,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         daysValue: daysValue,
         hoursValue: hoursValue,
         name: name ?? course,
+        subjectId: subjectId,
       );
       final plan = planResult.data;
       if (plan != null) {
@@ -1193,14 +1195,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       );
       if (result.isSuccess && result.data != null) {
         final updatedPlan = result.data!;
-        final notifier = _ref?.read(activePlanIdProvider.notifier);
-        notifier?.state = updatedPlan.planId;
         state = state.copyWith(
           plan: updatedPlan,
           isGenerating: false,
           successMessage: l10n.subjectAddedToPlan,
         );
-        _ref?.invalidate(plansProvider);
+        await _afterPlanCreated(updatedPlan);
         _markPlanChanged();
       } else {
         state = state.copyWith(

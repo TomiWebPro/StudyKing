@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -262,17 +263,9 @@ void main() {
 
       final result = await tool.execute({'days': 14});
 
-      // Each calendar day's adherence is re-derived from its summed
-      // actuals against the day's plan targets, then days are
-      // averaged once each.
-      final dayScores = records
-          .map((m) => calculateAdherenceScore(
-                plannedQuestions: m.plannedQuestions,
-                actualQuestions: m.actualQuestions,
-                plannedMinutes: m.plannedMinutes,
-                actualMinutes: m.actualMinutes,
-              ))
-          .whereType<double>();
+      // Each calendar day counts once with its stored score, the canonical
+      // day mean (#4187).
+      final dayScores = records.map((m) => m.adherenceScore);
       final trueAvg = dayScores.reduce((a, b) => a + b) / dayScores.length;
       // The average covers the whole 14-day window: studied days are
       // diluted by the unstudied days instead of being averaged alone.
@@ -316,13 +309,7 @@ void main() {
       final buckets = result['weeklyAdherence'] as List<double>;
       expect(buckets.length, equals(2));
 
-      // These records all carry plan targets, so the score is applicable.
-      double dayScore(PlanAdherenceModel m) => calculateAdherenceScore(
-            plannedQuestions: m.plannedQuestions,
-            actualQuestions: m.actualQuestions,
-            plannedMinutes: m.plannedMinutes,
-            actualMinutes: m.actualMinutes,
-          )!;
+      double dayScore(PlanAdherenceModel m) => m.adherenceScore;
 
       final expectedFirst = double.parse(
         ((dayScore(records[0]) + dayScore(records[1])) / 2)
@@ -358,15 +345,37 @@ void main() {
       // One active day, not two records, inside the default 14-day window.
       expect(result['activeDays'], equals(1));
       expect(result['totalDays'], equals(14));
-      // The day's actuals are summed before scoring: across the two
-      // sessions the student completed the full day plan, and the window
-      // average dilutes that single perfect day (1 / 14 -> 0.07).
-      expect(result['averageAdherence'], equals(0.07));
+      // The day scores the mean of its sessions, as on the dashboard
+      // (#4187), and the window average dilutes it (0.5 / 14 -> 0.04).
+      expect(result['averageAdherence'], equals(0.04));
       final breakdown = result['perDayBreakdown'] as List;
       expect(breakdown.length, equals(1));
       expect(breakdown.first['actualQuestions'], equals(10));
       expect(breakdown.first['actualMinutes'], equals(60));
-      expect(breakdown.first['adherence'], equals(1.0));
+      expect(breakdown.first['adherence'], equals(0.5));
+    });
+
+    test('a multi-session day has the repository day mean (#4187)', () async {
+      final now = DateTime(2026, 5, 13, 12);
+      final records = <PlanAdherenceModel>[
+        _recordAt('s1', DateTime(2026, 5, 13, 9), 0),
+        _recordAt('s2', DateTime(2026, 5, 13, 11), 1),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+
+      final result = await GetAdherenceTrendsTool(
+        orchestrator: FakePlanAdherenceOrchestrator(repo),
+        studentIdService: studentIdService,
+        clock: _FixedClock(now),
+      ).execute({'days': 2});
+
+      final canonical = PlanAdherenceRepository.meanAdherenceByDay(records);
+      expect(canonical.values.single, 0.5);
+      expect((result['perDayBreakdown'] as List).single['adherence'], 0.5);
+      expect(result['weeklyAdherence'], [0.5]);
+      expect(result['averageAdherence'], 0.25);
+      expect(result['activeDays'], 1);
+      expect(result['missedDays'], 1);
     });
 
     test('a day whose plan target changed mid-day uses the latest target',
@@ -392,35 +401,31 @@ void main() {
         actualMinutes: 30,
         adherenceScore: 0.25,
       );
-      // Mirror the repository's newest-first order.
-      repo = FakePlanAdherenceRepository([evening, morning]);
-      orchestrator = FakePlanAdherenceOrchestrator(repo);
+      // The repository returns newest first; the order must not matter.
+      for (final records in [
+        [evening, morning],
+        [morning, evening],
+      ]) {
+        repo = FakePlanAdherenceRepository(records);
+        orchestrator = FakePlanAdherenceOrchestrator(repo);
 
-      final tool = GetAdherenceTrendsTool(
-        orchestrator: orchestrator,
-        studentIdService: studentIdService,
-      );
+        final tool = GetAdherenceTrendsTool(
+          orchestrator: orchestrator,
+          studentIdService: studentIdService,
+        );
 
-      final result = await tool.execute({});
-      final breakdown = result['perDayBreakdown'] as List;
-      expect(breakdown.length, equals(1));
-      // The regenerated plan target (evening) wins over the morning
-      // snapshot, while actuals are summed across both sessions.
-      expect(breakdown.single['plannedQuestions'], equals(20));
-      expect(breakdown.single['plannedMinutes'], equals(120));
-      expect(breakdown.single['actualQuestions'], equals(10));
-      expect(breakdown.single['actualMinutes'], equals(60));
-      expect(
-        breakdown.single['adherence'],
-        equals(double.parse(
-          calculateAdherenceScore(
-            plannedQuestions: 20,
-            actualQuestions: 10,
-            plannedMinutes: 120,
-            actualMinutes: 60,
-          )!.toStringAsFixed(2),
-        )),
-      );
+        final result = await tool.execute({});
+        final breakdown = result['perDayBreakdown'] as List;
+        expect(breakdown.length, equals(1));
+        // The regenerated plan target (evening) wins over the morning
+        // snapshot, while actuals are summed across both sessions.
+        expect(breakdown.single['plannedQuestions'], equals(20));
+        expect(breakdown.single['plannedMinutes'], equals(120));
+        expect(breakdown.single['actualQuestions'], equals(10));
+        expect(breakdown.single['actualMinutes'], equals(60));
+        // The mean of the stored scores 0.5 and 0.25 (#4187).
+        expect(breakdown.single['adherence'], equals(0.38));
+      }
     });
 
     test('lists each low-adherence date only once', () async {

@@ -1007,8 +1007,7 @@ class MentorContextBuilder {
     String bullet,
   ) {
     final today = _plannerService.now.dateOnly;
-    final horizon =
-        today.add(const Duration(days: _maxPlanDaysInContext - 1));
+    final horizon = addCalendarDays(today, _maxPlanDaysInContext - 1);
     final days = plan.dailyPlans
         .where((day) {
           final date = day.date.dateOnly;

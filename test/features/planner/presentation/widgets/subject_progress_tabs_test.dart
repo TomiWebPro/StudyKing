@@ -64,6 +64,7 @@ Widget buildApp(
       syllabusProgressForCardsProvider('student').overrideWith(
         (_) async => {
           'math': SyllabusProgressScope(masteryStates: [], totalTopics: 1),
+          'physics': SyllabusProgressScope(masteryStates: [], totalTopics: 2),
         },
       ),
     ],
@@ -99,9 +100,16 @@ void main() {
           topic('m1', 'math'),
           topic('p1', 'physics'),
           topic('p2', 'physics'),
+          topic('untagged', ''),
         ],
         'targetQuestions': 1,
         'targetMinutes': 10,
+      };
+      final secondDay = {
+        ...day,
+        'date': '2026-01-02',
+        'dayNumber': 2,
+        'priorityTopics': [topic('m1', 'math')],
       };
       final plan = PersonalLearningPlan(
         studentId: 'student',
@@ -119,16 +127,24 @@ void main() {
         metadata: {
           'syllabus_goals': [
             SyllabusGoal(
-                    subjectId: 'math', subjectTitle: 'Math', targetDays: 1)
+                    subjectId: 'math', subjectTitle: 'Math', targetDays: 2)
+                .toJson(),
+            SyllabusGoal(
+                    subjectId: 'physics',
+                    subjectTitle: 'Physics',
+                    targetDays: 1)
                 .toJson(),
           ],
           'subject_plans': {
-            'math': [day],
+            'math': [day, secondDay],
+            'physics': [day],
           },
         },
       );
       await tester.pumpWidget(buildApp(
-        const SubjectProgressTabs(fixedStudentId: 'student'),
+        const SingleChildScrollView(
+          child: SubjectProgressTabs(fixedStudentId: 'student'),
+        ),
         plan: plan,
       ));
       final scope = ProviderScope.containerOf(
@@ -137,7 +153,8 @@ void main() {
       );
       await scope.read(plannerProvider.notifier).loadExistingPlan();
       await tester.pumpAndSettle();
-      expect(find.text('1 day, 1 topic'), findsOneWidget);
+      expect(find.text('2 days, 1 topic'), findsOneWidget);
+      expect(find.text('1 day, 2 topics'), findsOneWidget);
     });
 
     for (final (language, days, expected) in [

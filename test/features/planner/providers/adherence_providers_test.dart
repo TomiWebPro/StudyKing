@@ -327,28 +327,34 @@ void main() {
       expect(data.currentStreak, 5);
     });
 
-    test('currentStreak breaks when today is evaluated low, even if '
-        'yesterday was good (#351 canonical anchor)', () async {
-      final now = DateTime.now().dateOnly;
+    test('currentStreak survives a low today and breaks once that day is over '
+        '(#1589)', () async {
       final service = _FakePlannerService();
       service.setAdherenceRecords([
         PlanAdherenceModel(id: 'a1', studentId: 'test-student',
-            date: now.subtract(const Duration(days: 1)), adherenceScore: 0.9),
+            date: DateTime(2026, 5, 10), adherenceScore: 0.9),
         PlanAdherenceModel(id: 'a2', studentId: 'test-student',
-            date: now.subtract(const Duration(days: 2)), adherenceScore: 0.9),
+            date: DateTime(2026, 5, 11), adherenceScore: 0.9),
         PlanAdherenceModel(id: 'a3', studentId: 'test-student',
-            date: now, adherenceScore: 0.2),
+            date: DateTime(2026, 5, 12), adherenceScore: 0.17),
       ]);
 
-      final container = ProviderContainer(
-        overrides: [
-          plannerServiceProvider.overrideWithValue(service),
-        ],
-      );
-      addTearDown(container.dispose);
+      for (final (now, streak) in [
+        (DateTime(2026, 5, 12, 23, 59), 2),
+        (DateTime(2026, 5, 13, 0, 1), 0),
+      ]) {
+        final container = ProviderContainer(
+          overrides: [
+            plannerServiceProvider.overrideWithValue(service),
+            clockProvider.overrideWithValue(_FixedClock(now)),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      final data = await container.read(adherenceSummaryProvider('test-student').future);
-      expect(data.currentStreak, 0);
+        final data = await container
+            .read(adherenceSummaryProvider('test-student').future);
+        expect(data.currentStreak, streak, reason: '$now');
+      }
     });
 
     test('currentStreak counts a day once across several same-day records', () async {

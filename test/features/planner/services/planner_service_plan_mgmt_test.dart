@@ -39,6 +39,7 @@ class _RecordingPlannerService extends PlannerService {
     required int daysValue,
     required int hoursValue,
     String? name,
+    String? subjectId,
   }) async {
     generatePlanCallCount++;
     lastCourse = course;

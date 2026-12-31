@@ -318,6 +318,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
 
     await plannerNotifier.generatePlan(
       course: selectedSubject.name,
+      subjectId: selectedSubject.id,
       daysValue: daysValue,
       hoursValue: hoursValue,
       name: _planNameController.text.trim(),

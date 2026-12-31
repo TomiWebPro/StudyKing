@@ -124,8 +124,13 @@ class PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
-    return _buildPlan(studentId: studentId, courseName: courseName);
+    return _buildPlan(
+      studentId: studentId,
+      courseName: courseName,
+      subjectId: subjectId,
+    );
   }
 
   Future<Result<PersonalLearningPlan>> generatePlanFromSyllabus({
@@ -142,6 +147,7 @@ class PersonalLearningPlanService {
     required String studentId,
     List<SyllabusGoal>? syllabusGoals,
     String courseName = '',
+    String? subjectId,
   }) async {
     try {
       await _repository.init();
@@ -212,7 +218,9 @@ class PersonalLearningPlanService {
           return Result.failure(subjectsResult.error);
         }
         final matches = (subjectsResult.data ?? [])
-            .where((s) => AnswerComparator.areEquivalent(s.name, courseName))
+            .where((s) => subjectId != null
+                ? s.id == subjectId
+                : AnswerComparator.areEquivalent(s.name, courseName))
             .toList();
         if (matches.length != 1) {
           final refusal = matches.isEmpty
@@ -221,7 +229,12 @@ class PersonalLearningPlanService {
           _logger.w('Plan scope unresolved: $refusal');
           return Result.failure(refusal);
         }
-        await _topicRepository.init();
+        final topicInitResult = await _topicRepository.init();
+        if (topicInitResult.isFailure) {
+          _logger.w(
+              'Failed to open topics for plan scope', topicInitResult.error);
+          return Result.failure(topicInitResult.error);
+        }
         final topicsResult =
             await _topicRepository.getBySubject(matches.single.id);
         if (topicsResult.isFailure) {

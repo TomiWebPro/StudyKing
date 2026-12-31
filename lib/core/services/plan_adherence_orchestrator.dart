@@ -97,7 +97,8 @@ class PlanAdherenceOrchestrator {
     AppLocalizations? l10n,
     StudentIdService? studentIdService,
   }) : _clock = clock ?? SystemClock(),
-       _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
+       _adherenceRepository =
+           adherenceRepository ?? PlanAdherenceRepository(clock: clock),
        _planRepository = planRepository ?? PlanRepository(),
        _planContextRepository =
            planContextRepository ?? PlanContextRepository(),

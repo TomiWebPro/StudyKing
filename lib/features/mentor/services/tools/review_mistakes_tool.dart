@@ -130,8 +130,10 @@ class ReviewMistakesTool extends AgentTool {
       min: 1,
       max: 50,
     );
-    final after =
-        daysBack > 0 ? addCalendarDays(_clock.now(), -daysBack) : null;
+    // Calendar days: the window opens at midnight, not 24 h x n ago (#1736).
+    final after = daysBack > 0
+        ? addCalendarDays(_clock.now().dateOnly, -daysBack)
+        : null;
 
     final result = await _mistakeReviewService.getMistakesFromSession(
       studentId: studentId!,

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -66,6 +68,18 @@ class _RecordingPlanService extends PersonalLearningPlanService {
   }
 }
 
+class _FakeSubjectRepository extends SubjectRepository {
+  _FakeSubjectRepository(this._subjects);
+
+  final List<Subject> _subjects;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async => Result.success(_subjects);
+}
+
 void main() {
   late String hivePath;
 
@@ -113,6 +127,10 @@ void main() {
       planRepository: planRepo,
       adherenceRepository: adherenceRepo,
       roadmapRepository: roadmapRepo,
+      subjectRepository: _FakeSubjectRepository([
+        Subject(
+            id: 'sub_existing', name: 'Existing Subject', topicIds: const []),
+      ]),
       l10n: l10n,
     );
 

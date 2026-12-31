@@ -336,6 +336,51 @@ void main() {
       );
     }
 
+    testWidgets(
+        'Start lesson opens the first topic of a subject without mastery '
+        '(#4188)', (tester) async {
+      final now = DateTime.now();
+      // No mastery at all, then only another subject's.
+      for (final states in [
+        <MasteryState>[],
+        [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'physics-t1',
+            masteryLevel: MasteryLevel.proficient,
+            lastAttempt: now,
+            lastUpdated: now,
+          ),
+        ],
+      ]) {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(buildRoutedApp(
+          SyllabusProgressCard(
+            key: UniqueKey(),
+            studentId: 'student-1',
+            goal: SyllabusGoal(subjectId: 'math-101', subjectTitle: 'Math'),
+            topicRepository: _FakeTopicRepository(_seedTopics()),
+            masteryGraphRepository: _FakeMasteryGraphRepository(states),
+          ),
+          observer,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Start Lesson'));
+        await tester.pumpAndSettle();
+
+        final pushed = observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.tutor)
+            .toList();
+        expect(pushed, hasLength(1));
+        expect(
+          (pushed.single.settings.arguments! as TutorArgs).topicId,
+          'math-t1',
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('Upload materials chip navigates to the upload route',
         (tester) async {
       final observer = TestNavigatorObserver();
