@@ -10,6 +10,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
@@ -180,19 +182,20 @@ class RecordingTool extends AgentTool {
   }
 }
 
-/// Canonical set of tool names registered by `llmAgentToolsProvider` in
-/// `lib/core/providers/llm_agent_providers.dart`.
-///
-/// This is a single source-of-truth used by the dry-run scenario validation
-/// and tool-trace coverage tests so they always audit against the real
-/// provider tree rather than a hardcoded snapshot that goes stale when a tool
-/// is added or removed.
-///
-/// When a tool is registered/removed in [llmAgentToolsProvider], update this
-/// list in lock-step. The [registeredToolNames] constant is the read-side
-/// guard: scenario audits that reference it will automatically reflect the
-/// current tooling without manual edits to individual test assertions.
-const Set<String> registeredToolNames = {
+/// Tool names `llmAgentToolsProvider` registers, read from the provider
+/// itself so the audits follow the real registry (#4097).
+final Set<String> registeredToolNames = () {
+  final container = ProviderContainer();
+  final names =
+      container.read(llmAgentToolsProvider).map((tool) => tool.name).toSet();
+  container.dispose();
+  return names;
+}();
+
+/// The tools the app is meant to offer. The audit compares this with
+/// [registeredToolNames], so removing or adding a registration fails it and
+/// names the tool.
+const Set<String> expectedToolNames = {
   // Interactive mentor tools
   'explain_differently',
   'suggest_practice',
@@ -225,6 +228,8 @@ const Set<String> registeredToolNames = {
   'revisit_sources',
   // Vision Next-Term §24: reconstruct described charts/diagrams into Mermaid specs
   'reconstruct_chart',
+  'get_daily_plan',
+  'update_roadmap',
 };
 
 /// Fake [LlmService] that always returns a failure from [chat].
