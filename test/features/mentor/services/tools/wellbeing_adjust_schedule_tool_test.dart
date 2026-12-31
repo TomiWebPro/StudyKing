@@ -1,28 +1,28 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/wellbeing_adjust_schedule_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import 'test_helpers.dart';
+
 void main() {
   group('WellbeingAdjustScheduleTool', () {
-    late ConfirmationGate gate;
+    late FakePendingActionRepository pendingActions;
 
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    setUp(() => gate = ConfirmationGate());
+    setUp(() => pendingActions = FakePendingActionRepository());
 
     WellbeingAdjustScheduleTool buildTool({
       required List<Map<String, dynamic>> receivedCalls,
       bool shouldPersistSucceed = true,
-      ConfirmationGate? confirmationGate,
     }) {
       return WellbeingAdjustScheduleTool(
         localeName: 'en',
-        confirmationGate: confirmationGate ?? gate,
+        proposals: fakeProposals(repository: pendingActions),
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -42,25 +42,12 @@ void main() {
       );
     }
 
-    /// Runs the proposal call and then the confirmation call with the token
-    /// from the proposal, like a student who agrees with the shown reminder.
-    Future<Map<String, dynamic>> executeConfirmed(
-      WellbeingAdjustScheduleTool tool,
-      Map<String, dynamic> args,
-    ) async {
-      final proposal = await tool.execute(args);
-      expect(proposal['requiresConfirmation'], isTrue);
-      final token = proposal['confirmationToken'] as String;
-      gate.beginStudentTurn();
-      return tool.execute({...args, 'confirmationToken': token});
-    }
-
     test('sets a bedtime reminder and reports success', () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
       final l10n = lookupAppLocalizations(const Locale('en'));
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -82,7 +69,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'break',
         'time': '15:30',
       });
@@ -99,7 +86,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'pacing',
         'time': '00:30',
       });
@@ -113,7 +100,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'BEDTIME',
         'time': '22:00',
       });
@@ -127,7 +114,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': '  bedtime  ',
         'time': '22:00',
       });
@@ -147,7 +134,8 @@ void main() {
 
       expect(result['success'], isFalse);
       expect(result['requiresConfirmation'], isTrue);
-      expect(result['confirmationToken'], isA<String>());
+      expect(result.containsKey('confirmationToken'), isFalse);
+      expect(pendingActions.actions.keys, [result['pendingActionId']]);
       expect(result['proposal'], {
         'reminderType': 'bedtime',
         'time': '22:00',
@@ -156,101 +144,54 @@ void main() {
       expect(receivedCalls, isEmpty);
     });
 
-    test('confirmation token is single use', () async {
+    test('repeating a call with an invented token persists nothing (#166)',
+        () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final proposal = await tool.execute({
+      final first = await tool.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
       });
-      final token = proposal['confirmationToken'] as String;
-      gate.beginStudentTurn();
-      final args = {
+      final again = await tool.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
-        'confirmationToken': token,
-      };
-
-      final confirmed = await tool.execute(args);
-      expect(confirmed['success'], isTrue);
-      expect(receivedCalls, hasLength(1));
-
-      final replayed = await tool.execute(args);
-      expect(replayed['success'], isFalse);
-      expect(replayed['requiresConfirmation'], isTrue);
-      expect(receivedCalls, hasLength(1));
-    });
-
-    test('edited arguments cannot reuse the token', () async {
-      final receivedCalls = <Map<String, dynamic>>[];
-      final tool = buildTool(receivedCalls: receivedCalls);
-
-      final proposal = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-      });
-      final token = proposal['confirmationToken'] as String;
-      gate.beginStudentTurn();
-
-      final edited = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '23:30',
-        'confirmationToken': token,
+        'confirmationToken': first['pendingActionId'],
       });
 
-      expect(edited['success'], isFalse);
-      expect(edited['requiresConfirmation'], isTrue);
-      expect(receivedCalls, isEmpty);
-
-      // The mismatched token is discarded: even the original proposal can no
-      // longer be applied with it.
-      final original = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-        'confirmationToken': token,
-      });
-      expect(original['success'], isFalse);
+      expect(again['requiresConfirmation'], isTrue);
+      expect(again['pendingActionId'], first['pendingActionId']);
       expect(receivedCalls, isEmpty);
     });
 
-    test('note participates in the confirmed proposal', () async {
+    test('an edited reminder is a proposal of its own', () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final proposal = await tool.execute({
+      final first = await tool.execute({
         'reminderType': 'break',
         'time': '15:30',
         'note': 'after math practice',
       });
-      final token = proposal['confirmationToken'] as String;
-      gate.beginStudentTurn();
-
-      final withoutNote = await tool.execute({
+      final edited = await tool.execute({
         'reminderType': 'break',
-        'time': '15:30',
-        'confirmationToken': token,
+        'time': '16:30',
       });
-      expect(withoutNote['success'], isFalse);
+
+      expect(edited['pendingActionId'], isNot(first['pendingActionId']));
+      expect(
+        pendingActions.actions[first['pendingActionId']]!.payload['args'],
+        {
+          'reminderType': 'break',
+          'time': '15:30',
+          'enabled': true,
+          'note': 'after math practice',
+        },
+      );
       expect(receivedCalls, isEmpty);
     });
 
-    test('unknown token is refused', () async {
-      final receivedCalls = <Map<String, dynamic>>[];
-      final tool = buildTool(receivedCalls: receivedCalls);
-
-      final result = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-        'confirmationToken': 'not-a-real-token',
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['requiresConfirmation'], isTrue);
-      expect(receivedCalls, isEmpty);
-    });
-
-    test('invalid arguments never mint a confirmation token', () async {
+    test('invalid arguments never file a proposal', () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
@@ -260,7 +201,8 @@ void main() {
       });
 
       expect(result['success'], isFalse);
-      expect(result.containsKey('confirmationToken'), isFalse);
+      expect(result.containsKey('requiresConfirmation'), isFalse);
+      expect(pendingActions.actions, isEmpty);
       expect(receivedCalls, isEmpty);
     });
 
@@ -326,7 +268,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '23:59',
       });
@@ -339,7 +281,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'break',
         'time': '00:00',
       });
@@ -353,7 +295,7 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('en'));
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': false,
@@ -369,7 +311,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': 'invalid',
         'enabled': false,
@@ -391,7 +333,7 @@ void main() {
         shouldPersistSucceed: false,
       );
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -405,7 +347,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      await executeConfirmed(tool, {
+      await proposeAndAccept(tool, {
         'reminderType': 'break',
         'time': '15:30',
         'note': 'after math practice',
@@ -414,26 +356,18 @@ void main() {
       expect(receivedCalls.first['note'], 'after math practice');
     });
 
-    test('a shared gate accepts a token minted by another tool instance',
-        () async {
-      final gate = ConfirmationGate();
+    test('another tool instance applies a stored proposal', () async {
+      // Any change of the LLM configuration rebuilds the tools (#1681).
       final firstCalls = <Map<String, dynamic>>[];
       final secondCalls = <Map<String, dynamic>>[];
-      final proposing = buildTool(receivedCalls: firstCalls, confirmationGate: gate);
-      final confirming = buildTool(receivedCalls: secondCalls, confirmationGate: gate);
+      final proposing = buildTool(receivedCalls: firstCalls);
+      final applying = buildTool(receivedCalls: secondCalls);
 
-      final proposal = await proposing.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-      });
-      final token = proposal['confirmationToken'] as String;
-      gate.beginStudentTurn();
-
-      final result = await confirming.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-        'confirmationToken': token,
-      });
+      await proposing.execute({'reminderType': 'bedtime', 'time': '22:00'});
+      final result = await applying.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
 
       expect(result['success'], isTrue);
       expect(firstCalls, isEmpty);
@@ -446,7 +380,7 @@ void main() {
       expect(tool.description, contains('wellbeing'));
     });
 
-    test('parameters include reminderType, time, enabled, note and token', () {
+    test('parameters include reminderType, time, enabled and note', () {
       final tool = buildTool(receivedCalls: []);
       final params = tool.parameters;
       expect(params['type'], 'object');
@@ -454,14 +388,10 @@ void main() {
       expect(params['properties'], containsPair('time', isA<Map>()));
       expect(params['properties'], containsPair('enabled', isA<Map>()));
       expect(params['properties'], containsPair('note', isA<Map>()));
-      expect(
-        params['properties'],
-        containsPair('confirmationToken', isA<Map>()),
-      );
+      expect(params['properties'], isNot(contains('confirmationToken')));
       expect(params['required'], containsAll(['reminderType', 'time']));
       expect(params['required'], isNot(contains('enabled')));
       expect(params['required'], isNot(contains('note')));
-      expect(params['required'], isNot(contains('confirmationToken')));
     });
 
     test('reminderType enum matches validReminderTypes', () {
@@ -482,14 +412,14 @@ void main() {
     });
 
     // The #739 intent is tolerant coercion of `enabled`, not first-call
-    // persistence: the proposal normalizes the value, and the confirmation
-    // call (same raw args + token) persists exactly what was proposed.
+    // persistence: the proposal normalizes the value, and accepting it
+    // persists exactly what was proposed.
     test('accepts stringified "false" for enabled without throwing (#739)',
         () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 'false',
@@ -504,7 +434,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final off = await executeConfirmed(tool, {
+      final off = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 0,
@@ -512,7 +442,7 @@ void main() {
       expect(off['success'], isTrue);
       expect(receivedCalls.last['enabled'], isFalse);
 
-      final on = await executeConfirmed(tool, {
+      final on = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 1,
@@ -526,7 +456,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await executeConfirmed(tool, {
+      final result = await proposeAndAccept(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 'yes-please',

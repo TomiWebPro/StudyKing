@@ -522,36 +522,35 @@ class MentorService {
     }
   }
 
-  /// Agent-mode clarification for schedule_lesson. The localized mentor prompt
-  /// promises a system confirmation dialog, which is true for the non-agent
-  /// keyword path but NOT for agent tool calls. In agent mode the tool itself
-  /// returns a proposal token and the model must ask the student in-chat.
+  /// Agent-mode rule for the tools that book or change something. The
+  /// localized mentor prompt promises a system confirmation dialog, which is
+  /// true for the non-agent keyword path but NOT for agent tool calls: those
+  /// only file proposals, which the student accepts in the Planner (#166).
   /// LLM-facing invariant English per AGENTS.md.
   static const String _agentSchedulingRule =
-      'AGENT SCHEDULING RULE: schedule_lesson never books a lesson. It records '
-      'the proposal as a pending action and returns requiresConfirmation=true '
-      'WITHOUT a confirmationToken: the student must confirm it themselves in '
+      'AGENT SCHEDULING RULE: schedule_lesson never books a lesson, and '
+      'reschedule_lesson and cancel_lesson never move or cancel one. They '
+      'record the proposal as a pending action and return '
+      'requiresConfirmation=true: the student must confirm it themselves in '
       'the Planner UI under Pending Actions, and you cannot confirm it for '
       'them. Present the proposed topic/time/duration to the student and tell '
-      'them to confirm it in the Planner. Do NOT say the lesson was scheduled. '
-      'In agent mode no automatic confirmation dialog appears, so the chat '
-      'message itself must ask for confirmation.';
+      'them to confirm it in the Planner. Do NOT say the lesson was scheduled, '
+      'moved or cancelled. To move a lesson always use reschedule_lesson with '
+      'the id of that lesson, never schedule_lesson: that would book a second '
+      'one. In agent mode no automatic confirmation dialog appears, so the '
+      'chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: create_plan never creates a plan. It records '
-      'the proposal (bound to the plan currently active) as a pending action '
-      'and returns requiresConfirmation=true WITHOUT a confirmationToken: the '
-      'student must confirm it themselves in the Planner UI under Pending '
-      'Actions, and you cannot confirm it for them. Present the proposed '
-      'new/replacement plan to the student and tell them to confirm it in the '
-      'Planner. Do NOT say the plan was created yet. For create_plan replacing '
-      'an active plan, the arguments must also carry replaceExisting=true. '
-      'modify_plan and add_subject_to_plan also never change the plan on '
-      'their first call: they return requiresConfirmation=true and a '
-      'confirmationToken. Present the proposed pace/duration/subject change '
-      'to the student and ask them to explicitly confirm; only after the '
-      'student agrees, call the same tool again with the same arguments plus '
-      'the confirmationToken.';
+      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan, '
+      'add_subject_to_plan, update_roadmap, schedule_rest_day, '
+      'wellbeing_adjust_schedule, switch_syllabus_focus and switch_provider '
+      'never change anything themselves. They record the proposal (bound to '
+      'the plan currently active) as a pending action and return '
+      'requiresConfirmation=true: the student must confirm it themselves in '
+      'the Planner UI under Pending Actions, and you cannot confirm it for '
+      'them. Present the proposal to the student and tell them to confirm it '
+      'in the Planner. Do NOT say it was done yet. For create_plan replacing '
+      'an active plan, the arguments must also carry replaceExisting=true.';
 
   /// Base mentor system prompt. [includeSchedulingConfirmation] appends the
   /// localized scheduling suffix that promises a system confirmation dialog

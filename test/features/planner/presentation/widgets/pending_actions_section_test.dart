@@ -15,11 +15,15 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakePlannerService extends PlannerService {
-  _FakePlannerService({List<PendingActionModel>? pending})
-      : _pending = pending ?? const [],
+  _FakePlannerService({
+    List<PendingActionModel>? pending,
+    List<PendingActionModel>? needingReview,
+  })  : _pending = pending ?? const [],
+        _needingReview = needingReview ?? const [],
         super(lessonAgentService: null, localeName: 'en');
 
   final List<PendingActionModel> _pending;
+  List<PendingActionModel> _needingReview;
   Completer<void>? acceptCompleter;
   int acceptCalls = 0;
 
@@ -27,6 +31,19 @@ class _FakePlannerService extends PlannerService {
   Future<Result<bool>> acceptPendingAction(String actionId) async {
     acceptCalls++;
     await acceptCompleter?.future;
+    return Result.success(true);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> loadActionsNeedingReview() async =>
+      Result.success(_needingReview);
+
+  @override
+  Future<Result<bool>> dismissPendingAction(String actionId) async {
+    _needingReview = [
+      for (final action in _needingReview)
+        if (action.id != actionId) action,
+    ];
     return Result.success(true);
   }
 
@@ -93,6 +110,35 @@ void main() {
       await tester.pumpWidget(buildApp(const PendingActionsSection()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an unconfirmed action is shown until it is dismissed (#4096)',
+        (tester) async {
+      final service = _FakePlannerService(needingReview: [
+        PendingActionModel(
+          id: 'unsure',
+          studentId: 's1',
+          actionType: 'schedule',
+          topicTitle: 'Algebra',
+          status: 'executed-unconfirmed',
+        ),
+      ]);
+      await tester.pumpWidget(
+          buildApp(const PendingActionsSection(), service: service));
+      final container = ProviderScope.containerOf(
+          tester.element(find.byType(PendingActionsSection)));
+      await tester.runAsync(
+          () => container.read(plannerProvider.notifier).loadPendingActions());
+      await tester.pump();
+
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.byTooltip('Accept'), findsNothing);
+
+      await tester.tap(find.byTooltip('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Algebra'), findsNothing);
+      expect(service.acceptCalls, 0);
     });
 
     testWidgets('accept button is disabled while an accept is in flight',

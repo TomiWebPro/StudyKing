@@ -1,5 +1,6 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
@@ -13,10 +14,10 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 /// > "Student says 'Switch my focus to Math for the next 2 weeks' — the
 /// > mentor should adjust the plan's pacing for Math."
 ///
-/// The tool validates the LLM-supplied arguments and delegates the focus
-/// change to [onFocusChanged] / [onClearFocus], callbacks that, in
-/// production, write to [SyllabusFocusService]; in tests these callbacks are
-/// recording stubs.
+/// The tool validates the LLM-supplied arguments and files the change for the
+/// student to accept (#166). Accepting it delegates the focus change to
+/// [onFocusChanged] / [onClearFocus], callbacks that, in production, write to
+/// [SyllabusFocusService]; in tests these callbacks are recording stubs.
 ///
 /// `subjectId` is validated against the student's real [SyllabusGoal] ids
 /// (#2506): a hallucinated id must never become the active focus, because
@@ -25,7 +26,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 ///
 /// The returned map is LLM-facing (invariant English per AGENTS.md i18n
 /// convention — prompts/tutor notes may stay invariant).
-class SwitchSyllabusFocusTool extends AgentTool {
+class SwitchSyllabusFocusTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('SwitchSyllabusFocusTool');
 
   /// Action value: change the active focus to [subjectId].
@@ -54,6 +55,7 @@ class SwitchSyllabusFocusTool extends AgentTool {
   final Future<Result<List<SyllabusGoal>>> Function() loadSyllabusGoals;
 
   SwitchSyllabusFocusTool({
+    required super.proposals,
     required this.onFocusChanged,
     required this.onClearFocus,
     required this.loadSyllabusGoals,
@@ -69,7 +71,8 @@ class SwitchSyllabusFocusTool extends AgentTool {
       'this subject. Use action "set" when the student says things like: '
       'focus on Math for the next 2 weeks, or switch to Chemistry. Use '
       'action "clear" when the student asks to drop/clear the focus. Only '
-      'call this tool after the student explicitly requests the change.';
+      'call this tool when the student explicitly requests the change. '
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -119,20 +122,7 @@ class SwitchSyllabusFocusTool extends AgentTool {
     final action = actionRaw.isEmpty ? setAction : actionRaw;
 
     if (action == clearAction) {
-      final clearResult = await onClearFocus();
-      if (clearResult.isFailure) {
-        _logger.w('switch_syllabus_focus clear failed: ${clearResult.error}');
-        return {
-          'success': false,
-          'action': clearAction,
-          'error': clearResult.error ?? 'Unknown error clearing syllabus focus',
-        };
-      }
-      return {
-        'success': true,
-        'action': clearAction,
-        'message': 'Active syllabus focus cleared.',
-      };
+      return propose({'action': clearAction}, title: '');
     }
 
     if (action != setAction) {
@@ -232,6 +222,39 @@ class SwitchSyllabusFocusTool extends AgentTool {
     // resolves it.
     final canonicalSubjectId = matchingGoal.subjectId;
 
+    return propose(
+      {
+        'action': setAction,
+        'subjectId': canonicalSubjectId,
+        if (subjectTitle != null) 'subjectTitle': subjectTitle,
+        if (effectiveDays != null) 'days': effectiveDays,
+      },
+      title: matchingGoal.subjectTitle,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    if (args['action'] == clearAction) {
+      final clearResult = await onClearFocus();
+      if (clearResult.isFailure) {
+        _logger.w('switch_syllabus_focus clear failed: ${clearResult.error}');
+        return {
+          'success': false,
+          'action': clearAction,
+          'error': clearResult.error ?? 'Unknown error clearing syllabus focus',
+        };
+      }
+      return {
+        'success': true,
+        'action': clearAction,
+        'message': 'Active syllabus focus cleared.',
+      };
+    }
+
+    final canonicalSubjectId = args['subjectId'] as String;
+    final subjectTitle = args['subjectTitle'] as String?;
+    final effectiveDays = AgentTool.intArg(args, 'days');
     final result = await onFocusChanged(
       subjectId: canonicalSubjectId,
       subjectTitle: subjectTitle,

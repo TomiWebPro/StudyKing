@@ -293,6 +293,33 @@ void main() {
     });
 
     group('execute', () {
+      test('hands a tool change to the tools and passes on their outcome '
+          '(#166)', () async {
+        final handed = <PendingActionModel>[];
+        final withTools = PlannerService(
+          localeName: 'en',
+          applyToolChange: (action) async {
+            handed.add(action);
+            return Result.success(ActionExecutionOutcome.executedUnconfirmed);
+          },
+        );
+        final action = createAction(actionType: 'toolChange');
+
+        final result =
+            await ActionExecutor(plannerService: withTools).execute(action);
+
+        expect(result.data, ActionExecutionOutcome.executedUnconfirmed);
+        expect(handed, [action]);
+      });
+
+      test('a tool change without tools is a failure, not a success',
+          () async {
+        final result =
+            await executor.execute(createAction(actionType: 'toolChange'));
+
+        expect(result.isFailure, isTrue);
+      });
+
       test('returns failure for unknown action type', () async {
         final action = createAction(actionType: 'unknown');
         final result = await executor.execute(action);

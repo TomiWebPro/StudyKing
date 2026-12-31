@@ -127,7 +127,7 @@ class IngestPdfToKbTool extends PrepTool {
           {
             'content': textContent,
             'title': args['title'],
-            'subjectId': args['subjectId'],
+            'subjectId': AgentTool.subjectIdArg(args),
             'topicId': args['topicId'],
           },
         ],
@@ -144,7 +144,7 @@ class IngestPdfToKbTool extends PrepTool {
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     final textContent = args['textContent'] as String? ?? '';
-    final subjectId = args['subjectId'] as String? ?? '';
+    final subjectId = AgentTool.subjectIdArg(args);
     final topicId = args['topicId'] as String? ?? '';
     final localeName = args['localeName'] as String? ?? 'en';
     final title = (args['title'] as String?)?.trim() ?? '';

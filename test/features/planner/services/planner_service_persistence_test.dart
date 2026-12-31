@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -84,6 +85,11 @@ class _StubGenerationPlanService extends PersonalLearningPlanService {
   }
 }
 
+class _FixedClock implements Clock {
+  @override
+  DateTime now() => DateTime(2026, 1, 10, 9);
+}
+
 void main() {
   late FakePlanContextRepository contextRepo;
 
@@ -105,6 +111,7 @@ void main() {
         pendingActionRepo: FakePendingActionRepository(),
         adherenceRepo: FakeAdherenceRepo(),
         planOrchestrator: FakePlanAdherenceOrchestrator(),
+        clock: _FixedClock(),
       );
       failingRepo.failSaves = true;
 

@@ -311,6 +311,49 @@ void main() {
       });
     });
 
+    group('getNeedsReview (#4096)', () {
+      test('returns the unconfirmed actions of that student only', () async {
+        const statuses = {
+          'open': 'pending',
+          'running': 'executing',
+          'done': 'completed',
+          'dismissed': 'rejected',
+          'unsure': 'executed-unconfirmed',
+        };
+        for (final entry in statuses.entries) {
+          await repository.create(createTestAction(
+            id: entry.key,
+            studentId: 's1',
+            status: entry.value,
+          ));
+        }
+        await repository.create(createTestAction(
+          id: 'foreign',
+          studentId: 's2',
+          status: 'executed-unconfirmed',
+        ));
+
+        final review = await repository.getNeedsReview('s1');
+        final pending = await repository.getPending('s1');
+
+        expect(review.data!.map((a) => a.id), ['unsure']);
+        expect(pending.data!.map((a) => a.id), isNot(contains('unsure')));
+      });
+
+      test('a dismissed action leaves the list', () async {
+        await repository.create(createTestAction(
+          id: 'unsure',
+          studentId: 's1',
+          status: 'executed-unconfirmed',
+        ));
+
+        expect((await repository.markRejected('unsure')).isSuccess, isTrue);
+
+        expect((await repository.getNeedsReview('s1')).data, isEmpty);
+        expect((await repository.get('unsure')).data!.status, 'rejected');
+      });
+    });
+
     group('hasPending', () {
       test('returns true when student has pending actions', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));

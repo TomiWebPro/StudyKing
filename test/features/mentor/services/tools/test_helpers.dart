@@ -1,3 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -227,6 +232,51 @@ class FakePendingActionRepository extends PendingActionRepository {
     }
     return Result.success(null);
   }
+}
+
+/// A proposal box over an in-memory store, for the tools of [studentId].
+PendingProposalBox fakeProposals({
+  FakePendingActionRepository? repository,
+  String studentId = 'student-1',
+}) =>
+    PendingProposalBox(
+      repository: repository ?? FakePendingActionRepository(),
+      studentId: () => studentId,
+    );
+
+/// Proposes [args] and accepts the filed action the way the Planner does:
+/// from what was stored, not from what the model sends. Returns the refusal
+/// when the tool filed nothing.
+Future<Map<String, dynamic>> proposeAndAccept(
+  StudentConfirmedTool tool,
+  Map<String, dynamic> args,
+) async {
+  final proposal = await tool.execute(args);
+  if (proposal['pendingActionId'] == null) return proposal;
+  return acceptProposal(tool, proposal);
+}
+
+/// The student's tap on what [proposal] filed. The arguments come from the
+/// stored action, the way they come back from the box.
+Future<Map<String, dynamic>> acceptProposal(
+  StudentConfirmedTool tool,
+  Map<String, dynamic> proposal,
+) async {
+  expect(proposal['success'], isFalse,
+      reason: 'a proposal must not be reported as done');
+  expect(proposal['requiresConfirmation'], isTrue);
+  expect(proposal.containsKey('confirmationToken'), isFalse,
+      reason: 'the model must get nothing it could confirm with');
+  final repository = (tool.proposals as PendingProposalBox).repository
+      as FakePendingActionRepository;
+  final stored = PendingActionModel.fromJson(
+    jsonDecode(jsonEncode(repository.actions[proposal['pendingActionId']]!.toJson()))
+        as Map<String, dynamic>,
+  );
+  expect(stored.payload['tool'], tool.name);
+  return tool.applyConfirmed(
+    Map<String, dynamic>.from(stored.payload['args'] as Map),
+  );
 }
 
 class FakeQuestionRepository extends QuestionRepository {
@@ -464,6 +514,12 @@ class FakePlannerService extends PlannerService {
   List<String>? lastConfirmedLessonIds;
 
   @override
+  DateTime get now => clockNow ?? super.now;
+
+  /// Pins the planner's clock for tools that refuse past days or times.
+  DateTime? clockNow;
+
+  @override
   Future<Result<List<Session>>> bookedLessonsOn(DateTime date) async {
     if (bookedLessonsFailure) {
       return Result.failure('booked lessons read failure');
@@ -533,7 +589,15 @@ class FakePlannerService extends PlannerService {
     if (newTargetQuestionsPerDay <= 0) {
       return Result.failure('newTargetQuestionsPerDay must be positive');
     }
-    plan = current.copyWith(targetQuestionsPerDay: newTargetQuestionsPerDay);
+    plan = current.copyWith(
+      targetQuestionsPerDay: newTargetQuestionsPerDay,
+      dailyPlans: [
+        for (final day in current.dailyPlans)
+          day.isRestDay
+              ? day
+              : day.copyWith(targetQuestions: newTargetQuestionsPerDay),
+      ],
+    );
     return Result.success(null);
   }
 
@@ -548,15 +612,48 @@ class FakePlannerService extends PlannerService {
       Result.success(plan);
 
   @override
-  Future<Result<void>> extendPlan(int extraDays) async =>
-      Result.success(null);
+  Future<Result<void>> extendPlan(int extraDays) async {
+    final current = plan;
+    if (current != null && extendPersists) {
+      final last = current.dailyPlans.last;
+      plan = current.copyWith(
+        dailyPlans: [
+          ...current.dailyPlans,
+          for (var i = 1; i <= extraDays; i++)
+            last.copyWith(
+              dayNumber: last.dayNumber + i,
+              date: last.date.add(Duration(days: i)),
+            ),
+        ],
+      );
+    }
+    return Result.success(null);
+  }
+
+  /// When false, the write reports success but stores nothing, as the real
+  /// service does on its no-op paths (#2038).
+  bool extendPersists = true;
+  bool redistributePersists = true;
+  String? lastRedistributeStrategy;
 
   @override
   Future<Result<void>> redistributeMissedWorkload(
     int missedMinutes, {
     String strategy = 'days:3',
-  }) async =>
-      Result.success(null);
+  }) async {
+    lastRedistributeStrategy = strategy;
+    final current = plan;
+    if (current != null && redistributePersists) {
+      final first = current.dailyPlans.first;
+      plan = current.copyWith(
+        dailyPlans: [
+          first.copyWith(targetMinutes: first.targetMinutes + missedMinutes),
+          ...current.dailyPlans.skip(1),
+        ],
+      );
+    }
+    return Result.success(null);
+  }
 
   @override
   Future<Result<bool>> scheduleLesson({

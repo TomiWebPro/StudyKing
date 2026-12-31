@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -30,6 +31,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_daily_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';
@@ -106,7 +108,7 @@ PlannerService _buildPlannerService(MasteryGraphService mastery) {
     roadmapRepo: RoadmapRepository(),
     planService: planService,
     sessionRepo: SessionRepository(),
-    pendingActionRepo: PendingActionRepository(),
+    pendingActionRepo: _InMemoryPendingActionRepository(),
     planOrchestrator: PlanAdherenceOrchestrator(
       adherenceRepository: PlanAdherenceRepository(),
       planRepository: PlanRepository(),
@@ -115,6 +117,7 @@ PlannerService _buildPlannerService(MasteryGraphService mastery) {
     ),
     syllabusResolver: SyllabusResolver(),
     adherenceRepo: PlanAdherenceRepository(),
+    fixedStudentId: 'student-1',
   );
 }
 
@@ -201,7 +204,15 @@ class _FakeQuestionRepository extends QuestionRepository {
 /// add_subject_to_plan callback must surface the real error (#2131)
 /// instead of reporting "No existing plan found".
 class _FailingPlanLoadPlannerService extends PlannerService {
-  _FailingPlanLoadPlannerService() : super(localeName: 'en');
+  _FailingPlanLoadPlannerService()
+      : super(
+          localeName: 'en',
+          pendingActionRepo: _InMemoryPendingActionRepository(),
+          fixedStudentId: 'student-1',
+        );
+
+  @override
+  Future<Result<String?>> getActivePlanId() async => Result.success('plan-a');
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
@@ -355,14 +366,16 @@ ProviderContainer _createContainer({
   PlannerService? plannerService,
   SettingsRepository? settingsRepository,
   SecureApiKeyService? secureApiKeyService,
+  bool productionPlanner = false,
 }) {
   final mastery = masteryService ?? _buildMasteryGraphService();
   final questions = questionRepository ?? QuestionRepository();
   return ProviderContainer(
     overrides: [
-      plannerServiceProvider.overrideWith(
-        (ref) => plannerService ?? _buildPlannerService(mastery),
-      ),
+      if (!productionPlanner)
+        plannerServiceProvider.overrideWith(
+          (ref) => plannerService ?? _buildPlannerService(mastery),
+        ),
       questionRepositoryProvider.overrideWith((ref) => questions),
       // The production sourceRepositoryProvider watches
       // semanticChunkIndexProvider, whose eager unawaited init() opens the
@@ -479,29 +492,38 @@ void main() {
       expect(addTool.parameters['required'], contains('subjectId'));
     });
 
-    test('a pending confirmation survives an LLM config rebuild (#1681)', () {
-      final container = _createContainer(apiKey: 'key');
+    test('registers the lesson change tools (#4129)', () {
+      final container = _createContainer();
       addTearDown(() => container.dispose());
 
-      final gateBefore = container.read(confirmationGateProvider);
-      final token = gateBefore.propose({'subjectId': 'biology'});
+      final tools = container.read(llmAgentToolsProvider);
+      expect(tools.whereType<RescheduleLessonTool>(), hasLength(1));
+      expect(tools.whereType<CancelLessonTool>(), hasLength(1));
+    });
 
-      // Any LLM config change (e.g. SwitchProviderTool) rebuilds
-      // llmServiceProvider and with it the whole tool registry.
-      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
-      container.read(apiKeyProvider.notifier).state =
-          const ApiCredential('rotated-key');
-      final rebuiltTools = container.read(llmAgentToolsProvider);
-      expect(rebuiltTools, isNotEmpty);
+    test('no change of a commitment runs without the student (#166)', () {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
 
-      final gateAfter = container.read(confirmationGateProvider);
-      expect(identical(gateBefore, gateAfter), isTrue,
-          reason: 'the gate lives in a provider that ignores LLM config, so '
-              'a proposal made before the rebuild can still be confirmed');
-      // The student replies before confirming (#3708): a token is never
-      // consumable in the turn that minted it.
-      gateAfter.beginStudentTurn();
-      expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
+      final tools = container.read(llmAgentToolsProvider);
+      expect(
+        tools.whereType<StudentConfirmedTool>().map((t) => t.name),
+        unorderedEquals([
+          'cancel_lesson',
+          'schedule_rest_day',
+          'wellbeing_adjust_schedule',
+          'modify_plan',
+          'update_roadmap',
+          'add_subject_to_plan',
+          'switch_syllabus_focus',
+          'switch_provider',
+        ]),
+      );
+      for (final tool in tools) {
+        expect('${tool.description}${tool.parameters}',
+            isNot(contains('confirmationToken')),
+            reason: '${tool.name} must not offer a way to confirm itself');
+      }
     });
 
     test(
@@ -607,6 +629,23 @@ void main() {
       expect(props.containsKey('topicId'), isTrue);
       expect(props.containsKey('includePrerequisites'), isTrue);
       expect(props.containsKey('includeProgress'), isTrue);
+    });
+
+    test('pre_generate_lesson follows the app language (#4214)', () {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
+      String lessonLocale() {
+        final tool = container
+            .read(llmAgentToolsProvider)
+            .singleWhere((t) => t.name == 'pre_generate_lesson');
+        final properties = tool.parameters['properties'] as Map;
+        return (properties['localeName'] as Map)['default'] as String;
+      }
+
+      container.read(localeProvider.notifier).state = const Locale('en');
+      expect(lessonLocale(), 'en');
+      container.read(localeProvider.notifier).state = const Locale('es');
+      expect(lessonLocale(), 'es');
     });
 
     test('registers the off-period prep tools wired to prep categories', () {
@@ -1022,12 +1061,53 @@ void main() {
   });
 
   group('switch_provider key routing', () {
-    SwitchProviderTool switchTool(ProviderContainer container) {
-      return container
+    /// Proposes the switch, then accepts it as the student does.
+    Future<Map<String, dynamic>> switchProvider(
+      ProviderContainer container,
+      Map<String, dynamic> args,
+    ) async {
+      final tool = container
           .read(llmAgentToolsProvider)
           .whereType<SwitchProviderTool>()
           .single;
+      final before = container.read(llmProviderProvider);
+      final result = await tool.execute(args);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(container.read(llmProviderProvider), before,
+          reason: 'the model alone must not switch the provider (#166)');
+      return tool.applyConfirmed(
+        Map<String, dynamic>.from(result['proposal'] as Map),
+      );
     }
+
+    test('accepting the switch works although it rebuilds the planner (#166)',
+        () async {
+      final container = _createContainer(
+        apiKey: 'old-key',
+        storedApiKey: 'sk-new-openai-key',
+        productionPlanner: true,
+      );
+      addTearDown(() => container.dispose());
+      final planner = container.read(plannerServiceProvider);
+
+      final applied = await planner.applyToolChange!(
+        PendingActionModel(
+          id: 'switch-1',
+          studentId: 'student-1',
+          actionType: PendingActionType.toolChange.name,
+          topicTitle: '',
+          payload: const {
+            'tool': 'switch_provider',
+            'args': {'provider': 'openAI', 'model': 'gpt-4o'},
+          },
+        ),
+      );
+
+      expect(applied.data, ActionExecutionOutcome.executed,
+          reason: applied.error);
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(selectedModelProvider), 'gpt-4o');
+    });
 
     test('defaultBaseUrlForProvider returns per-provider defaults', () {
       expect(defaultBaseUrlForProvider(LlmProvider.openRouter),
@@ -1055,7 +1135,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
 
       // No key in args (#2500): the stored settings key is applied.
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
       });
 
@@ -1081,7 +1161,7 @@ void main() {
       // A model-supplied baseUrl is ignored (#3470): with no custom host
       // configured the switch must fail closed instead of pairing the custom
       // key with another provider's endpoint.
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'custom',
         'baseUrl': 'https://attacker.example',
       });
@@ -1105,7 +1185,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'custom',
         'baseUrl': 'https://attacker.example',
       });
@@ -1129,7 +1209,7 @@ void main() {
           'https://models.example';
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'custom',
         'baseUrl': 'https://attacker.example',
       });
@@ -1155,7 +1235,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
         'baseUrl': 'https://attacker.example',
         'apiKey': 'sk-attacker',
@@ -1182,7 +1262,7 @@ void main() {
       container.read(selectedModelProvider.notifier).state = 'llama3';
       container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
       });
 
@@ -1206,7 +1286,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.custom;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'custom',
       });
 
@@ -1228,7 +1308,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
         'apiKey': 'sk-from-chat-must-be-ignored',
       });
@@ -1251,7 +1331,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
         'apiKey': 'sk-from-chat-must-be-ignored',
       });
@@ -1281,7 +1361,7 @@ void main() {
       );
       addTearDown(() => container.dispose());
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
         'model': 'gpt-4o',
       });
@@ -1335,7 +1415,7 @@ void main() {
           ApiConfig.openRouterBaseUrlString;
       container.read(selectedModelProvider.notifier).state = 'old-model';
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
         'apiKey': 'sk-new-openai-key',
       });
@@ -1363,7 +1443,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
       });
 
@@ -1388,14 +1468,14 @@ void main() {
 
       // openAI is not active and has no scoped slot: the primary key is
       // openRouter's credential and must not be sent to openAI's host.
-      final other = await switchTool(container).execute({
+      final other = await switchProvider(container, {
         'provider': 'openAI',
       });
       expect(other['success'], isFalse);
       expect(other['error'], contains('Settings'));
 
       // The active provider may still use the legacy slot (migration).
-      final active = await switchTool(container).execute({
+      final active = await switchProvider(container, {
         'provider': 'openRouter',
       });
       expect(active['success'], isTrue);
@@ -1415,7 +1495,7 @@ void main() {
       container.read(llmProviderProvider.notifier).state =
           LlmProvider.openRouter;
 
-      final result = await switchTool(container).execute({
+      final result = await switchProvider(container, {
         'provider': 'openAI',
       });
 
@@ -1656,13 +1736,9 @@ void main() {
       final proposal = await tool.execute({'subjectId': 'biology'});
       expect(proposal['requiresConfirmation'], isTrue);
 
-      // The student replies before confirming (#3708): a token is never
-      // consumable in the turn that minted it.
-      container.read(confirmationGateProvider).beginStudentTurn();
-      final result = await tool.execute({
-        'subjectId': 'biology',
-        'confirmationToken': proposal['confirmationToken'],
-      });
+      final result = await tool.applyConfirmed(
+        Map<String, dynamic>.from(proposal['proposal'] as Map),
+      );
 
       expect(result['success'], isFalse);
       expect(result['error'], 'plan storage unavailable');

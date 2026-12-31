@@ -726,6 +726,13 @@ void main() {
   });
 
   group('PrepBudget per-subject opt-in', () {
+    test('a paused subject is paused in every spelling (#2041)', () {
+      final b = PrepBudget.defaults.copyWith(disabledSubjects: {'Math'});
+      expect(b.isPrepEnabledForSubject(' math '), isFalse);
+      expect(b.isPrepEnabledForSubject('MATH'), isFalse);
+      expect(b.isPrepEnabledForSubject('maths'), isTrue);
+    });
+
     test('isPrepEnabledForSubject returns true when disabledSubjects is empty', () {
       const b = PrepBudget.defaults;
       expect(b.isPrepEnabledForSubject('math'), isTrue);

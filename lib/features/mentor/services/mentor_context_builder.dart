@@ -423,7 +423,7 @@ class MentorContextBuilder {
     if (pendingActions.isNotEmpty) {
       buffer.writeln('$bullet${l10n.mentorContextPendingActions(pendingActions.length)}');
       for (final action in pendingActions.take(3)) {
-        buffer.writeln('  $bullet${l10n.mentorContextPendingActionItem(action.actionType, action.topicTitle)}');
+        buffer.writeln('  $bullet${l10n.mentorContextPendingActionItem(_actionName(action), action.topicTitle)}');
       }
     }
 
@@ -432,7 +432,9 @@ class MentorContextBuilder {
       buffer.writeln('$bullet${l10n.mentorContextUpcomingLessons(shownCount)}');
       for (final lesson in upcomingLessons.take(3)) {
         final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? l10n.unknown;
-        buffer.writeln('  $bullet${l10n.mentorContextLessonItem(title, localizedDateTime(lesson.startTime, _localeName), lesson.plannedDurationMinutes ?? 30)}');
+        buffer.writeln('  $bullet${l10n.mentorContextLessonItem(title, localizedDateTime(lesson.startTime, _localeName), lesson.plannedDurationMinutes ?? 30)}'
+            // What reschedule_lesson and cancel_lesson name a lesson by.
+            ' [sessionId: ${lesson.id}]');
       }
     }
 
@@ -1051,6 +1053,13 @@ class MentorContextBuilder {
       '${focusAreas.isEmpty ? '' : '; focus areas: $focusAreas'}',
     );
   }
+
+  /// What a pending action would do: a change proposed by a tool is only told
+  /// apart from the others by the name of that tool.
+  static String _actionName(PendingActionModel action) =>
+      action.actionType == PendingActionType.toolChange.name
+          ? '${action.payload['tool']}'
+          : action.actionType;
 
   /// Locale-neutral ISO date for LLM-facing plan lines.
   static String _formatPlanDate(DateTime date) {

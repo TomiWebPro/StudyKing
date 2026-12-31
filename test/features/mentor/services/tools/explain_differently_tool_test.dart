@@ -122,6 +122,27 @@ void main() {
         expect(result['concept'], 'fractions');
       });
 
+      for (final reply in ['', '   \n']) {
+        test('an empty reply (${reply.length} characters) is a failure, not an '
+            'explanation (#2739)', () async {
+          final tool = ExplainDifferentlyTool(
+            llmService: FakeLlmService(Result.success(reply)),
+            modelId: 'test',
+          );
+
+          final result = await tool.execute({
+            'concept': 'fractions',
+            'style': 'analogy',
+          });
+
+          expect(result['success'], isFalse);
+          expect(result['error'], 'LLM returned an empty explanation');
+          expect(result['concept'], 'fractions');
+          expect(result['style'], 'analogy');
+          expect(result.containsKey('explanation'), isFalse);
+        });
+      }
+
       test('default style is step_by_step and maps to text block type',
           () async {
         final llm = FakeLlmService(

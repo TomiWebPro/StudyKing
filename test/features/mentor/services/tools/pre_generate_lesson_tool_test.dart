@@ -289,6 +289,38 @@ void main() {
         expect(capturedLocale, 'es');
       });
 
+      test('uses the app language when the model names none (#4214)', () async {
+        final locales = <String>[];
+        fakeService.onGenerateLesson = ({
+          required String subjectId,
+          required String topicId,
+          required String topicTitle,
+          String localeName = 'en',
+          String feature = 'lesson_agent',
+          String? taskType,
+        }) async {
+          locales.add(localeName);
+          return Result.failure('no lesson');
+        };
+        final tool = PreGenerateLessonTool(
+          lessonAgentService: fakeService,
+          localeName: 'es',
+        );
+        const lesson = {
+          'subjectId': 'subj-1',
+          'topicId': 'topic-1',
+          'topicTitle': 'Álgebra',
+        };
+
+        await tool.execute(lesson);
+        await tool.execute({...lesson, 'localeName': ' '});
+        await tool.execute({...lesson, 'localeName': 'en'});
+
+        expect(locales, ['es', 'es', 'en']);
+        final properties = tool.parameters['properties'] as Map;
+        expect((properties['localeName'] as Map)['default'], 'es');
+      });
+
       // Vision §0 token principle + §4.1: when PreGenerateLessonTool runs as
       // an off-period prep task, the underlying LessonAgentService.generateLesson
       // call must receive feature='lesson_prep' so LlmTaskType.fromFeature maps

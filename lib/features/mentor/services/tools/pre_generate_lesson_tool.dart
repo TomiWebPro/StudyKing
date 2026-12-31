@@ -27,8 +27,14 @@ class PreGenerateLessonTool extends PrepTool {
   final PrepBudgetService? _budgetService;
   final NotificationService? _notificationService;
 
+  /// Content language used when the model names none (#4214): the student's
+  /// app language, so a Spanish student never gets an English lesson because
+  /// the model left out an optional argument.
+  final String _localeName;
+
   PreGenerateLessonTool({
     required LessonAgentService lessonAgentService,
+    String localeName = 'en',
     LlmTaskManager? taskManager,
     LlmUsageMeter? usageMeter,
     PrepBudgetService? budgetService,
@@ -37,7 +43,8 @@ class PreGenerateLessonTool extends PrepTool {
         _taskManager = taskManager,
         _usageMeter = usageMeter,
         _budgetService = budgetService,
-        _notificationService = notificationService;
+        _notificationService = notificationService,
+        _localeName = localeName;
 
   @override
   String get name => 'pre_generate_lesson';
@@ -58,7 +65,7 @@ class PreGenerateLessonTool extends PrepTool {
           'localeName': {
             'type': 'string',
             'description': 'Locale for content',
-            'default': 'en',
+            'default': _localeName,
           },
         },
         'required': ['subjectId', 'topicId', 'topicTitle'],
@@ -90,10 +97,13 @@ class PreGenerateLessonTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = args['subjectId'] as String? ?? '';
+    final subjectId = AgentTool.subjectIdArg(args);
     final topicId = args['topicId'] as String? ?? '';
     final topicTitle = args['topicTitle'] as String? ?? '';
-    final localeName = args['localeName'] as String? ?? 'en';
+    final requestedLocale = AgentTool.stringArg(args, 'localeName')?.trim();
+    final localeName = requestedLocale == null || requestedLocale.isEmpty
+        ? _localeName
+        : requestedLocale;
 
     if (subjectId.isEmpty || topicId.isEmpty || topicTitle.isEmpty) {
       return {

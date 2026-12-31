@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -13,17 +13,10 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// > explicit user confirmation when important changes are involved."
 ///
 /// Changing daily pace, extending the plan or redistributing missed workload
-/// rewrites the student's commitments, so the tool never commits on its first
-/// invocation:
-///
-/// 1. The first call validates the request and returns `requiresConfirmation`
-///    plus a one-time `confirmationToken`. Nothing is persisted.
-/// 2. The model presents the proposed change and asks the student to confirm.
-/// 3. Only a second call with the same arguments plus that token applies it.
-///
-/// The token is single-use and bound to the exact arguments, so a stale or
-/// edited proposal can never be applied with an earlier token.
-class ModifyPlanTool extends AgentTool {
+/// rewrites the student's commitments, so the tool only proposes the change.
+/// It is applied when the student accepts it, and only while the plan it was
+/// proposed for is still the active one (#2120); see [StudentConfirmedTool].
+class ModifyPlanTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('ModifyPlanTool');
 
   static const Set<String> _actions = {
@@ -32,6 +25,13 @@ class ModifyPlanTool extends AgentTool {
     'redistribute',
     'change_targets',
     'change_syllabus_target',
+  };
+
+  /// Accepted `redistributionStrategy` values and what
+  /// [PlannerService.redistributeMissedWorkload] calls them.
+  static const Map<String, String> _strategies = {
+    'next_3_days': 'days:3',
+    'all_remaining': 'all',
   };
 
   /// Per-subject daily hours range accepted by
@@ -44,7 +44,6 @@ class ModifyPlanTool extends AgentTool {
 
   final PlannerService _plannerService;
   final String _localeName;
-  final ConfirmationGate _gate;
 
   /// Invoked after this tool successfully mutates the active plan, so plan-
   /// scoped UI providers (the planner progress card, #2122) can recompute
@@ -52,13 +51,12 @@ class ModifyPlanTool extends AgentTool {
   final void Function()? onPlanChanged;
 
   ModifyPlanTool({
+    required super.proposals,
     required PlannerService plannerService,
     required String localeName,
-    ConfirmationGate? confirmationGate,
     this.onPlanChanged,
   })  : _plannerService = plannerService,
-        _localeName = localeName,
-        _gate = confirmationGate ?? ConfirmationGate();
+        _localeName = localeName;
 
   @override
   String get name => 'modify_plan';
@@ -69,12 +67,7 @@ class ModifyPlanTool extends AgentTool {
       'Call this only when the student explicitly asks to change their plan. '
       'Do NOT call it for mere mentions of the plan, questions about it, '
       'negations, or hypotheticals. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
-      'anything. Present the proposed change to the student and ask them to '
-      'explicitly confirm. Only after the student agrees, call this tool again '
-      'with the SAME arguments plus the returned confirmationToken. Never claim '
-      'the plan was changed before the confirmation call succeeds.';
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -120,7 +113,7 @@ class ModifyPlanTool extends AgentTool {
           },
           'redistributionStrategy': {
             'type': 'string',
-            'enum': ['next_3_days', 'all_remaining'],
+            'enum': _strategies.keys.toList(),
             'default': 'next_3_days',
             'description': 'For redistribute: how to spread the missed workload',
           },
@@ -150,23 +143,16 @@ class ModifyPlanTool extends AgentTool {
                 'For change_syllabus_target: new hours per day for that '
                 'subject (1-8). Other subjects keep their own hours.',
           },
-          'confirmationToken': {
-            'type': 'string',
-            'description':
-                'The confirmationToken returned by the first (proposal) call. '
-                'Provide it only after the student has explicitly confirmed the '
-                'exact proposal. Omit it to create a proposal.',
-          },
         },
         'required': ['action'],
       };
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final action = args['action']?.toString();
+    final action = AgentTool.enumArg(args, 'action', _actions);
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
-    if (action == null || !_actions.contains(action)) {
+    if (action == null) {
       return {
         'success': false,
         'message': l10n.toolModifyPlanInvalidAction,
@@ -179,9 +165,9 @@ class ModifyPlanTool extends AgentTool {
     }
 
     // Every action mutates the active plan via PlannerService, so resolve
-    // that plan (and honour an explicit planId) before proposing or applying
-    // anything. A mismatched planId must never silently modify the active
-    // plan, and with no active plan there is nothing to modify.
+    // that plan (and honour an explicit planId) before proposing anything. A
+    // mismatched planId must never silently modify the active plan, and with
+    // no active plan there is nothing to modify.
     final resolved = await _resolveActivePlan(args, l10n);
     if (resolved.failure != null) {
       return resolved.failure!;
@@ -191,9 +177,10 @@ class ModifyPlanTool extends AgentTool {
     // A subject-scoped change must name a subject that exists in the plan
     // before a proposal is created: proposing a change that can never apply
     // would make the student confirm a no-op.
+    SyllabusGoal? goal;
     if (action == 'change_syllabus_target') {
       final subjectId = args['subjectId']?.toString().trim() ?? '';
-      final goal = activePlan.syllabusGoals
+      goal = activePlan.syllabusGoals
           .where((g) => g.subjectId == subjectId)
           .firstOrNull;
       if (goal == null) {
@@ -211,73 +198,66 @@ class ModifyPlanTool extends AgentTool {
       }
     }
 
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-    // Bind the confirmation to the plan the student was shown (#2120): the
-    // token fingerprint includes the planId, so a token proposed for one plan
-    // can never be matched while another plan is active. Args without a
-    // planId are normalised to the active one; the displayed proposal carries
-    // it too, so echoing the proposal back still confirms.
-    final boundArgs = Map<String, dynamic>.from(args)
-      ..remove('confirmationToken');
-    final requestedPlanId = boundArgs['planId']?.toString().trim() ?? '';
-    if (requestedPlanId.isEmpty) {
-      boundArgs['planId'] = activePlan.planId;
-    }
-    if (token.isEmpty) {
-      final newToken = _gate.propose(boundArgs);
+    // The proposal is bound to the plan the student sees now: accepting it
+    // later must never change a different plan (#2120).
+    final activeId = await _plannerService.getActivePlanId();
+    if (activeId.isFailure) {
+      _logger.w('modify_plan could not read the active plan id: '
+          '${activeId.error}');
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'planId': activePlan.planId,
-        'proposal': Map<String, dynamic>.from(boundArgs),
-        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-        // stay in `en`); the model paraphrases this for the student.
-        'message':
-            'No plan change has been applied. Present this proposed change to '
-            'the student and ask them to explicitly confirm. Only after they '
-            'agree, call modify_plan again with the same arguments plus '
-            'confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
+        'message': l10n.toolModifyPlanError,
+        'error': activeId.error ?? l10n.toolModifyPlanError,
       };
     }
 
-    if (!_gate.consume(token, boundArgs)) {
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'Student confirmation is required and the token could not be '
-            'used: it is unknown, expired, already used, does not match these '
-            'arguments, or it was minted in this same turn. Nothing was '
-            'changed. Present the proposal to the student and wait for their '
-            'reply confirming it before calling modify_plan again.',
-      };
+    int? positive(String key) {
+      final value = AgentTool.intArg(args, key);
+      return value == null || value <= 0 ? null : value;
     }
 
-    // Re-resolve after consuming the token: if the active plan changed since
-    // the proposal, never apply the change to a different plan.
-    final resolvedAfterConfirm = await _resolveActivePlan(args, l10n);
-    if (resolvedAfterConfirm.failure != null) {
-      return resolvedAfterConfirm.failure!;
-    }
-    final confirmedPlanId = boundArgs['planId'].toString();
-    final activePlanAfter = resolvedAfterConfirm.plan!;
-    if (activePlanAfter.planId != confirmedPlanId) {
-      final message =
-          'The active plan changed since this proposal was shown (proposed '
-          'for "$confirmedPlanId", now "$activePlanAfter.planId"). Nothing '
-          'was changed. Present the proposal again for the current plan and '
-          'ask the student to confirm.';
-      _logger.w(message);
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'planId': activePlanAfter.planId,
-        'message': message,
-      };
-    }
+    // Exactly what is applied on acceptance: only the arguments of this
+    // action, parsed and with defaults made explicit.
+    final minutes = positive('newDailyMinutes');
+    final questions = positive('newDailyQuestions');
+    final change = <String, dynamic>{
+      'action': action,
+      ...switch (action) {
+        'adjust_pace' => {
+            'newTargetMinutesPerDay': positive('newTargetMinutesPerDay'),
+          },
+        'extend' => {'extendDays': positive('extendDays')},
+        'redistribute' => {
+            'missedMinutes': positive('missedMinutes'),
+            'redistributionStrategy': AgentTool.enumArg(args,
+                    'redistributionStrategy', _strategies.keys.toSet()) ??
+                'next_3_days',
+          },
+        'change_targets' => {
+            if (minutes != null) 'newDailyMinutes': minutes,
+            if (questions != null) 'newDailyQuestions': questions,
+          },
+        _ => {
+            'subjectId': goal?.subjectId,
+            'subjectTitle': goal?.subjectTitle,
+            'targetHoursPerDay': positive('targetHoursPerDay'),
+          },
+      },
+    };
+    return {
+      ...await propose(
+        change,
+        title: '',
+        boundTo: {'expectedActivePlanId': activeId.data?.trim() ?? ''},
+      ),
+      'planId': activePlan.planId,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final action = args['action'];
+    final l10n = lookupAppLocalizations(Locale(_localeName));
 
     try {
       switch (action) {
@@ -418,6 +398,21 @@ class ModifyPlanTool extends AgentTool {
       case 'extend':
         return requireRange('extendDays', minExtendDays, maxExtendDays);
       case 'redistribute':
+        final strategy = args['redistributionStrategy'];
+        if (strategy != null &&
+            AgentTool.enumArg(
+                  args,
+                  'redistributionStrategy',
+                  _strategies.keys.toSet(),
+                ) ==
+                null) {
+          return AgentTool.errorPayload(
+            tool: name,
+            context: 'reading "redistributionStrategy"',
+            error: 'expected one of ${_strategies.keys.join(', ')}, '
+                'got "$strategy"',
+          );
+        }
         return requirePositive('missedMinutes');
       case 'change_targets':
         final minutes = AgentTool.intArg(args, 'newDailyMinutes');
@@ -493,7 +488,7 @@ class ModifyPlanTool extends AgentTool {
       _logger.w(message);
       return {
         'success': false,
-        'message': message,
+        'message': l10n.toolModifyPlanError,
         'error': message,
         'planId': before.planId,
       };
@@ -535,7 +530,7 @@ class ModifyPlanTool extends AgentTool {
       _logger.w(message);
       return {
         'success': false,
-        'message': message,
+        'message': l10n.toolModifyPlanError,
         'error': message,
         'planId': plan.planId,
       };
@@ -604,16 +599,65 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
-    final newTotalDays = plan.dailyPlans.length + extendDays;
+    // A success Result alone proves nothing was written (#2038): report the
+    // days of the stored plan, as adjust_pace does for the target.
+    final (:after, :failure) = await _reloadAfterWrite(plan, l10n);
+    if (after == null) return failure!;
+    final newTotalDays = after.dailyPlans.length;
+    final addedDays = newTotalDays - plan.dailyPlans.length;
+    if (addedDays <= 0) {
+      return _nothingWritten(
+        after,
+        'the plan still has $newTotalDays days',
+        l10n,
+      );
+    }
 
     onPlanChanged?.call();
     return {
       'success': true,
-      'planId': plan.planId,
+      'planId': after.planId,
       'previousDays': plan.dailyPlans.length,
-      'addedDays': extendDays,
+      'addedDays': addedDays,
       'newTotalDays': newTotalDays,
-      'message': l10n.toolModifyPlanExtended(extendDays, newTotalDays),
+      'message': l10n.toolModifyPlanExtended(addedDays, newTotalDays),
+    };
+  }
+
+  /// The plan as stored after a write that reported success. When it cannot be
+  /// read, the change may have landed, so the failure says `unverified`.
+  Future<({PersonalLearningPlan? after, Map<String, dynamic>? failure})>
+      _reloadAfterWrite(
+    PersonalLearningPlan before,
+    AppLocalizations l10n,
+  ) async {
+    final result = await _plannerService.loadExistingPlan();
+    final after = result.data;
+    if (result.isSuccess && after != null) return (after: after, failure: null);
+    _logger.w('modify_plan could not reload the plan: ${result.error}');
+    return (
+      after: null,
+      failure: {
+        'success': false,
+        'unverified': true,
+        'message': l10n.toolModifyPlanError,
+        'error': result.error ?? l10n.toolModifyPlanNoPlan,
+        'planId': before.planId,
+      },
+    );
+  }
+
+  Map<String, dynamic> _nothingWritten(
+    PersonalLearningPlan plan,
+    String reason,
+    AppLocalizations l10n,
+  ) {
+    _logger.w('modify_plan changed nothing: $reason');
+    return {
+      'success': false,
+      'message': l10n.toolModifyPlanError,
+      'error': 'Nothing was changed: $reason.',
+      'planId': plan.planId,
     };
   }
 
@@ -629,8 +673,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
-    final strategyStr = args['redistributionStrategy'] as String? ?? 'next_3_days';
-    final strategy = strategyStr == 'all_remaining' ? 'all' : 'days:3';
+    final strategyStr = args['redistributionStrategy'] as String;
 
     final planResult = await _plannerService.loadExistingPlan();
     final plan = planResult.data;
@@ -646,7 +689,7 @@ class ModifyPlanTool extends AgentTool {
 
     final result = await _plannerService.redistributeMissedWorkload(
       missedMinutes,
-      strategy: strategy,
+      strategy: _strategies[strategyStr]!,
     );
     if (!result.isSuccess) {
       return {
@@ -657,13 +700,25 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    // The service also reports success when it had nothing to do (already ran
+    // today, no study day left), so count what the stored days gained (#2038).
+    final (:after, :failure) = await _reloadAfterWrite(plan, l10n);
+    if (after == null) return failure!;
+    int minutesOf(PersonalLearningPlan p) =>
+        p.dailyPlans.fold(0, (sum, day) => sum + day.targetMinutes);
+    final appliedMinutes = minutesOf(after) - minutesOf(plan);
+    if (appliedMinutes <= 0) {
+      return _nothingWritten(after, 'no study day gained minutes', l10n);
+    }
+
     onPlanChanged?.call();
     return {
       'success': true,
-      'planId': plan.planId,
+      'planId': after.planId,
       'missedMinutes': missedMinutes,
+      'appliedMinutes': appliedMinutes,
       'strategy': strategyStr,
-      'message': l10n.toolModifyPlanRedistributed(missedMinutes, strategyStr),
+      'message': l10n.toolModifyPlanRedistributed(appliedMinutes, strategyStr),
     };
   }
 
@@ -709,7 +764,7 @@ class ModifyPlanTool extends AgentTool {
         _logger.w(message);
         return {
           'success': false,
-          'message': message,
+          'message': l10n.toolModifyPlanError,
           'error': message,
           'planId': plan.planId,
         };
@@ -745,7 +800,7 @@ class ModifyPlanTool extends AgentTool {
         _logger.w(message);
         return {
           'success': false,
-          'message': message,
+          'message': l10n.toolModifyPlanError,
           'error': message,
           'planId': plan.planId,
         };
@@ -793,16 +848,22 @@ class ModifyPlanTool extends AgentTool {
         };
       }
       plan = after;
-      if (plan.targetQuestionsPerDay != newDailyQuestions) {
+      // The days count, not only the header (#4109): adherence and the plan
+      // totals read them.
+      final staleDays = plan.dailyPlans.where(
+        (d) => !d.isRestDay && d.targetQuestions != newDailyQuestions,
+      );
+      if (plan.targetQuestionsPerDay != newDailyQuestions ||
+          staleDays.isNotEmpty) {
         final message =
             'Daily question target was not persisted: active plan '
-            '"${plan.planId}" still targets '
-            '${plan.targetQuestionsPerDay} questions per day.';
+            '"${plan.planId}" targets ${plan.targetQuestionsPerDay} questions '
+            'per day and ${staleDays.length} study day(s) keep another target.';
         _logger.w(message);
         return _rollBackMinutesHalf(
           snapshot: snapshot,
           newDailyMinutes: newDailyMinutes,
-          failureMessage: message,
+          failureMessage: l10n.toolModifyPlanError,
           failureReason: message,
         );
       }
@@ -963,7 +1024,7 @@ class ModifyPlanTool extends AgentTool {
       _logger.w(message);
       return {
         'success': false,
-        'message': message,
+        'message': l10n.toolModifyPlanError,
         'error': message,
         'planId': after.planId,
         'subjectId': subjectId,

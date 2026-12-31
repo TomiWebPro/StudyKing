@@ -61,6 +61,20 @@ void main() {
     });
   });
 
+  group('AgentTool.enumArg', () {
+    const allowed = {'evenly', 'front_loaded'};
+
+    test('returns a listed value, normalized', () {
+      expect(AgentTool.enumArg({'s': ' Evenly '}, 's', allowed), 'evenly');
+    });
+
+    test('returns null for anything else, never a default (#1734)', () {
+      expect(AgentTool.enumArg({'s': 'backwards'}, 's', allowed), isNull);
+      expect(AgentTool.enumArg({'s': 3}, 's', allowed), isNull);
+      expect(AgentTool.enumArg(const {}, 's', allowed), isNull);
+    });
+  });
+
   group('AgentTool.intArg', () {
     test('parses a num argument to int', () {
       expect(AgentTool.intArg({'days': 30}, 'days'), equals(30));
@@ -130,6 +144,20 @@ void main() {
         AgentTool.stringArg({'subjectId': {'a': 1}}, 'subjectId'),
         isNull,
       );
+    });
+  });
+
+  group('AgentTool.subjectIdArg', () {
+    test('normalizes every spelling of one subject (#2041)', () {
+      expect(AgentTool.subjectIdArg({'subjectId': ' Math '}), 'math');
+      expect(AgentTool.subjectIdArg({'subjectId': 'math'}), 'math');
+      expect(AgentTool.subjectIdArg({'subjectId': 42}), '42');
+    });
+
+    test('is empty when the id is absent or no scalar', () {
+      expect(AgentTool.subjectIdArg({}), '');
+      expect(AgentTool.subjectIdArg({'subjectId': '  '}), '');
+      expect(AgentTool.subjectIdArg({'subjectId': ['math']}), '');
     });
   });
 

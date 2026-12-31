@@ -52,8 +52,7 @@ class GetWeakTopicsTool extends AgentTool {
 
     // Normalize so padded/case-variant ids (" math ", "Math") match the
     // exact-match repository filter; empty means all subjects.
-    final normalizedSubjectId =
-        (args['subjectId']?.toString() ?? '').normalized;
+    final normalizedSubjectId = AgentTool.subjectIdArg(args);
     final hasSubjectFilter = normalizedSubjectId.isNotEmpty;
 
     final (value: weakTopics, error: weakTopicsError) = AgentTool.readResult(

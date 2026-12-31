@@ -2,6 +2,7 @@ import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -11,8 +12,9 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// > "Student says 'Switch to Ollama instead of OpenRouter.' The mentor calls
 /// > `switch_provider` and responds with confirmation."
 ///
-/// The tool validates the provider name and optional model, then delegates the
-/// actual configuration update to [onSwitch] — a callback that, in production,
+/// The tool validates the provider name and optional model and files the
+/// switch for the student to accept (#166). Accepting it delegates the actual
+/// configuration update to [onSwitch] — a callback that, in production,
 /// resolves the provider's endpoint and stored key, persists
 /// provider/endpoint/model via `SettingsController.updateSettings`, and then
 /// updates the Riverpod [StateProvider]s (`apiKeyProvider`,
@@ -27,7 +29,7 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// Ollama (local), or a custom provider on a loopback/LAN endpoint (#1030),
 /// runs without an API key; every other provider requires one already stored.
 /// The callback fails closed when a required key is missing.
-class SwitchProviderTool extends AgentTool {
+class SwitchProviderTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('SwitchProviderTool');
 
   /// Updates the provider configuration. Returns [Result.success] when the
@@ -38,6 +40,7 @@ class SwitchProviderTool extends AgentTool {
   }) onSwitch;
 
   SwitchProviderTool({
+    required super.proposals,
     required this.onSwitch,
   });
 
@@ -50,14 +53,15 @@ class SwitchProviderTool extends AgentTool {
   @override
   String get description =>
       'Switch the active AI provider ($_providerNames) '
-      'and optionally the model. Use this only after the student explicitly '
-      'confirms they want to switch providers. The endpoint and API key are '
+      'and optionally the model. Use this only when the student explicitly '
+      'asks to switch providers. The endpoint and API key are '
       'never changed by this tool: if the target provider has no stored key '
       '(or no custom endpoint is configured), the switch fails and the student '
       'must set it up in Settings first; never ask the student for a key in '
       'chat. Ollama is local and needs no key. '
       'After switching, the new provider and model are used for subsequent '
-      'model calls; a call already in flight finishes on the previous provider.';
+      'model calls; a call already in flight finishes on the previous provider. '
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -114,9 +118,18 @@ class SwitchProviderTool extends AgentTool {
     final effectiveModel =
         (model != null && model.isNotEmpty) ? model : defaultModelForProvider(provider);
 
-    // Apply the configuration update via the callback.
+    return propose(
+      {'provider': provider.name, 'model': effectiveModel},
+      title: '',
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final providerName = args['provider'] as String;
+    final effectiveModel = args['model'] as String;
     final result = await onSwitch(
-      provider: provider,
+      provider: LlmProvider.values.byName(providerName),
       model: effectiveModel,
     );
 

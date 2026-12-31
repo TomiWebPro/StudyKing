@@ -376,6 +376,15 @@ class _FakePendingActionRepo extends PendingActionRepository {
   }
 
   @override
+  Future<Result<List<PendingActionModel>>> getNeedsReview(
+    String studentId,
+  ) async =>
+      Result.success(_actions.values
+          .where((a) =>
+              a.studentId == studentId && a.status == 'executed-unconfirmed')
+          .toList());
+
+  @override
   Future<Result<PendingActionModel?>> get(String id) async => Result.success(_actions[id]);
 
   @override
@@ -421,7 +430,8 @@ class _FakePendingActionRepo extends PendingActionRepository {
     if (action == null) {
       return Result.failure('Pending action $id not found');
     }
-    if (action.status != 'pending') {
+    // The repository lets both be dismissed (_legalTransitions).
+    if (action.status != 'pending' && action.status != 'executed-unconfirmed') {
       return Result.failure(
           'Pending action $id is not pending (status: ${action.status})');
     }
@@ -1734,6 +1744,25 @@ void main() {
 
         await notifier.dismissPendingAction('action-2', l10n);
         expect(notifier.currentState.pendingActions, isEmpty);
+      });
+
+      test('an unconfirmed action is listed apart until dismissed (#4096)',
+          () async {
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'unsure',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'executed-unconfirmed',
+        ));
+
+        await notifier.loadPendingActions();
+        expect(notifier.currentState.pendingActions, isEmpty);
+        expect(notifier.currentState.actionsNeedingReview.single.id, 'unsure');
+
+        await notifier.dismissPendingAction('unsure', l10n);
+        expect(notifier.currentState.actionsNeedingReview, isEmpty);
+        expect((await pendingActionRepo.get('unsure')).data!.status,
+            'rejected');
       });
 
       test('acceptPendingAction sets success message', () async {

@@ -34,9 +34,9 @@ class SearchQuestionsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
-    final keyword = args['keyword'] as String?;
+    final subjectId = AgentTool.subjectIdArg(args);
+    final topicId = AgentTool.stringArg(args, 'topicId');
+    final keyword = AgentTool.stringArg(args, 'keyword');
     final limit = AgentTool.boundedIntArg(
       args,
       'limit',
@@ -45,7 +45,7 @@ class SearchQuestionsTool extends AgentTool {
       max: 50,
     );
 
-    final result = subjectId != null && subjectId.isNotEmpty
+    final result = subjectId.isNotEmpty
         ? await _questionRepo.getBySubject(subjectId)
         : await _questionRepo.getAll();
     if (result.isFailure) {
