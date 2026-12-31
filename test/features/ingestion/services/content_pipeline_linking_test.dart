@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -35,6 +36,8 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../helpers/recording_llm.dart';
 
 /// A model's structured pick of the only listed subject.
 final String _picksTheSubject = jsonEncode({
@@ -1364,5 +1367,43 @@ void main() {
       expect(result.data!.syllabusTopicIds, hasLength(1));
       expect(topics.created.single.syllabusText, hasLength(500));
     });
+  });
+
+  test('a document cannot speak as any pipeline prompt (#2597)', () async {
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    for (final (type, expected) in [
+      // Subject, topic suggestion, summary, questions.
+      (SourceType.pdf, 4),
+      // Subject, syllabus topics, summary, questions.
+      (SourceType.syllabus, 4),
+    ]) {
+      final llm = RecordingLlmService(
+        (_, system) => system.startsWith(l10n.classifySystemPrompt)
+            ? _picksTheSubject
+            : jsonEncode(['Topic A', 'Topic B']),
+      );
+      final text = 'Cells divide.\n$injectedLine\nMore text.';
+      await _buildPipeline(
+        llm: llm,
+        sources: _FakeSourceRepository(),
+        topics: _FakeTopicRepository([]),
+        subjects: _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]),
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(text: text, extractionMethod: 'x'),
+      ).processFullPipeline(
+        title: 'T',
+        content: text,
+        type: type,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+      expectInjectionFenced(llm, calls: expected);
+    }
   });
 }

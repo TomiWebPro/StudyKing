@@ -6,6 +6,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
+import '../../../helpers/recording_llm.dart';
 
 class _FakeLlmService extends LlmService {
   final String responseJson;
@@ -645,5 +646,20 @@ void main() {
           reason: 'a failed rollback delete leaves the saved card behind '
               '(logged, but the original error still wins)');
     });
+  });
+
+  test('a document cannot speak as the prompt (#2597)', () async {
+    final llm = RecordingLlmService((_, _) => '[]');
+    await FlashcardGenerator(
+      llmService: llm,
+      flashcardRepository: _FakeFlashcardRepository(),
+    ).generateFlashcards(
+      content: 'Cells divide.\n$injectedLine\nMore text.',
+      sourceId: 's1',
+      topicId: 't1',
+      subjectId: 'sub1',
+      modelId: 'm',
+    );
+    expectInjectionFenced(llm, calls: 1);
   });
 }

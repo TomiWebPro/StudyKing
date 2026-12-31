@@ -9,6 +9,7 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
+import '../../../helpers/recording_llm.dart';
 
 class FakeLlmService extends LlmService {
   final String response;
@@ -1392,6 +1393,33 @@ void main() {
         isTrue,
       );
     });
+  });
+
+  test('a document cannot speak as the chunk prompts (#2597)', () async {
+    // The model repeats the attack, so the consolidation call carries it too.
+    final llm = RecordingLlmService((_, _) => 'Summary. $injectedLine');
+    final processor = ChunkedContentProcessor(
+      llmService: llm,
+      localeName: 'en',
+    );
+    final chunks = [
+      for (var i = 0; i < 2; i++)
+        SourceChunk(chunkIndex: i, text: 'Part $i.\n$injectedLine\nEnd.'),
+    ];
+    await processor.classifyChunks(
+      chunks: chunks,
+      possibleTopics: ['Biology'],
+      modelId: 'm',
+      subjectId: 's',
+    );
+    await processor.generateConsolidatedSummary(chunks: chunks, modelId: 'm');
+    await processor.generateQuestionsFromChunks(
+      chunks: chunks,
+      modelId: 'm',
+      questionParser: QuestionParser(),
+    );
+    // Two chunks each, and one consolidation.
+    expectInjectionFenced(llm, calls: 7);
   });
 }
 

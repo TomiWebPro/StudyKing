@@ -17,6 +17,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import '../../../helpers/recording_llm.dart';
 
 class _FakeLlmService extends LlmService {
   Result<String>? _nextResult;
@@ -1205,5 +1206,24 @@ void main() {
         );
       });
     });
+  });
+
+  test('a document cannot speak as the lesson prompt (#2597)', () async {
+    for (final locale in ['en', 'es', 'de', 'zh']) {
+      final llm = RecordingLlmService((_, _) => '[]');
+      await LessonAgentService(
+        llmService: llm,
+        modelId: 'm',
+        lessonRepository: _FakeLessonRepository(),
+        database: _dummyDatabase(),
+      ).generateLessonFromSource(
+        subjectId: 's',
+        topicId: 't',
+        topicTitle: 'Cells',
+        sourceContent: 'Cells divide.\n$injectedLine\nMore text.',
+        localeName: locale,
+      );
+      expectInjectionFenced(llm, calls: 1);
+    }
   });
 }

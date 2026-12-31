@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
@@ -296,7 +297,7 @@ class ConceptMapGenerator {
 
     return 'Extract a concept map from the following educational content on "$topicTitle".\n'
         '$partLabel\n'
-        'Content:\n$content\n\n'
+        'Content:\n${untrustedContentBlock('source material', content)}\n\n'
         'Return a JSON object with:\n'
         '- "nodes": array of concepts, each with "id" (string), "label" (short name), '
         'and optional "description" (1-sentence explanation)\n'
@@ -310,8 +311,9 @@ class ConceptMapGenerator {
   }
 
   String _buildSystemPrompt(String localeName) {
-    return 'You are an expert at extracting knowledge structures from educational content. '
+    return withUntrustedContentDirective(
+        'You are an expert at extracting knowledge structures from educational content. '
         'Create clear, accurate concept maps that show how ideas relate. '
-        'Return valid JSON only. Respond in $localeName when possible.';
+        'Return valid JSON only. Respond in $localeName when possible.');
   }
 }

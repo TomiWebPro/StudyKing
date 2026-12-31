@@ -7,6 +7,7 @@ import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/classifier_choice.dart';
 import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -637,12 +638,12 @@ class ChunkedContentProcessor {
       };
       final prompt = l10n.classifyUserPrompt(
         criteria.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'),
-        chunk.text,
+        untrustedContentBlock('source material', chunk.text),
       );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
-        systemPrompt: l10n.classifySystemPrompt,
+        systemPrompt: withUntrustedContentDirective(l10n.classifySystemPrompt),
         feature: _feature,
       );
       if (result.isFailure) {
@@ -720,9 +721,12 @@ class ChunkedContentProcessor {
       if (chunkSummaries.length == 1) return Result.success(chunkSummaries.first);
 
       final consolidatedPrompt = l10n.summarizeUserPrompt(
-        chunkSummaries.asMap().entries.map((e) =>
-          'Section ${e.key + 1}:\n${e.value}'
-        ).join('\n\n'),
+        untrustedContentBlock(
+          'section summaries',
+          chunkSummaries.asMap().entries.map((e) =>
+            'Section ${e.key + 1}:\n${e.value}'
+          ).join('\n\n'),
+        ),
       );
 
       try {
@@ -731,7 +735,7 @@ class ChunkedContentProcessor {
         final result = await _chatWithRetry(
           message: consolidatedPrompt,
           modelId: modelId,
-          systemPrompt: l10n.summarizeSystemPrompt,
+          systemPrompt: withUntrustedContentDirective(l10n.summarizeSystemPrompt),
           feature: _feature,
         );
         if (result.isFailure) {
@@ -755,11 +759,13 @@ class ChunkedContentProcessor {
   Future<String> _summarizeChunk(SourceChunk chunk, String modelId) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.summarizeUserPrompt(chunk.text);
+      final prompt = l10n.summarizeUserPrompt(
+        untrustedContentBlock('source material', chunk.text),
+      );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
-        systemPrompt: l10n.summarizeSystemPrompt,
+        systemPrompt: withUntrustedContentDirective(l10n.summarizeSystemPrompt),
         feature: _feature,
       );
       if (result.isFailure) {
@@ -861,11 +867,14 @@ class ChunkedContentProcessor {
   }) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.generateQuestionUserPrompt(chunk.text);
+      final prompt = l10n.generateQuestionUserPrompt(
+        untrustedContentBlock('source material', chunk.text),
+      );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
-        systemPrompt: l10n.generateQuestionSystemPrompt,
+        systemPrompt:
+            withUntrustedContentDirective(l10n.generateQuestionSystemPrompt),
         feature: _feature,
       );
       if (result.isFailure) {
