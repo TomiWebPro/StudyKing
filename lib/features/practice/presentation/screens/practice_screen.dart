@@ -1475,10 +1475,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   /// Builds the floating action button based on the current screen state.
   ///
-  /// Three states:
   /// - No subjects → no FAB (hidden entirely; empty state guides the user).
   /// - Subjects exist but no questions → Upload Materials FAB.
-  /// - Subjects exist with questions → Practice FAB (current behavior).
+  /// - Subjects exist with questions → no FAB, since the Quick Practice card
+  ///   starts practice; the 1999 page keeps its Practice button.
   Widget? _buildFloatingActionButton() {
     final l10n = AppLocalizations.of(context)!;
 
@@ -1490,6 +1490,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final needsMaterials = _totalQuestionCount == 0;
     // The empty page has the same button in its middle, and one is enough.
     if (needsMaterials && hasRoomBehind(context)) return null;
+    // Quick Practice among the modes is the same way in (#4263).
+    if (!needsMaterials && !hasRoomBehind(context)) return null;
     final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
     final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
     void activate() {
@@ -1548,6 +1550,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     // them; from sm up each card owns a full column, so center the KPI ink
     // instead of stranding it against the left edge (#227).
     final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
+    // One grid for all six figures, so no short value is left alone on a row.
+    final activity =
+        !hasRoomBehind(context) && !_isLoadingActivity && !_activityLoadFailed;
     return _metrics([
           MetricCard(accent: Theme.of(context).colorScheme.primary,
             icon: Icons.today,
@@ -1568,7 +1573,37 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             value: formatCompactNumber(_subjects.length, l10n.localeName),
             startAligned: startAligned,
           ),
+          if (activity) ..._activityTiles(),
     ]);
+  }
+
+  List<MetricCard> _activityTiles() {
+    final l10n = AppLocalizations.of(context)!;
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
+    return [
+      MetricCard(accent: Theme.of(context).colorScheme.primary,
+        icon: Icons.trending_up,
+        label: l10n.accuracy,
+        tag: 'accuracy',
+        value: formatPercentWhole(_weeklyAccuracy.toDouble(), l10n.localeName),
+        startAligned: startAligned,
+      ),
+      MetricCard(accent: Theme.of(context).colorScheme.tertiary,
+        icon: Icons.calendar_today,
+        label: l10n.thisWeek,
+        // Without a frame three figures share a line of a phone.
+        value: hasRoomBehind(context)
+            ? formatCompactNumber(_weeklyActivity, l10n.localeName)
+            : l10n.questionsCountLabel(_weeklyActivity),
+        startAligned: startAligned,
+      ),
+      MetricCard(accent: Theme.of(context).colorScheme.secondary,
+        icon: Icons.local_fire_department,
+        label: l10n.currentStreak,
+        value: l10n.daysCount(_practiceStreak),
+        startAligned: startAligned,
+      ),
+    ];
   }
 
   /// Two figures that say what to do next, and the others in a line.
@@ -1724,38 +1759,11 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         ),
       );
     }
-    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // In 2077 they stand at the head of the page.
-            if (N77Style.maybeOf(context) == null) _metrics([
-              MetricCard(accent: Theme.of(context).colorScheme.primary,
-                icon: Icons.trending_up,
-                label: l10n.accuracy,
-                tag: 'accuracy',
-                value: formatPercentWhole(
-                  _weeklyAccuracy.toDouble(),
-                  l10n.localeName,
-                ),
-                startAligned: startAligned,
-              ),
-              MetricCard(accent: Theme.of(context).colorScheme.tertiary,
-                icon: Icons.calendar_today,
-                label: l10n.thisWeek,
-                // Without a frame three figures share a line of a phone.
-                value: hasRoomBehind(context)
-                    ? formatCompactNumber(_weeklyActivity, l10n.localeName)
-                    : l10n.questionsCountLabel(_weeklyActivity),
-                startAligned: startAligned,
-              ),
-              MetricCard(accent: Theme.of(context).colorScheme.secondary,
-                icon: Icons.local_fire_department,
-                label: l10n.currentStreak,
-                value: l10n.daysCount(_practiceStreak),
-                startAligned: startAligned,
-              ),
-            ]),
+            // The basic page has them in the grid above, and 2077 at its head.
+            if (R99Style.maybeOf(context) != null) _metrics(_activityTiles()),
             if (_weakTopicCount > 0 ||
                 _mediumTopicCount > 0 ||
                 _strongTopicCount > 0)

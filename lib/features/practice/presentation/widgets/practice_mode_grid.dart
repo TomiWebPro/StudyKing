@@ -147,7 +147,8 @@ class PracticeModeGrid extends StatelessWidget {
             final style = PracticeModeCard.titleStyle(context);
             for (var start = 0; start < titles.length; start += columns) {
               final end = (start + columns).clamp(0, titles.length);
-              final count = end - start;
+              // A short last row keeps the width of the others.
+              final count = city || ledger ? end - start : columns;
               if (count == 1) continue;
               final width =
                   (constraints.maxWidth - gap * (count - 1)) / count -
@@ -207,7 +208,10 @@ class PracticeModeGrid extends StatelessWidget {
                           onQuickPractice,
                         )
                       : null,
+                  // The subtitle says it; only the styles that set the figure
+                  // apart show it a second time.
                   badge: () {
+                    if (!ledger && !city) return null;
                     final total = dueCounts.values.fold(0, (a, b) => a + b);
                     return total > 0 ? total : null;
                   }(),
@@ -265,7 +269,12 @@ class PracticeModeGrid extends StatelessWidget {
                 ),
               ];
             if (!city) {
-              return ResponsiveUtils.cardRows(cards, columns: columns, gap: gap);
+              return ResponsiveUtils.cardRows(
+                cards,
+                columns: columns,
+                gap: gap,
+                keepColumnWidth: true,
+              );
             }
             final first = cards.removeAt(due ? 1 : 0);
             return Column(
