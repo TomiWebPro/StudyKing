@@ -60,10 +60,13 @@ class DashboardCard extends StatelessWidget {
                       color: Theme.of(context).colorScheme.error,
                     ),
                     const SizedBox(height: 8),
-                    Text(
-                      AppLocalizations.of(context)!.somethingWentWrong,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        AppLocalizations.of(context)!.somethingWentWrong,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),

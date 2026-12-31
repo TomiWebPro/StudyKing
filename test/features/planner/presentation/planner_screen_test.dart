@@ -588,7 +588,7 @@ void main() {
       });
 
       for (final locale in const [Locale('en'), Locale('es')]) {
-        for (final scale in const [1.5, 2.0]) {
+        for (final scale in const [1.0, 1.5, 2.0]) {
           testWidgets(
             'plan switcher visible: title not ellipsized at ${scale}x (${locale.languageCode})',
             (tester) async {

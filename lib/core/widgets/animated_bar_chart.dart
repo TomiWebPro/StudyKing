@@ -72,6 +72,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
         child: Align(
           alignment: Alignment.bottomCenter,
           child: AnimatedContainer(
+            key: ValueKey('fill_$day'),
             duration: widget.reduceMotion ? Duration.zero : Timeouts.barChartAnimation,
             curve: Curves.easeOutCubic,
             width: city == null ? 14 : 22,
@@ -115,23 +116,17 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
   void didUpdateWidget(AnimatedBarChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.data != widget.data) {
-      final styled =
-          R99Style.maybeOf(context) != null || N77Style.maybeOf(context) != null;
       final maxCount = oldWidget.data.values.fold(1, math.max);
       _previousHeights = {
         for (final e in oldWidget.data.entries)
-          e.key: _computeHeight(e.value, maxCount, styled),
+          e.key: _computeHeight(e.value, maxCount),
       };
     }
   }
 
-  /// The basic bars start at zero, so their heights compare as their values
+  /// Bars start at zero, so their heights compare as their values
   /// do; a small count keeps a sliver that still reads as activity.
-  double _computeHeight(int count, int maxCount, bool styled) {
-    if (styled) {
-      return widget.minBarHeight +
-          (count / maxCount * (widget.maxBarHeight - widget.minBarHeight));
-    }
+  double _computeHeight(int count, int maxCount) {
     if (count <= 0) return AnimatedBarChart._zeroHeight;
     return math.max(AnimatedBarChart._minPositiveHeight, count / maxCount * widget.maxBarHeight);
   }
@@ -205,7 +200,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: widget.data.keys.map((day) {
                   final count = widget.data[day] ?? 0;
-                  final height = _computeHeight(count, maxCount, styled);
+                  final height = _computeHeight(count, maxCount);
 
                   final isGapWeek = widget.gapWeeks.contains(day);
                   final gapLabel = l10n?.noActivity ?? 'No activity';

@@ -68,23 +68,36 @@ class PracticeModeCard extends StatelessWidget {
         label: semanticLabel,
         enabled: isAvailable,
         onTap: activate,
-        child: R99LedgerRow(
-          style: archive,
-          order: order,
-          icon: icon,
-          title: title,
-          subtitle: Text(subtitle),
-          enabled: isAvailable,
-          onTap: activate,
-          trailing: badgeLabel == null
-              ? null
-              : Text(
-                  badgeLabel,
-                  style: R99Figure.valueStyle(
-                    context,
-                    archive,
-                  ).apply(color: archive.accentText, fontSizeFactor: 0.76),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            R99LedgerRow(
+              style: archive,
+              order: order,
+              icon: icon,
+              title: title,
+              subtitle: Text(subtitle),
+              enabled: isAvailable,
+              onTap: activate,
+              trailing: badgeLabel == null
+                  ? null
+                  : Text(
+                      badgeLabel,
+                      style: R99Figure.valueStyle(
+                        context,
+                        archive,
+                      ).apply(color: archive.accentText, fontSizeFactor: 0.76),
+                    ),
+            ),
+            if (action case final action?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: FilledButton(
+                  onPressed: activate,
+                  child: Text(action),
                 ),
+              ),
+          ],
         ),
       );
     }

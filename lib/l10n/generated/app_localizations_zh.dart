@@ -8474,4 +8474,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskModelBackground => '后台准备';
+
+  @override
+  String studyWeekDays(String days) {
+    return '本周学习日：$days';
+  }
+
+  @override
+  String get studyWeekEmpty => '本周还没有学习记录';
 }

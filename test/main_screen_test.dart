@@ -4,6 +4,7 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
     show flashcardDueCountProvider;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -921,14 +922,28 @@ void main() {
             NavigationDestinationLabelBehavior.alwaysShow,
             reason: reason,
           );
-          // The painted labels stay under the label role cap.
+          // The painted labels stay under the cap of the framework, the name
+          // on a long press has the full size (#3422).
+          double painted(Finder text) => tester
+              .renderObject<RenderParagraph>(text)
+              .textScaler
+              .scale(10);
+          final NavigationDestination(label: home, :tooltip) =
+              navBar.destinations.first as NavigationDestination;
+          final label = find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text(home),
+          );
+          expect(painted(label), closeTo(13, 1e-6), reason: reason);
+          await tester.longPress(label);
+          await tester.pumpAndSettle();
           expect(
-            MediaQuery.textScalerOf(
-              tester.element(find.byType(NavigationBar)),
-            ).scale(10),
-            lessThanOrEqualTo(13.5 + 1e-9),
+            painted(find.text(tooltip ?? home).last),
+            closeTo(scale * 10, 1e-6),
             reason: reason,
           );
+          Tooltip.dismissAllToolTips();
+          await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: reason);
         }
       }

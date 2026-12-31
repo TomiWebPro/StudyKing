@@ -10636,5 +10636,7 @@
   "taskModelTranscription": "Leer imágenes y escaneos",
   "@taskModelTranscription": {"description":"AI task: reading images"},
   "taskModelBackground": "Preparar en segundo plano",
-  "@taskModelBackground": {"description":"AI task: background preparation"}
+  "@taskModelBackground": {"description":"AI task: background preparation"},
+  "studyWeekDays": "Días de estudio de esta semana: {days}",
+  "studyWeekEmpty": "Esta semana aún no hay días de estudio"
 }

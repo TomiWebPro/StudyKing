@@ -2343,5 +2343,7 @@
   "taskModelSummarization": "总结",
   "taskModelEvaluation": "批改答案",
   "taskModelTranscription": "识别图片与扫描件",
-  "taskModelBackground": "后台准备"
+  "taskModelBackground": "后台准备",
+  "studyWeekDays": "本周学习日：{days}",
+  "studyWeekEmpty": "本周还没有学习记录"
 }

@@ -87,7 +87,12 @@ class TaskModelsScreen extends ConsumerWidget {
               label: _label(task, l10n),
               icon: _icon(task),
               chosen: router.config.modelFor(task),
-              used: router.tryResolve(task).data ?? '',
+              used: router
+                  .tryResolve(task)
+                  .when(
+                    success: (modelId) => modelId,
+                    failure: (_) => l10n.selectModelFromApi,
+                  ),
               onPick: () => pickModel(
                 router.config.modelFor(task),
                 (modelId) => _choose(context, ref, task, modelId),

@@ -2343,5 +2343,7 @@
   "taskModelSummarization": "Zusammenfassungen",
   "taskModelEvaluation": "Antworten bewerten",
   "taskModelTranscription": "Bilder und Scans lesen",
-  "taskModelBackground": "Vorbereiten im Hintergrund"
+  "taskModelBackground": "Vorbereiten im Hintergrund",
+  "studyWeekDays": "Lerntage in dieser Woche: {days}",
+  "studyWeekEmpty": "In dieser Woche noch keine Lerntage"
 }

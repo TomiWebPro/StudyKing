@@ -9022,4 +9022,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get taskModelBackground => 'Preparar en segundo plano';
+
+  @override
+  String studyWeekDays(String days) {
+    return 'Días de estudio de esta semana: $days';
+  }
+
+  @override
+  String get studyWeekEmpty => 'Esta semana aún no hay días de estudio';
 }

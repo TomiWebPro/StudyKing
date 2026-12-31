@@ -8913,4 +8913,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskModelBackground => 'Preparing in the background';
+
+  @override
+  String studyWeekDays(String days) {
+    return 'Days studied this week: $days';
+  }
+
+  @override
+  String get studyWeekEmpty => 'No study days yet this week';
 }

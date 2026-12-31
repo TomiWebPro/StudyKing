@@ -11041,5 +11041,18 @@
   "taskModelTranscription": "Reading pictures and scans",
   "@taskModelTranscription": {"description":"AI task: reading images"},
   "taskModelBackground": "Preparing in the background",
-  "@taskModelBackground": {"description":"AI task: background preparation"}
+  "@taskModelBackground": {"description":"AI task: background preparation"},
+  "studyWeekDays": "Days studied this week: {days}",
+  "@studyWeekDays": {
+    "description": "Read by screen readers for the week strip on the home cover",
+    "placeholders": {
+      "days": {
+        "type": "String"
+      }
+    }
+  },
+  "studyWeekEmpty": "No study days yet this week",
+  "@studyWeekEmpty": {
+    "description": "Read by screen readers when no day of the week strip is marked"
+  }
 }

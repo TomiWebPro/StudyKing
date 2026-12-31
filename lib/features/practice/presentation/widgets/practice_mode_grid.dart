@@ -163,14 +163,15 @@ class PracticeModeGrid extends StatelessWidget {
             }
             painter.dispose();
             // What is due comes first, and has the key.
+            final room = city || ledger;
             final due =
-                city &&
+                room &&
                 !isLoadingDueCounts &&
                 dueCounts.values.any((count) => count > 0);
             final cards = <Widget>[
                 PracticeModeCard(
-                  order: 1,
-                  action: city && !due ? l10n.startPractice : null,
+                  order: due ? 2 : 1,
+                  action: room && !due ? l10n.startPractice : null,
                   icon: Icons.flash_on,
                   title: titles[0],
                   minTitleHeight: heights[0],
@@ -188,7 +189,7 @@ class PracticeModeGrid extends StatelessWidget {
                       : null,
                 ),
                 PracticeModeCard(
-                  order: 2,
+                  order: due ? 1 : 2,
                   action: due ? l10n.startPractice : null,
                   icon: Icons.schedule,
                   title: titles[1],
@@ -268,7 +269,7 @@ class PracticeModeGrid extends StatelessWidget {
                       : null,
                 ),
               ];
-            if (!city) {
+            if (!room) {
               return ResponsiveUtils.cardRows(
                 cards,
                 columns: columns,
