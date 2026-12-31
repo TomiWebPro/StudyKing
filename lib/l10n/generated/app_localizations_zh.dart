@@ -5378,6 +5378,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge => '未创建备份：数据超过了应用可恢复的大小。之前的备份已保留。';
+
+  @override
   String backupPartialWarning(String boxes) {
     return '以下数据部分无法打开，将不会包含在此备份中：$boxes。仍要导出吗？';
   }
@@ -6457,7 +6460,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get includeSensitiveData => '包含敏感数据';
 
   @override
-  String get sensitiveDataWillBeExcluded => '敏感数据将被排除。恢复后需要重新输入 API 密钥。';
+  String get sensitiveDataWillBeExcluded =>
+      '敏感数据将被排除：备份不包含 API 密钥、个人资料、导师记忆和聊天记录，恢复此备份不会找回它们。';
 
   @override
   String get selectBoxesToRestore => '选择要恢复的部分';

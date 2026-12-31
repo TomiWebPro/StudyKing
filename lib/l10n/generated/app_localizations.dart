@@ -9032,6 +9032,12 @@ abstract class AppLocalizations {
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
 
+  /// Export refused because restore would reject the file as too large
+  ///
+  /// In en, this message translates to:
+  /// **'Backup not created: your data is larger than the app can restore. Your previous backup was kept.'**
+  String get backupExportTooLarge;
+
   /// Warning shown before exporting a backup that skipped unopened data boxes
   ///
   /// In en, this message translates to:
@@ -10834,7 +10840,7 @@ abstract class AppLocalizations {
   /// Info about sensitive data exclusion
   ///
   /// In en, this message translates to:
-  /// **'Sensitive data will be excluded. You will need to re-enter your API key after restore.'**
+  /// **'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.'**
   String get sensitiveDataWillBeExcluded;
 
   /// Prompt to select restore sections

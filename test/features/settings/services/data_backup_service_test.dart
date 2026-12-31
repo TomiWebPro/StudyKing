@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -52,6 +53,9 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 /// Wraps a real [RestoreTarget] but throws on write, simulating a disk or
 /// Hive failure mid-restore.
 class _ThrowingRestoreTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _ThrowingRestoreTarget(this.inner);
 
   final RestoreTarget inner;
@@ -77,6 +81,9 @@ class _ThrowingRestoreTarget implements RestoreTarget {
 /// [deleteKeys] call), simulating a box that throws mid-clear. Later calls
 /// (the rollback) go through.
 class _ThrowingClearTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _ThrowingClearTarget(this.inner);
 
   final RestoreTarget inner;
@@ -108,6 +115,9 @@ class _ThrowingClearTarget implements RestoreTarget {
 /// Wraps a real [RestoreTarget] whose clear and rollback both fail, so the
 /// box is genuinely unrecoverable.
 class _UnrecoverableClearTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _UnrecoverableClearTarget(this.inner);
 
   final RestoreTarget inner;
@@ -176,6 +186,9 @@ class _FailingClearService extends DataBackupService {
 /// Wraps a real [RestoreTarget] whose writes wait for [gate], so a test can
 /// start a second restore while the first one is still running.
 class _GatedRestoreTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _GatedRestoreTarget(this.inner, this.gate);
 
   final RestoreTarget inner;
@@ -225,6 +238,9 @@ class _JournalFailService extends DataBackupService {
 /// Probes, on every target write, whether the restore journal already exists:
 /// the journal must be durable before the first box is touched (#3929).
 class _JournalProbeTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _JournalProbeTarget(this.inner, this.onWrite);
 
   final RestoreTarget inner;
@@ -252,6 +268,9 @@ class _JournalProbeTarget implements RestoreTarget {
 /// Wraps a real [RestoreTarget] but throws on read, simulating a failure
 /// while snapshotting boxes before any clear runs.
 class _ThrowingReadTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _ThrowingReadTarget(this.inner);
 
   final RestoreTarget inner;
@@ -300,6 +319,9 @@ class _FailingReadService extends DataBackupService {
 /// the restore has written, an extra key exists in the box that is not part
 /// of the backup. Later writes (rollback) do not re-add it.
 class _ConcurrentWriterRestoreTarget implements RestoreTarget {
+  @override
+  Future<void> flush() async {}
+
   _ConcurrentWriterRestoreTarget(this.inner);
 
   final RestoreTarget inner;
@@ -377,6 +399,45 @@ class _CountingRestoreService extends DataBackupService {
     targetOpens++;
     return super.openRestoreTarget(name);
   }
+}
+
+class _FlushCountingTarget implements RestoreTarget {
+  _FlushCountingTarget(this.inner, this.onFlush);
+
+  final RestoreTarget inner;
+  final void Function() onFlush;
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      inner.writeAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+
+  @override
+  Future<void> flush() async {
+    await inner.flush();
+    onFlush();
+  }
+}
+
+class _FlushCountingService extends DataBackupService {
+  final flushed = <String>{};
+
+  @override
+  RestoreTarget openRestoreTarget(String name) => _FlushCountingTarget(
+    super.openRestoreTarget(name),
+    () => flushed.add(name),
+  );
 }
 
 void main() {
@@ -5613,6 +5674,240 @@ void main() {
       });
     });
   });
+  group('restore conflicts, limits and envelope', () {
+    final service = DataBackupService();
+
+    Object? keep(String _, Map<String, dynamic> record) => record;
+
+    for (final merge in [false, true]) {
+      for (final ownerFirst in [false, true]) {
+        test(
+          'reassigned owner colliding with the signed-in student '
+          '(merge = $merge, owner first = $ownerFirst) (#4224)',
+          () async {
+            if (!Hive.isAdapterRegistered(LearningPreferenceAdapter().typeId)) {
+              Hive.registerAdapter(LearningPreferenceAdapter());
+            }
+            final preferences = await Hive.openBox<LearningPreference>(
+              HiveBoxNames.learningPreferences,
+            );
+            final memory = await Hive.openBox<dynamic>(
+              HiveBoxNames.agentMemory,
+            );
+            final rows = [
+              {'_backupKey': 'a', 'studentId': 'a', 'preferredBlockType': 'a'},
+              {'_backupKey': 'b', 'studentId': 'b', 'preferredBlockType': 'b'},
+            ];
+            final facts = [
+              {'_backupKey': 'agent_profile_a', '_backupValue': 'of a'},
+              {'_backupKey': 'agent_profile_b', '_backupValue': 'of b'},
+            ];
+            final data = {
+              HiveBoxNames.learningPreferences: ownerFirst
+                  ? rows
+                  : rows.reversed.toList(),
+              HiveBoxNames.agentMemory: ownerFirst
+                  ? facts
+                  : facts.reversed.toList(),
+            };
+            DataBackupService.reassignOwner(data, ownerId: 'a', currentId: 'b');
+
+            final applied = await service.applyRestore(
+              data,
+              merge: merge,
+              deserialize: DataBackupService.decodeBackupRecord,
+              studentIdRemap: (previousId: 'a', currentId: 'b'),
+            );
+
+            expect(applied.isSuccess, isTrue, reason: applied.errorMessage);
+            expect(applied.data!.skippedRecords, 2);
+            expect(preferences.keys, ['b']);
+            expect(preferences.get('b')!.preferredBlockType, merge ? 'b' : 'a');
+            expect(memory.toMap(), {
+              'agent_profile_b': merge ? 'of b' : 'of a',
+            });
+          },
+        );
+      }
+    }
+
+    test('two records of one source still fail an overwrite', () async {
+      final memory = await Hive.openBox<dynamic>(HiveBoxNames.agentMemory);
+
+      final applied = await service.applyRestore(
+        {
+          HiveBoxNames.agentMemory: [
+            {'_backupKey': 'agent_profile_x', '_backupValue': 'one'},
+            {'_backupKey': 'agent_profile_x', '_backupValue': 'two'},
+          ],
+        },
+        merge: false,
+        deserialize: keep,
+      );
+
+      expect(applied.isFailure, isTrue);
+      expect(memory, isEmpty);
+    });
+
+    test('the owner is read from focus session JSON (#4234)', () {
+      expect(
+        DataBackupService.deriveBackupStudentId({
+          HiveBoxNames.focusSessions: [
+            {'_backupKey': 's0', '_backupValue': 'not json'},
+            {'_backupKey': 's1', '_backupValue': '{"studentId":"B"}'},
+          ],
+        }),
+        'B',
+      );
+    });
+
+    for (final merge in [false, true]) {
+      test('maps using envelope names round trip (merge = $merge) (#2579)',
+          () async {
+        final settings = await Hive.openBox<dynamic>(HiveBoxNames.settings);
+        final stored = {
+          '_backupKey': 'mine',
+          '_backupValue': 'x',
+          '_backupValueType': 'DateTime',
+          '_skEscaped:_backupKey': 'y',
+          'fontSize': 16,
+        };
+        await settings.put('layout', stored);
+        final file = await service.exportAllData(
+          boxData: service.collectAllBoxData().data!.boxData,
+        );
+        await settings.clear();
+
+        final applied = await service.applyRestore(
+          (await service.restoreData(file.data!)).data!,
+          merge: merge,
+          deserialize: keep,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('layout'), stored);
+      });
+    }
+
+    test('excluding sensitive data drops memory and chats (#4233)', () async {
+      final memory = await Hive.openBox<dynamic>(HiveBoxNames.agentMemory);
+      await memory.put('agent_fact_a_1', 'dyslexia');
+      await Hive.openBox<ConversationMessage>(HiveBoxNames.conversations);
+
+      final excluded = service.collectAllBoxData(excludeSensitive: true).data!;
+      expect(excluded.boxData.keys, isNot(contains(HiveBoxNames.agentMemory)));
+      expect(
+        excluded.boxData.keys,
+        isNot(contains(HiveBoxNames.conversations)),
+      );
+      expect(excluded.skippedBoxes, isNot(contains(HiveBoxNames.profile)));
+      final full = service.collectAllBoxData().data!;
+      expect(full.boxData[HiveBoxNames.agentMemory], hasLength(1));
+      // The automatic backup stays a complete disaster copy.
+      final auto = service.collectAutoBackupBoxData().data!;
+      expect(auto.boxData[HiveBoxNames.agentMemory], hasLength(1));
+    });
+
+    group('export never writes a file restore would refuse (#4064)', () {
+      final boxData = {
+        'attempts': [
+          {'id': 'a' * 4000},
+        ],
+      };
+
+      Future<String?> refusal(
+        DataBackupService limited, {
+        bool compress = true,
+        String? password,
+      }) async {
+        final previous = await service.exportAllData(boxData: {});
+        final before = await File(previous.data!).readAsBytes();
+
+        final result = await limited.exportAllData(
+          boxData: boxData,
+          compress: compress,
+          encryptionPassword: password,
+        );
+
+        expect(await File(previous.data!).readAsBytes(), before);
+        expect(
+          tempDir.listSync().where(
+            (e) => path.basename(e.path).startsWith('.studyking-backup'),
+          ),
+          isEmpty,
+        );
+        expect(
+          File(path.join(tempDir.path, 'studyking_backup.1.skbak'))
+              .existsSync(),
+          isFalse,
+        );
+        return result.error;
+      }
+
+      test('expanded size over the limit', () async {
+        final error = await refusal(
+          DataBackupService(maxDecompressedBackupBytes: 1024),
+        );
+        expect(error, DataBackupService.backupTooLarge);
+      });
+
+      test('plain JSON over the limit', () async {
+        final error = await refusal(
+          DataBackupService(maxDecompressedBackupBytes: 1024),
+          compress: false,
+        );
+        expect(error, DataBackupService.backupTooLarge);
+      });
+
+      test('final encrypted file over the limit', () async {
+        final error = await refusal(
+          DataBackupService(maxCompressedBackupBytes: 100),
+          password: 'secret',
+        );
+        expect(error, DataBackupService.backupTooLarge);
+      });
+
+      test('a backup within the limits restores', () async {
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024,
+          maxDecompressedBackupBytes: 8192,
+        );
+        final file = await limited.exportAllData(boxData: boxData);
+        final restored = await limited.restoreData(file.data!);
+        expect(restored.data!['attempts'], boxData['attempts']);
+      });
+    });
+
+    test('every touched box is flushed before success (#1804)', () async {
+      await Hive.openBox<String>(HiveBoxNames.sessions);
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      final flushing = _FlushCountingService();
+
+      final applied = await flushing.applyRestore(
+        {
+          HiveBoxNames.sessions: [
+            {'_backupKey': 's', '_backupValue': '{}'},
+          ],
+          HiveBoxNames.focusSessions: [],
+        },
+        merge: false,
+        deserialize: keep,
+      );
+      expect(applied.error, isNull);
+      expect(flushing.flushed, {
+        HiveBoxNames.sessions,
+        HiveBoxNames.focusSessions,
+      });
+
+      flushing.flushed.clear();
+      expect((await flushing.clearStudyData()).isSuccess, isTrue);
+      expect(flushing.flushed, {
+        HiveBoxNames.sessions,
+        HiveBoxNames.focusSessions,
+      });
+    });
+  });
+
   group('backup box registry (#2392)', () {
     final service = DataBackupService();
 

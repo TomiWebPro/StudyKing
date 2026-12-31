@@ -157,6 +157,48 @@ class _SlowDripHttpClient extends http.BaseClient {
   }
 }
 
+/// Streams [frame] every [interval], [frames] times (null: forever), then ends
+/// with [last]. Records whether the reader cancelled the body.
+class _TickingStreamClient extends http.BaseClient {
+  _TickingStreamClient(
+    this.frame, {
+    this.interval = const Duration(milliseconds: 50),
+    this.frames,
+    this.last = '',
+  });
+
+  final String frame;
+  final Duration interval;
+  final int? frames;
+  final String last;
+  bool cancelled = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Timer? timer;
+    var sent = 0;
+    final body = StreamController<List<int>>();
+    body
+      ..onListen = () {
+        timer = Timer.periodic(interval, (_) {
+          if (frames != null && sent >= frames!) {
+            timer?.cancel();
+            body.add(utf8.encode(last));
+            unawaited(body.close());
+            return;
+          }
+          sent++;
+          body.add(utf8.encode(frame));
+        });
+      }
+      ..onCancel = () {
+        cancelled = true;
+        timer?.cancel();
+      };
+    return http.StreamedResponse(body.stream, 200);
+  }
+}
+
 /// Fake client whose body streams past any sane byte ceiling and records
 /// whether the reader cancelled it (#3764).
 class _OversizeBodyHttpClient extends http.BaseClient {
@@ -279,6 +321,127 @@ class _ThrowingPreludeTaskManager extends LlmTaskManager {
 }
 
 void main() {
+  group('chat stream failure handling (#4216, #4131, #1823)', () {
+    const openRouter = LlmConfiguration(
+      provider: LlmProvider.openRouter,
+      apiKey: 'key',
+      requestTimeout: Duration(milliseconds: 200),
+    );
+    const noRetry = LlmRetryConfig(maxAttempts: 0);
+
+    String delta(String text) => 'data: ${jsonEncode({
+          "choices": [
+            {"delta": {"content": text}}
+          ]
+        })}\n\n';
+
+    test('an empty model id is a typed setup error, not answer content',
+        () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(config: openRouter, httpClient: client);
+
+      final events =
+          await service.chatStreamEvents(message: 'Hi', modelId: '').toList();
+
+      expect(events.single, isA<LlmStreamSetupError>());
+      expect((events.single as LlmStreamSetupError).issue,
+          LlmProviderSetupIssue.missingModel);
+      expect(client.callCount, 0);
+    });
+
+    for (final (name, config, frame) in [
+      ('SSE', openRouter, ': keep-alive\n\n'),
+      (
+        'Ollama',
+        const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+          requestTimeout: Duration(milliseconds: 200),
+        ),
+        '\n'
+      ),
+    ]) {
+      test('$name keep-alives alone do not hold the turn open', () async {
+        final client = _TickingStreamClient(frame);
+        final taskManager = LlmTaskManager();
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          retryConfig: noRetry,
+        );
+
+        await expectLater(
+          service
+              .chatStreamEvents(message: 'Hi', modelId: 'm')
+              .toList()
+              .timeout(const Duration(seconds: 3),
+                  onTimeout: () => throw StateError('still streaming')),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
+        expect(client.cancelled, isTrue);
+      });
+    }
+
+    test('steady data lines may run well past the request timeout', () async {
+      final client = _TickingStreamClient(
+        delta('a'),
+        interval: const Duration(milliseconds: 100),
+        frames: 45,
+        last: 'data: [DONE]\n\n',
+      );
+      // 4.5 s of answer against a 1 s request timeout and 4 s stall bound.
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          requestTimeout: Duration(seconds: 1),
+        ),
+        httpClient: client,
+      );
+
+      final text =
+          await service.chatStream(message: 'Hi', modelId: 'm').join();
+
+      expect(text, 'a' * 45);
+    });
+
+    // The wording is the same in every case: only the code may decide.
+    for (final (code, calls) in [
+      (503, 2),
+      (null, 2),
+      (401, 1),
+      (402, 1),
+      (429, 1),
+    ]) {
+      test('in-band stream error with code $code makes $calls attempt(s)',
+          () async {
+        final client = _FakeHttpClient()
+          ..handler = (_) async => http.Response(
+                'data: ${jsonEncode({
+                      "error": {"message": "nope", if (code != null) "code": code}
+                    })}\n\n',
+                200,
+              );
+        final service = LlmService(
+          config: openRouter,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            initialDelay: Duration(milliseconds: 1),
+          ),
+        );
+
+        await expectLater(
+          service.chatStreamEvents(message: 'Hi', modelId: 'm').toList(),
+          throwsA(anything),
+        );
+        expect(client.callCount, calls);
+      });
+    }
+  });
+
   late String hivePath;
 
   setUpAll(() {

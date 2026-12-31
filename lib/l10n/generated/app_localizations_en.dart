@@ -5625,6 +5625,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge =>
+      'Backup not created: your data is larger than the app can restore. Your previous backup was kept.';
+
+  @override
   String backupPartialWarning(String boxes) {
     return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
@@ -6752,7 +6756,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sensitiveDataWillBeExcluded =>
-      'Sensitive data will be excluded. You will need to re-enter your API key after restore.';
+      'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.';
 
   @override
   String get selectBoxesToRestore => 'Select sections to restore';
