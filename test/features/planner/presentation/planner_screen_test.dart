@@ -1163,14 +1163,6 @@ void main() {
         expect(find.text(_l10n.positiveDays), findsOneWidget);
       });
 
-      testWidgets('openTutorMode triggers navigation when topic ID is non-empty', (tester) async {
-    await tester.pumpWidget(_buildTestApp(
-      fixedStudentId: 'test-student',
-    ));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
-
 testWidgets('responsive layout shows side-by-side fields on wide screens', (tester) async {
         tester.view.physicalSize = const Size(1200, 800);
         tester.view.devicePixelRatio = 1.0;

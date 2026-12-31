@@ -1,7 +1,8 @@
+import 'dart:io' show Directory;
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart' show Box;
+import 'package:hive/hive.dart' show Box, Hive;
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -170,30 +171,43 @@ void main() {
       expect(result, same(fakeRepo));
     });
 
-    test('masteryGraphServiceProvider is wired to masteryStateRepositoryProvider', () {
-      final fakeMasteryState = FakeMasteryStateRepository();
+    test('masteryGraphServiceProvider is wired to masteryStateRepositoryProvider', () async {
       final container = ProviderContainer(
         overrides: [
-          masteryStateRepositoryProvider.overrideWithValue(fakeMasteryState),
+          masteryStateRepositoryProvider
+              .overrideWithValue(_FailingMasteryStateRepository()),
         ],
       );
       addTearDown(container.dispose);
 
-      final service = container.read(masteryGraphServiceProvider);
-      expect(service, isA<MasteryGraphService>());
+      final mastery = await container
+          .read(masteryGraphServiceProvider)
+          .getTopicMastery('student-1', 'topic-1');
+      expect(mastery.error, 'overridden mastery repo');
     });
 
-    test('masteryRecorderProvider uses overridden attemptRepositoryProvider for recording', () {
-      final seededAttemptRepo = FakeAttemptRepository();
+    test('masteryRecorderProvider uses overridden attemptRepositoryProvider for recording', () async {
       final container = ProviderContainer(
         overrides: [
-          attemptRepositoryProvider.overrideWithValue(seededAttemptRepo),
+          attemptRepositoryProvider
+              .overrideWithValue(_FailingDuplicateCheckRepository()),
         ],
       );
       addTearDown(container.dispose);
 
-      final recorder = container.read(masteryRecorderProvider);
-      expect(recorder, isA<MasteryRecorder>());
+      final recorded =
+          await container.read(masteryRecorderProvider).recordAttempt(
+                studentId: 'student-1',
+                questionId: 'q1',
+                subjectId: 'sub-1',
+                topicId: 't-1',
+                isCorrect: true,
+                timeSpentMs: 1000,
+                confidence: 3,
+                userAnswer: 'yes',
+                attemptId: 'attempt-1',
+              );
+      expect(recorded.error, 'overridden attempt repo');
     });
 
     test('spacedRepetitionEngineProvider is singleton', () {
@@ -369,19 +383,32 @@ void main() {
       expect(mistakesResult.isFailure, isTrue);
     });
 
-    test('examSessionServiceProvider wired to overridden dependencies', () {
+    test('examSessionServiceProvider saves the exam through the overridden dependencies', () async {
+      final dir = await Directory.systemTemp.createTemp('exam_provider_');
+      Hive.init(dir.path);
+      addTearDown(() async {
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
       final fakeSessionRepo = FakeSessionRepository();
-      final fakeStudentId = FakeStudentIdService();
       final container = ProviderContainer(
         overrides: [
           sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
-          studentIdServiceProvider.overrideWithValue(fakeStudentId),
+          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
         ],
       );
       addTearDown(container.dispose);
 
-      final examService = container.read(examSessionServiceProvider);
-      expect(examService, isA<ExamSessionService>());
+      final finished =
+          await container.read(examSessionServiceProvider).finishExam(
+                config: ExamConfig(
+                    subjectId: 'sub-1', durationMinutes: 60, questionCount: 1),
+                questionResults: const [],
+              );
+
+      expect(finished.isSuccess, isTrue, reason: '${finished.error}');
+      expect(fakeSessionRepo.sessions.single.studentId, 'test-student');
+      expect(fakeSessionRepo.sessions.single.subjectId, 'sub-1');
     });
 
     test('examSessionServiceProvider selectQuestions filters by subject and respects count', () {
@@ -925,6 +952,19 @@ class _FailingMasteryStateRepo extends MasteryStateRepository {
 
 class FakeMasteryStateRepository extends MasteryStateRepository {
   FakeMasteryStateRepository();
+}
+
+class _FailingMasteryStateRepository extends MasteryStateRepository {
+  @override
+  Future<Result<MasteryState>> getMasteryState(
+          String studentId, String topicId, {String? subjectId}) async =>
+      Result.failure('overridden mastery repo');
+}
+
+class _FailingDuplicateCheckRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async =>
+      Result.failure('overridden attempt repo');
 }
 
 class FakeQuestionMasteryStateRepository extends QuestionMasteryStateRepository {

@@ -224,15 +224,6 @@ void main() {
       expect(semantics, findsOneWidget);
     });
 
-    testWidgets('uses default database repository when none injected', (tester) async {
-      await tester.pumpWidget(_buildTestApp(topics: [
-        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: 'Algebra basics', syllabusText: ''),
-      ]));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Algebra'), findsOneWidget);
-    });
-
     testWidgets('empty state shows Add Topic button', (tester) async {
       await tester.pumpWidget(_buildTestApp(topics: []));
       await tester.pumpAndSettle();

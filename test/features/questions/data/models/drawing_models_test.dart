@@ -63,6 +63,15 @@ void main() {
       final stroke = Stroke(points: [], tool: DrawingTool.line);
       expect(stroke.tool, DrawingTool.line);
     });
+
+    test('a single plotted point keeps its plotPoint tool and position', () {
+      final stroke = Stroke(
+        points: [DrawingPoint(point: const Offset(50, 50))],
+        tool: DrawingTool.plotPoint,
+      );
+      expect(stroke.tool, DrawingTool.plotPoint);
+      expect(stroke.points.single.point, const Offset(50, 50));
+    });
   });
 
   group('DrawingPoint', () {

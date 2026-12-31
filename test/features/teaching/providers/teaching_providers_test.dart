@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider, voiceServiceProvider;
+import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -28,11 +31,11 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart'
     show lessonAgentServiceProvider;
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
-import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -151,6 +154,21 @@ class _FakeTutorSessionRepository extends TutorSessionRepository {
     sessions.add(session);
     return Result.success(null);
   }
+}
+
+class _InMemoryLessonRepository extends LessonRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Lesson lesson) async => Result.success(null);
+}
+
+class _RecordingVoiceService extends VoiceService {
+  int stops = 0;
+
+  @override
+  Future<void> stopSpeaking() async => stops++;
 }
 
 class _FakeConversationRepository extends ConversationRepository {
@@ -427,17 +445,60 @@ void main() {
       expect(a, same(b));
     });
 
-    test('behavioral: clock override is wired through', () {
-      final fakeClock = _FakeClock(DateTime(2024, 1, 1));
+    // startLesson stamps the session with the clock and hands the voice service
+    // to the conversation, so both overrides are visible in a started lesson.
+    ProviderContainer lessonContainer({
+      required _FakeTutorSessionRepository sessions,
+      List<Override> overrides = const [],
+    }) {
       final container = ProviderContainer(
         overrides: [
           llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          clockProvider.overrideWithValue(fakeClock),
+          // Settings load late and would replace the service mid-lesson.
+          localeProvider.overrideWith((ref) => const Locale('en')),
+          studentIdValueProvider.overrideWithValue('stu-1'),
+          databaseProvider.overrideWithValue(DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: _InMemoryLessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: _FakeConversationRepository(),
+            tutorSessionRepository: sessions,
+          )),
+          ...overrides,
         ],
       );
       addTearDown(container.dispose);
-      final service = container.read(tutorServiceProvider);
-      expect(service, isA<TutorService>());
+      return container;
+    }
+
+    Future<ConversationManager> startLesson(ProviderContainer container) async {
+      final started = await container.read(tutorServiceProvider).startLesson(
+            studentId: 'stu-1',
+            subjectId: 'sub-1',
+            topicId: 't-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 30,
+            localeName: 'en',
+          );
+      expect(started.isSuccess, isTrue, reason: '${started.error}');
+      return started.data!;
+    }
+
+    test('behavioral: clock override is wired through', () async {
+      final sessions = _FakeTutorSessionRepository();
+      final container = lessonContainer(
+        sessions: sessions,
+        overrides: [
+          clockProvider.overrideWithValue(_FakeClock(DateTime(2024, 1, 1))),
+        ],
+      );
+
+      await startLesson(container);
+
+      expect(sessions.sessions.single.startTime, DateTime(2024, 1, 1));
     });
 
     test('behavioral: database override provides lesson history', () async {
@@ -784,15 +845,18 @@ void main() {
       expect(stats.error, 'simulated error');
     });
 
-    test('behavioral: voiceServiceProvider override can be provided', () {
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-        ],
+    test('behavioral: the lesson speaks through voiceServiceProvider', () async {
+      final voice = _RecordingVoiceService();
+      final container = lessonContainer(
+        sessions: _FakeTutorSessionRepository(),
+        overrides: [voiceServiceProvider.overrideWithValue(voice)],
       );
-      addTearDown(container.dispose);
-      final service = container.read(tutorServiceProvider);
-      expect(service, isA<TutorService>());
+
+      final lesson = await startLesson(container);
+      expect(voice.stops, 0);
+      lesson.requestStop();
+
+      expect(voice.stops, 1);
     });
 
     test('behavioral: multiple database overrides wired independently', () async {

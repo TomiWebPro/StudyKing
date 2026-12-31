@@ -46,16 +46,29 @@ void main() {
       expect(tracker, isA<StudyProgressTracker>());
     });
 
-    test('falls back to en locale when l10nProvider is null', () {
+    // The advice for a student without attempts shows which language the
+    // tracker was built with.
+    Future<String> firstAdvice(AppLocalizations? l10n) async {
       final container = ProviderContainer(
         overrides: [
-          l10nProvider.overrideWith((ref) => null),
+          l10nProvider.overrideWith((ref) => l10n),
+          attemptRepositoryProvider
+              .overrideWithValue(_FakeAttemptRepository([])),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
-      addTearDown(() => container.dispose());
+      addTearDown(container.dispose);
+      final advice = await container
+          .read(studyProgressTrackerProvider)
+          .getRecommendations('me');
+      return advice.data!.first['message'] as String;
+    }
 
-      final tracker = container.read(studyProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
+    test('falls back to en locale when l10nProvider is null', () async {
+      expect(
+        await firstAdvice(null),
+        lookupAppLocalizations(const Locale('en')).mentorNoPracticeData,
+      );
     });
 
     test('returns same instance on repeated reads', () {
@@ -67,18 +80,9 @@ void main() {
       expect(tracker1, same(tracker2));
     });
 
-    test('applies provided localization via override', () {
-      final container = ProviderContainer(
-        overrides: [
-          l10nProvider.overrideWith(
-            (ref) => lookupAppLocalizations(const Locale('en')),
-          ),
-        ],
-      );
-      addTearDown(() => container.dispose());
-
-      final tracker = container.read(studyProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
+    test('applies provided localization via override', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      expect(await firstAdvice(es), es.mentorNoPracticeData);
     });
 
     group('studyTotalsProvider', () {

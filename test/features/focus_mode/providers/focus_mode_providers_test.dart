@@ -263,19 +263,6 @@ void main() {
       expect(container.read(sessionRepositoryProvider), same(fakeRepo));
     });
 
-    test('all providers resolve without throwing', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      expect(
-        () {
-          container.read(sessionRepositoryProvider);
-          container.read(studyTimerServiceProvider);
-        },
-        returnsNormally,
-      );
-    });
-
     test('studyTimerServiceProvider is a singleton across reads', () {
       final overrideNotification = NotificationService();
       final container = ProviderContainer(

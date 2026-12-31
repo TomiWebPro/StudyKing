@@ -327,34 +327,47 @@ void main() {
       expect(stats.data!['accuracy'], 100);
     });
 
-    test('mentorProgressTrackerProvider handles l10nProvider changes gracefully', () async {
-      final container = ProviderContainer();
+    ProviderContainer newStudentContainer() {
+      final container = ProviderContainer(
+        overrides: [
+          attemptRepositoryProvider.overrideWithValue(_FakeAttemptRepo([])),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+        ],
+      );
       addTearDown(container.dispose);
+      return container;
+    }
 
-      final tracker = container.read(mentorProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
+    Future<String> firstAdvice(ProviderContainer container) async {
+      final advice = await container
+          .read(mentorProgressTrackerProvider)
+          .getRecommendations('stu1');
+      return advice.data!.first['message'] as String;
+    }
 
-      container.read(l10nProvider.notifier).state =
-          lookupAppLocalizations(const Locale('es'));
+    final en = lookupAppLocalizations(const Locale('en'));
+    final es = lookupAppLocalizations(const Locale('es'));
+
+    test('mentorProgressTrackerProvider follows a language change', () async {
+      final container = newStudentContainer();
+      expect(await firstAdvice(container), en.mentorNoPracticeData);
+
+      container.read(l10nProvider.notifier).state = es;
       await Future<void>.delayed(Duration.zero);
 
-      final trackerAfterUpdate = container.read(mentorProgressTrackerProvider);
-      expect(trackerAfterUpdate, isA<StudyProgressTracker>());
+      expect(await firstAdvice(container), es.mentorNoPracticeData);
     });
 
-    test('mentorProgressTrackerProvider l10nProvider reset to null', () async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      container.read(l10nProvider.notifier).state =
-          lookupAppLocalizations(const Locale('es'));
+    test('mentorProgressTrackerProvider falls back to English when l10nProvider is reset', () async {
+      final container = newStudentContainer();
+      container.read(l10nProvider.notifier).state = es;
       await Future<void>.delayed(Duration.zero);
+      expect(await firstAdvice(container), es.mentorNoPracticeData);
 
       container.read(l10nProvider.notifier).state = null;
       await Future<void>.delayed(Duration.zero);
 
-      final tracker = container.read(mentorProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
+      expect(await firstAdvice(container), en.mentorNoPracticeData);
     });
 
     // #4054: the focus a student sets "for the next 2 weeks" must survive an

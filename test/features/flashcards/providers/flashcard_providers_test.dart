@@ -121,15 +121,6 @@ void main() {
       studentIdValueProvider.overrideWithValue('student-a'),
     ];
 
-    test('flashcardRepoProvider returns a FlashcardRepository', () {
-      final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
-      );
-      addTearDown(container.dispose);
-      final repo = container.read(flashcardRepoProvider);
-      expect(repo, isA<FlashcardRepository>());
-    });
-
     test('flashcardReviewServiceProvider uses the injected repo when getting '
         'due flashcards', () async {
       await fakeRepo.create(_card('fc1'));

@@ -406,18 +406,6 @@ void main() {
     });
 
     group('llmTaskServiceProvider', () {
-      test('returns a LlmTaskService instance', () {
-        final container = ProviderContainer(
-          overrides: [
-            llmTaskManagerProvider.overrideWith((ref) => _FakeLlmTaskManager([])),
-          ],
-        );
-        addTearDown(() => container.dispose());
-
-        final service = container.read(llmTaskServiceProvider);
-        expect(service, isA<LlmTaskService>());
-      });
-
       test('service delegates to the overridden manager', () {
         final seeded = [
           _task(id: 't1', feature: 'chat', tokensUsed: 100, estimatedCost: 0.002),

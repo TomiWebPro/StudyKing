@@ -1096,7 +1096,8 @@ void main() {
           l10n: l10n,
         );
 
-        expect(notifier.currentState.successMessage, isNotNull);
+        expect(notifier.currentState.successMessage,
+            l10n.planGeneratedSuccessfully);
       });
 
       test('surfaces the service failure message instead of the generic text',
@@ -3838,7 +3839,7 @@ void main() {
   });
 
   group('plannerServiceProvider', () {
-    test('creates PlannerService with overridden value', () {
+    test('creates PlannerService', () {
       final container = _createContainer();
 
       final service = container.read(plannerServiceProvider);

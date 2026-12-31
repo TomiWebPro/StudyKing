@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
@@ -147,12 +148,25 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
 }
 
 void validateHiveTypeIds() {
+  final adapters = <TypeAdapter<dynamic>>[];
+  visitHiveAdapters(<T>(TypeAdapter<T> adapter) => adapters.add(adapter));
+  checkHiveTypeIds(adapters);
+}
+
+/// Throws when two of [adapters] share a type ID or one of the IDs is negative.
+@visibleForTesting
+void checkHiveTypeIds(Iterable<TypeAdapter<dynamic>> adapters) {
   final seen = <int>{};
-  visitHiveAdapters(<T>(TypeAdapter<T> adapter) {
+  for (final adapter in adapters) {
+    if (adapter.typeId < 0) {
+      throw StateError(
+        'Negative Hive ID ${adapter.typeId} on ${adapter.runtimeType}',
+      );
+    }
     if (!seen.add(adapter.typeId)) {
       throw StateError(
         'Duplicate Hive ID ${adapter.typeId} on ${adapter.runtimeType}',
       );
     }
-  });
+  }
 }
