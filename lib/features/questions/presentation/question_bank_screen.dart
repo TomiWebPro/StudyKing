@@ -411,7 +411,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   _purgeDerivedRows(String questionId) async {
     final states = await _masteryStateRepo.deleteByQuestionId(questionId);
     final evaluation = await _evaluationRepo.deleteByQuestionId(questionId);
-    return (states: states.data ?? const [], evaluation: evaluation.data);
+    return (
+      states: states.isSuccess ? states.data! : <QuestionMasteryState>[],
+      evaluation: evaluation.data,
+    );
   }
 
   Future<void> _restoreDerivedRows(
