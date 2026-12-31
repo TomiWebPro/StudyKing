@@ -119,8 +119,45 @@ void main() {
     expect(find.text('Reported AI content'), findsOneWidget);
     expect(find.text('Lesson'), findsOneWidget);
     expect(find.text('The formula was wrong'), findsOneWidget);
-    expect(find.text('Lesson: L-42'), findsOneWidget);
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(2));
+  });
+
+  testWidgets('never shows or reads out an internal id (#4112)',
+      (tester) async {
+    const lessonId = '3f2a77aa-0d51-4c0e-9a10-1f0b6c1d2e3f';
+    const messageId = '9c1b22bb-7e42-4a7d-8b21-5a4c3d2e1f00';
+    final semantics = tester.ensureSemantics();
+    final items = [
+      makeReported(
+          id: 'a', targetType: 'lesson', comment: 'Wrong sum', lessonId: lessonId),
+      makeReported(id: 'b', comment: 'Unclear', messageId: messageId),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FakeLessonFeedbackRepository(items)),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final id in [lessonId, messageId]) {
+      expect(find.textContaining(id), findsNothing);
+      expect(find.bySemanticsLabel(RegExp(id)), findsNothing);
+    }
+    expect(find.text('Lesson'), findsOneWidget);
+    expect(find.text('Explanation'), findsOneWidget);
+    expect(find.text('Wrong sum'), findsOneWidget);
+    expect(find.text('Unclear'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
+    semantics.dispose();
   });
 
   testWidgets('colours each sentiment by its meaning (#2060)', (tester) async {

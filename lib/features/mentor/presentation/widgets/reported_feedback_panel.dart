@@ -190,18 +190,6 @@ class _ReportedFeedbackTile extends StatelessWidget {
                       style: theme.textTheme.bodySmall,
                     ),
                   ),
-                if (item.lessonId != null || item.messageId != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      item.lessonId != null
-                          ? '${l10n.feedbackTargetLesson}: ${item.lessonId}'
-                          : '${l10n.feedbackTargetExplanation}: ${item.messageId}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),
