@@ -415,7 +415,11 @@ class ModelRouter {
 
   String _cheapDefault() {
     final profile = provider.profile;
-    if (profile.prefersSelectedModelForAllTasks && fallbackModelId.isNotEmpty) {
+    // A local server only serves what the student pulled, so a fixed small
+    // model would 404; use the selected one (#4229).
+    if ((profile.prefersSelectedModelForAllTasks ||
+            provider == LlmProvider.ollama) &&
+        fallbackModelId.isNotEmpty) {
       return fallbackModelId;
     }
     return profile.cheapDefaultModel;
@@ -424,6 +428,16 @@ class ModelRouter {
   String _multimodalDefault() {
     final profile = provider.profile;
     if (profile.prefersSelectedModelForAllTasks && fallbackModelId.isNotEmpty) {
+      return fallbackModelId;
+    }
+    // Same for Ollama once its catalog shows the default vision model is not
+    // installed (#4229).
+    final vision = profile.multimodalDefaultModel;
+    if (provider == LlmProvider.ollama &&
+        modelMetadata.isNotEmpty &&
+        fallbackModelId.isNotEmpty &&
+        !modelMetadata.containsKey(vision) &&
+        !modelMetadata.containsKey('$vision:latest')) {
       return fallbackModelId;
     }
     return profile.multimodalDefaultModel;
