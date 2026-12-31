@@ -1,10 +1,10 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
-import 'student_confirmed_tool.dart';
 
 /// Agent tool that sets (or clears) the student's active syllabus focus so
 /// that subsequent mentor tool calls (scheduling, question selection, lesson

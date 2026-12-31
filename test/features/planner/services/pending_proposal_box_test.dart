@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/services/action_executor.dart';
 
-import 'test_helpers.dart';
+import '../../mentor/services/tools/test_helpers.dart';
 
 /// A tool that records what it applied and answers with [result].
 class _RecordingTool extends StudentConfirmedTool {
@@ -50,7 +51,6 @@ void main() {
   }) =>
       (into ?? box).propose(
         tool: 'recording',
-        type: PendingActionType.toolChange,
         title: 'Title',
         payload: payload,
         proposal: payload,
@@ -143,7 +143,7 @@ void main() {
     });
   });
 
-  group('StudentConfirmedTool', () {
+  group('PendingProposalBox with a StudentConfirmedTool', () {
     test('files its name and arguments, bound to what they were made for',
         () async {
       final tool = _RecordingTool(proposals: box);
@@ -171,7 +171,7 @@ void main() {
         () async {
       final tool = _RecordingTool(proposals: box);
 
-      final outcome = await StudentConfirmedTool.applyAccepted(
+      final outcome = await PendingProposalBox.applyAccepted(
         <AgentTool>[tool],
         action({
           'tool': 'recording',
@@ -187,7 +187,7 @@ void main() {
 
     test('applyAccepted parks a change it cannot vouch for', () async {
       for (final flag in ['partialSuccess', 'unverified']) {
-        final outcome = await StudentConfirmedTool.applyAccepted(
+        final outcome = await PendingProposalBox.applyAccepted(
           <AgentTool>[
             _RecordingTool(
               proposals: box,
@@ -203,7 +203,7 @@ void main() {
     });
 
     test('applyAccepted fails with the message for the student only', () async {
-      final outcome = await StudentConfirmedTool.applyAccepted(
+      final outcome = await PendingProposalBox.applyAccepted(
         <AgentTool>[
           _RecordingTool(
             proposals: box,
@@ -229,7 +229,7 @@ void main() {
         {'tool': 'recording'},
         {'args': <String, dynamic>{}},
       ]) {
-        final outcome = await StudentConfirmedTool.applyAccepted(
+        final outcome = await PendingProposalBox.applyAccepted(
           <AgentTool>[tool],
           action(payload),
         );

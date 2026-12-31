@@ -1,13 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/features/mentor/services/tools/lesson_change_tools.dart';
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
+import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -87,7 +87,7 @@ void main() {
         )),
       dailyCapMinutesProvider: () => 0,
       applyToolChange: (action) =>
-          StudentConfirmedTool.applyAccepted(tools, action),
+          PendingProposalBox.applyAccepted(tools, action),
     );
     final proposals = PendingProposalBox(
       repository: actions,

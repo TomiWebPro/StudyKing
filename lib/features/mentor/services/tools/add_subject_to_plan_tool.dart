@@ -1,8 +1,8 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
-import 'student_confirmed_tool.dart';
 
 /// Agent tool that adds a new subject ([SyllabusGoal]) to the student's existing
 /// learning plan by delegating to [PlannerService.addSubjectToPlan].

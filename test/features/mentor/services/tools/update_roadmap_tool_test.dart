@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
 import 'package:studyking/features/mentor/services/tools/update_roadmap_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';

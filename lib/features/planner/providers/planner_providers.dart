@@ -14,7 +14,6 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart' show StudentConfirmedTool;
 import '../../../core/services/plan_adherence_orchestrator.dart';
 import '../../../core/services/missed_minutes_calculator.dart';
 import '../../../core/services/llm/model_router.dart' show LlmTaskType;
@@ -23,6 +22,7 @@ import '../services/llm_planner_advisor_strategy.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
+import '../services/pending_proposal_box.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider, planRevisionProvider;
 import 'adherence_providers.dart' show adherenceSummaryProvider, todayAdherenceProvider;
@@ -70,7 +70,7 @@ final Provider<PlannerService> plannerServiceProvider =
     advisor: ref.watch(plannerAdvisorProvider),
     // Read when the student accepts, and from the container: the tools watch
     // this very service, and applying switch_provider rebuilds it (#166).
-    applyToolChange: (action) => StudentConfirmedTool.applyAccepted(
+    applyToolChange: (action) => PendingProposalBox.applyAccepted(
       ref.container.read(llmAgentToolsProvider),
       action,
     ),

@@ -1,3 +1,4 @@
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -38,7 +39,6 @@ import 'package:studyking/features/mentor/services/tools/search_questions_tool.d
 import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.dart';
 import 'package:studyking/features/mentor/services/tools/generate_lesson_blocks_tool.dart';
 import 'package:studyking/features/mentor/services/tools/create_plan_tool.dart';
-import 'package:studyking/features/mentor/services/tools/lesson_change_tools.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/update_roadmap_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_daily_plan_tool.dart';
@@ -53,7 +53,6 @@ import 'package:studyking/features/mentor/services/tools/search_sources_tool.dar
 import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.dart';
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
     show LlmConfiguration;

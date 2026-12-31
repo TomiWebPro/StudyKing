@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -13,7 +14,7 @@ import 'package:studyking/features/planner/services/action_executor.dart';
 /// Every proposal is a [PendingActionModel] of the signed-in student, which
 /// only a tap in the Planner's Pending Actions can accept. What the model gets
 /// back never contains anything it could use to confirm the proposal itself.
-class PendingProposalBox {
+class PendingProposalBox implements ProposalBox {
   static final Logger _logger = const Logger('PendingProposalBox');
 
   final PendingActionRepository repository;
@@ -28,15 +29,16 @@ class PendingProposalBox {
   /// An identical open proposal is reused, so a model that repeats itself does
   /// not flood the student. With a fixed [id] a newer proposal replaces the
   /// open one, but never one that is being executed or awaits a check.
+  @override
   Future<Map<String, dynamic>> propose({
     required String tool,
-    required PendingActionType type,
     required String title,
     required Map<String, dynamic> payload,
     required Map<String, dynamic> proposal,
     String? sessionId,
     String? id,
     String note = '',
+    PendingActionType type = PendingActionType.toolChange,
   }) async {
     final filed = await _file(tool, type, title, payload, sessionId, id);
     if (filed.isFailure) {
@@ -109,58 +111,6 @@ class PendingProposalBox {
     if (created.isFailure) return Result.failure(created.error);
     return Result.success(action.id);
   }
-}
-
-/// An agent tool whose change happens only after the student's tap (#166).
-///
-/// [execute] is all the agent loop can call, and it does no more than file a
-/// proposal. [applyConfirmed] makes the change and is reached only through
-/// [applyAccepted], from the accept button of the Planner.
-abstract class StudentConfirmedTool extends AgentTool {
-  static final Logger _logger = const Logger('StudentConfirmedTool');
-
-  /// The part every description shares, so no tool words it more loosely.
-  static const String proposalRule =
-      'IMPORTANT: this tool never makes the change itself. It records the '
-      'proposal as a pending action that the student must confirm themselves '
-      'in the Planner UI (Pending Actions); there is no token you can use to '
-      'confirm it yourself. Tell the student what you proposed and where to '
-      'confirm it. Never claim the change was made before they did.';
-
-  final PendingProposalBox proposals;
-
-  StudentConfirmedTool({required this.proposals});
-
-  /// Applies the [args] the student accepted.
-  ///
-  /// `success: true` means the change was made; `partialSuccess` or
-  /// `unverified` that something may have been written and must not be run
-  /// again. A `message` in a failure is shown to the student, so it has to be
-  /// localized; `error` holds the technical reason.
-  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args);
-
-  /// Files [args] as the change to apply when the student accepts.
-  ///
-  /// [boundTo] holds what the proposal was made for (the active plan, the
-  /// start of a lesson); the planner refuses the change once that differs.
-  Future<Map<String, dynamic>> propose(
-    Map<String, dynamic> args, {
-    required String title,
-    Map<String, dynamic> boundTo = const {},
-    String? sessionId,
-    String? id,
-    String note = '',
-  }) =>
-      proposals.propose(
-        tool: name,
-        type: PendingActionType.toolChange,
-        title: title,
-        payload: {'tool': name, 'args': args, ...boundTo},
-        proposal: args,
-        sessionId: sessionId,
-        id: id,
-        note: note,
-      );
 
   /// Runs the tool change of an accepted [action].
   static Future<Result<ActionExecutionOutcome>> applyAccepted(

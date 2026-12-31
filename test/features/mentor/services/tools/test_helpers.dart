@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/planner/services/pending_proposal_box.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -27,7 +29,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
-import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -266,7 +267,8 @@ Future<Map<String, dynamic>> acceptProposal(
   expect(proposal['requiresConfirmation'], isTrue);
   expect(proposal.containsKey('confirmationToken'), isFalse,
       reason: 'the model must get nothing it could confirm with');
-  final repository = tool.proposals.repository as FakePendingActionRepository;
+  final repository = (tool.proposals as PendingProposalBox).repository
+      as FakePendingActionRepository;
   final stored = PendingActionModel.fromJson(
     jsonDecode(jsonEncode(repository.actions[proposal['pendingActionId']]!.toJson()))
         as Map<String, dynamic>,
