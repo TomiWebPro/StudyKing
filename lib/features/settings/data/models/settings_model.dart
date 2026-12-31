@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/token_usage.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -45,9 +48,12 @@ class UsageRecord {
     Map<String, dynamic>? promptTokensDetails,
     Map<String, dynamic>? completionTokensDetails,
   }) {
-    final inputTokens = usage?['prompt_tokens']?.toInt() ?? 0;
-    final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
-    final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
+    final inputTokens = tokenCount(usage?['prompt_tokens']) ?? 0;
+    final outputTokens = tokenCount(usage?['completion_tokens']) ?? 0;
+    final cachedTokens = math.min(
+      cachedPromptTokens(usage, details: promptTokensDetails),
+      inputTokens,
+    );
 
     final totalCost = UsageRecord.calculateTotalCost(
       inputTokens,

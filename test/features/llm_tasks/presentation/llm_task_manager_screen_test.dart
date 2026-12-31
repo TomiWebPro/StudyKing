@@ -373,6 +373,23 @@ void main() {
       expect(find.text('first'), findsOneWidget);
     });
 
+    testWidgets('a live voice session has a readable label (#3884)', (tester) async {
+      manager.createTask(
+        feature: 'live_voice',
+        modelId: 'm',
+        taskType: 'live_voice',
+      );
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Card),
+          matching: find.text('Live voice'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('filtered list keeps reverse order without index errors (#2007)',
         (tester) async {
       manager.createTask(feature: 'mentor-a', modelId: 'm', taskType: 'mentor');
