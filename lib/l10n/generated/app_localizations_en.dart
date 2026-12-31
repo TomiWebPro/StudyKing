@@ -8853,4 +8853,12 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get backupFromNewerSchema =>
       'This backup was made by a newer app version. Update StudyKing and try again.';
+
+  @override
+  String studyWeekDays(String days) {
+    return 'Days studied this week: $days';
+  }
+
+  @override
+  String get studyWeekEmpty => 'No study days yet this week';
 }

@@ -2814,6 +2814,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
     return DropdownButtonFormField<String>(
       initialValue: dropdown.value,
+      // Large text is cut inside the field and does not run out of it.
+      isExpanded: true,
       decoration: InputDecoration(
         labelText: l10n.selectSubjectLabel,
         border: const OutlineInputBorder(),

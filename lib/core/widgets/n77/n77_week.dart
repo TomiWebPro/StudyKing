@@ -22,7 +22,9 @@ class N77Week extends StatelessWidget {
   /// How much of it is over, from 0 to 1.
   final double passed;
 
-  static const double height = 46;
+  /// Grows with the text of the student.
+  static double heightIn(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(46).clamp(46.0, 92.0);
 
   /// Narrower than this a key has the day over the date.
   static const double _narrow = 76;
@@ -32,7 +34,7 @@ class N77Week extends StatelessWidget {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     return ExcludeSemantics(
       child: SizedBox(
-        height: height,
+        height: heightIn(context),
         child: TweenAnimationBuilder<double>(
           key: ValueKey(days.firstOrNull?.number),
           tween: Tween(end: today + passed),
@@ -46,12 +48,22 @@ class N77Week extends StatelessWidget {
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final narrow = constraints.maxWidth / days.length < _narrow;
+              final width = constraints.maxWidth / days.length;
+              final narrow =
+                  width < MediaQuery.textScalerOf(context).scale(_narrow);
+              final whole = R99RulerDay.labelsFit(
+                context,
+                days,
+                _small(0, 11),
+                width - 8,
+              );
               return Row(
                 children: [
                   for (final (index, day) in days.indexed)
                     Expanded(
-                      child: narrow ? _over(index, day) : _key(index, day),
+                      child: narrow
+                          ? _over(index, day, whole)
+                          : _key(index, day),
                     ),
                 ],
               );
@@ -77,17 +89,16 @@ class N77Week extends StatelessWidget {
         ),
         maxLines: 1,
         softWrap: false,
-        textScaler: TextScaler.noScaling,
       ),
     ),
   );
 
   /// All of the same size, between the slanted sides.
-  Widget _over(int index, R99RulerDay day) => Column(
+  Widget _over(int index, R99RulerDay day, bool whole) => Column(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
       for (final (text, type, aside) in [
-        (day.label, _small(index, 11), 3.0),
+        (whole ? day.label : day.initial ?? day.label, _small(index, 11), 3.0),
         (day.number, N77Type.style(size: 16, color: _ink(index)), -2.0),
       ])
         Transform.translate(
@@ -98,7 +109,6 @@ class N77Week extends StatelessWidget {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.visible,
-            textScaler: TextScaler.noScaling,
             style: type.copyWith(height: 1.2),
           ),
         ),

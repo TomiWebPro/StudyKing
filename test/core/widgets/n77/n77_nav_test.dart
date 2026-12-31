@@ -141,4 +141,49 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(width(), closeTo(44, 0.01));
   });
+
+  testWidgets('its width holds the inset of the screen once (#4160)', (
+    tester,
+  ) async {
+    for (final inset in [0.0, 24.0]) {
+      late double wanted;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(
+            size: const Size(800, 600),
+            padding: EdgeInsets.only(left: inset),
+          ),
+          child: MaterialApp(
+            useInheritedMediaQuery: true,
+            theme: AppTheme.city2077Theme(brightness: Brightness.dark),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) {
+                wanted = N77Rail.widthIn(context);
+                return Material(
+                  child: Row(
+                    children: [
+                      N77Rail(
+                        style: N77Style.night,
+                        selectedIndex: 0,
+                        onSelected: (_) {},
+                        items: _items,
+                      ),
+                      const Expanded(child: Placeholder()),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(wanted, 148 + inset);
+      expect(tester.getSize(find.byType(N77Rail)).width, wanted);
+      expect(tester.getTopLeft(find.byType(Placeholder)).dx, wanted);
+      expect(tester.getTopLeft(find.text('Home')).dx, greaterThan(inset));
+    }
+  });
 }

@@ -155,7 +155,10 @@ void main() {
       expect(find.textContaining('Geometry'), findsNothing);
     });
 
-    testWidgets('renders summary chips in a wrap layout', (tester) async {
+    testWidgets('renders the figures in equal columns', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApp(
         PlanSummaryCard(
           summary: PlanSummary(
@@ -169,7 +172,16 @@ void main() {
         ),
       ));
 
-      expect(find.byType(Wrap), findsOneWidget);
+      // Three columns: the second row stands under the first.
+      for (final (above, below) in [
+        ('Total Questions', 'Review topics'),
+        ('Total Time', 'Coverage'),
+      ]) {
+        final top = tester.getTopLeft(find.text(above));
+        final under = tester.getTopLeft(find.text(below));
+        expect(under.dx, top.dx);
+        expect(under.dy, greaterThan(top.dy));
+      }
     });
 
     testWidgets('renders divider', (tester) async {

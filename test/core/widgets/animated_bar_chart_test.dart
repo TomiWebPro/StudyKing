@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -409,19 +410,28 @@ void main() {
       expect(find.byTooltip('1,234'), findsOneWidget);
     });
 
-    testWidgets("bar heights are proportional on a zero baseline (#4267)", (tester) async {
-      await tester.pumpWidget(wrapApp(
-        const AnimatedBarChart(
-          data: {"a": 2, "b": 8, "c": 0},
-          reduceMotion: true,
-        ),
-      ));
+    for (final (style, theme) in [
+      ("standard", AppTheme.lightTheme()),
+      ("1999", AppTheme.archive1999Theme(brightness: Brightness.light)),
+      ("2077", AppTheme.city2077Theme(brightness: Brightness.dark)),
+    ]) {
+      testWidgets("bar heights are proportional on a zero baseline in $style (#4267)", (tester) async {
+        await tester.pumpWidget(wrapApp(
+          Theme(
+            data: theme,
+            child: const AnimatedBarChart(
+              data: {"a": 2, "b": 8, "c": 0},
+              reduceMotion: true,
+            ),
+          ),
+        ));
 
-      double height(String day) =>
-          tester.getSize(find.byKey(ValueKey("fill_$day"))).height;
-      expect(height("b") / height("a"), closeTo(4, 0.01));
-      expect(height("c"), lessThan(height("a")));
-    });
+        double height(String day) =>
+            tester.getSize(find.byKey(ValueKey("fill_$day"))).height;
+        expect(height("b") / height("a"), closeTo(4, 0.01));
+        expect(height("c"), lessThan(height("a")));
+      });
+    }
 
     testWidgets("adjacent bars are apart at phone and desktop widths (#4294)", (tester) async {
       for (final width in [320.0, 1200.0]) {

@@ -734,7 +734,6 @@ class _CaptionState extends State<_Caption>
             const SizedBox(height: 6),
             Text(
               plate.caption,
-              textScaler: TextScaler.noScaling,
               style: R99Type.voice(style.camel, size: 21),
             ),
           ],

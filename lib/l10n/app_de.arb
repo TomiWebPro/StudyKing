@@ -2328,5 +2328,7 @@
   "dataFailureBackupInvalid": "Die Sicherungsdatei ist ungültig.",
   "dataFailureBackupFailed": "Die Sicherung konnte nicht wiederhergestellt werden.",
   "dataFailureUnknown": "Etwas ist schiefgelaufen.",
-  "restoreRecoveryIncomplete": "Eine unterbrochene Wiederherstellung konnte nicht abgeschlossen werden. Einige Daten fehlen möglicherweise – stelle bei Bedarf in den Einstellungen deine neueste Sicherung wieder her."
+  "restoreRecoveryIncomplete": "Eine unterbrochene Wiederherstellung konnte nicht abgeschlossen werden. Einige Daten fehlen möglicherweise – stelle bei Bedarf in den Einstellungen deine neueste Sicherung wieder her.",
+  "studyWeekDays": "Lerntage in dieser Woche: {days}",
+  "studyWeekEmpty": "In dieser Woche noch keine Lerntage"
 }

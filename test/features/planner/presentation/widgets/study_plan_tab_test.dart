@@ -556,6 +556,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Something went wrong'), findsOneWidget);
+      // It was set before the tab opened, so nobody has heard it (#4165).
+      expect(
+        tester.getSemantics(find.text('Something went wrong')),
+        isSemantics(isLiveRegion: true),
+      );
 
       final dismissButton = find.widgetWithText(TextButton, 'Dismiss');
       await tester.ensureVisible(dismissButton);

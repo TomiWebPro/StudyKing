@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -849,6 +851,20 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
     super.dispose();
   }
 
+  void _showPage(int index) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(index);
+      return;
+    }
+    unawaited(
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -867,6 +883,14 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
           Expanded(
             child: PageView.builder(
               controller: _pageController,
+              // Nothing else tells a screen reader it changed (#3677).
+              onPageChanged: (index) => unawaited(
+                SemanticsService.sendAnnouncement(
+                  View.of(context),
+                  l10n.pageIndicator(index + 1, blocks.length),
+                  Directionality.of(context),
+                ),
+              ),
               itemCount: blocks.length,
               itemBuilder: (context, i) {
                 final block = blocks[i];
@@ -912,10 +936,7 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                       onPressed: () {
                         final current = _pageController.page?.round() ?? 0;
                         if (current > 0) {
-                          _pageController.previousPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          );
+                          _showPage(current - 1);
                         }
                       },
                     ),
@@ -937,10 +958,7 @@ class _SlideFullScreenViewState extends State<_SlideFullScreenView> {
                       onPressed: () {
                         final current = _pageController.page?.round() ?? 0;
                         if (current < blocks.length - 1) {
-                          _pageController.nextPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          );
+                          _showPage(current + 1);
                         }
                       },
                     ),
