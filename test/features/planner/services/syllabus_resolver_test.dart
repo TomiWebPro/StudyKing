@@ -98,6 +98,13 @@ class _FailingMasteryRepository extends _FakeMasteryRepository {
       Result.failure('Failed to get dependencies');
 }
 
+class _FailingStatesRepository extends _FakeMasteryRepository {
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+          String studentId) async =>
+      Result.failure('states unreadable');
+}
+
 class _FailingQuestionRepository extends _FakeQuestionRepository {
   @override
   Future<Result<List<Question>>> getAll() async =>
