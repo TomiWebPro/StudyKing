@@ -155,6 +155,9 @@ class _ThrowOnceDeleteBox implements Box<dynamic> {
   }
 
   @override
+  Future<void> flush() => _inner.flush();
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not supported');
 }
