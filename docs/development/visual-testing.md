@@ -43,7 +43,7 @@ accepted criteria.
 | `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| 23 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
+| 24 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
 | 35 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
 
 The registry matrix covers every top-level screen that previously had no
@@ -53,7 +53,8 @@ golden: `onboarding_dialog`, `practice_results_screen`, `topic_list_screen`, `su
 `subject_stats_tab`, `llm_task_manager_screen`, `content_library_screen`, `quick_guide_screen`,
 `practice_session_screen`, `profile_screen`, `topic_detail_screen`,
 `exam_session_screen`, `source_detail_screen`, `upload_screen`,
-`lesson_detail_screen`, `api_config_screen` and `focus_timer_screen`.
+`lesson_detail_screen`, `api_config_screen`, `focus_timer_screen` and
+`task_models_screen`.
 
 ### Local responsive screenshots
 
