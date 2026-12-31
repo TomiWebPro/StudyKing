@@ -30,7 +30,9 @@ final dashboardInstrumentationServiceProvider = Provider<InstrumentationService>
 
 final dashboardExportServiceProvider = Provider<ProgressExportService>((ref) {
   return ProgressExportService(
-    tracker: ref.read(dashboardStudyProgressTrackerProvider),
+    // Watched: a new language brings a new tracker, and the old one would
+    // keep exporting in the previous language (#1743).
+    tracker: ref.watch(dashboardStudyProgressTrackerProvider),
     masteryService: ref.read(masteryGraphServiceProvider),
     attemptRepo: ref.read(attemptRepositoryProvider),
     topicRepository: ref.read(topicRepositoryProvider),
