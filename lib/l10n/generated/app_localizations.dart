@@ -6064,6 +6064,12 @@ abstract class AppLocalizations {
   /// **'Break Time!'**
   String get breakTime;
 
+  /// Message shown and announced when the break after a focus session runs out
+  ///
+  /// In en, this message translates to:
+  /// **'Your break is over'**
+  String get breakOver;
+
   /// Label showing completed session duration in minutes
   ///
   /// In en, this message translates to:

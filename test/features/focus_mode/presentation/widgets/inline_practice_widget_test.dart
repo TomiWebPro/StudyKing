@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -189,8 +190,33 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Holds the student's own due queue.
+class _DueMasteryGraphService extends InMemoryMasteryGraphService {
+  _DueMasteryGraphService(this.dueIds);
+
+  final List<String> dueIds;
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getQuestionsDueForReview(
+    String studentId, {
+    DateTime? asOf,
+  }) async {
+    final now = DateTime.now();
+    return Result.success([
+      for (final id in dueIds)
+        QuestionMasteryState(
+          studentId: studentId,
+          questionId: id,
+          nextReview: now.subtract(const Duration(hours: 1)),
+          lastAttempt: now,
+        ),
+    ]);
+  }
+}
+
 Widget _buildTestApp(
   Widget child, {
+  List<String> dueIds = const [],
   QuestionRepository? questionRepo,
   MasteryRecorder? masteryRecorder,
   _FakeSpacedRepetitionService? spacedRepetitionService,
@@ -199,7 +225,7 @@ Widget _buildTestApp(
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = spacedRepetitionService ?? _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = InMemoryMasteryGraphService();
+  final mgService = _DueMasteryGraphService(dueIds);
   return ProviderScope(
     overrides: [
       llmAnswerEvaluatorProvider.overrideWithValue(evaluator ?? WidgetTestGrader()),
@@ -212,7 +238,6 @@ Widget _buildTestApp(
       focusPracticeServiceProvider.overrideWithValue(
         focusPracticeService ??
             FocusPracticeService(
-              srService: srService,
               masteryGraphService: mgService,
               questionRepository: fakeQRepo,
             ),
@@ -341,6 +366,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(
         InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.spacedRepetition),
         questionRepo: _FakeQuestionRepository(questions),
+        dueIds: ['q1'],
       ));
       await tester.pumpAndSettle();
 
@@ -929,6 +955,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(
         InlinePracticeWidget(
           subjectId: 'sub-2',
+          topicId: 'top-1',
           sessionType: FocusSessionType.quickPractice,
           onComplete: _noopOnComplete,
         ),

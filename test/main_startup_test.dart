@@ -7,7 +7,9 @@ import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show localeProvider;
+    show engagementSchedulerProvider, localeProvider, selectedModelProvider;
+import 'package:studyking/core/services/engagement_scheduler.dart';
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/shared_providers.dart'
     show settingsProvider, SettingsController;
@@ -22,6 +24,46 @@ class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async =>
       Result.success(SettingsBox());
+}
+
+/// Settings as they were stored by an earlier launch.
+class _StoredSettings extends SettingsController {
+  _StoredSettings() : super(_FakeSettingsRepository()) {
+    state = SettingsBox(selectedModel: 'stored-model');
+  }
+}
+
+/// Notes which model the providers hold when it is started.
+class _RecordingScheduler extends Fake implements EngagementScheduler {
+  _RecordingScheduler(this._model);
+
+  final String Function() _model;
+  String? modelAtInit;
+
+  @override
+  Future<Result<void>> init() async {
+    modelAtInit = _model();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsBox settings) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> updateMentorService(MentorService? mentor) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> startProactiveTriggerChecks({Duration? interval}) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> runDailyCheckCatchUpIfDue() async =>
+      Result.success(null);
+
+  @override
+  void dispose() {}
 }
 
 Widget _buildApp({
@@ -561,6 +603,38 @@ void main() {
   });
 
   group('provider seeding (#1436)', () {
+    testWidgets('the AI setup is in place before the scheduler starts (#4135)',
+        (tester) async {
+      late _RecordingScheduler scheduler;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localeProvider.overrideWith((ref) => const Locale('en')),
+            llmCoreServicesReadyProvider.overrideWith((ref) async {}),
+            settingsProvider.overrideWith((ref) => _StoredSettings()),
+            engagementSchedulerProvider.overrideWith(
+              (ref) => scheduler = _RecordingScheduler(
+                () => ref.read(selectedModelProvider),
+              ),
+            ),
+          ],
+          child: app.StudyKingApp(
+            startupInitializer: ({onSettingsLoaded}) async =>
+                Result<void>.success(null),
+          ),
+        ),
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // init() runs the day's first check, the mentor check-in included.
+      expect(scheduler.modelAtInit, 'stored-model');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      tester.takeException();
+    });
+
     testWidgets(
         'startup completing after the app is disposed does not write '
         'providers', (tester) async {

@@ -1761,7 +1761,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Widget _buildTimeEndedBanner(AppLocalizations l10n) {
+    // Inserted by the clock, not by a tap, so it is announced (#4130).
     return Semantics(
+      container: true,
+      liveRegion: true,
+      excludeSemantics: true,
       label: l10n.lessonTimeEnded,
       child: Container(
         width: double.infinity,

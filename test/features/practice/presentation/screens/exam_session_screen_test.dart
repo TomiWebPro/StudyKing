@@ -1779,6 +1779,10 @@ void main() {
       examService.gate.complete();
       await tester.pumpAndSettle();
       expect(find.text('Practice Complete!'), findsOneWidget);
+      // The results replaced the exam without a tap: they say so (#4130).
+      final results = tester.getSemantics(find.text('Practice Complete!'));
+      expect(results.flagsCollection.isLiveRegion, isTrue);
+      expect(results.label, 'Practice Complete!');
     });
   });
 

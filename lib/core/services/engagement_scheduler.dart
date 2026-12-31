@@ -962,6 +962,7 @@ class EngagementScheduler {
     final localeChanged = _l10n.localeName != l10n.localeName;
     _l10n = l10n;
     _planOrchestrator?.updateLocalization(l10n);
+    _tracker.updateLocalization(l10n);
     final triggers = _proactiveTriggers;
     if (triggers != null) {
       await triggers.updateLocalization(l10n);

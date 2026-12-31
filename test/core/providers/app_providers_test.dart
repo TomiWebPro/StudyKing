@@ -40,6 +40,7 @@ import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential;
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
@@ -423,6 +424,37 @@ void main() {
       final second = container.read(engagementSchedulerProvider);
 
       expect(second, same(first));
+    });
+
+    test('behavioral: the running scheduler survives a language switch and a '
+        'new AI setup (#3911)', () async {
+      // The l10n-dependent services are the real ones: each of them used to
+      // rebuild the scheduler as well.
+      final container = ProviderContainer(
+        overrides: [
+          studentIdProvider.overrideWith((ref) async => 'scheduler-student'),
+          notificationServiceProvider
+              .overrideWithValue(_SchedulerNotifications()),
+          databaseProvider.overrideWithValue(_schedulerDatabase(0)),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      final scheduler = container.read(engagementSchedulerProvider);
+      final mentor = scheduler.currentMentorService;
+
+      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('new-key');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(engagementSchedulerProvider), same(scheduler));
+      expect(scheduler.isDisposed, isFalse);
+      expect(scheduler.currentMentorService, isNot(same(mentor)));
+      expect(
+        scheduler.currentMentorService,
+        same(container.read(mentorServiceProvider('scheduler-student'))),
+      );
     });
 
     test('behavioral: updateSettings toggle-off is honored by check-now',

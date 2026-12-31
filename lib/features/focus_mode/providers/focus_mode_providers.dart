@@ -12,7 +12,7 @@ import 'package:studyking/core/providers/service_providers.dart'
 import 'package:studyking/features/focus_mode/services/focus_completion_effects.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 
 final _focusModeLogger = const Logger('FocusModeProviders');
@@ -80,6 +80,13 @@ final focusCountdownProvider = Provider<Countdown>((ref) {
   return time;
 });
 
+/// The break that ended last, by the session it followed.
+///
+/// The Focus tab and a Focus page opened on top of it both show the break of
+/// one session; whichever ends it ends it for both (#2279).
+final endedFocusBreakProvider =
+    StateProvider<({String sessionId, bool expired})?>((ref) => null);
+
 /// Root-scoped completion side effects for the shared timer (issue #2197).
 ///
 /// Non-autoDispose on purpose: once the Focus screen has read it, the
@@ -130,7 +137,6 @@ Future<void> _checkFocusBadges(Ref ref) async {
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   return FocusPracticeService(
-    srService: ref.watch(spacedRepetitionServiceProvider),
     masteryGraphService: ref.watch(masteryGraphServiceProvider),
     questionRepository: ref.watch(questionRepositoryProvider),
   );

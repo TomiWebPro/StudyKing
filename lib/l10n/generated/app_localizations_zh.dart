@@ -3506,6 +3506,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get breakTime => '休息时间！';
 
   @override
+  String get breakOver => '休息结束了';
+
+  @override
   String sessionCompleted(int minutes) {
     return '本次完成：$minutes分';
   }

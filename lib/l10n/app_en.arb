@@ -4597,6 +4597,10 @@
   "@breakTime": {
     "description": "Title shown during break after a focus session"
   },
+  "breakOver": "Your break is over",
+  "@breakOver": {
+    "description": "Message shown and announced when the break after a focus session runs out"
+  },
   "sessionCompleted": "Session completed: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",

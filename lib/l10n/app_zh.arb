@@ -911,6 +911,7 @@
   "dailyLimitReached": "已达到每日上限",
   "dailyLimitReachedBody": "你已达到今天的学习上限，做得很好！休息一下，明天再来。",
   "breakTime": "休息时间！",
+  "breakOver": "休息结束了",
   "sessionCompleted": "本次完成：{minutes}分",
   "focus": "专注",
   "focusForMinutes": "{minutes,plural,other{专注 {minutes} 分钟}}",

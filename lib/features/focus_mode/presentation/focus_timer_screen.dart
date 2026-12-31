@@ -25,12 +25,14 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show FocusSessionRepositoryInitException, focusCompletionEffectsProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show FocusSessionRepositoryInitException, endedFocusBreakProvider, focusCompletionEffectsProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
@@ -209,14 +211,39 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       });
     }
     if (_breakRemaining <= 0) {
-      _endBreak();
+      _endBreak(expired: true);
       return;
     }
     _startBreakTimer();
   }
 
-  /// Ends the break and returns to the regular focus view.
-  void _endBreak() {
+  /// Ends the break, here and on any other mounted Focus screen.
+  void _endBreak({bool expired = false}) {
+    final sessionId = _completedSession?.id;
+    if (sessionId == null) {
+      _leaveBreak();
+      return;
+    }
+    ref.read(endedFocusBreakProvider.notifier).state =
+        (sessionId: sessionId, expired: expired);
+  }
+
+  void _onBreakEnded(({String sessionId, bool expired})? ended) {
+    if (ended == null || !_inBreak || ended.sessionId != _completedSession?.id) {
+      return;
+    }
+    _leaveBreak();
+    // The countdown replaces the view, not a tap, so say so (#4130). The
+    // message is a live region; only the screen in front shows it.
+    final inFront = TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+    if (ended.expired && inFront) {
+      showAppSnackBar(context, AppLocalizations.of(context)!.breakOver);
+    }
+  }
+
+  /// Returns to the regular focus view.
+  void _leaveBreak() {
     _breakTimer?.cancel();
     _breakTimer = null;
     _breakTimerCancelledAt = null;
@@ -418,10 +445,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     // dismiss-with-credit path and are kept.
     _breakTimer?.cancel();
     if (mounted) {
-      setState(() {
-        _inBreak = false;
-        _completedSession = null;
-      });
+      _endBreak();
       await _loadStats();
     }
   }
@@ -508,6 +532,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   void _onSessionComplete(Session session) {
     if (!mounted) return;
     _resetMidSessionCapCheck();
+    // Read now: the tab lives as long as the app, and the setting may have
+    // changed since it opened (#4057).
+    _breakDuration = ref.read(settingsProvider).breakDurationSeconds;
     setState(() {
       _completedSession = session;
       _inBreak = true;
@@ -670,7 +697,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _breakRemaining--;
       });
       if (_breakRemaining <= 0) {
-        _endBreak();
+        _endBreak(expired: true);
       }
     });
   }
@@ -1134,6 +1161,23 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
     ref.listen(subjectsRevisionProvider, (_, _) => _loadInitialData());
+    ref.listen(endedFocusBreakProvider, (_, ended) => _onBreakEnded(ended));
+    // A hidden tab that was never visited reads no settings yet (#3516).
+    if (_initializationStarted) {
+      ref.listen(
+        settingsProvider.select((s) => s.sessionDurationMinutes),
+        (_, minutes) {
+          // A changed default length reaches the open setup, but never a
+          // running session or a length this page was opened with (#4057).
+          if (widget.defaultDurationMinutes != null ||
+              minutes <= 0 ||
+              _service.hasActiveSession) {
+            return;
+          }
+          setState(() => _selectedMinutes = minutes.clamp(1, 180));
+        },
+      );
+    }
     ref.listen(shellTabProvider, (_, tab) {
       if (tab == ShellTab.focus && _withQuestions != null) _loadDueCounts();
     });
@@ -2144,6 +2188,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _logger.w('Failed to persist focus session', saveResult.error);
       } else {
         saved = true;
+        await _unifyInlinePractice();
       }
 
       // Inline practice is plan activity too: the same questions answered in
@@ -2194,8 +2239,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       });
       await _loadDueCounts();
+      if (saved) await _loadStats();
     }
     _savingSummary = false;
+  }
+
+  /// Focus time, history and the daily cap read the unified session store
+  /// (#1724). A failure costs nothing: the next start copies the row.
+  Future<void> _unifyInlinePractice() async {
+    final result = await SessionMigrationService.unifyFocusRows();
+    if (result.isFailure) {
+      _logger.w('Inline practice is not in the history yet', result.error);
+    }
   }
 
   /// Retries persisting a completed inline-practice session after a failed
@@ -2217,8 +2272,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
+      await _unifyInlinePractice();
       if (mounted) {
         setState(() => _lastFocusSession = session);
+        await _loadStats();
       }
     } catch (e) {
       _logger.w('Failed to persist focus session on retry', e);

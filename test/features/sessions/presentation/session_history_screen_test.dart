@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -229,8 +231,15 @@ Widget _buildTestApp(
   MasteryGraphService? masteryGraphService,
   SubjectRepository? subjectRepository,
   ThemeData? theme,
+  NotificationService? notificationService,
 }) {
-  return MaterialApp(
+  return ProviderScope(
+    overrides: [
+      notificationServiceProvider.overrideWithValue(
+        notificationService ?? _FakeNotificationService(),
+      ),
+    ],
+    child: MaterialApp(
     theme: theme,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -246,7 +255,34 @@ Widget _buildTestApp(
           subjectRepository ?? _FakeSubjectRepository(_seedSubjects()),
       badgeService: _FakeBadgeService(),
     ),
+    ),
   );
+}
+
+/// Records which lessons have an alarm.
+class _FakeNotificationService extends NotificationService {
+  final armed = <String>{};
+  final calls = <String>[];
+  bool failToArm = false;
+
+  @override
+  Future<Result<int?>> scheduleLessonReminder({
+    required String sessionId,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    calls.add('arm $sessionId $lessonTitle');
+    if (failToArm) return Result.failure('no permission');
+    armed.add(sessionId);
+    return Result.success(1);
+  }
+
+  @override
+  Future<Result<void>> cancelLessonReminder(String sessionId) async {
+    calls.add('cancel $sessionId');
+    armed.remove(sessionId);
+    return Result.success(null);
+  }
 }
 
 void main() {
@@ -812,6 +848,82 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.sessions.where((s) => s.id == 'live1'), hasLength(1));
       expect(repo.sessions.single.status, SessionStatus.completed);
+    });
+
+    group('lesson reminders follow the row (#4073)', () {
+      Session lesson({bool past = false}) => Session(
+            id: 'lesson-1',
+            studentId: 'u1',
+            type: SessionType.tutoring,
+            topicId: 'Optics',
+            startTime: DateTime.now().add(Duration(days: past ? -1 : 1)),
+            reminderScheduled: true,
+          );
+
+      Future<void> deleteRow(WidgetTester tester) async {
+        await tester.drag(find.byType(Dismissible), const Offset(-600, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('delete cancels the alarm and undo arms it again',
+          (tester) async {
+        final repo = _FakeSessionRepository(seed: [lesson()]);
+        final notifications = _FakeNotificationService()..armed.add('lesson-1');
+        await tester.pumpWidget(
+          _buildTestApp(repo, notificationService: notifications),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteRow(tester);
+        expect(repo.sessions, isEmpty);
+        expect(notifications.armed, isEmpty);
+
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+        expect(notifications.armed, {'lesson-1'});
+        expect(notifications.calls.last, 'arm lesson-1 Optics');
+        expect(repo.sessions.single.reminderScheduled, isTrue);
+      });
+
+      testWidgets('a restored lesson without an alarm says so', (tester) async {
+        final repo = _FakeSessionRepository(seed: [lesson()]);
+        await tester.pumpWidget(
+          _buildTestApp(
+            repo,
+            notificationService: _FakeNotificationService()..failToArm = true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteRow(tester);
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+        // The scheduler arms every upcoming lesson that is not marked.
+        expect(repo.sessions.single.reminderScheduled, isFalse);
+      });
+
+      for (final (name, past, fail) in [
+        ('a failed delete', false, true),
+        ('a past lesson', true, false),
+      ]) {
+        testWidgets('$name cancels nothing', (tester) async {
+          final notifications = _FakeNotificationService();
+          await tester.pumpWidget(
+            _buildTestApp(
+              _FakeSessionRepository(
+                seed: [lesson(past: past)],
+                failOnDelete: fail,
+              ),
+              notificationService: notifications,
+            ),
+          );
+          await tester.pumpAndSettle();
+          await deleteRow(tester);
+          expect(notifications.calls, isEmpty);
+        });
+      }
     });
 
     testWidgets('undo restore failure is logged and reported (#760)', (tester) async {
@@ -2289,9 +2401,11 @@ void main() {
     testWidgets('error state text follows locale switch', (tester) async {
       final repo = _FakeSessionRepository(throwOnLoad: true);
       final harnessKey = GlobalKey<LocaleSwitchHarnessState>();
-      await tester.pumpWidget(LocaleSwitchHarness(
-        key: harnessKey,
-        child: SessionHistoryScreen(sessionRepository: repo, fixedStudentId: 'u1'),
+      await tester.pumpWidget(ProviderScope(
+        child: LocaleSwitchHarness(
+          key: harnessKey,
+          child: SessionHistoryScreen(sessionRepository: repo, fixedStudentId: 'u1'),
+        ),
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

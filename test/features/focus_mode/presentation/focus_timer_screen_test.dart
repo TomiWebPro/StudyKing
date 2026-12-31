@@ -21,7 +21,7 @@ import 'package:studyking/features/focus_mode/services/focus_practice_service.da
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/core/providers/app_providers.dart' show badgeServiceProvider, planOrchestratorProvider;
-import 'package:studyking/core/providers/shared_providers.dart' show settingsRepositoryProvider;
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, settingsRepositoryProvider;
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -826,7 +826,6 @@ class _EmptyFocusPracticeService extends FocusPracticeService {
     SpacedRepetitionService srService,
     MasteryGraphService masteryGraphService,
   ) : super(
-          srService: srService,
           masteryGraphService: masteryGraphService,
           questionRepository: QuestionRepository(),
         );
@@ -1609,6 +1608,114 @@ void main() {
       await tester.pump();
 
       expect(find.text('New Focus Session'), findsOneWidget);
+      expect(find.text('Break Time!'), findsNothing);
+    });
+
+    testWidgets('a break that runs out says so, one ended by hand does not '
+        '(#4130)', (tester) async {
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await _scrollTap(tester, find.text('Skip'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Break Time!'), findsNothing);
+      expect(find.text('Your break is over'), findsNothing);
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      for (var i = 0; i < 300; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Break Time!'), findsNothing);
+      expect(find.text('Your break is over'), findsOneWidget);
+    });
+
+    testWidgets('changed defaults reach the open tab, not a running session '
+        '(#4057)', (tester) async {
+      final settings = _FakeSettingsRepository();
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(),
+        settingsRepo: settings,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FocusTimerScreen)),
+      );
+      SettingsBox changed(int minutes, int breakSeconds) => SettingsBox(
+            sessionDurationMinutes: minutes,
+            breakDurationSeconds: breakSeconds,
+          );
+      container
+          .read(settingsProvider.notifier)
+          .applyPreloadedSettings(changed(40, 600));
+      await tester.pump();
+      expect(find.text('Focus for 40 minutes'), findsOneWidget);
+
+      await _scrollTap(tester, find.text('Focus for 40 minutes'));
+      await tester.pump(const Duration(milliseconds: 100));
+      // Changed during the session: the break uses the newest value, the
+      // session itself runs on.
+      container
+          .read(settingsProvider.notifier)
+          .applyPreloadedSettings(changed(15, 900));
+      await tester.pump();
+      expect(find.text('Mark Complete'), findsOneWidget);
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(
+        _timerSeconds(tester.widget<Text>(_breakTimerText()).data!),
+        900,
+      );
+      // A break that runs keeps its length.
+      container
+          .read(settingsProvider.notifier)
+          .applyPreloadedSettings(changed(15, 300));
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        _timerSeconds(tester.widget<Text>(_breakTimerText()).data!),
+        898,
+      );
+    });
+
+    testWidgets('two mounted Focus screens share one completion and one break '
+        '(#2279)', (tester) async {
+      final service = FakeStudyTimerService();
+      final orchestrator = _CountingPlanOrchestrator();
+      final badges = _CountingBadgeService();
+      await tester.pumpWidget(_wrapApp(
+        const Row(
+          children: [
+            Expanded(child: FocusTimerScreen(defaultDurationMinutes: 25)),
+            Expanded(child: FocusTimerScreen(defaultDurationMinutes: 25)),
+          ],
+        ),
+        serviceOverride: service,
+        planOrchestrator: orchestrator,
+        badgeService: badges,
+      ));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await service.startSession(plannedDurationMinutes: 25);
+      await service.completeSession();
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Break Time!'), findsNWidgets(2));
+      expect(orchestrator.recordCalls, 1);
+      expect(badges.checkCalls, 1);
+
+      await _scrollTap(tester, find.text('Skip').first);
+      await tester.pump(const Duration(milliseconds: 100));
+
       expect(find.text('Break Time!'), findsNothing);
     });
 
