@@ -552,6 +552,30 @@ void main() {
   });
 
   group('OpenRouterResponse', () {
+    test('fromJson parses a wire payload (#2696)', () {
+      final response = OpenRouterResponse.fromJson({
+        'id': 'gen-1',
+        'choices': [
+          {
+            'index': 0,
+            'message': {'role': 'assistant', 'content': 'Hi'},
+            'finish_reason': 'stop',
+          }
+        ],
+        'usage': {
+          'prompt_tokens': 10,
+          'prompt_tokens_details': {'cached_tokens': 4},
+        },
+      });
+
+      final message = response.getAssistantResponse()!;
+      expect(message.role, 'assistant');
+      expect(message.content, 'Hi');
+      expect(message.index, 0);
+      expect(message.finish, 'stop');
+      expect(response.promptTokensDetails['cached_tokens'], 4);
+    });
+
     test('fromJson parses full response correctly', () {
       final response = OpenRouterResponse.fromJson({
         'id': 'r1',

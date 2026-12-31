@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -183,6 +184,58 @@ void main() {
         });
       },
     );
+
+    test('clearStorageKey removes the camelCase lessonBlocks box', () async {
+      await withTempHive((dir) async {
+        final box = await HiveInitializer.box<dynamic>(
+          HiveBoxNames.lessonBlocks,
+        );
+        await box.put('sentinel', 'encrypted');
+        final key = await storage.read(key: keyName);
+        expect(await Hive.boxExists(HiveBoxNames.lessonBlocks), isTrue);
+
+        await HiveInitializer.clearStorageKey();
+
+        expect(await Hive.boxExists(HiveBoxNames.lessonBlocks), isFalse);
+        expect(
+          dir.listSync().where(
+            (e) => e.path.toLowerCase().contains('lessonblocks'),
+          ),
+          isEmpty,
+        );
+        await HiveInitializer.initialize();
+        final reopened = Hive.box<dynamic>(HiveBoxNames.lessonBlocks);
+        expect(reopened.isEmpty, isTrue);
+        expect(await storage.read(key: keyName), isNot(key));
+      });
+    });
+
+    test('a failed box deletion keeps the key and manifest (#4118)', () async {
+      await withTempHive((dir) async {
+        final box = await HiveInitializer.box<dynamic>('settings');
+        await box.put('sentinel', 'encrypted');
+        final key = await storage.read(key: keyName);
+        HiveInitializer.deleteBoxForTest = (name) => name == 'settings'
+            ? Future.error(const FileSystemException('locked'))
+            : Hive.deleteBoxFromDisk(name);
+        addTearDown(() => HiveInitializer.deleteBoxForTest = null);
+
+        await expectLater(
+          HiveInitializer.clearStorageKey(),
+          throwsA(isA<FileSystemException>()),
+        );
+
+        expect(await storage.read(key: keyName), key);
+        expect(await Hive.boxExists('sk_cipher_v1'), isTrue);
+        final reopened = await HiveInitializer.box<dynamic>('settings');
+        expect(reopened.get('sentinel'), 'encrypted');
+
+        HiveInitializer.deleteBoxForTest = null;
+        await HiveInitializer.clearStorageKey();
+        expect(await storage.read(key: keyName), isNull);
+        expect(await Hive.boxExists('settings'), isFalse);
+      });
+    });
 
     test(
       'a lost manifest with encrypted boxes aborts without reprovisioning',

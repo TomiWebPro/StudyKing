@@ -9,11 +9,11 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show
         preparationGateProvider,
+        prepBudgetServiceProvider,
         prepBudgetSettingsProvider;
 import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
-import 'package:studyking/core/services/prep_budget.dart'
-    show PrepBudget, PrepBudgetService;
+import 'package:studyking/core/services/prep_budget.dart' show PrepBudget;
 
 /// The single off-period preparation queue (Vision Next-Term §4.1–§4.3).
 ///
@@ -56,10 +56,8 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
     isPrepEnabledForSubject: null, // Use reactive gate instead of capture-by-construction
     preparationGate: gate,
     usageMeter: usageMeter,
-    prepBudgetService: PrepBudgetService(
-      meter: usageMeter,
-      budget: initialBudget,
-    ),
+    // The app-wide instance, so an override reaches this gate too (#1763).
+    prepBudgetService: ref.read(prepBudgetServiceProvider),
   );
   // Portal Retry must re-run the idle prep that failed instead of queueing a
   // dead LlmTask nobody starts (#2127): the executor owns the mapping from a
@@ -69,7 +67,10 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   taskManager.retryableTask = (task) => task.sourceId != null;
   // Push budget edits into the live executor; never rebuild it (issue #574).
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
-    executor.updatePrepBudget(next);
+    executor.updatePrepBudget(
+      next,
+      service: ref.read(prepBudgetServiceProvider),
+    );
   });
   // Fire-and-forget by design: the executor's shared InitGate serializes
   // pending work behind init (see initComplete), so this is an explicit
