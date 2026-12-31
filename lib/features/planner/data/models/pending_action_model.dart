@@ -1,9 +1,10 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/adapters/datetime_codec.dart';
+import 'package:studyking/core/data/legacy_type_5.dart';
 
 @HiveType(typeId: 5)
-class PendingActionModel extends HiveObject {
+class PendingActionModel extends HiveObject implements LegacyType5 {
   static final Logger _logger = const Logger('PendingActionModel');
 
 

@@ -309,9 +309,12 @@ class PrepBudget {
       if (cap > 0) total += cap;
     }
     if (!hasNegative && total <= referenceTotalTokens) return this;
-    if (total <= 0) {
+    // Only negatives to remove: zero them and leave the others as set, never
+    // scale a partition that is under the reference up to it.
+    if (total <= referenceTotalTokens) {
       return copyWith(caps: {
-        for (final c in PrepCategory.values) c: 0,
+        for (final c in PrepCategory.values)
+          c: (caps[c] ?? 0) > 0 ? caps[c]! : 0,
       });
     }
     return copyWith(caps: {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/features/planner/services/pending_proposal_box.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -868,6 +870,8 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   ref.onDispose(
     () => idleExecutor.removeTaskReconstructor(prepToolReconstructor),
   );
+  // A rebuild (locale, key or budget change) supersedes this agent (#1764).
+  ref.onDispose(() => unawaited(agent.dispose()));
 
   return agent;
 });

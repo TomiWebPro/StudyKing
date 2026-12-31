@@ -42,6 +42,10 @@ class SecureApiKeyService {
   }) : _storage = storage ?? apiKeyStorage,
        _legacy = legacyStorage ?? _legacyStorage;
 
+  /// Whether a written key survives a restart. The web build only holds keys
+  /// in memory, so callers must keep their persistent copy (#1791).
+  bool get isDurable => !kIsWeb;
+
   Future<Result<String?>> _read(String name) async {
     if (kIsWeb) return Result.success(_session[name]);
     final current = await Result.capture(() => _storage.read(key: name));

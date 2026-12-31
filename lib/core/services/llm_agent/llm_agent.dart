@@ -27,6 +27,11 @@ class LlmAgent {
   /// `idleExecutorProvider`, Vision Next-Term §4.2) that outlives this agent.
   final bool _ownsIdleExecutor;
 
+  bool _disposed = false;
+
+  /// Whether [dispose] has been called.
+  bool get isDisposed => _disposed;
+
   ToolRegistry get toolRegistry => _toolRegistry;
   AgentMemoryStore get memory => _memoryStore;
   IdleExecutor get idleExecutor => _idleExecutor;
@@ -181,6 +186,7 @@ class LlmAgent {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     // A shared queue belongs to whoever provided it (the app-wide provider);
     // disposing it here would kill prep for every other owner.
     if (_ownsIdleExecutor) {
