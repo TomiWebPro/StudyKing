@@ -19,6 +19,7 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
@@ -1496,6 +1497,9 @@ void main() {
           settings: SettingsBox(
             apiBaseUrl: 'https://seeded.example',
             selectedModel: 'seeded-model',
+            taskModelConfigJson: const TaskModelConfig(
+              evaluationModelId: 'seeded-grader',
+            ).encode(),
           ),
         );
 
@@ -1508,6 +1512,10 @@ void main() {
         );
         expect(container.read(apiBaseUrlProvider), 'https://seeded.example');
         expect(container.read(selectedModelProvider), 'seeded-model');
+        expect(
+          container.read(modelRouterProvider).resolve(LlmTaskType.evaluation),
+          'seeded-grader',
+        );
         expect(tester.takeException(), isNull);
       },
     );

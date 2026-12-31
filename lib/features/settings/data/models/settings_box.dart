@@ -185,6 +185,11 @@ class SettingsBox {
   @HiveField(41)
   late double srMinEaseFactor;
 
+  /// JSON text of the `TaskModelConfig`: the models chosen for single kinds
+  /// of AI work. Empty when every task uses the default (#1072).
+  @HiveField(42)
+  late String taskModelConfigJson;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -228,6 +233,7 @@ class SettingsBox {
     this.dailyCapMinutes = 0,
     this.autoBackupIntervalDays = 0,
     this.srMinEaseFactor = SrConfig.defaultMinEaseFactor,
+    this.taskModelConfigJson = '',
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -280,6 +286,7 @@ class SettingsBox {
     SettingsJsonField('weakTopicsEnabled'),
     SettingsJsonField('experimentalModeEnabled'),
     SettingsJsonField('uiStyle'),
+    SettingsJsonField('taskModelConfigJson', credentialBound: true),
   ];
 
   /// Fields bound to a secret stored outside this box (the API keys live in
@@ -383,6 +390,7 @@ class SettingsBox {
       'weakTopicsEnabled': weakTopicsEnabled,
       'experimentalModeEnabled': experimentalModeEnabled,
       'uiStyle': uiStyle,
+      'taskModelConfigJson': taskModelConfigJson,
       'srMinIntervalDays': srMinIntervalDays,
       'srMaxIntervalDays': srMaxIntervalDays,
       'srDailyReviewLimit': srDailyReviewLimit,
@@ -498,6 +506,9 @@ class SettingsBox {
           ? json['experimentalModeEnabled'] as bool
           : false,
       uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
+      taskModelConfigJson: json['taskModelConfigJson'] is String
+          ? json['taskModelConfigJson'] as String
+          : '',
       srMinIntervalDays:
           (json['srMinIntervalDays'] as num?)?.toInt() ??
           SrConfig.defaultMinIntervalDays,
@@ -644,6 +655,11 @@ class SettingsBox {
     take<int>(39, 'dailyCapMinutes', (v) => decoded.dailyCapMinutes = v);
     take<int>(40, 'autoBackupIntervalDays', (v) => decoded.autoBackupIntervalDays = v);
     take<double>(41, 'srMinEaseFactor', (v) => decoded.srMinEaseFactor = v);
+    take<String>(
+      42,
+      'taskModelConfigJson',
+      (v) => decoded.taskModelConfigJson = v,
+    );
 
     if (problems.isNotEmpty) {
       return Result.failure(
@@ -717,6 +733,7 @@ class SettingsBox {
     bool? weakTopicsEnabled,
     bool? experimentalModeEnabled,
     String? uiStyle,
+    String? taskModelConfigJson,
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
@@ -771,6 +788,7 @@ class SettingsBox {
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
+      taskModelConfigJson: taskModelConfigJson ?? this.taskModelConfigJson,
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,

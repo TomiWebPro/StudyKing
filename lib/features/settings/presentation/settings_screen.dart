@@ -26,6 +26,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -43,6 +44,7 @@ import 'package:studyking/features/settings/presentation/widgets/migration_quara
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/presentation/task_models_screen.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -57,7 +59,7 @@ import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, taskModelConfigProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -440,6 +442,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,
                   () => _showAiModelSelection(settings.selectedModel, apiKey, llmProvider, apiBaseUrl),
                   warn: settings.selectedModel.isEmpty),
+              _taskModelsTile(l10n, apiKey, llmProvider, apiBaseUrl),
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
@@ -1011,7 +1014,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
+  Widget _taskModelsTile(
+    AppLocalizations l10n,
+    String apiKey,
+    LlmProvider llmProvider,
+    String apiBaseUrl,
+  ) {
+    final config = ref.watch(taskModelConfigProvider).forProvider(llmProvider);
+    final chosen = LlmTaskType.values
+        .where((task) => config.modelFor(task).isNotEmpty)
+        .length;
+    return _tile(
+      l10n.taskModels,
+      chosen == 0 ? l10n.taskModelsDefault : l10n.taskModelsChanged(chosen),
+      Icons.tune,
+      () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => TaskModelsScreen(
+            pickModel: (current, onSelected) => _showAiModelSelection(
+              current,
+              apiKey,
+              llmProvider,
+              apiBaseUrl,
+              onModelSelected: onSelected,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAiModelSelection(
+    String currentModel,
+    String apiKey,
+    LlmProvider llmProvider,
+    String apiBaseUrl, {
+    Future<bool> Function(String modelId)? onModelSelected,
+  }) async {
     final l10n = AppLocalizations.of(context)!;
     // The one capability decision from the configuration: keyless local
     // providers (Ollama / loopback custom) can list models without an API key.
@@ -1049,7 +1089,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
         localeName: l10n.localeName,
-        onModelSelected: (modelId) async {
+        onModelSelected: onModelSelected ?? (modelId) async {
           final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
           if (saved) {
             ref.read(selectedModelProvider.notifier).state = modelId;
@@ -2765,6 +2805,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final clearedSettings = await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
       apiKey: '',
       selectedModel: '',
+      taskModelConfig: TaskModelConfig(),
       backupApiKey: '',
       backupModel: '',
     ));

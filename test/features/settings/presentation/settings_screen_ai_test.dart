@@ -47,6 +47,38 @@ void main() {
       expect(find.text('Claude 3'), findsOneWidget);
     });
 
+    testWidgets('a task can get its own model from the same list (#1072)', (
+      tester,
+    ) async {
+      useHttpOverrides(
+        FakeSettingsHttpOverride(
+          responseStatusCode: 200,
+          responseBody: '{"data": [{"id": "vendor/cheap", "name": "Cheap Model"}]}',
+        ),
+      );
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+      await scrollToWidget(tester, find.text('Models per task'));
+      expect(find.text('All on default'), findsOneWidget);
+      await tester.tap(find.text('Models per task'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Summaries'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cheap Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('vendor/cheap'), findsOneWidget);
+      expect(
+        fakeRepo.settings.selectedModel,
+        isNot('vendor/cheap'),
+        reason: 'the main model stays',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('1 task with its own model'), findsOneWidget);
+    });
+
     testWidgets('picking a model in the sheet prices models differently (#393)',
         (tester) async {
       addTearDown(TokenPricingConfig.clearModelPricing);

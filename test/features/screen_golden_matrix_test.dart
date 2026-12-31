@@ -27,6 +27,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show
         backupApiKeyProvider,
+        taskModelConfigProvider,
         backupBaseUrlProvider,
         backupLlmProviderProvider,
         backupModelProvider,
@@ -53,6 +54,8 @@ import 'package:studyking/core/routes/app_router.dart'
     show LessonDetailArgs, PracticeSessionArgs;
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/model_router.dart'
+    show TaskModelConfig;
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -86,6 +89,7 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart'
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/settings/presentation/api_config_screen.dart';
+import 'package:studyking/features/settings/presentation/task_models_screen.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
@@ -1460,6 +1464,25 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           ),
         ],
         child: const ApiConfigScreen(),
+      ),
+    ),
+  ),
+  ScreenGoldenEntry(
+    name: 'task_models_screen',
+    build: (locale, theme, scale) => _themed(
+      theme,
+      ProviderScope(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openRouter),
+          selectedModelProvider.overrideWith((ref) => 'openai/gpt-4o'),
+          taskModelConfigProvider.overrideWith(
+            (ref) => const TaskModelConfig(
+              evaluationModelId: 'openai/gpt-4o-mini',
+              transcriptionModelId: 'vendor/text-only',
+            ),
+          ),
+        ],
+        child: TaskModelsScreen(pickModel: (_, _) async {}),
       ),
     ),
   ),
