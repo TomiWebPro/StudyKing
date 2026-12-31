@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/gradient_container.dart';
 
 Widget wrapApp(Widget child) {
@@ -68,7 +69,7 @@ void main() {
       expect(container.padding, equals(testPadding));
     });
 
-    testWidgets('uses default borderRadius of 12', (tester) async {
+    testWidgets('uses the card radius by default', (tester) async {
       await tester.pumpWidget(wrapApp(
         const GradientContainer(
           accent: Colors.blue,
@@ -79,7 +80,7 @@ void main() {
       final container = tester.widget<Container>(find.byType(Container).first);
       final decoration = container.decoration as BoxDecoration;
 
-      expect(decoration.borderRadius, equals(BorderRadius.circular(12)));
+      expect(decoration.borderRadius, equals(BorderRadius.circular(AppRadius.md)));
     });
 
     testWidgets('renders child inside gradient container', (tester) async {

@@ -307,7 +307,7 @@ void main() {
       expect(find.byIcon(Icons.access_time), findsOneWidget);
     });
 
-    testWidgets('metric card uses GradientContainer decoration', (tester) async {
+    testWidgets('metrics are shown as cards', (tester) async {
       await tester.pumpWidget(buildTestApp(
         const SessionAnalyticsWidget(
           sessions: [],
@@ -315,7 +315,7 @@ void main() {
         ),
       ));
 
-      expect(find.byType(GradientContainer), findsWidgets);
+      expect(find.byType(MetricCard), findsWidgets);
     });
   });
 

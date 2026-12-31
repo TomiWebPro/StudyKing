@@ -22,7 +22,6 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/widgets/gradient_container.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
@@ -2689,12 +2688,7 @@ void main() {
           expect(cards, findsWidgets);
           for (var i = 0; i < cards.evaluate().length; i++) {
             final card = cards.at(i);
-            final cardRect = tester.getRect(
-              find.descendant(
-                of: card,
-                matching: find.byType(GradientContainer),
-              ),
-            );
+            final cardRect = tester.getRect(card);
             final ink = inkBounds(tester, card);
             if (xs) {
               // The wrapped label already spans the card width at 375px, so
@@ -2773,9 +2767,7 @@ void main() {
         expect(cards, findsWidgets);
         for (var i = 0; i < cards.evaluate().length; i++) {
           final card = cards.at(i);
-          final cardRect = tester.getRect(
-            find.descendant(of: card, matching: find.byType(GradientContainer)),
-          );
+          final cardRect = tester.getRect(card);
           final ink = inkBounds(tester, card);
           expect(
             (ink.center.dx - cardRect.center.dx).abs(),

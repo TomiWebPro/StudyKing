@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -333,7 +334,7 @@ void main() {
         final cardWidget = card.widget as Card;
         expect(cardWidget.elevation, 0.0);
         final shape = cardWidget.shape as RoundedRectangleBorder;
-        expect(shape.borderRadius, BorderRadius.circular(12));
+        expect(shape.borderRadius, AppRadius.circularMd);
       }
     });
 

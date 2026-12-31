@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 void main() {
@@ -29,7 +30,7 @@ void main() {
       );
       expect(container.accent, Colors.blue);
       expect(container.child, isA<SizedBox>());
-      expect(container.borderRadius, 12);
+      expect(container.borderRadius, AppRadius.md);
     });
 
     test('MetricCard can be instantiated with required fields', () {

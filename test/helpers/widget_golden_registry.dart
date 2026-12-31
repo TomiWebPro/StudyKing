@@ -361,7 +361,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
   WidgetGoldenEntry(
     name: 'practice_performance_card',
     files: ['practice_performance_card.dart'],
-    height: 544,
+    height: 592,
     build: (context, l10n) => PracticePerformanceCard(
       session: FocusSession(
         id: 'practice-session',

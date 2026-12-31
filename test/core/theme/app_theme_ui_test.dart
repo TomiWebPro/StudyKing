@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/llm_task_status.dart';
 
@@ -485,7 +486,7 @@ void main() {
       );
 
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     testWidgets('largeTouchTargets affects minimumSize', (tester) async {
@@ -735,7 +736,7 @@ void main() {
         ),
       );
 
-      expect(themeData.cardTheme.elevation, 0);
+      expect(themeData.cardTheme.elevation, 1);
     });
 
     testWidgets('dark theme card renders with correct elevation', (
@@ -758,7 +759,7 @@ void main() {
         ),
       );
 
-      expect(themeData.cardTheme.elevation, 0);
+      expect(themeData.cardTheme.elevation, 1);
     });
 
     testWidgets('light theme elevated button renders correctly', (
