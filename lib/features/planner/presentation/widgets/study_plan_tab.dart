@@ -736,7 +736,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                     switch (state.error) {
                       'failedToLoadPlan' ||
                       'failedToLoadRoadmaps' ||
+                      'failedToLoadPendingActions' ||
                       'failedToCheckAdherence' => l10n.plannerLoadFailed,
+                      'failedToSwitchPlan' => l10n.planSwitchFailed,
                       _ => state.error!,
                     },
                     style: TextStyle(
@@ -745,11 +747,14 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                   ),
                 ),
                 if (state.error == 'failedToLoadPlan' ||
-                    state.error == 'failedToLoadRoadmaps')
+                    state.error == 'failedToLoadRoadmaps' ||
+                    state.error == 'failedToLoadPendingActions')
                   TextButton(
                     onPressed: () {
                       final notifier = ref.read(plannerProvider.notifier);
-                      if (state.error == 'failedToLoadRoadmaps') {
+                      if (state.error == 'failedToLoadPendingActions') {
+                        unawaited(notifier.loadPendingActions());
+                      } else if (state.error == 'failedToLoadRoadmaps') {
                         unawaited(notifier.loadRoadmaps());
                       } else {
                         unawaited(notifier.loadExistingPlan());

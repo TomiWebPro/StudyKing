@@ -686,11 +686,31 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     }
   }
 
+  /// Date then time picker for the lesson in the confirmation dialog. Returns
+  /// null when the student backs out of either.
+  Future<DateTime?> _pickLessonTime(DateTime current) async {
+    final today = DateTime.now();
+    final first = DateTime(today.year, today.month, today.day);
+    final date = await showDatePicker(
+      context: context,
+      initialDate: current.isBefore(first) ? first : current,
+      firstDate: first,
+      lastDate: DateTime(today.year + 2, today.month, today.day),
+    );
+    if (date == null || !mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+    );
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
   Future<void> _showScheduleConfirmationDialog(
     ScheduleProposal proposal,
   ) async {
     final l10n = _localizations(context);
-    final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
+    var editableTime = proposal.proposedTime;
 
     // Topic candidates come from the same repository the LLM tool call
     // resolved against. The dialog books the already-resolved topicId and
@@ -752,7 +772,32 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(l10n.scheduleTimeLabel(dateStr)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.scheduleTimeLabel(
+                        localizedDateTime(editableTime, l10n.localeName),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.edit_calendar),
+                    tooltip: l10n.selectDate,
+                    onPressed: () async {
+                      final picked = await _pickLessonTime(editableTime);
+                      if (picked != null && context.mounted) {
+                        setDialogState(() => editableTime = picked);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              if (!editableTime.isAfter(DateTime.now()))
+                Text(
+                  l10n.scheduleTimeInPast,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               const SizedBox(height: 8),
               LessonDurationControl(
                 minutes: editableDuration,
@@ -796,7 +841,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             FilledButton(
               // Unresolved topic = no booking: the handler refuses a
               // proposal without a resolved topicId anyway (fail closed).
-              onPressed: selectedTopic == null
+              onPressed: selectedTopic == null ||
+                      !editableTime.isAfter(DateTime.now())
                   ? null
                   : () => Navigator.of(ctx).pop(
                         snapDuration(editableDuration),
@@ -816,7 +862,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         topicId: confirmedTopic.topicId,
         subjectId:
             confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
-        proposedTime: proposal.proposedTime,
+        proposedTime: editableTime,
         durationMinutes: resultDuration,
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);

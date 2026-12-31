@@ -2891,6 +2891,11 @@ void main() {
         notifier = PlannerNotifier(service);
       });
 
+      test('a refused switch is reported (#2841)', () async {
+        await notifier.switchActivePlan('no-such-plan');
+        expect(notifier.currentState.error, 'failedToSwitchPlan');
+      });
+
       test('reloads plan-scoped state for the newly active plan', () async {
         final planA = plan('plan-a');
         final planB = plan('plan-b');

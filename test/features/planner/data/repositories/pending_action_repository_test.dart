@@ -50,6 +50,19 @@ void main() {
       await Hive.deleteBoxFromDisk('pending_actions');
     });
 
+    test('a claim holds while its write is still in flight (#4238)', () async {
+      for (final id in ['mark', 'claim']) {
+        await repository.create(createTestAction(id: id));
+        final pendingWrite = id == 'mark'
+            ? repository.markExecuting(id)
+            : repository.claimPendingAction(id);
+        await PendingActionRepository().init();
+        await pendingWrite;
+        expect((await repository.get(id)).data!.status, 'executing',
+            reason: id);
+      }
+    });
+
     group('save', () {
       test('stores a pending action', () async {
         final action = createTestAction();

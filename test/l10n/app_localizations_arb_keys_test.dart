@@ -504,6 +504,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Delete Session'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, 'Are you sure you want to delete this session?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, 'Are you sure you want to delete this source?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'This also removes the lessons generated from this source.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Delete Source'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Delete study plan'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Delete Subject'));
@@ -1448,6 +1449,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Your API key is invalid or expired. Update it in Settings.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'The AI response was malformed. Try reprocessing.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'The selected model wasn\'t found. Try a different model.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No usable questions were generated from this material. Please try again, or choose a different generation model.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No readable text was found in this file. It may be a scanned or image-only document.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'You\'ve been rate-limited. Please wait a moment and try again.'));
@@ -1509,6 +1511,7 @@ void main() {
     test('planStreakLow', () => expect(l10n.planStreakLow, 'Streak is low — consistency needed'));
     test('planSubjectHint', () => expect(l10n.planSubjectHint, 'Enter an existing subject name to base the plan on its syllabus'));
     test('planSummary', () => expect(l10n.planSummary, 'Plan Summary'));
+    test('planSwitchFailed', () => expect(l10n.planSwitchFailed, 'Could not switch the study plan.'));
     test('planTab', () => expect(l10n.planTab, 'Plan'));
     test('planWeakPerformance', () => expect(l10n.planWeakPerformance, 'Weak performance'));
     test('planned', () => expect(l10n.planned, 'Planned'));
@@ -1768,6 +1771,7 @@ void main() {
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
     test('revisionReminders', () => expect(l10n.revisionReminders, 'Revision Reminders'));
     test('roadmapCreated', () => expect(l10n.roadmapCreated('test_goal'), isNotEmpty));
+    test('roadmapDaysRange', () => expect(l10n.roadmapDaysRange, 'Enter a number of days from 1 to 365.'));
     test('roadmapDeleteConfirm', () => expect(l10n.roadmapDeleteConfirm, 'Delete this roadmap?'));
     test('roadmapDeleted', () => expect(l10n.roadmapDeleted, 'Roadmap deleted'));
     test('roadmapGoal', () => expect(l10n.roadmapGoal, 'Learning Goal'));
@@ -1790,6 +1794,7 @@ void main() {
     test('scheduleAiTutorDesc', () => expect(l10n.scheduleAiTutorDesc, 'Get personalized one-on-one tutoring with AI'));
     test('scheduleDurationLabel', () => expect(l10n.scheduleDurationLabel('test_duration'), isNotEmpty));
     test('scheduleLesson', () => expect(l10n.scheduleLesson, 'Schedule Lesson'));
+    test('scheduleTimeInPast', () => expect(l10n.scheduleTimeInPast, 'Pick a time in the future.'));
     test('scheduleTimeLabel', () => expect(l10n.scheduleTimeLabel('test_time'), isNotEmpty));
     test('scheduledLesson', () => expect(l10n.scheduledLesson, 'Scheduled lesson'));
     test('scheduledLessonGreeting', () => expect(l10n.scheduledLessonGreeting('test_topic'), isNotEmpty));
@@ -2807,6 +2812,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Eliminar sesión'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, '¿Está seguro de que desea eliminar esta sesión?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, '¿Está seguro de que desea eliminar esta fuente?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'También se eliminarán las lecciones generadas a partir de esta fuente.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Eliminar fuente'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Eliminar plan de estudio'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Eliminar materia'));
@@ -3751,6 +3757,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Su clave de API no es válida o expiró. Actualícela en Ajustes.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'La respuesta de la IA tenía un formato incorrecto. Intente reprocesarla.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'No se encontró el modelo seleccionado. Pruebe con otro modelo.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'Ha superado el límite de solicitudes. Espere un momento e inténtelo de nuevo.'));
@@ -3812,6 +3819,7 @@ void main() {
     test('planStreakLow', () => expect(l10n.planStreakLow, 'La racha es baja — se necesita constancia'));
     test('planSubjectHint', () => expect(l10n.planSubjectHint, 'Ingrese el nombre de una materia existente para basar el plan en su programa de estudios'));
     test('planSummary', () => expect(l10n.planSummary, 'Resumen del plan'));
+    test('planSwitchFailed', () => expect(l10n.planSwitchFailed, 'No se pudo cambiar de plan de estudio.'));
     test('planTab', () => expect(l10n.planTab, 'Plan'));
     test('planWeakPerformance', () => expect(l10n.planWeakPerformance, 'Rendimiento débil'));
     test('planned', () => expect(l10n.planned, 'Planificado'));
@@ -4071,6 +4079,7 @@ void main() {
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
     test('revisionReminders', () => expect(l10n.revisionReminders, 'Recordatorios de revisión'));
     test('roadmapCreated', () => expect(l10n.roadmapCreated('test_goal'), isNotEmpty));
+    test('roadmapDaysRange', () => expect(l10n.roadmapDaysRange, 'Introduzca un número de días entre 1 y 365.'));
     test('roadmapDeleteConfirm', () => expect(l10n.roadmapDeleteConfirm, '¿Eliminar esta ruta de aprendizaje?'));
     test('roadmapDeleted', () => expect(l10n.roadmapDeleted, 'Ruta de aprendizaje eliminada'));
     test('roadmapGoal', () => expect(l10n.roadmapGoal, 'Meta de aprendizaje'));
@@ -4093,6 +4102,7 @@ void main() {
     test('scheduleAiTutorDesc', () => expect(l10n.scheduleAiTutorDesc, 'Reciba tutoría personalizada uno a uno con IA'));
     test('scheduleDurationLabel', () => expect(l10n.scheduleDurationLabel('test_duration'), isNotEmpty));
     test('scheduleLesson', () => expect(l10n.scheduleLesson, 'Programar lección'));
+    test('scheduleTimeInPast', () => expect(l10n.scheduleTimeInPast, 'Elija una hora futura.'));
     test('scheduleTimeLabel', () => expect(l10n.scheduleTimeLabel('test_time'), isNotEmpty));
     test('scheduledLesson', () => expect(l10n.scheduledLesson, 'Lección programada'));
     test('scheduledLessonGreeting', () => expect(l10n.scheduledLessonGreeting('test_topic'), isNotEmpty));

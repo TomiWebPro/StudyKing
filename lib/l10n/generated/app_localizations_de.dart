@@ -519,6 +519,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dashboardLoadFailed => 'Übersicht konnte nicht geladen werden.';
 
   @override
+  String get planSwitchFailed => 'Der Lernplan konnte nicht gewechselt werden.';
+
+  @override
   String get plannerLoadFailed => 'Planer konnte nicht geladen werden.';
 
   @override
@@ -4473,6 +4476,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get milestoneUpdated => 'Meilenstein geändert';
 
   @override
+  String get roadmapDaysRange =>
+      'Gib eine Anzahl von Tagen zwischen 1 und 365 ein.';
+
+  @override
   String get enterValidNumber => 'Gib eine gültige Zahl ein';
 
   @override
@@ -5930,6 +5937,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deleteSourceTitle => 'Quelle löschen';
 
   @override
+  String get deleteSourceLessonsNotice =>
+      'Dabei werden auch die aus dieser Quelle erstellten Lektionen entfernt.';
+
+  @override
   String get deleteSourceBody => 'Möchtest du diese Quelle wirklich löschen?';
 
   @override
@@ -6784,6 +6795,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return 'Die Sicherung wurde wiederhergestellt, aber ihre alten API-Schlüssel konnten nicht gespeichert werden: $error';
   }
+
+  @override
+  String get scheduleTimeInPast => 'Wähle eine Uhrzeit in der Zukunft.';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -8029,6 +8043,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'Für dieses Fach gibt es keine Themen, und aus dem Inhalt ließen sich keine vorschlagen; Fragen haben vielleicht kein Thema.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'Aus diesem Material wurden keine brauchbaren Fragen erzeugt. Bitte versuche es erneut oder wähle ein anderes Generierungsmodell.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

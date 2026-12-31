@@ -497,6 +497,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboardLoadFailed => '无法加载仪表盘。';
 
   @override
+  String get planSwitchFailed => '无法切换学习计划。';
+
+  @override
   String get plannerLoadFailed => '无法加载计划。';
 
   @override
@@ -4265,6 +4268,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get milestoneUpdated => '里程碑已更新';
 
   @override
+  String get roadmapDaysRange => '请输入 1 到 365 之间的天数。';
+
+  @override
   String get enterValidNumber => '请输入有效的数字';
 
   @override
@@ -5636,6 +5642,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteSourceTitle => '删除资料';
 
   @override
+  String get deleteSourceLessonsNotice => '同时会删除由该资料生成的课程。';
+
+  @override
   String get deleteSourceBody => '确定要删除这份资料吗？';
 
   @override
@@ -6447,6 +6456,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return '备份已恢复，但无法保存其中的旧版 API 密钥：$error';
   }
+
+  @override
+  String get scheduleTimeInPast => '请选择将来的时间。';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -7615,6 +7627,10 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      '未能从该资料生成可用的问题。请重试，或选择其他生成模型。';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

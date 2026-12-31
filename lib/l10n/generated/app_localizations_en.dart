@@ -513,6 +513,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardLoadFailed => 'Could not load the dashboard.';
 
   @override
+  String get planSwitchFailed => 'Could not switch the study plan.';
+
+  @override
   String get plannerLoadFailed => 'Could not load the planner.';
 
   @override
@@ -4440,6 +4443,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get milestoneUpdated => 'Milestone updated';
 
   @override
+  String get roadmapDaysRange => 'Enter a number of days from 1 to 365.';
+
+  @override
   String get enterValidNumber => 'Enter a valid number';
 
   @override
@@ -5893,6 +5899,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteSourceTitle => 'Delete Source';
 
   @override
+  String get deleteSourceLessonsNotice =>
+      'This also removes the lessons generated from this source.';
+
+  @override
   String get deleteSourceBody => 'Are you sure you want to delete this source?';
 
   @override
@@ -6739,6 +6749,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return 'The backup was restored, but its legacy API keys could not be saved: $error';
   }
+
+  @override
+  String get scheduleTimeInPast => 'Pick a time in the future.';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -7975,6 +7988,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'No usable questions were generated from this material. Please try again, or choose a different generation model.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

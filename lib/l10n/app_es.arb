@@ -551,6 +551,7 @@
     "description": "Subtitle for topic focus mode"
   },
   "dashboardLoadFailed": "No se pudo cargar el panel.",
+  "planSwitchFailed": "No se pudo cambiar de plan de estudio.",
   "plannerLoadFailed": "No se pudo cargar el planificador.",
   "practiceLoadFailed": "No se pudo cargar la práctica.",
   "tutorLoadFailed": "No se pudo iniciar el tutor.",
@@ -5562,6 +5563,7 @@
   "@milestoneUpdated": {
     "description": "Success message when milestone is toggled"
   },
+  "roadmapDaysRange": "Introduzca un número de días entre 1 y 365.",
   "enterValidNumber": "Ingrese un número válido",
   "@enterValidNumber": {
     "description": "Validation error for numeric input"
@@ -7322,6 +7324,7 @@
   "@deleteSourceTitle": {
     "description": "Title for delete source confirmation dialog"
   },
+  "deleteSourceLessonsNotice": "También se eliminarán las lecciones generadas a partir de esta fuente.",
   "deleteSourceBody": "¿Está seguro de que desea eliminar esta fuente?",
   "@deleteSourceBody": {
     "description": "Body for delete source confirmation dialog"
@@ -8448,6 +8451,7 @@
       "error": { "type": "String" }
     }
   },
+  "scheduleTimeInPast": "Elija una hora futura.",
   "scheduleTimeLabel": "Hora: {time}",
   "@scheduleTimeLabel": {
     "description": "Label for scheduled time",
@@ -9934,6 +9938,7 @@
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
+  "pipelineErrorNoQuestionsGenerated": "No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.",
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {
     "description": "Content pipeline error: generated questions were persisted without topic attribution",
