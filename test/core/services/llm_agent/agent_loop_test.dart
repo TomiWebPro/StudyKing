@@ -3245,4 +3245,29 @@ void main() {
       expect(response.content, "I didn't receive a response. Please try again.");
     });
   });
+
+  group('missing model (#4216)', () {
+    test('runStream fails the turn instead of answering', () async {
+      final taskManager = LlmTaskManager();
+      final loop = AgentLoop(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+        ),
+        modelId: '',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      await expectLater(
+        loop
+            .runStream(userMessage: 'hi', studentId: 's1', systemPrompt: 'p')
+            .toList(),
+        throwsA(isA<LlmSetupException>()),
+      );
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
+    });
+  });
 }
