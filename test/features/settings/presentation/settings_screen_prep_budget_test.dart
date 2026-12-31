@@ -309,7 +309,14 @@ void main() {
       await tester.drag(slider.first, const Offset(200, 0));
       await tester.pumpAndSettle();
 
-      expect(fakePrepRepo.saveCallCount, greaterThanOrEqualTo(1));
+      // One save for the whole drag, not one per step (#2762).
+      expect(fakePrepRepo.saveCallCount, 1);
+
+      // A step of a screen reader is a finished change of its own.
+      final node = sliderSemantics(tester, slider.first);
+      node.owner!.performAction(node.id, SemanticsAction.decrease);
+      await tester.pumpAndSettle();
+      expect(fakePrepRepo.saveCallCount, 2);
     });
 
     testWidgets('shows token counts for each category', (tester) async {

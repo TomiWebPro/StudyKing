@@ -692,8 +692,9 @@ class PlanAdherenceOrchestrator {
         }
       }
 
-      if (plannedMinutes == 0 && plannedQuestions == 0)
+      if (plannedMinutes == 0 && plannedQuestions == 0) {
         return Result.success(null);
+      }
 
       // Only dimensions with a positive target carry weight: an unplanned
       // dimension must not contribute a full 1.0 and mask low adherence

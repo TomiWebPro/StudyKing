@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'logger_convention_guard_test.dart' show codeOnly;
+
 /// Vacuous-test gate: a test that cannot fail for the behaviour in its name
 /// silently rots into false coverage. This gate counts the mechanically
 /// detectable vacuous patterns per file and compares them against a
@@ -93,6 +95,19 @@ void main() {
       }
     });
 
+    test('a brace line inside a string does not end a block (#4142)', () {
+      const source = "  test('a', () {\n"
+          "    const json = '''\n"
+          '  }\n'
+          "''';\n"
+          '    expect(json, isNotEmpty);\n'
+          '  });\n'
+          "  test('b', () {\n"
+          "    print('expect(1, 1)');\n"
+          '  });\n';
+      expect(countAssertionFreeBlocks(source), 1);
+    });
+
     test('no test discards a caught exception', () {
       final offenders = <String>[];
       for (final file in _testFiles(testDir)) {
@@ -155,22 +170,7 @@ VacuousCounts countVacuousPatterns(Directory testDir) {
   for (final file in _testFiles(testDir)) {
     final relative = _relative(file.path);
     final content = file.readAsStringSync();
-    final lines = content.split('\n');
-
-    var vacuousBlocks = 0;
-    var index = 0;
-    while (index < lines.length) {
-      final start = _testStart.firstMatch(lines[index]);
-      if (start == null) {
-        index++;
-        continue;
-      }
-      final indent = start.group(1)!.length;
-      final end = _blockEnd(lines, index, indent);
-      final body = lines.sublist(index, end + 1).join('\n');
-      if (!_assertion.hasMatch(body)) vacuousBlocks++;
-      index = end + 1;
-    }
+    final vacuousBlocks = countAssertionFreeBlocks(content);
     if (vacuousBlocks > 0) assertionFree[relative] = vacuousBlocks;
 
     final guardedCount = _guardedAssert.allMatches(content).length;
@@ -181,6 +181,28 @@ VacuousCounts countVacuousPatterns(Directory testDir) {
     VacuousCounts.assertionFreeBlocks: assertionFree,
     VacuousCounts.guardedAsserts: guarded,
   });
+}
+
+/// Test blocks in [content] that assert nothing. Block boundaries and
+/// assertions are read from comment- and string-blanked code, so a fixture
+/// inside a string neither closes a block nor counts as an assertion (#4142).
+int countAssertionFreeBlocks(String content) {
+  final raw = content.split('\n');
+  final code = codeOnly(content).split('\n');
+  var vacuous = 0;
+  var index = 0;
+  while (index < code.length) {
+    final start = _testStart.firstMatch(code[index]);
+    if (start == null) {
+      index++;
+      continue;
+    }
+    final end = _blockEnd(raw, code, index, start.group(1)!.length);
+    final body = code.sublist(index, end + 1).join('\n');
+    if (!_assertion.hasMatch(body)) vacuous++;
+    index = end + 1;
+  }
+  return vacuous;
 }
 
 List<File> _testFiles(Directory testDir) => testDir
@@ -201,14 +223,17 @@ String _relative(String path) => path
 /// indented deeper than the test/testWidgets line, so the first later
 /// line at the same or shallower indentation that starts with `}` (inline
 /// callback) or `);` (multi-line invocation) is the close.
-int _blockEnd(List<String> lines, int start, int indent) {
-  if (lines[start].trimRight().endsWith(');')) return start;
-  for (var index = start + 1; index < lines.length; index++) {
-    final line = lines[index];
+int _blockEnd(List<String> raw, List<String> code, int start, int indent) {
+  if (code[start].trimRight().endsWith(');')) return start;
+  bool closes(String content) =>
+      content.startsWith('}') || content.startsWith(');');
+  for (var index = start + 1; index < code.length; index++) {
+    final line = raw[index];
     final lineIndent = line.length - line.trimLeft().length;
-    final content = line.trimLeft();
+    // Both views must agree, so a brace inside a string never closes.
     if (lineIndent <= indent &&
-        (content.startsWith('}') || content.startsWith(');'))) {
+        closes(line.trimLeft()) &&
+        closes(code[index].trimLeft())) {
       return index;
     }
   }

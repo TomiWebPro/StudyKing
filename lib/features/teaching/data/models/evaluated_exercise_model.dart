@@ -1,3 +1,5 @@
+import 'package:studyking/core/services/mastery_thresholds.dart';
+
 import 'evaluation_result.dart';
 
 /// A single exercise answer captured during a lesson.
@@ -114,10 +116,10 @@ class EvaluatedExercise {
 
   /// Whether this answer counts as correct for mastery/SM-2 purposes.
   ///
-  /// Mirrors the in-lesson mastery threshold (`ConversationManager` counts an
-  /// answer correct at 0.7), so per-exercise attempts agree with the session's
-  /// `questionsCorrect` total. Partial-credit answers below 0.7 are recorded as
+  /// Uses the threshold `ConversationManager` counts with, so per-exercise
+  /// attempts agree with the session's `questionsCorrect` total (#4104).
+  /// Partial-credit answers below it are recorded as
   /// incorrect attempts and therefore scheduled for review — the student did
   /// not master the concept. Only meaningful when [evaluable] is true.
-  bool get isCorrect => result.score >= 0.7;
+  bool get isCorrect => result.score >= MasteryThresholds.defaultThreshold;
 }

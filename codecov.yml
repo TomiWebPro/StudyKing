@@ -15,3 +15,7 @@ coverage:
         target: auto
         threshold: 0%
         informational: false
+# Generated code is not edited by hand and would dilute the figures (#2687).
+ignore:
+  - "lib/l10n/generated/**"
+  - "**/*.g.dart"
