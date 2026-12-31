@@ -133,6 +133,20 @@ void main() {
     });
   });
 
+  group('AgentTool.subjectIdArg', () {
+    test('normalizes every spelling of one subject (#2041)', () {
+      expect(AgentTool.subjectIdArg({'subjectId': ' Math '}), 'math');
+      expect(AgentTool.subjectIdArg({'subjectId': 'math'}), 'math');
+      expect(AgentTool.subjectIdArg({'subjectId': 42}), '42');
+    });
+
+    test('is empty when the id is absent or no scalar', () {
+      expect(AgentTool.subjectIdArg({}), '');
+      expect(AgentTool.subjectIdArg({'subjectId': '  '}), '');
+      expect(AgentTool.subjectIdArg({'subjectId': ['math']}), '');
+    });
+  });
+
   group('AgentTool.boolArg', () {
     test('returns a bool unchanged', () {
       expect(AgentTool.boolArg({'enabled': true}, 'enabled'), isTrue);

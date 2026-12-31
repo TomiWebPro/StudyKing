@@ -170,6 +170,15 @@ abstract class AgentTool {
     return null;
   }
 
+  /// The subject id argument, normalized; empty when absent.
+  ///
+  /// The one reader of `subjectId` for tools that look a subject up or write
+  /// one (#2041): a padded or upper-case spelling from the model must neither
+  /// slip past the per-subject preparation switch nor be stored under an id
+  /// that no exact lookup finds again.
+  static String subjectIdArg(Map<String, dynamic> args) =>
+      (stringArg(args, 'subjectId') ?? '').normalized;
+
   /// Tolerantly parse a boolean tool argument.
   ///
   /// LLMs routinely emit `"false"` (string) or `0`/`1` (number) for boolean

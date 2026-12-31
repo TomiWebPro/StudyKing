@@ -85,7 +85,7 @@ class ReviewMistakesTool extends AgentTool {
     if (error != null) return error;
 
     final subjectId =
-        (args['subjectId']?.toString() ?? '').normalized.ifEmpty(
+        AgentTool.subjectIdArg(args).ifEmpty(
               () => _focusService?.hasFocus == true
                   ? (_focusService?.subjectId ?? '').normalized
                   : '',

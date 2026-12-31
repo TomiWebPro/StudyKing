@@ -64,11 +64,8 @@ class GetLessonHistoryTool extends AgentTool {
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     // Normalize once: empty/whitespace-only ids from the LLM mean
     // "no filter", not a filter for a nonexistent subject/topic.
-    final normalizedSubjectId = (args['subjectId'] as String?)?.normalized;
-    final subjectId =
-        (normalizedSubjectId == null || normalizedSubjectId.isEmpty)
-            ? null
-            : normalizedSubjectId;
+    final subjectIdArg = AgentTool.subjectIdArg(args);
+    final subjectId = subjectIdArg.isEmpty ? null : subjectIdArg;
     final normalizedTopicId = (args['topicId'] as String?)?.normalized;
     final topicId = (normalizedTopicId == null || normalizedTopicId.isEmpty)
         ? null
