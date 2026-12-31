@@ -65,6 +65,8 @@ final Directory goldensDir =
 /// Reviewer notes:
 /// - teaching_tutor_prompt v3: the chart syntax gained an axis line (#4302).
 ///   Since v2 the tutor receives the supported math, chart and table syntax.
+/// - mentor_agent_system_prompt and mentor_chat_prompt: the untrusted-content
+///   notice comes before the student context, which holds stored text.
 final Map<String, Future<String> Function()> promptGoldens = {
   'teaching_tutor_prompt_v3': () async => renderTeachingTutorPrompt(),
   'teaching_lesson_plan_prompt_v1': () async => renderLessonPlanPrompt(),
