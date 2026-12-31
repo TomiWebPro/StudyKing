@@ -3122,10 +3122,6 @@
   "@mentorGreeting": {
     "description": "Welcome title for mentor screen"
   },
-  "mentorSubtitle": "Your personal AI academic assistant",
-  "@mentorSubtitle": {
-    "description": "Subtitle for mentor screen"
-  },
   "tutorEmptyTitle": "What would you like to learn?",
   "@tutorEmptyTitle": {
     "description": "Heading for an empty tutor conversation"
@@ -8934,6 +8930,10 @@
     "notTested": "Not tested",
     "@notTested": {
       "description": "Label when connection has not been tested yet"
+    },
+    "mentorMessageFailed": "Your message could not be sent.",
+    "@mentorMessageFailed": {
+      "description": "Mentor banner after a message could not be sent; a Retry button stands beside it"
     },
     "messageFailedRetry": "Message failed. Tap to retry.",
     "@messageFailedRetry": {

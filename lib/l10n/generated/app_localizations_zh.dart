@@ -2393,9 +2393,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mentorGreeting => 'AI 导师';
 
   @override
-  String get mentorSubtitle => '你的专属 AI 学业助手';
-
-  @override
   String get tutorEmptyTitle => '你想学什么？';
 
   @override
@@ -6676,6 +6673,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get notTested => '未测试';
+
+  @override
+  String get mentorMessageFailed => '消息发送失败。';
 
   @override
   String get messageFailedRetry => '消息发送失败，点按重试。';

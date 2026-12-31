@@ -386,4 +386,17 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  testWidgets('inline math is enlarged once, by its paragraph (#4265)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: Scaffold(body: RichContentRenderer(content: r'Take $x$ here')),
+      ),
+    ));
+
+    expect(tester.widget<Math>(find.byType(Math)).textScaleFactor, 1);
+  });
 }

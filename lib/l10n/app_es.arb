@@ -3081,10 +3081,6 @@
   "@mentorGreeting": {
     "description": "Welcome title for mentor screen"
   },
-  "mentorSubtitle": "Su asistente académico personal IA",
-  "@mentorSubtitle": {
-    "description": "Subtitle for mentor screen"
-  },
   "tutorEmptyTitle": "¿Qué le gustaría aprender?",
   "@tutorEmptyTitle": {
     "description": "Heading for an empty tutor conversation"
@@ -8774,6 +8770,7 @@
     "@notTested": {
       "description": "Label when connection has not been tested yet"
     },
+    "mentorMessageFailed": "No se pudo enviar su mensaje.",
     "messageFailedRetry": "Mensaje fallido. Toque para reintentar.",
     "@messageFailedRetry": {
       "description": "Label on retry banner for failed chat messages"

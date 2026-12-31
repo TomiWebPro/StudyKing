@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/core/routes/app_router.dart' show PracticeSessionArgs;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import '../shared_test_helpers.dart' show FakeReadinessScorer;
@@ -53,7 +54,14 @@ const _kAddSubjectsAndQuestions = 'Add subjects and questions to start practicin
 const _kAddSubject = 'Add Subject';
 const _kPracticeModes = 'Practice Modes';
 const _kQuickPractice = 'Quick Practice';
-const _kPractice = 'Practice';
+Finder _quickPracticeCard() =>
+    find.widgetWithText(PracticeModeCard, 'Quick Practice');
+
+Future<void> _tapQuickPractice(WidgetTester tester) async {
+  await tester.ensureVisible(_quickPracticeCard());
+  await tester.pump();
+  await tester.tap(_quickPracticeCard());
+}
 const _kExamMode = 'Exam Mode';
 const _kSourcePractice = 'Source Practice';
 const _kExamHistory = 'Exam History';
@@ -775,7 +783,7 @@ void main() {
       expect(find.text('Mathematics'), findsAtLeast(1));
     });
 
-    testWidgets('shows practice button in FAB', (tester) async {
+    testWidgets('shows quick practice and no floating button', (tester) async {
       final box = _FakeSubjectBox();
       box.addSubject(_subject(id: '1', name: 'Physics'));
       final repo = _FakeSubjectRepository(box);
@@ -784,8 +792,8 @@ void main() {
       await tester.pumpWidget(_buildTestApp(subjectRepo: repo, questionRepo: qRepo));
       await tester.pumpAndSettle();
 
-      expect(find.byType(FloatingActionButton), findsOneWidget);
-      expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(_quickPracticeCard(), findsOneWidget);
     });
 
     testWidgets('FAB shows no subjects when empty', (tester) async {
@@ -1106,7 +1114,7 @@ void main() {
         expect(find.byType(RefreshIndicator), findsOneWidget);
       });
 
-      testWidgets('FAB is enabled and shows practice when subjects exist', (tester) async {
+      testWidgets('quick practice is the one way in when subjects exist', (tester) async {
         final box = _FakeSubjectBox();
         box.addSubject(_subject(id: '1', name: 'Biology'));
         final repo = _FakeSubjectRepository(box);
@@ -1114,9 +1122,11 @@ void main() {
         await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
         await tester.pumpAndSettle();
 
-        final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton));
-        expect(fab.onPressed, isNotNull);
-        expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
+        expect(find.byType(FloatingActionButton), findsNothing);
+        expect(
+          tester.widget<PracticeModeCard>(_quickPracticeCard()).onTap,
+          isNotNull,
+        );
       });
 
       testWidgets('FAB is disabled and shows no subjects when empty', (tester) async {
@@ -1145,7 +1155,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await _tapQuickPractice(tester);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 600));
 
@@ -1350,9 +1360,9 @@ void main() {
 
         // Start a practice session via the FAB subject selector and pop
         // the session route, which runs _onSessionResult.
-        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await _tapQuickPractice(tester);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Math').last);
+        await tester.tap(find.text('Auto Select'));
         await tester.pumpAndSettle();
         expect(find.text('Practice Session'), findsOneWidget);
 
@@ -1464,7 +1474,8 @@ void main() {
         expect(
           sharedValueHeightProblems(
             tester,
-            ['Accuracy', 'This Week', 'Current Streak'],
+            ['Questions Today', 'Due for Review', 'Subjects', 'Accuracy',
+              'This Week', 'Current Streak'],
             perRow: 2,
           ),
           isEmpty,
@@ -1481,7 +1492,8 @@ void main() {
         expect(
           sharedValueHeightProblems(
             tester,
-            ['Precisión', 'Esta semana', 'Racha actual'],
+            ['Preguntas hoy', 'Pendientes de repaso', 'Materias', 'Precisión',
+              'Esta semana', 'Racha actual'],
             perRow: 2,
           ),
           isEmpty,
@@ -1558,7 +1570,7 @@ void main() {
         await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
+        await _tapQuickPractice(tester);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
@@ -1834,7 +1846,7 @@ void main() {
           expect(find.text('No Practice Sessions Yet'), findsOneWidget);
         });
 
-        testWidgets('shows practice FAB with subjects', (tester) async {
+        testWidgets('shows quick practice with subjects', (tester) async {
           final box = _FakeSubjectBox();
           box.addSubject(_subject(id: '1', name: 'Math'));
           final repo = _FakeSubjectRepository(box);
@@ -1842,8 +1854,8 @@ void main() {
           await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
           await tester.pumpAndSettle();
 
-          expect(find.byType(FloatingActionButton), findsOneWidget);
-          expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
+          expect(find.byType(FloatingActionButton), findsNothing);
+          expect(_quickPracticeCard(), findsOneWidget);
         });
 
         testWidgets('FAB tap shows subject selector with multiple subjects', (tester) async {
@@ -1855,7 +1867,7 @@ void main() {
           await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
+          await _tapQuickPractice(tester);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
 
@@ -1908,7 +1920,7 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.widgetWithText(FloatingActionButton, _kPractice));
+          await _tapQuickPractice(tester);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
 
@@ -2108,7 +2120,7 @@ void main() {
       });
 
       group('UI states', () {
-        testWidgets('shows practice FAB button', (tester) async {
+        testWidgets('shows the quick practice card', (tester) async {
           final box = _FakeSubjectBox();
           box.addSubject(_subject(id: '1', name: 'Biology'));
           final repo = _FakeSubjectRepository(box);
@@ -2116,8 +2128,8 @@ void main() {
           await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
           await tester.pumpAndSettle();
 
-          expect(find.byType(FloatingActionButton), findsOneWidget);
-          expect(find.widgetWithText(FloatingActionButton, _kPractice), findsOneWidget);
+          expect(find.byType(FloatingActionButton), findsNothing);
+          expect(_quickPracticeCard(), findsOneWidget);
         });
       });
 
@@ -2768,9 +2780,8 @@ void main() {
     });
   });
 
-  // #228: phones keep the 2-up KPI layout; from sm up every three-tile KPI
-  // group is a single row of equal cards instead of stranding its third
-  // tile full-width.
+  // #228, #4304: the six figures are one grid, 2-up on phones and 3-up from
+  // sm up, so no tile is stranded full-width.
   group('KPI columns (#228)', () {
     List<Rect> kpiRects(WidgetTester tester) {
       final cards = find.byType(MetricCard);
@@ -2788,14 +2799,14 @@ void main() {
       return byTop;
     }
 
-    testWidgets('2-up on phones, one equal row per KPI group from 600px',
+    testWidgets('2-up on phones, 3-up from 600px, no stranded tile',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final box = _FakeSubjectBox()
         ..addSubject(_subject(id: '1', name: 'Math'));
       for (final (width, expectedRows) in [
-        (375.0, [2, 1, 2, 1]),
+        (375.0, [2, 2, 2]),
         (600.0, [3, 3]),
         (768.0, [3, 3]),
         (1200.0, [3, 3]),
@@ -2850,7 +2861,7 @@ void main() {
           final grouped = rowsByTop(kpiRects(tester));
           expect(
             grouped.values.map((row) => row.length).toList(),
-            [2, 1, 2, 1],
+            [2, 2, 2],
             reason: 'KPI rows stay 2-up at 375px '
                 '${locale.languageCode} ${scale}x',
           );

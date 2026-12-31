@@ -6,7 +6,7 @@ import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
-import 'package:studyking/core/widgets/shimmer_widget.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -153,12 +153,7 @@ class SummaryRow extends StatelessWidget {
                         Stack(
                           children: [
                             Opacity(opacity: 0, child: metric),
-                            const Positioned.fill(
-                              child: ShimmerWidget(
-                                width: double.infinity,
-                                height: double.infinity,
-                              ),
-                            ),
+                            const Positioned.fill(child: SkeletonCard()),
                           ],
                         ),
                     ]

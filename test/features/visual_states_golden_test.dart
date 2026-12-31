@@ -213,7 +213,7 @@ Widget _surface(
                 child: LessonsNeedingReviewCard(studentId: 'student'),
               ),
             ),
-            _Screen.mentor => MentorWelcome(
+            _Screen.mentor => MentorCapabilities(
               onSchedule: () {},
               onProgress: () {},
               onTopics: () {},
@@ -353,7 +353,7 @@ void main() {
           }
 
           await show(_Screen.dashboard, _State.loading);
-          expect(find.byType(ShimmerWidget), findsNWidgets(18));
+          expect(find.byType(ShimmerWidget), findsNWidgets(28));
           // #260: the loading state announces once, not once per skeleton.
           final loadingAnnouncements = tester
               .widgetList<Semantics>(find.byType(Semantics))
@@ -365,7 +365,6 @@ void main() {
               .length;
           expect(loadingAnnouncements, 1);
           await show(_Screen.mentor, _State.empty);
-          expect(find.text(l10n.mentorSubtitle), findsOneWidget);
           expect(find.byType(ActionChip), findsNWidgets(3));
           await expectLater(tester, meetsGuideline(textContrastGuideline));
           await show(_Screen.tutor, _State.empty);
@@ -373,7 +372,7 @@ void main() {
           expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
           expect(find.text(l10n.tutorEmptyTitle), findsOneWidget);
           expect(find.text(l10n.tutorEmptyHint), findsOneWidget);
-          expect(find.text(l10n.tutorEmptyAction), findsOneWidget);
+          expect(find.text(l10n.tutorEmptyAction), findsNothing);
           await show(_Screen.planner, _State.empty);
           expect(find.text(l10n.noStudyPlanYet), findsOneWidget);
           await show(_Screen.lessons, _State.empty);
@@ -383,40 +382,6 @@ void main() {
     },
   );
 
-  testWidgets('empty tutor action stays centered and opens the composer', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    for (final locale in visualLocales) {
-      final l10n = lookupAppLocalizations(locale);
-      for (final size in [phone, desktop]) {
-        tester.view.physicalSize = size;
-        for (final scale in [1.0, 2.0]) {
-          await tester.pumpWidget(
-            _surface(
-              _Screen.tutor,
-              _State.empty,
-              locale,
-              ThemeMode.light,
-              scale,
-            ),
-          );
-          await tester.pumpAndSettle();
-          final action = find.text(l10n.tutorEmptyAction);
-          expect(tester.getCenter(action).dx, closeTo(size.width / 2, 1));
-          final composer = tester.widget<TextField>(find.byType(TextField));
-          expect(composer.focusNode!.hasFocus, isFalse);
-          await tester.ensureVisible(action);
-          await tester.tap(action);
-          await tester.pumpAndSettle();
-          expect(composer.focusNode!.hasFocus, isTrue);
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pumpAndSettle();
-        }
-      }
-    }
-  });
 
   testWidgets('mentor actions keep full labels and padded tap targets', (
     tester,

@@ -185,7 +185,15 @@ class RichContentRenderer extends StatelessWidget {
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: _formula(context, match[1] ?? match[2]!, displayMode, style),
+            child: _formula(
+              context,
+              match[1] ?? match[2]!,
+              displayMode,
+              style,
+              // The paragraph already enlarges what stands in its line, so
+              // the formula must not do so a second time (#4265).
+              scaled: false,
+            ),
           ),
         );
       }
@@ -208,13 +216,15 @@ class RichContentRenderer extends StatelessWidget {
     BuildContext context,
     String latex,
     bool display,
-    TextStyle style,
-  ) {
+    TextStyle style, {
+    bool scaled = true,
+  }) {
     final size = style.fontSize ?? 16;
     final math = _buildMathWidget(
       context,
       _MathSegment(latex.trim(), displayMode: display),
       style.copyWith(fontSize: display ? size.clamp(20, 32).toDouble() : size),
+      scaled ? MediaQuery.textScalerOf(context).scale(16) / 16 : 1,
     );
     final scrolling = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -241,13 +251,14 @@ class RichContentRenderer extends StatelessWidget {
     BuildContext context,
     _MathSegment segment,
     TextStyle style,
+    double textScale,
   ) {
     try {
       return Math.tex(
         segment.latex,
         mathStyle: segment.displayMode ? MathStyle.display : MathStyle.text,
         textStyle: style,
-        textScaleFactor: MediaQuery.textScalerOf(context).scale(16) / 16,
+        textScaleFactor: textScale,
         onErrorFallback: (FlutterMathException e) {
           _effectiveLogger.w(
             'Failed to render LaTeX segment: ${segment.latex}',

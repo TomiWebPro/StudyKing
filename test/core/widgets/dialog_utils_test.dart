@@ -282,4 +282,36 @@ void main() {
       expect(deleteRect.right, greaterThan(dialogRect.center.dx));
     });
   });
+
+  testWidgets('large text on a phone narrows the dialog margins (#4303)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showConfirmationDialog(
+            context,
+            title: 'Delete?',
+            message: 'Gone for good.',
+            destructive: true,
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(
+      dialog.insetPadding,
+      const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

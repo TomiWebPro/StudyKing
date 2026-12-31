@@ -690,7 +690,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pumpAndSettle();
 
-      expect(find.text('Message failed. Tap to retry.'), findsOneWidget);
+      expect(find.text('Your message could not be sent.'), findsOneWidget);
       // MentorService wraps the student text in its system prompt, so match
       // on the trailing student turn rather than exact equality.
       expect(llmService.messages, hasLength(1));
@@ -704,7 +704,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The stale banner is gone and the old failed text was not resent.
-      expect(find.text('Message failed. Tap to retry.'), findsNothing);
+      expect(find.text('Your message could not be sent.'), findsNothing);
       expect(llmService.messages, hasLength(2));
       expect(llmService.messages.last, endsWith('second question'));
 
@@ -715,7 +715,7 @@ void main() {
       final controller =
           tester.widget<TextField>(find.byType(TextField)).controller;
       expect(controller?.text, 'draft after success');
-      expect(find.text('Message failed. Tap to retry.'), findsNothing);
+      expect(find.text('Your message could not be sent.'), findsNothing);
     });
   });
 }

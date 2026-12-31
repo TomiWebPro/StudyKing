@@ -4139,12 +4139,6 @@ abstract class AppLocalizations {
   /// **'AI Mentor'**
   String get mentorGreeting;
 
-  /// Subtitle for mentor screen
-  ///
-  /// In en, this message translates to:
-  /// **'Your personal AI academic assistant'**
-  String get mentorSubtitle;
-
   /// Heading for an empty tutor conversation
   ///
   /// In en, this message translates to:
@@ -11250,6 +11244,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not tested'**
   String get notTested;
+
+  /// Mentor banner after a message could not be sent; a Retry button stands beside it
+  ///
+  /// In en, this message translates to:
+  /// **'Your message could not be sent.'**
+  String get mentorMessageFailed;
 
   /// Label on retry banner for failed chat messages
   ///

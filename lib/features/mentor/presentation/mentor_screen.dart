@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
-import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -59,6 +59,9 @@ class MentorScreen extends ConsumerStatefulWidget {
 }
 
 class _MentorScreenState extends ConsumerState<MentorScreen> {
+  /// Marks the reply that only says no API key is set.
+  static const _noApiKeyId = 'mentor_no_api_key';
+
   static final _logger = const Logger('MentorScreen');
   late MentorService _mentorService;
   late final TextEditingController _textController;
@@ -72,6 +75,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _voiceOutputEnabled = false;
   bool _isInitialized = false;
   bool _initError = false;
+  bool _lessonsOpen = false;
   bool _nudgesUnavailable = false;
   bool _isRetrying = false;
   // True once _mentorService was assigned. The service provider can rebuild
@@ -423,8 +427,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       timestamp: DateTime.now(),
     );
 
+    // The id says why there is no answer, in any language (#4204).
     final mentorMsg = ConversationMessage(
-      id: IdGenerator.generate('mentor'),
+      id: IdGenerator.generate(
+        _mentorService.hasApiKey ? 'mentor' : _noApiKeyId,
+      ),
       sessionId: 'mentor',
       role: MessageRole.mentor,
       type: MessageType.text,
@@ -500,17 +507,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to send mentor message', e);
       if (!mounted) return;
-      final l10n = _localizations(context);
       _pendingRetryText = text;
       _failedTurnIds = {userMsg.id, mentorMsg.id};
+      // The band above tells of the failure and offers the retry, so the
+      // transcript keeps the question and no second error (#4296).
       setState(() {
-        _messages[replyIndex] = ChatMessageData(
-          message: _messages[replyIndex].message.copyWith(
-            content: l10n.errorWithResponse,
-            isStreaming: false,
-          ),
-          isComplete: true,
-        );
+        _messages.removeWhere((item) => item.message.id == mentorMsg.id);
         _isSending = false;
       });
     } finally {
@@ -1130,19 +1132,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     _buildRescheduleSection(l10n),
                   _buildReportedFeedbackSection(),
                   _talk(
-                    _messages.isEmpty
-                        ? MentorWelcome(
-                            onSchedule: () {
-                              _textController.text = l10n.mentorHelpScheduleHint;
-                              _sendMessage();
-                            },
-                            onProgress: _showProgressReport,
-                            onTopics: _suggestTopicsInput,
-                          )
-                        : _buildMessageList(
-                            ref.watch(settingsProvider).reduceMotion ||
-                                MediaQuery.disableAnimationsOf(context),
-                          ),
+                    _buildMessageList(
+                      ref.watch(settingsProvider).reduceMotion ||
+                          MediaQuery.disableAnimationsOf(context),
+                    ),
                   ),
                   if (_throttleWasActive)
                     Semantics(
@@ -1469,7 +1462,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       color: cs.onErrorContainer,
     );
     final messageText = Text(
-      l10n.messageFailedRetry,
+      l10n.mentorMessageFailed,
       // Bounded so an extreme text scale can never squeeze the band past the
       // viewport; the full sentence stays in the band's semantics label.
       maxLines: 4,
@@ -1484,26 +1477,35 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       icon: const Icon(Icons.refresh, size: AppIconSize.inline),
       label: Text(l10n.retry),
     );
-    // The localized message already includes the retry instruction. Expose
-    // the whole banner as one action so the button label isn't repeated.
+    // At large text the words take the line and the button stands under them,
+    // or the sentence would be broken inside its words (#4274).
+    final stacked = MediaQuery.textScalerOf(context).scale(16) > 20;
+    final words = Row(
+      children: [
+        icon,
+        const SizedBox(width: 8),
+        Expanded(child: messageText),
+        if (!stacked) action,
+      ],
+    );
+    // The whole banner is one action, so the button label isn't repeated.
     return Semantics(
       container: true,
       liveRegion: true,
       button: true,
       excludeSemantics: true,
-      label: l10n.messageFailedRetry,
+      label: '${l10n.mentorMessageFailed} ${l10n.retry}',
       onTap: _retryLastMessage,
       child: _buildInlineStatusBand(
         bandKey: const ValueKey('mentorRetryBand'),
         color: cs.errorContainer,
-        child: Row(
-          children: [
-            icon,
-            const SizedBox(width: 8),
-            Expanded(child: messageText),
-            action,
-          ],
-        ),
+        child: stacked
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [words, action],
+              )
+            : words,
       ),
     );
   }
@@ -1556,33 +1558,54 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Widget _buildRescheduleSection(AppLocalizations l10n) {
     if (_upcomingLessons.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: ResponsiveUtils.screenPadding(context),
-      child: Card(
-        child: Padding(
-          padding: ResponsiveUtils.cardPadding(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.event_repeat,
-                    size: AppIconSize.inline,
-                    color: Theme.of(context).colorScheme.primary,
+    // Where enlarged or cramped, the lessons fold to their heading so the
+    // conversation keeps its room (#4285).
+    final tight =
+        !hasRoomBehind(context) &&
+        (MediaQuery.textScalerOf(context).scale(16) > 20 ||
+            MediaQuery.sizeOf(context).height < 560);
+    final open = !tight || _lessonsOpen;
+    final heading = Row(
+      children: [
+        Icon(
+          Icons.event_repeat,
+          size: AppIconSize.inline,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            l10n.upcomingLessons,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: AppWeight.title,
+            ),
+          ),
+        ),
+        if (tight) Icon(open ? Icons.expand_less : Icons.expand_more),
+      ],
+    );
+    final card = Card(
+      child: Padding(
+        padding: ResponsiveUtils.cardPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (tight)
+              Semantics(
+                button: true,
+                expanded: open,
+                child: InkWell(
+                  onTap: () => setState(() => _lessonsOpen = !_lessonsOpen),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: heading,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.upcomingLessons,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: AppWeight.title,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              )
+            else
+              heading,
+            if (open) ...[
               const SizedBox(height: 8),
               ..._upcomingLessons.take(3).map((lesson) {
                 final title =
@@ -1626,9 +1649,21 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 );
               }),
             ],
-          ),
+          ],
         ),
       ),
+    );
+    return Padding(
+      padding: ResponsiveUtils.screenPadding(context),
+      // Opened where room is short, the list scrolls within a third of it.
+      child: !tight || !open
+          ? card
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.35,
+              ),
+              child: SingleChildScrollView(child: card),
+            ),
     );
   }
 
@@ -1643,12 +1678,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
-  void _dismissMessage(int index) {
-    if (_isSending || index < 0 || index >= _messages.length) return;
-    setState(() {
-      _messages.removeAt(index);
-    });
-  }
 
   /// Writes what the mentor offered into the field. The student sends it, as it
   /// is or with more to it.
@@ -1687,7 +1716,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Widget _buildMessageList(bool reduceMotion) {
     final l10n = _localizations(context);
-    final errorText = l10n.errorWithResponse;
     return Align(
       alignment: Alignment.topCenter,
       heightFactor: _isFresh && N77Extent.of(context) ? 1 : null,
@@ -1704,13 +1732,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         itemBuilder: (context, offset) {
           final index = _messages.length - offset - 1;
           final chatMsg = _messages[index];
-          final isFailed =
-              chatMsg.isComplete &&
-              chatMsg.message.role == MessageRole.mentor &&
-              chatMsg.message.content == errorText;
-          return Stack(
-            children: [
-              _AnimatedMessageItem(
+          return _AnimatedMessageItem(
                 key: ValueKey(chatMsg.message.id),
                 reduceMotion: reduceMotion,
                 child: Column(
@@ -1736,7 +1758,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (chatMsg.isComplete &&
                         chatMsg.message.role == MessageRole.mentor &&
-                        chatMsg.message.content == l10n.mentorApiKeyMissing)
+                        chatMsg.message.id.startsWith(_noApiKeyId))
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: TextButton.icon(
@@ -1748,32 +1770,21 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           label: Text(l10n.goToSettings),
                         ),
                       ),
+                    // A new talk offers where to begin (#238).
+                    if (_isFresh && !hasRoomBehind(context))
+                      Padding(
+                        padding: ResponsiveUtils.screenPadding(context),
+                        child: MentorCapabilities(
+                          onSchedule: () {
+                            _textController.text = l10n.mentorHelpScheduleHint;
+                            _sendMessage();
+                          },
+                          onProgress: _showProgressReport,
+                          onTopics: _suggestTopicsInput,
+                        ),
+                      ),
                   ],
                 ),
-              ),
-              if (isFailed)
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: Semantics(
-                    label: l10n.dismiss,
-                    child: IconButton(
-                      icon: Icon(
-                        Icons.close,
-                        size: AppIconSize.inline,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      tooltip: l10n.dismiss,
-                      onPressed: () => _dismissMessage(index),
-                      visualDensity: VisualDensity.standard,
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
           );
         },
       ),
@@ -2211,8 +2222,9 @@ class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
   }
 }
 
-class MentorWelcome extends StatelessWidget {
-  const MentorWelcome({
+/// The three things a new talk can start with.
+class MentorCapabilities extends StatelessWidget {
+  const MentorCapabilities({
     super.key,
     required this.onSchedule,
     required this.onProgress,
@@ -2226,37 +2238,32 @@ class MentorWelcome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = _localizations(context);
-    return EmptyStateWidget(
-      icon: Icons.auto_awesome,
-      title: l10n.mentorSubtitle,
-      footer: LayoutBuilder(
-        builder: (context, constraints) {
-          const gap = 8.0;
-          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          final available = constraints.maxWidth;
-          final columns = ((available + gap) / (144 * scale + gap))
-              .floor()
-              .clamp(1, 3);
-          final width = ((available - gap * (columns - 1)) / columns)
-              .clamp(0.0, 160 * scale);
-          return Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            alignment: WrapAlignment.center,
-            children: [
-              for (final (icon, label, action) in [
-                (Icons.schedule, l10n.mentorCapabilityScheduleShort, onSchedule),
-                (Icons.trending_up, l10n.mentorCapabilityProgressShort, onProgress),
-                (Icons.lightbulb_outline, l10n.mentorCapabilityTopicsShort, onTopics),
-              ])
-                SizedBox(
-                  width: width,
-                  child: _buildFeatureChip(context, icon, label, action),
-                ),
-            ],
-          );
-        },
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final available = constraints.maxWidth;
+        final columns = ((available + gap) / (144 * scale + gap))
+            .floor()
+            .clamp(1, 3);
+        final width = ((available - gap * (columns - 1)) / columns)
+            .clamp(0.0, 160 * scale);
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final (icon, label, action) in [
+              (Icons.schedule, l10n.mentorCapabilityScheduleShort, onSchedule),
+              (Icons.trending_up, l10n.mentorCapabilityProgressShort, onProgress),
+              (Icons.lightbulb_outline, l10n.mentorCapabilityTopicsShort, onTopics),
+            ])
+              SizedBox(
+                width: width,
+                child: _buildFeatureChip(context, icon, label, action),
+              ),
+          ],
+        );
+      },
     );
   }
 

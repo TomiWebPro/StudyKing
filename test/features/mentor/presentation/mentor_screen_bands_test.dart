@@ -86,7 +86,7 @@ void main() {
         matching: find.byType(TextButton),
       );
       expect(tester.getSize(retryButton).height, greaterThanOrEqualTo(48));
-      expect(tester.getSemantics(band).label, contains('Message failed'));
+      expect(tester.getSemantics(band).label, contains('could not be sent'));
 
       // Settle the post-chat timers before the test ends.
       await tester.pump(const Duration(seconds: 3));
