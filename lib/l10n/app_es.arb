@@ -3328,15 +3328,6 @@
       }
     }
   },
-  "questionsAbbreviation": "{count}P",
-  "@questionsAbbreviation": {
-    "description": "Abbreviated question count (e.g., 5P)",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "minutesCountMetric": "{count} min",
   "@minutesCountMetric": {
     "description": "Metric label for minutes",

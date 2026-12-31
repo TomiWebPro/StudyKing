@@ -656,7 +656,6 @@
   "todaysPlan": "Plan für heute",
   "noStudyPlanToday": "Heute kein Lernplan",
   "questionsCountMetric": "{count, plural, =1{1 Frage} other{{count} Fragen}}",
-  "questionsAbbreviation": "{count} Fr.",
   "minutesCountMetric": "{count} Min.",
   "atRiskTopics": "Gefährdete Themen",
   "noAtRiskTopics": "Keine gefährdeten Themen. Weiter so!",

@@ -656,7 +656,6 @@
   "todaysPlan": "今日计划",
   "noStudyPlanToday": "今天没有学习计划",
   "questionsCountMetric": "{count, plural, other{{count} 道题}}",
-  "questionsAbbreviation": "{count} 题",
   "minutesCountMetric": "{count} 分钟",
   "atRiskTopics": "高风险主题",
   "noAtRiskTopics": "没有高风险主题，继续保持！",

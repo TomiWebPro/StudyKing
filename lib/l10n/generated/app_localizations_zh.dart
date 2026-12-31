@@ -2580,11 +2580,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String questionsAbbreviation(int count) {
-    return '$count 题';
-  }
-
-  @override
   String minutesCountMetric(int count) {
     return '$count 分钟';
   }

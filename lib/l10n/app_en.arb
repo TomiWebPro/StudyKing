@@ -3371,15 +3371,6 @@
       }
     }
   },
-  "questionsAbbreviation": "{count}Q",
-  "@questionsAbbreviation": {
-    "description": "Abbreviated question count (e.g., 5Q)",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "minutesCountMetric": "{count} min",
   "@minutesCountMetric": {
     "description": "Metric label for minutes",

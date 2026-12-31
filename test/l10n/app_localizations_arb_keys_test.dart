@@ -1620,7 +1620,6 @@ void main() {
     test('questionTextRequired', () => expect(l10n.questionTextRequired, 'Question text is required'));
     test('questionTypeNotSupported', () => expect(l10n.questionTypeNotSupported, 'This question type is not yet supported in this view.'));
     test('questions', () => expect(l10n.questions, 'Questions'));
-    test('questionsAbbreviation', () => expect(l10n.questionsAbbreviation(3), isNotEmpty));
     test('questionsAndMinutes', () => expect(l10n.questionsAndMinutes(3, 3), isNotEmpty));
     test('questionsAnswered', () => expect(l10n.questionsAnswered, 'Questions Answered'));
     test('questionsAtAGlance', () => expect(l10n.questionsAtAGlance, 'Questions at a glance'));
@@ -3917,7 +3916,6 @@ void main() {
     test('questionTextRequired', () => expect(l10n.questionTextRequired, 'El texto de la pregunta es obligatorio'));
     test('questionTypeNotSupported', () => expect(l10n.questionTypeNotSupported, 'Este tipo de pregunta aún no es compatible en esta vista.'));
     test('questions', () => expect(l10n.questions, 'Preguntas'));
-    test('questionsAbbreviation', () => expect(l10n.questionsAbbreviation(3), isNotEmpty));
     test('questionsAndMinutes', () => expect(l10n.questionsAndMinutes(3, 3), isNotEmpty));
     test('questionsAnswered', () => expect(l10n.questionsAnswered, 'Preguntas respondidas'));
     test('questionsAtAGlance', () => expect(l10n.questionsAtAGlance, 'Preguntas de un vistazo'));

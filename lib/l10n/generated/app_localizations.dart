@@ -4469,12 +4469,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 question} other{{count} questions}}'**
   String questionsCountMetric(int count);
 
-  /// Abbreviated question count (e.g., 5Q)
-  ///
-  /// In en, this message translates to:
-  /// **'{count}Q'**
-  String questionsAbbreviation(int count);
-
   /// Metric label for minutes
   ///
   /// In en, this message translates to:

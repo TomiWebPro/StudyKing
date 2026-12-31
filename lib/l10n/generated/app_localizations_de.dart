@@ -2680,11 +2680,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String questionsAbbreviation(int count) {
-    return '$count Fr.';
-  }
-
-  @override
   String minutesCountMetric(int count) {
     return '$count Min.';
   }
