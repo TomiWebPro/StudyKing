@@ -60,7 +60,7 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
       String questionId) async {
     try {
       final opened = await ensureOpen();
-      if (opened.isFailure) return Result.failure(opened.error);
+      if (opened.isFailure) return Result.propagate(opened);
       final rows = box.toMap().entries
           .where((e) => e.value.questionId == questionId)
           .toList();

@@ -412,7 +412,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final states = await _masteryStateRepo.deleteByQuestionId(questionId);
     final evaluation = await _evaluationRepo.deleteByQuestionId(questionId);
     return (
-      states: states.isSuccess ? states.data! : <QuestionMasteryState>[],
+      // A failed delete left its rows in place: nothing to restore.
+      states: states.data ?? const <QuestionMasteryState>[],
       evaluation: evaluation.data,
     );
   }
