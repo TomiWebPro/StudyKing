@@ -40,15 +40,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
-/// DST regression test below can only reproduce the
-/// elapsed-time window bug under such a zone; in zones
-/// without that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
-      const Duration(hours: 23);
-}
+import '../../../helpers/dst_zone.dart';
 
 /// Clock that always reports [fixed], for pinning the
 /// generation anchor in DST regression tests.
@@ -744,7 +736,7 @@ void main() {
         // shift, so the transition day itself (2026-03-08,
         // a 23h day) was never scheduled and the plan ran
         // one calendar day long.
-        if (!_zoneObserves2026UsSpringForward()) return;
+        if (skipOutsideDstZone(observesUsSpringForward)) return;
 
         mockRepo.injectedMasteryStates = [];
         final dstService = PersonalLearningPlanService(
@@ -4057,7 +4049,7 @@ void main() {
           // measured as redistributeDays and wrongly
           // received extra minutes — one day of
           // over-redistribution.
-          if (!_zoneObserves2026UsSpringForward()) return;
+          if (skipOutsideDstZone(observesUsSpringForward)) return;
 
           final today = DateTime(2026, 3, 7);
           final plan = PersonalLearningPlan(
@@ -4710,7 +4702,7 @@ void main() {
           // spring-forward, the first extension day landed on
           // 2026-03-09 00:30 EDT, skipping the 2026-03-08
           // transition day.
-          if (!_zoneObserves2026UsSpringForward()) return;
+          if (skipOutsideDstZone(observesUsSpringForward)) return;
 
           final anchor = DateTime(2026, 3, 7, 23, 30);
           final plan = PersonalLearningPlan(
@@ -5124,7 +5116,7 @@ void main() {
           // 2026-03-07 (yesterday) classified as stale and redistribution
           // re-ran. Calendar-day comparison keeps yesterday recent no
           // matter how long the day is.
-          if (!_zoneObserves2026UsSpringForward()) return;
+          if (skipOutsideDstZone(observesUsSpringForward)) return;
 
           final today = DateTime(2026, 3, 8);
           final plan = PersonalLearningPlan(
@@ -5175,7 +5167,7 @@ void main() {
           // must not be handled twice. A marker older than yesterday is
           // finalized and redistribution still runs across the transition
           // (#2855 acceptance).
-          if (!_zoneObserves2026UsSpringForward()) return;
+          if (skipOutsideDstZone(observesUsSpringForward)) return;
 
           final today = DateTime(2026, 3, 9);
           final plan = PersonalLearningPlan(

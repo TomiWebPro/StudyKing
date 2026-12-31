@@ -48,6 +48,22 @@ jobs:
       - name: Run tests with coverage
         run: flutter test --coverage --file-reporter json:test-results.json
 
+      # Issue #2661: the runner is in UTC, where no clock ever changes and the
+      # daylight-saving regressions are skipped. Run them in the zones they
+      # need; REQUIRE_DST_ZONE turns a skip into a failure.
+      - name: Run daylight-saving tests in their time zones
+        if: ${{ !cancelled() }}
+        env:
+          REQUIRE_DST_ZONE: 'true'
+        run: |
+          TZ=America/New_York flutter test \
+            test/features/planner/presentation/widgets/pace_adjustment_card_test.dart \
+            test/features/planner/services/personal_learning_plan_service_test.dart \
+            test/features/planner/services/planner_service_generation_test.dart \
+            test/features/planner/services/planner_service_plan_mgmt_test.dart
+          TZ=Europe/Berlin flutter test \
+            test/features/practice/presentation/screens/practice_screen_streak_test.dart
+
       # Issue #1841: packages/flutter_to_image is a separate package (the app
       # consumes it as a path dependency), so the root `flutter test` above
       # never discovers its test/**. Run its analyzer + suite in its own

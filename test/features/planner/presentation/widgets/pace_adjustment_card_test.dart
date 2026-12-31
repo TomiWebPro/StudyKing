@@ -18,16 +18,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/slider_semantics.dart';
 
 import '../../../../helpers/fakes.dart' show FakePlanAdherenceOrchestrator;
-
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
-/// estimated-finish DST regression below can only reproduce the
-/// elapsed-time date-skipping under such a zone; in zones without
-/// that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
-      const Duration(hours: 23);
-}
+import '../../../../helpers/dst_zone.dart';
 
 class _FakePlannerService extends PlannerService {
   _FakePlannerService({PersonalLearningPlan? plan})
@@ -358,7 +349,7 @@ void main() {
       // day crosses the +1h shift and lands on 2026-03-09 00:30 EDT,
       // skipping the transition day — so a 1-day plan showed a finish
       // date of March 9 instead of the correct March 8.
-      if (!_zoneObserves2026UsSpringForward()) return;
+      if (skipOutsideDstZone(observesUsSpringForward)) return;
 
       final plan = PersonalLearningPlan(
         studentId: 'student-1',

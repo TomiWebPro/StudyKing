@@ -3821,7 +3821,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('tu-clave-api'), findsOneWidget);
+      expect(find.text('su-clave-api'), findsOneWidget);
       expect(find.text('Se envía como token Bearer a su endpoint personalizado.'), findsOneWidget);
     });
 

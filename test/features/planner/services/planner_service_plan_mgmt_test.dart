@@ -23,6 +23,8 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'planner_service_test_helpers.dart';
 
+import '../../../helpers/dst_zone.dart';
+
 /// [PlannerService] whose only real behaviour is a counted [generatePlan]:
 /// lets the accept path be tested for "was the plan-creation executed?".
 class _RecordingPlannerService extends PlannerService {
@@ -60,16 +62,6 @@ class _RecordingPlannerService extends PlannerService {
       recommendations: const [],
     ));
   }
-}
-
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
-/// DST regression test below can only reproduce the
-/// elapsed-time date-skipping under such a zone; in zones
-/// without that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
-      const Duration(hours: 23);
 }
 
 void main() {
@@ -1002,7 +994,7 @@ void main() {
       // the second compressed day landed on 2026-03-09
       // 00:30 EDT, skipping the 2026-03-08 transition
       // day.
-      if (!_zoneObserves2026UsSpringForward()) return;
+      if (skipOutsideDstZone(observesUsSpringForward)) return;
 
       // A clock before the plan's first day keeps the first-day anchor.
       final clockedService = createPlannerService(
