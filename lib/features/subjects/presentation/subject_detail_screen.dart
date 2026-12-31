@@ -21,6 +21,8 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show ShellTab, ShellTabRequest, shellTabRequestProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -748,10 +750,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       );
       return;
     }
-    Navigator.pushNamed(
-      context,
-      AppRoutes.dashboard,
-      arguments: DashboardArgs(studentId: studentId),
+    // The dashboard is the home tab. Pushing it would leave one more copy in
+    // this tab's stack on every visit (#2280).
+    ref.read(shellTabRequestProvider.notifier).state = ShellTabRequest(
+      ShellTab.home,
     );
   }
 

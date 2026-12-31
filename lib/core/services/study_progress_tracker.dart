@@ -433,8 +433,8 @@ class StudyProgressTracker {
 
       // [now] is injectable so tests can pin the trend to fixed
       // dates (including DST-zone dates); production callers omit
-      // it and get the wall clock.
-      final effectiveNow = now ?? DateTime.now();
+      // it and get the injected Clock (SystemClock in production).
+      final effectiveNow = now ?? _clock.now();
       final today = effectiveNow.dateOnly;
       // Calendar-day step: `Duration(days: i)` is an absolute
       // 24h×i span, which lands on 23:00/01:00 across a DST

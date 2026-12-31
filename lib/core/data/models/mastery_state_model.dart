@@ -103,6 +103,19 @@ class MasteryState extends HiveObject {
     this.subjectId = '',
   });
 
+  /// Accuracy over all attempts of [states]: a topic weighs as much as it was
+  /// practised, so one answer does not count like a hundred (#1739). Zero
+  /// when nothing was attempted.
+  static double pooledAccuracy(Iterable<MasteryState> states) {
+    var correct = 0;
+    var total = 0;
+    for (final state in states) {
+      correct += state.correctAttempts;
+      total += state.totalAttempts;
+    }
+    return total > 0 ? correct / total : 0.0;
+  }
+
   factory MasteryState.initial({
     required String studentId,
     required String topicId,

@@ -45,7 +45,9 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
     show attemptRepositoryProvider, masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
+import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/planner/providers/day_boundary_providers.dart' show dayBoundaryProvider;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -320,7 +322,7 @@ class _FakeSessionRepo extends SessionRepository {
 }
 
 class _FixedClock implements Clock {
-  final DateTime fixed;
+  DateTime fixed;
   _FixedClock(this.fixed);
   @override
   DateTime now() => fixed;
@@ -428,19 +430,28 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
           attemptRepo: _FakeAttemptRepo(),
         );
 
+  int subjectScans = 0;
+  int countScans = 0;
+
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
-    if (failDueCount) return Result.failure('due count unavailable');
+    subjectScans++;
     return Result.success(_dueCounts[subjectId] ?? 0);
+  }
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    countScans++;
+    if (failDueCount) return Result.failure('due count unavailable');
+    return Result.success({
+      for (final id in subjectIds) id: _dueCounts[id] ?? 0,
+    });
   }
 
   @override
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
     return Result.success(const []);
-  }
-
-  Future<Result<Map<String, int>>> getDueCountsBySubject() async {
-    return Result.success(Map<String, int>.from(_dueCounts));
   }
 }
 
@@ -597,7 +608,8 @@ void main() {
             topicId: 't1',
             accuracy: 0.9,
             readinessScore: 0.8,
-            totalAttempts: 5,
+            totalAttempts: 10,
+            correctAttempts: 9,
             masteryLevel: MasteryLevel.proficient,
             lastAttempt: now,
             lastUpdated: now,
@@ -607,7 +619,8 @@ void main() {
             topicId: 't2',
             accuracy: 0.4,
             readinessScore: 0.2,
-            totalAttempts: 3,
+            totalAttempts: 5,
+            correctAttempts: 2,
             masteryLevel: MasteryLevel.novice,
             lastAttempt: now,
             lastUpdated: now,
@@ -622,7 +635,8 @@ void main() {
       expect(result.totalTopics, 2);
       expect(result.masteredTopics, 1);
       expect(result.weakTopics, 1);
-      expect(result.averageAccuracy, closeTo(0.65, 0.0001));
+      // Pooled over the 15 answers, not the mean of the two topics (#1739).
+      expect(result.averageAccuracy, closeTo(11 / 15, 0.0001));
       expect(result.avgReadiness, closeTo(0.5, 0.0001));
       expect(result.lastUpdated, isNotNull);
     });
@@ -861,6 +875,43 @@ void main() {
       final result =
           await container.read(dashboardFocusStatsProvider('s1').future);
       expect(result, isNull);
+    });
+
+    test('rolls over at midnight instead of keeping yesterday (#2294)',
+        () async {
+      final clock = _FixedClock(DateTime(2026, 1, 15, 23, 50));
+      final container = _createContainer(
+        sessionRepo: _FakeSessionRepo(sessions: [
+          Session(
+            id: 'late',
+            studentId: 's1',
+            type: SessionType.focus,
+            startTime: DateTime(2026, 1, 15, 22),
+            actualDurationMs: 1800000,
+            completed: true,
+          ),
+        ]),
+        nudgeRepo: _FakeNudgeRepo(),
+        clock: clock,
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+      final provider = dashboardFocusStatsProvider('s1');
+      container.listen(provider, (_, __) {});
+      var trendReads = 0;
+      container.listen(dashboardDailyTrendProvider('s1'), (_, next) {
+        if (next is AsyncData) trendReads++;
+      });
+      expect((await container.read(provider.future))!.totalSeconds, 1800);
+      await container.read(dashboardDailyTrendProvider('s1').future);
+      final before = trendReads;
+
+      clock.fixed = DateTime(2026, 1, 16, 0, 1);
+      container.read(dayBoundaryProvider.notifier).refresh();
+
+      expect(await container.read(provider.future), isNull);
+      await container.read(dashboardDailyTrendProvider('s1').future);
+      expect(trendReads, before + 1);
     });
 
     test('returns null when no focus sessions today', () async {
@@ -1350,6 +1401,9 @@ void main() {
       expect(result.subjectBreakdown[0].dueCount, 5);
       expect(result.subjectBreakdown[1].subjectName, 'Physics');
       expect(result.subjectBreakdown[1].dueCount, 3);
+      // One pass over the question box, not one per subject (#2297).
+      expect(srService.countScans, 1);
+      expect(srService.subjectScans, 0);
     });
 
     test('returns 0 total when no subjects exist', () async {
@@ -1393,7 +1447,7 @@ void main() {
       expect(container.read(provider).hasError, isTrue);
     });
 
-    test('surfaces per-subject due-count failure instead of counting zero',
+    test('surfaces a due-count failure instead of counting zero',
         () async {
       final subjects = [
         Subject(id: 'subj-1', name: 'Mathematics', code: 'MATH'),
@@ -1491,6 +1545,53 @@ void main() {
       expect(result, isA<SubjectWorkload>());
       expect(result!.totalQuestions, 2);
       expect(result.topicWorkloads.length, 1);
+    });
+
+    test('two correct answers do not finish a 100-question topic (#1798)',
+        () async {
+      final now = DateTime.now();
+      Future<SubjectWorkload> workload(MasteryState state) async {
+        final container = _createContainer(
+          masteryService: _FakeMasteryGraphService(allMastery: [state]),
+          topicRepo: _FakeTopicRepo(topics: [
+            Topic(id: 't1', subjectId: 'subj1', title: 'Topic 1', description: '', syllabusText: ''),
+          ]),
+          questionRepo: _FakeQuestionRepository(questions: [
+            for (var i = 0; i < 100; i++)
+              Question(
+                id: 'q$i', text: 'Q$i', type: QuestionType.singleChoice,
+                subjectId: 'subj1', topicId: 't1',
+                createdAt: now, updatedAt: now,
+              ),
+          ]),
+          attemptRepo: _FakeAttemptRepo([]),
+          lessonDurationMinutes: 30,
+        );
+        addTearDown(container.dispose);
+        final result =
+            await container.read(dashboardWorkloadProvider('s1').future);
+        return result!;
+      }
+
+      int canonicalLessons(MasteryState state) =>
+          MasteryRemainingLessonsEstimator.estimateForTopic(
+            RemainingLessonsTopicInput.fromMasteryState(state,
+                dueQuestionCount: 0),
+          ).data!.lessonsRemaining;
+
+      final started = MasteryState(
+        studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now,
+        accuracy: 1.0, totalAttempts: 2, correctAttempts: 2,
+      );
+      final novice = await workload(started);
+      expect(novice.masteredQuestions, 0);
+      expect(novice.estimatedLessonsRemaining, greaterThan(0));
+      expect(canonicalLessons(started), greaterThan(0));
+
+      // Both cards agree at the other end as well.
+      final expert = started.copyWith(masteryLevel: MasteryLevel.expert);
+      expect((await workload(expert)).estimatedLessonsRemaining, 0);
+      expect(canonicalLessons(expert), 0);
     });
 
     test('propagates mastery read error instead of returning null', () async {
@@ -1780,6 +1881,8 @@ void main() {
             lastAttempt: now,
             lastUpdated: now,
             accuracy: 0.9,
+            totalAttempts: 100,
+            correctAttempts: 90,
             masteryLevel: MasteryLevel.proficient,
           ),
           MasteryState(
@@ -1787,7 +1890,7 @@ void main() {
             topicId: 't2',
             lastAttempt: now,
             lastUpdated: now,
-            accuracy: 0.5,
+            totalAttempts: 1,
           ),
           MasteryState(
             studentId: 's1',
@@ -1840,7 +1943,8 @@ void main() {
       expect(math.totalTopics, 2);
       expect(math.masteredTopics, 1);
       expect(math.weakTopics, 1);
-      expect(math.accuracy, closeTo(0.7, 0.001));
+      // 90 of 101 answers, not the mean of 90% and 0% (#1739).
+      expect(math.accuracy, closeTo(90 / 101, 0.001));
       expect(math.studyHours, closeTo(2.0, 0.001));
       expect(math.topicIds, containsAll(['t1', 't2']));
       expect(math.weakTopicIds, contains('t2'));
@@ -2042,6 +2146,22 @@ void main() {
       expect(result[0].compositeScore, 0.75);
       expect(result[1].attempts, 0);
       expect(result[1].compositeScore, 0.0);
+    });
+
+    test('one malformed row does not wipe the trend (#1733)', () async {
+      final container = _createContainer(
+        tracker: _FakeProgressTracker(dailyTrend: [
+          {'date': '2026-01-14T00:00:00.000', 'attempts': 5},
+          {'date': 'not a date', 'attempts': 7},
+          {'attempts': 9},
+          {'date': '2026-01-15T00:00:00.000', 'attempts': 3},
+        ]),
+      );
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardDailyTrendProvider('s1').future);
+      expect(result.map((e) => e.attempts), [5, 3]);
     });
 
     test('propagates tracker failure instead of an empty list', () async {

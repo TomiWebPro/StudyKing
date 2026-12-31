@@ -24,6 +24,7 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+import 'package:studyking/features/planner/providers/day_boundary_providers.dart' show dayBoundaryProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
@@ -43,7 +44,12 @@ T _requireData<T>(Result<T> result, String context) {
   return result.data as T;
 }
 
+/// Root of every dashboard read: the cards await it, so refreshing it
+/// refreshes them. It follows the calendar day as well, or "today", "this
+/// week" and what is due would stay at the day the dashboard was opened (#2294).
 final dashboardInitProvider = FutureProvider<void>((ref) async {
+  ref.watch(dayBoundaryProvider);
+
   Future<void> runResultStep(
     String name,
     Future<Result<void>> Function() step,
@@ -101,7 +107,8 @@ final dashboardAllMasteryProvider =
 /// dashboard consumer shares one mastery-box scan (#2306). The aggregation
 /// mirrors `MasteryStateRepository.getMasterySnapshot` (shared weak-topic
 /// predicate, mastered-level cutoff, last-activity derivation) but reads the
-/// already-cached states instead of walking the box again.
+/// already-cached states instead of walking the box again, and pools the
+/// accuracy so it agrees with the summary card (#1739).
 final dashboardMasterySnapshotProvider =
     FutureProvider.family<MasterySnapshot, String>((ref, studentId) async {
   final states =
@@ -114,7 +121,6 @@ final dashboardMasterySnapshotProvider =
 /// read always produced a snapshot.
 MasterySnapshot snapshotFromMasteryStates(List<MasteryState> states) {
   if (states.isEmpty) return const MasterySnapshot();
-  var accuracySum = 0.0;
   var readinessSum = 0.0;
   var urgencySum = 0.0;
   var totalAttempts = 0;
@@ -122,7 +128,6 @@ MasterySnapshot snapshotFromMasteryStates(List<MasteryState> states) {
   var weakTopics = 0;
   DateTime? lastUpdated;
   for (final state in states) {
-    accuracySum += state.accuracy;
     readinessSum += state.readinessScore;
     urgencySum += state.reviewUrgency;
     totalAttempts += state.totalAttempts;
@@ -145,7 +150,7 @@ MasterySnapshot snapshotFromMasteryStates(List<MasteryState> states) {
     totalTopics: count,
     masteredTopics: masteredTopics,
     weakTopics: weakTopics,
-    averageAccuracy: accuracySum / count,
+    averageAccuracy: MasteryState.pooledAccuracy(states),
     totalAttempts: totalAttempts,
     avgReadiness: readinessSum / count,
     avgReviewUrgency: urgencySum / count,
@@ -182,14 +187,25 @@ final dashboardDailyTrendProvider =
   final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
   final result = await tracker.getDailyTrend(365, studentId: studentId);
   final trend = _requireData(result, 'Failed to get daily trend');
-  return trend.map((m) => DailyTrendEntry(
-    date: DateTime.parse(m['date'] as String),
-    attempts: m['attempts'] as int? ?? 0,
-    accuracy: (m['accuracy'] as num?)?.toDouble() ?? 0.0,
-    focusSeconds: m['focusSeconds'] as int? ?? 0,
-    sessions: m['sessions'] as int? ?? 0,
-    compositeScore: (m['compositeScore'] as num?)?.toDouble() ?? 0.0,
-  )).toList();
+  final entries = <DailyTrendEntry>[];
+  for (final m in trend) {
+    // One unreadable day must not take the other 364 with it (#1733).
+    final rawDate = m['date'];
+    final date = rawDate is String ? DateTime.tryParse(rawDate) : null;
+    if (date == null) {
+      _dashboardLogger.w('Skipping daily trend row with an unreadable date');
+      continue;
+    }
+    entries.add(DailyTrendEntry(
+      date: date,
+      attempts: m['attempts'] as int? ?? 0,
+      accuracy: (m['accuracy'] as num?)?.toDouble() ?? 0.0,
+      focusSeconds: m['focusSeconds'] as int? ?? 0,
+      sessions: m['sessions'] as int? ?? 0,
+      compositeScore: (m['compositeScore'] as num?)?.toDouble() ?? 0.0,
+    ));
+  }
+  return entries;
 });
 
 final dashboardFocusStatsProvider =
@@ -360,7 +376,11 @@ final dashboardWorkloadProvider =
 
   final topicMasteryLevels = <String, double>{};
   for (final state in allMastery) {
-    topicMasteryLevels[state.topicId] = state.accuracy;
+    // The mastery level, not the raw accuracy: two correct answers out of two
+    // are not a mastered topic (#1798). Same scale as the estimate of
+    // [MasteryRemainingLessonsEstimator] next to it: only expert is finished.
+    topicMasteryLevels[state.topicId] = state.masteryLevel.index /
+        MasteryRemainingLessonsEstimator.maxMasteryIndex;
   }
 
   final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
@@ -415,17 +435,13 @@ final dashboardDueReviewsProvider =
 
     int totalDue = 0;
     final breakdown = <SubjectDueCount>[];
-    final dueCounts = <String, int>{};
-    for (final subject in subjects) {
-      final result = await srService.getSubjectDueCount(subject.id);
-      if (result.isFailure) {
-        throw ResultReadError(
-          'Failed to load due count for subject ${subject.id}: ${result.error}',
-          errorKind: result.errorKind,
-        );
-      }
-      dueCounts[subject.id] = result.data ?? 0;
-    }
+    // One pass over the question box for all subjects (#2297).
+    final dueCounts = _requireData(
+      await srService.getPracticeCountsBySubject([
+        for (final subject in subjects) subject.id,
+      ]),
+      'Failed to load due counts',
+    );
     for (final subject in subjects) {
       final count = dueCounts[subject.id] ?? 0;
       totalDue += count;
@@ -649,10 +665,7 @@ final dashboardSyllabusBreakdownProvider =
       final weakMastery = syllabusMastery.where((m) => m.accuracy < 0.6).toList();
       final weakTopics = weakMastery.length;
       final weakTopicIds = weakMastery.map((m) => m.topicId).toList();
-      final accuracy = syllabusMastery.isNotEmpty
-          ? syllabusMastery.fold<double>(0.0, (sum, m) => sum + m.accuracy) /
-              syllabusMastery.length
-          : 0.0;
+      final accuracy = MasteryState.pooledAccuracy(syllabusMastery);
       final completionPercent = totalTopics > 0 ? masteredTopics / totalTopics : 0.0;
       final studyMs = allSessions
           .where((s) => s.studentId == studentId && s.subjectId == goal.subjectId)
