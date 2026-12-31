@@ -243,7 +243,9 @@ class PlannerService {
       );
       return Result.failure(result.error);
     }
-    final target = day.dateOnly;
+    // Calendar days are the student's local days, whatever zone the caller's
+    // instant carries (#1586).
+    final target = day.toLocal().dateOnly;
     var total = 0;
     for (final s in result.data ?? const <Session>[]) {
       if (s.studentId != owner) continue;
@@ -254,7 +256,7 @@ class PlannerService {
           s.status == SessionStatus.completed) {
         continue;
       }
-      if (s.startTime.dateOnly != target) continue;
+      if (s.startTime.toLocal().dateOnly != target) continue;
       total += s.plannedDurationMinutes ?? 0;
     }
     return Result.success(total);
@@ -402,7 +404,11 @@ class PlannerService {
 
   Future<Result<void>> setActivePlanId(String planId) async {
     try {
-      await planRepo.init();
+      final planInit = await planRepo.init();
+      if (planInit.isFailure) {
+        _logger.w('setActivePlanId cannot open the plans', planInit.error);
+        return Result.failure(planInit.error);
+      }
       await planContextRepo.init();
       final plansResult = await planRepo.getAllPlansForStudent(studentId);
       if (plansResult.isFailure) {
@@ -549,6 +555,10 @@ class PlannerService {
     try {
       await roadmapRepo.init();
       final result = await roadmapRepo.getRoadmapsByStudent(studentId);
+      if (result.isFailure) {
+        _logger.w('loadRoadmaps failed', result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data ?? []);
     } catch (e) {
       _logger.w('loadRoadmaps failed', e);
@@ -560,6 +570,10 @@ class PlannerService {
     try {
       await pendingActionRepo.init();
       final result = await pendingActionRepo.getPending(studentId);
+      if (result.isFailure) {
+        _logger.w('loadPendingActions failed', result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data ?? []);
     } catch (e) {
       _logger.w('loadPendingActions failed', e);
@@ -956,6 +970,11 @@ class PlannerService {
     String? subjectId,
   }) async {
     try {
+      final refusal = _roadmapDaysRefusal(days);
+      if (refusal != null) {
+        _logger.w('createRoadmap refused: $refusal');
+        return Result.failure(refusal);
+      }
       final now = _clock.now();
       final targetDate = addCalendarDays(now, days);
       final numMilestones = (days / 7).ceil().clamp(1, 52);
@@ -1035,6 +1054,12 @@ class PlannerService {
     }
   }
 
+  /// Zero or negative days would save a roadmap that is already overdue
+  /// (#1745). The upper bound is the plan generator's.
+  static String? _roadmapDaysRefusal(int days) => days >= 1 && days <= 365
+      ? null
+      : 'Roadmap days must be between 1 and 365, not $days';
+
   Future<Result<RoadmapModel?>> updateRoadmap({
     required String roadmapId,
     required String goal,
@@ -1043,6 +1068,11 @@ class PlannerService {
     String? subjectId,
   }) async {
     try {
+      final refusal = _roadmapDaysRefusal(days);
+      if (refusal != null) {
+        _logger.w('updateRoadmap refused for $roadmapId: $refusal');
+        return Result.failure(refusal);
+      }
       await roadmapRepo.init();
       final existingResult = await roadmapRepo.loadRoadmap(roadmapId);
       if (existingResult.isFailure) {
@@ -1225,7 +1255,7 @@ class PlannerService {
       final updated = roadmap.copyWith(
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
-        status: newPercentage >= 100 ? 'completed' : roadmap.status,
+        status: RoadmapModel.statusFor(newPercentage, roadmap.status),
         // Always pass the map, even when empty: copyWith treats null as
         // "keep", so un-completing the last milestone would otherwise save
         // the stale completion timestamps back (#555).
@@ -1302,6 +1332,14 @@ class PlannerService {
       session.status != SessionStatus.inProgress &&
       _plannedEnd(session).isBefore(now);
 
+  /// Why [durationMinutes] cannot be booked, or null when it can. A value of
+  /// zero or less would pass the daily cap and never overlap anything (#2047).
+  static String? _durationRefusal(int durationMinutes) =>
+      durationMinutes > 0 && durationMinutes <= Duration.minutesPerDay
+          ? null
+          : 'Lesson duration must be between 1 and '
+              '${Duration.minutesPerDay} minutes, not $durationMinutes';
+
   Future<Result<bool>> scheduleLesson({
     required String topicId,
     required String topicTitle,
@@ -1309,6 +1347,11 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    final refusal = _durationRefusal(durationMinutes);
+    if (refusal != null) {
+      _logger.w('Refusing to schedule lesson: $refusal');
+      return Result.failure(refusal);
+    }
     if (topicId.isEmpty || subjectId.isEmpty) {
       _logger.w(
         'Refusing to schedule lesson with empty ids: '
@@ -1695,18 +1738,18 @@ class PlannerService {
       // clobber a concurrent lessonReady/lessonIds write unobserved (#1578).
       _logger.w(
         'Failed to re-read session ${session.id} after arming its reminder; '
-        'leaving reminderScheduled unpersisted',
+        'disarming it',
         currentResult.error,
       );
-      return Result.success(true);
+      return _disarmUnrecordedReminder(session.id, currentResult.error);
     }
     final current = currentResult.data;
     if (current == null) {
       _logger.w(
         'Session ${session.id} disappeared after arming its reminder; '
-        'leaving reminderScheduled unpersisted',
+        'disarming it',
       );
-      return Result.success(true);
+      return _disarmUnrecordedReminder(session.id, 'Session disappeared');
     }
     final updated = current.copyWith(reminderScheduled: true);
     final saveResult = await sessionRepo.save(updated.id, updated);
@@ -1715,8 +1758,20 @@ class PlannerService {
         'Failed to persist reminderScheduled flag for session ${session.id}',
         saveResult.error,
       );
+      return _disarmUnrecordedReminder(session.id, saveResult.error);
     }
     return Result.success(true);
+  }
+
+  /// An alarm without its `reminderScheduled` flag would be followed by a
+  /// second, foreground reminder, so it is taken back (#883).
+  Future<Result<bool>> _disarmUnrecordedReminder(
+      String sessionId, Object? cause) async {
+    final cancelled = await cancelLessonReminderFor(sessionId);
+    if (cancelled.isFailure) {
+      _logger.w('Reminder for session $sessionId stayed armed', cancelled.error);
+    }
+    return Result.failure(cause?.toString() ?? 'Failed to record the reminder');
   }
 
   /// Cancels the OS-level lesson reminder armed for [sessionId] without
@@ -1912,13 +1967,6 @@ class PlannerService {
         // engagement timer keeps treating its reminder as handled (#476).
         reminderScheduled: false,
       );
-      final ns = _notificationService;
-      if (ns != null) {
-        final cancelResult = await ns.cancelLessonReminder(cancelled.id);
-        if (cancelResult.isFailure) {
-          _logger.w('Failed to cancel OS lesson reminder for session ${cancelled.id}', cancelResult.error);
-        }
-      }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
       if (saveResult.isFailure) {
         _logger.w(
@@ -1928,6 +1976,15 @@ class PlannerService {
         return Result.failure(
           saveResult.error ?? 'Failed to persist cancelled lesson',
         );
+      }
+      // Only after the save: a lesson that is still booked keeps its alarm
+      // (#1256).
+      final ns = _notificationService;
+      if (ns != null) {
+        final cancelResult = await ns.cancelLessonReminder(cancelled.id);
+        if (cancelResult.isFailure) {
+          _logger.w('Failed to cancel OS lesson reminder for session ${cancelled.id}', cancelResult.error);
+        }
       }
       return Result.success(true);
     } catch (e) {
@@ -1947,6 +2004,11 @@ class PlannerService {
     DateTime? expectedStartTime,
   }) async {
     try {
+      final refusal = _durationRefusal(durationMinutes);
+      if (refusal != null) {
+        _logger.w('Refusing to reschedule lesson $sessionId: $refusal');
+        return Result.failure(refusal);
+      }
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure) {
@@ -2633,6 +2695,8 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final owner = studentId;
+      final refusal = _durationRefusal(durationMinutes);
+      if (refusal != null) return Result.failure(refusal);
       // Student-scoped (#1732): another student's sessions must not
       // produce conflicts for this student.
       final result = await sessionRepo.getByStudent(studentId);
