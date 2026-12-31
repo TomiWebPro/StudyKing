@@ -2469,6 +2469,59 @@ void main() {
           reason: 'a stale proposal must not stay pending for replay');
     });
 
+    group('a tool change of the plan (#166)', () {
+      late List<PendingActionModel> applied;
+
+      PlannerService toolService() => PlannerService(
+            localeName: 'en',
+            fixedStudentId: 'test-student',
+            pendingActionRepo: pendingActionRepo,
+            planContextRepo: planContextRepo,
+            applyToolChange: (action) async {
+              applied.add(action);
+              return Result.success(ActionExecutionOutcome.executed);
+            },
+          );
+
+      setUp(() {
+        applied = [];
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'change-1',
+          studentId: 'test-student',
+          actionType: PendingActionType.toolChange.name,
+          topicTitle: '',
+          payload: const {
+            'tool': 'modify_plan',
+            'args': {'action': 'extend', 'extendDays': 7},
+            'expectedActivePlanId': 'plan-A',
+          },
+        ));
+      });
+
+      test('is applied when the student accepts it', () async {
+        await planContextRepo.setActivePlanId('test-student', 'plan-A');
+
+        final result = await toolService().acceptPendingAction('change-1');
+
+        expect(result.data, isTrue);
+        expect(applied.single.id, 'change-1');
+        expect((await pendingActionRepo.get('change-1')).data!.status,
+            'completed');
+      });
+
+      test('never reaches another plan than the one it was proposed for',
+          () async {
+        await planContextRepo.setActivePlanId('test-student', 'plan-B');
+
+        final result = await toolService().acceptPendingAction('change-1');
+
+        expect(result.error, l10n.planChangedSinceChangeProposal);
+        expect(applied, isEmpty);
+        expect((await pendingActionRepo.get('change-1')).data!.status,
+            'rejected');
+      });
+    });
+
     test('a plan appearing after a no-plan proposal is rejected', () async {
       // Proposal was made when no plan was active (expected ''); another plan
       // was created in the meantime.

@@ -37,7 +37,10 @@ class _PendingActionsSectionState extends ConsumerState<PendingActionsSection> {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
     final actions = state.pendingActions;
-    if (actions.isEmpty) return const SizedBox.shrink();
+    final needingReview = state.actionsNeedingReview;
+    if (actions.isEmpty && needingReview.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return FocusTraversalGroup(
       child: Column(
@@ -61,6 +64,14 @@ class _PendingActionsSectionState extends ConsumerState<PendingActionsSection> {
                     .read(plannerProvider.notifier)
                     .dismissPendingAction(action.id, l10n),
               )),
+          for (final action in needingReview)
+            PendingActionCard(
+              action: action,
+              onAccept: null,
+              onDismiss: () => ref
+                  .read(plannerProvider.notifier)
+                  .dismissPendingAction(action.id, l10n),
+            ),
         ],
       ),
     );

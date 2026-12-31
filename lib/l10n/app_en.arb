@@ -5018,6 +5018,128 @@
   "@rescheduleChangedSinceProposal": {
     "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
+  "planChangedSinceChangeProposal": "The active plan changed since this proposal was made, so nothing was changed. Ask your mentor to propose the change again.",
+  "@planChangedSinceChangeProposal": {
+    "description": "Rejection shown when the active plan differs from the one a mentor-proposed plan change was made for"
+  },
+  "cancelChangedSinceProposal": "The lesson changed since this cancellation was proposed, so it was not cancelled. Ask your mentor to propose it again.",
+  "@cancelChangedSinceProposal": {
+    "description": "Rejection shown when a lesson moved or ended after its cancellation was proposed"
+  },
+  "cancelLessonActionTitle": "Cancel lesson",
+  "@cancelLessonActionTitle": {
+    "description": "Action title for a mentor-proposed lesson cancellation awaiting UI confirmation"
+  },
+  "changePlanActionTitle": "Change study plan",
+  "@changePlanActionTitle": {
+    "description": "Action title for a mentor-proposed change of the active study plan awaiting UI confirmation"
+  },
+  "changePlanPaceDetail": "{minutes, plural, =1{1 minute per day} other{{minutes} minutes per day}}",
+  "@changePlanPaceDetail": {
+    "description": "Proposed new daily study time of the plan",
+    "placeholders": {
+      "minutes": { "type": "int" }
+    }
+  },
+  "changePlanQuestionsDetail": "{count, plural, =1{1 question per day} other{{count} questions per day}}",
+  "@changePlanQuestionsDetail": {
+    "description": "Proposed new daily question target of the plan",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "changePlanExtendDetail": "{days, plural, =1{1 more day} other{{days} more days}}",
+  "@changePlanExtendDetail": {
+    "description": "Proposed extension of the plan",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
+  "changePlanCatchUpDetail": "{minutes, plural, =1{1 missed minute} other{{minutes} missed minutes}}, {spread, select, all{spread over all remaining days} other{spread over the next 3 days}}",
+  "@changePlanCatchUpDetail": {
+    "description": "Proposed redistribution of missed study time; spread is all or next",
+    "placeholders": {
+      "minutes": { "type": "int" },
+      "spread": { "type": "String" }
+    }
+  },
+  "changePlanSubjectHoursDetail": "{subject}: {hours, plural, =1{1 hour per day} other{{hours} hours per day}}",
+  "@changePlanSubjectHoursDetail": {
+    "description": "Proposed daily hours of one subject of the plan",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "hours": { "type": "int" }
+    }
+  },
+  "addSubjectActionTitle": "Add subject to plan",
+  "@addSubjectActionTitle": {
+    "description": "Action title for a mentor-proposed new subject in the study plan awaiting UI confirmation"
+  },
+  "addSubjectActionDetail": "{subject}: {days, plural, =1{1 day} other{{days} days}}, {hours, plural, =1{1 hour per day} other{{hours} hours per day}}",
+  "@addSubjectActionDetail": {
+    "description": "Details of a mentor-proposed new subject in the study plan",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "restDayCancelsLessonsDetail": "{count, plural, =1{Cancels 1 booked lesson} other{Cancels {count} booked lessons}}",
+  "@restDayCancelsLessonsDetail": {
+    "description": "Warning on a proposed rest day that has booked lessons",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "reminderActionDetail": "{type, select, bedtime{Bedtime} break{Take a break} other{Check your pace}} at {time}",
+  "@reminderActionDetail": {
+    "description": "Proposed wellbeing reminder; type is bedtime, break or pacing",
+    "placeholders": {
+      "type": { "type": "String" },
+      "time": { "type": "String" }
+    }
+  },
+  "reminderOffActionDetail": "{type, select, bedtime{Turn off the bedtime reminder} break{Turn off the break reminder} other{Turn off the pacing reminder}}",
+  "@reminderOffActionDetail": {
+    "description": "Proposal to turn a wellbeing reminder off; type is bedtime, break or pacing",
+    "placeholders": {
+      "type": { "type": "String" }
+    }
+  },
+  "switchProviderActionTitle": "Switch AI provider",
+  "@switchProviderActionTitle": {
+    "description": "Action title for a mentor-proposed change of the AI provider awaiting UI confirmation"
+  },
+  "switchFocusActionTitle": "Change study focus",
+  "@switchFocusActionTitle": {
+    "description": "Action title for a mentor-proposed change of the subject in focus awaiting UI confirmation"
+  },
+  "clearFocusActionDetail": "Clear the current focus",
+  "@clearFocusActionDetail": {
+    "description": "Proposal to clear the subject in focus"
+  },
+  "changeRoadmapActionTitle": "Change roadmap",
+  "@changeRoadmapActionTitle": {
+    "description": "Action title for a mentor-proposed roadmap change awaiting UI confirmation"
+  },
+  "milestoneDoneActionDetail": "Mark as completed: {title}",
+  "@milestoneDoneActionDetail": {
+    "description": "Proposal to mark a roadmap milestone as completed",
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "milestoneReopenActionDetail": "Reopen: {title}",
+  "@milestoneReopenActionDetail": {
+    "description": "Proposal to reopen a completed roadmap milestone",
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "pendingActionReviewHint": "This change may already have been made, but that could not be confirmed. Please check it. Dismissing only hides this note and undoes nothing.",
+  "@pendingActionReviewHint": {
+    "description": "Explains an accepted mentor action whose result could not be confirmed"
+  },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
     "description": "Fallback action title"

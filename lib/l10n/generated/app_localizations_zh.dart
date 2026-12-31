@@ -3804,6 +3804,147 @@ class AppLocalizationsZh extends AppLocalizations {
       '提出改期后，这节课发生了变化，因此没有移动。请让导师重新提出改期。';
 
   @override
+  String get planChangedSinceChangeProposal =>
+      '提出此建议后，当前计划已发生变化，因此没有做任何修改。请让导师重新提出这项更改。';
+
+  @override
+  String get cancelChangedSinceProposal => '提出取消后，这节课已发生变化，因此没有取消。请让导师重新提出取消。';
+
+  @override
+  String get cancelLessonActionTitle => '取消课程';
+
+  @override
+  String get changePlanActionTitle => '修改学习计划';
+
+  @override
+  String changePlanPaceDetail(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '每天 $minutes 分钟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanQuestionsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '每天 $count 道题',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanExtendDetail(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '延长 $days 天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanCatchUpDetail(int minutes, String spread) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '落下的 $minutes 分钟',
+    );
+    String _temp1 = intl.Intl.selectLogic(spread, {
+      'all': '分摊到剩余的所有日子',
+      'other': '分摊到接下来 3 天',
+    });
+    return '$_temp0，$_temp1';
+  }
+
+  @override
+  String changePlanSubjectHoursDetail(String subject, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '每天 $hours 小时',
+    );
+    return '$subject：$_temp0';
+  }
+
+  @override
+  String get addSubjectActionTitle => '将科目加入计划';
+
+  @override
+  String addSubjectActionDetail(String subject, int days, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days 天',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '每天 $hours 小时',
+    );
+    return '$subject：$_temp0，$_temp1';
+  }
+
+  @override
+  String restDayCancelsLessonsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '将取消 $count 节已预约的课程',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String reminderActionDetail(String type, String time) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': '就寝',
+      'break': '休息一下',
+      'other': '检查学习节奏',
+    });
+    return '$time $_temp0';
+  }
+
+  @override
+  String reminderOffActionDetail(String type) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': '关闭就寝提醒',
+      'break': '关闭休息提醒',
+      'other': '关闭节奏提醒',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get switchProviderActionTitle => '切换 AI 服务商';
+
+  @override
+  String get switchFocusActionTitle => '更改学习重点';
+
+  @override
+  String get clearFocusActionDetail => '清除当前重点';
+
+  @override
+  String get changeRoadmapActionTitle => '修改路线图';
+
+  @override
+  String milestoneDoneActionDetail(String title) {
+    return '标记为已完成：$title';
+  }
+
+  @override
+  String milestoneReopenActionDetail(String title) {
+    return '重新打开：$title';
+  }
+
+  @override
+  String get pendingActionReviewHint =>
+      '这项更改可能已经生效，但未能确认。请检查一下。忽略只会隐藏此提示，不会撤销任何更改。';
+
+  @override
   String get actionNeeded => '需要处理';
 
   @override

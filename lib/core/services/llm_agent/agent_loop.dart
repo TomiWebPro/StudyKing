@@ -9,7 +9,6 @@ import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -65,11 +64,6 @@ class AgentLoop {
   /// synchronous execution for backward compatibility.
   final IdleExecutor? _idleExecutor;
 
-  /// Optional [ConfirmationGate] shared with the agent tools. Every run marks
-  /// a new student turn, so a confirmation token can never be consumed in the
-  /// turn that minted it (#3708).
-  final ConfirmationGate? _confirmationGate;
-
   /// Localized user-facing fallbacks (#408). Null keeps the English defaults
   /// for tests and early startup before the app publishes its locale.
   final AppLocalizations? _l10n;
@@ -81,7 +75,6 @@ class AgentLoop {
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
-    ConfirmationGate? confirmationGate,
     AppLocalizations? l10n,
   })  : _llmService = llmService,
         _llmRuntimeResolver = llmRuntimeResolver,
@@ -89,7 +82,6 @@ class AgentLoop {
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
         _idleExecutor = idleExecutor,
-        _confirmationGate = confirmationGate,
         _l10n = l10n;
 
   /// Read-only access to the tool registry, exposed for tests that need
@@ -104,9 +96,6 @@ class AgentLoop {
     List<Map<String, String>>? history,
     String? sessionId,
   }) async {
-    // A run is one student turn: any confirmation token minted from here on
-    // is only usable after the student's next message (#3708).
-    _confirmationGate?.beginStudentTurn();
     final taskType = LlmTaskType.fromFeature(feature)?.name;
     final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(
@@ -391,9 +380,6 @@ class AgentLoop {
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
   }) async* {
-    // A streamed run is one student turn: any confirmation token minted from
-    // here on is only usable after the student's next message (#3708).
-    _confirmationGate?.beginStudentTurn();
     final taskType = LlmTaskType.fromFeature(feature)?.name;
     final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(

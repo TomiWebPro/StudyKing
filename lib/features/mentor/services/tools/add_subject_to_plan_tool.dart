@@ -1,9 +1,8 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'student_confirmed_tool.dart';
 
 /// Agent tool that adds a new subject ([SyllabusGoal]) to the student's existing
 /// learning plan by delegating to [PlannerService.addSubjectToPlan].
@@ -28,10 +27,10 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 ///
 /// Adding a subject regenerates the whole plan, so — per `agent_must_read.md`
 /// §Mentor ("should NOT silently alter schedules or commitments without
-/// explicit user confirmation") — the first call only proposes and nothing is
-/// written; a second call with the same arguments plus the returned one-time
-/// `confirmationToken` performs the merge.
-class AddSubjectToPlanTool extends AgentTool {
+/// explicit user confirmation") — the tool only proposes; the merge runs when
+/// the student accepts it, and only while the plan it was proposed for is
+/// still the active one. See [StudentConfirmedTool].
+class AddSubjectToPlanTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('AddSubjectToPlanTool');
 
   /// Callback that merges [newGoal] into the active plan. In production this
@@ -42,12 +41,14 @@ class AddSubjectToPlanTool extends AgentTool {
     required SyllabusGoal newGoal,
   }) onAddSubject;
 
-  final ConfirmationGate _gate;
+  /// The plan the student sees while the proposal is made (empty: none).
+  final Future<Result<String?>> Function() loadActivePlanId;
 
   AddSubjectToPlanTool({
+    required super.proposals,
     required this.onAddSubject,
-    ConfirmationGate? confirmationGate,
-  }) : _gate = confirmationGate ?? ConfirmationGate();
+    required this.loadActivePlanId,
+  });
 
   @override
   String get name => 'add_subject_to_plan';
@@ -61,12 +62,7 @@ class AddSubjectToPlanTool extends AgentTool {
       'want to study a new subject, e.g. "I want to study Biology instead '
       'of Physics". Do NOT call it for mere mentions of a subject, questions '
       'about the plan, negations, or hypotheticals. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
-      'the plan. Present the proposed new subject to the student and ask them '
-      'to explicitly confirm. Only after the student agrees, call this tool '
-      'again with the SAME arguments plus the returned confirmationToken. '
-      'Never claim the subject was added before the confirmation call succeeds.';
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -109,21 +105,13 @@ class AddSubjectToPlanTool extends AgentTool {
                 'Optional syllabus code or exam-board identifier '
                 '(e.g. "IB-0610").',
           },
-          'confirmationToken': {
-            'type': 'string',
-            'description':
-                'The confirmationToken returned by the first (proposal) call. '
-                'Provide it only after the student has explicitly confirmed the '
-                'exact proposal. Omit it to create a proposal.',
-          },
         },
         'required': ['subjectId'],
       };
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectIdRaw = args['subjectId']?.toString() ?? '';
-    final subjectId = subjectIdRaw.normalized;
+    final subjectId = AgentTool.subjectIdArg(args);
 
     if (subjectId.isEmpty) {
       _logger.w('add_subject_to_plan received empty subjectId');
@@ -162,12 +150,17 @@ class AddSubjectToPlanTool extends AgentTool {
       };
     }
 
-    // The normalized proposal actually executed below: normalized subjectId,
-    // parsed integers, and defaults made explicit. The confirmation token is
-    // bound to THIS map (proposed and consumed alike), not the raw LLM args,
-    // so confirming succeeds even when the model re-sends numbers as strings,
-    // omits a field the proposal showed with its default, or echoes the
-    // normalized subjectId instead of the raw spelling.
+    final activePlan = await loadActivePlanId();
+    if (activePlan.isFailure) {
+      return AgentTool.errorPayload(
+        tool: name,
+        context: 'reading the active plan',
+        error: activePlan.error,
+      );
+    }
+
+    // Exactly what is applied on acceptance: normalized subjectId, parsed
+    // integers, and defaults made explicit.
     final proposalArgs = <String, dynamic>{
       'subjectId': subjectId,
       'subjectTitle': subjectTitle ?? subjectId,
@@ -177,45 +170,23 @@ class AddSubjectToPlanTool extends AgentTool {
         'syllabusCode': syllabusCode,
     };
 
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-    if (token.isEmpty) {
-      final newToken = _gate.propose(proposalArgs);
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'proposal': proposalArgs,
-        // LLM-facing invariant English per AGENTS.md; the model paraphrases
-        // this for the student.
-        'message':
-            'No subject has been added yet. Present this proposal to the '
-            'student and ask them to explicitly confirm. Only after they '
-            'agree, call add_subject_to_plan again with the same arguments '
-            'plus confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
-      };
-    }
+    return propose(
+      proposalArgs,
+      title: proposalArgs['subjectTitle'] as String,
+      boundTo: {'expectedActivePlanId': activePlan.data?.trim() ?? ''},
+    );
+  }
 
-    if (!_gate.consume(token, proposalArgs)) {
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'Student confirmation is required and the token could not be '
-            'used: it is unknown, expired, already used, does not match these '
-            'arguments, or it was minted in this same turn. Nothing was '
-            'changed. Present the proposal to the student and wait for their '
-            'reply confirming it before calling add_subject_to_plan again.',
-      };
-    }
-
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final subjectId = args['subjectId'] as String;
+    final title = args['subjectTitle'] as String;
     final newGoal = SyllabusGoal(
       subjectId: subjectId,
-      subjectTitle: subjectTitle ?? subjectId,
-      syllabusCode: syllabusCode ?? '',
-      targetDays: targetDays,
-      targetHoursPerDay: targetHoursPerDay,
+      subjectTitle: title,
+      syllabusCode: args['syllabusCode'] as String? ?? '',
+      targetDays: args['targetDays'] as int,
+      targetHoursPerDay: args['targetHoursPerDay'] as int,
     );
 
     final result = await onAddSubject(newGoal: newGoal);
@@ -241,7 +212,6 @@ class AddSubjectToPlanTool extends AgentTool {
         'subjectId': subjectId,
       };
     }
-    final title = subjectTitle ?? subjectId;
     return {
       'success': true,
       'subjectId': subjectId,

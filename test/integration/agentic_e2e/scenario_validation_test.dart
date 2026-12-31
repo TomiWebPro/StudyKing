@@ -27,7 +27,6 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -473,7 +472,7 @@ void main() {
       // Reproduces the trace from dry-run-test/scenario_overworked_student.md
       // Step 4: "The system should recommend an automatic rest day."
       // Vision §Mentor: the first call must be a proposal; the plan is only
-      // mutated after the student explicitly confirms with the one-time token.
+      // mutated after the student accepts it in the Planner (#166).
       final fakeLlm = FakeAgentLlmService([
         'TOOL_CALL: schedule_rest_day\n'
         'ARGUMENTS: {"date": "2026-03-01T08:00:00Z"}',
@@ -481,15 +480,12 @@ void main() {
         'Confirm and I will apply it.',
       ]);
 
-      final plannerService = tool_fakes.FakePlannerService();
-      // One gate shared by the tool and both runs, exactly like production:
-      // the proposal is minted in the first student turn and the student's
-      // confirmation arrives in the second (#3708).
-      final gate = ConfirmationGate();
+      final plannerService = tool_fakes.FakePlannerService()
+        ..clockNow = DateTime(2026, 2, 20);
       final tool = ScheduleRestDayTool(
         plannerService: plannerService,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: tool_fakes.fakeProposals(),
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -497,7 +493,6 @@ void main() {
         llmService: fakeLlm,
         modelId: 'test-model',
         toolRegistry: registry,
-        confirmationGate: gate,
       );
 
       final response = await loop.run(
@@ -516,31 +511,26 @@ void main() {
       expect(proposal['requiresConfirmation'], isTrue);
       expect(plannerService.markRestDayCallCount, 0);
 
-      final token = proposal['confirmationToken'] as String;
-      // The student replies in the next turn, as the gate requires (#3708).
-      gate.beginStudentTurn();
-      final confirmLlm = FakeAgentLlmService([
-        'TOOL_CALL: schedule_rest_day\n'
-        'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
-        '"confirmationToken": "$token"}',
-        'Confirmed — I scheduled the rest day for 2026-03-01.',
-      ]);
+      // Neither saying yes nor an invented token lets the model commit it.
       final confirmLoop = AgentLoop(
-        llmService: confirmLlm,
+        llmService: FakeAgentLlmService([
+          'TOOL_CALL: schedule_rest_day\n'
+          'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
+          '"confirmationToken": "${proposal['pendingActionId']}"}',
+          'Please confirm it in the Planner.',
+        ]),
         modelId: 'test-model',
         toolRegistry: registry,
-        confirmationGate: gate,
       );
-      final confirmed = await confirmLoop.run(
+      await confirmLoop.run(
         userMessage: 'Yes, confirm the rest day.',
         studentId: 'overworked-trace-student',
         systemPrompt: 'You are a mentor that protects students from burnout.',
         feature: 'mentor',
       );
+      expect(plannerService.markRestDayCallCount, 0);
 
-      expect(confirmed.toolCalls, hasLength(1));
-      final resultMap = jsonDecode(confirmed.toolCalls.first.result!)
-          as Map<String, dynamic>;
+      final resultMap = await tool_fakes.acceptProposal(tool, proposal);
       expect(resultMap['success'], isTrue);
       expect(plannerService.markRestDayCallCount, 1);
     });
@@ -560,10 +550,9 @@ void main() {
       ]);
 
       Map<String, dynamic>? receivedArgs;
-      final gate = ConfirmationGate();
       final tool = WellbeingAdjustScheduleTool(
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: tool_fakes.fakeProposals(),
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -585,7 +574,6 @@ void main() {
         llmService: fakeLlm,
         modelId: 'test-model',
         toolRegistry: registry,
-        confirmationGate: gate,
       );
 
       final response = await loop.run(
@@ -601,43 +589,18 @@ void main() {
       expect(response.toolCalls.first.arguments['time'], '15:00');
 
       // Vision §Mentor: the first call must be a proposal; the reminder is
-      // only persisted after the student explicitly confirms with the
-      // one-time token.
+      // only persisted after the student accepts it in the Planner (#166).
       final proposal =
           jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
       expect(proposal['success'], isFalse);
       expect(proposal['requiresConfirmation'], isTrue);
       expect(receivedArgs, isNull);
 
-      final token = proposal['confirmationToken'] as String;
-      // The student replies in the next turn, as the gate requires (#3708).
-      gate.beginStudentTurn();
-      final confirmLlm = FakeAgentLlmService([
-        'TOOL_CALL: wellbeing_adjust_schedule\n'
-        'ARGUMENTS: {"reminderType": "break", "time": "15:00", '
-        '"confirmationToken": "$token"}',
-        'Confirmed — I set the break reminder for 15:00.',
-      ]);
-      final confirmLoop = AgentLoop(
-        llmService: confirmLlm,
-        modelId: 'test-model',
-        toolRegistry: registry,
-        confirmationGate: gate,
-      );
-      final confirmed = await confirmLoop.run(
-        userMessage: 'Yes, set the break reminder.',
-        studentId: 'overworked-wellbeing-trace-student',
-        systemPrompt: 'You are a mentor that protects student wellbeing.',
-        feature: 'mentor',
-      );
-
-      expect(confirmed.toolCalls, hasLength(1));
+      final resultMap = await tool_fakes.acceptProposal(tool, proposal);
       expect(receivedArgs, isNotNull);
       expect(receivedArgs!['reminderType'], 'break');
       expect(receivedArgs!['time'], '15:00');
 
-      final resultMap =
-          jsonDecode(confirmed.toolCalls.first.result!) as Map<String, dynamic>;
       expect(resultMap['success'], isTrue);
       expect(resultMap['reminderType'], 'break');
     });
@@ -1615,6 +1578,7 @@ void main() {
       );
 
       final modifyTool = ModifyPlanTool(
+        proposals: tool_fakes.fakeProposals(),
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
@@ -2325,7 +2289,7 @@ void main() {
       // and add_subject_to_plan (Vision §3.1 / longterm-user Step 2).
       // reconstruct_chart (Vision Next-Term §24) is also registered, and
       // remember_student_fact (issue #2436) is the long-term memory writer.
-      expect(registeredToolNames, hasLength(28));
+      expect(registeredToolNames, hasLength(30));
       // Verify no duplicate registration by checking the set size.
       expect(registeredToolNames.length, registeredToolNames.toSet().length);
     });

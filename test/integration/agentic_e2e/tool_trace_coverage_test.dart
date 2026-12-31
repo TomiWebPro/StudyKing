@@ -28,7 +28,6 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -380,6 +379,7 @@ void main() {
         final plannerService = tool_fakes.FakePlannerService(plan);
 
         final tool = ModifyPlanTool(
+          proposals: tool_fakes.fakeProposals(),
           plannerService: plannerService,
           localeName: 'en',
         );
@@ -409,7 +409,8 @@ void main() {
         // may be touched until the student confirms (vision §Mentor).
         expect(resultMap['success'], isFalse);
         expect(resultMap['requiresConfirmation'], isTrue);
-        expect(resultMap['confirmationToken'], isA<String>());
+        expect(resultMap['confirmationToken'], isNull);
+        expect(resultMap['pendingActionId'], isA<String>());
         expect(resultMap['addedDays'], isNull);
       });
     });
@@ -1034,6 +1035,7 @@ void main() {
         // Recording callback so we can verify the tool invoked the focus service.
         Map<String, dynamic>? receivedArgs;
         final tool = SwitchSyllabusFocusTool(
+          proposals: tool_fakes.fakeProposals(),
           onFocusChanged: ({
             required String subjectId,
             String? subjectTitle,
@@ -1073,7 +1075,12 @@ void main() {
         expect(response.toolCalls.first.arguments['subjectTitle'], 'Math AA HL');
         expect(response.toolCalls.first.arguments['days'], 14);
 
-        // The callback received the focus change request.
+        // The focus changes once the student accepted it (#166).
+        expect(receivedArgs, isNull);
+        await tool_fakes.acceptProposal(
+          tool,
+          jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>,
+        );
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['subjectId'], 'math-hl');
         expect(receivedArgs!['subjectTitle'], 'Math AA HL');
@@ -1095,6 +1102,8 @@ void main() {
         // in production via the provider wiring).
         SyllabusGoal? receivedGoal;
         final tool = AddSubjectToPlanTool(
+          proposals: tool_fakes.fakeProposals(),
+          loadActivePlanId: () async => Result.success('plan-a'),
           onAddSubject: ({required SyllabusGoal newGoal}) async {
             receivedGoal = newGoal;
             return Result.success(
@@ -1132,7 +1141,8 @@ void main() {
         final resultMap = result as Map<String, dynamic>;
         expect(resultMap['success'], isFalse);
         expect(resultMap['requiresConfirmation'], isTrue);
-        expect(resultMap['confirmationToken'], isA<String>());
+        expect(resultMap['confirmationToken'], isNull);
+        expect(resultMap['pendingActionId'], isA<String>());
         expect(resultMap['proposal'], isA<Map<String, dynamic>>());
         expect(
           (resultMap['proposal'] as Map<String, dynamic>)['subjectId'],
@@ -1153,6 +1163,7 @@ void main() {
         // Recording callback so we can verify the tool invoked the provider switch.
         Map<String, dynamic>? receivedArgs;
         final tool = SwitchProviderTool(
+          proposals: tool_fakes.fakeProposals(),
           onSwitch: ({
             required LlmProvider provider,
             required String? model,
@@ -1185,7 +1196,12 @@ void main() {
         expect(response.toolCalls.first.arguments['provider'], 'ollama');
         expect(response.toolCalls.first.arguments['model'], 'llama3');
 
-        // The callback received the provider switch request.
+        // The provider switches once the student accepted it (#166).
+        expect(receivedArgs, isNull);
+        await tool_fakes.acceptProposal(
+          tool,
+          jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>,
+        );
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['provider'], LlmProvider.ollama);
         expect(receivedArgs!['model'], 'llama3');
@@ -1199,6 +1215,7 @@ void main() {
 
         String? receivedProvider;
         final tool = SwitchProviderTool(
+          proposals: tool_fakes.fakeProposals(),
           onSwitch: ({
             required LlmProvider provider,
             required String? model,
@@ -1224,6 +1241,10 @@ void main() {
 
         expect(response.toolCalls, hasLength(1));
         expect(response.toolCalls.first.toolName, 'switch_provider');
+        await tool_fakes.acceptProposal(
+          tool,
+          jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>,
+        );
         expect(receivedProvider, 'ollama');
         expect(response.error, isNull);
       });
@@ -1239,6 +1260,7 @@ void main() {
 
         Map<String, dynamic>? receivedArgs;
         final tool = SwitchProviderTool(
+          proposals: tool_fakes.fakeProposals(),
           onSwitch: ({
             required LlmProvider provider,
             required String? model,
@@ -1268,11 +1290,12 @@ void main() {
         expect(response.toolCalls, hasLength(1));
         // The model tried to smuggle a host and a key through tool
         // arguments; the tool forwards neither.
+        final result =
+            jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
+        await tool_fakes.acceptProposal(tool, result);
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!.containsKey('apiKey'), isFalse);
         expect(receivedArgs!.containsKey('baseUrl'), isFalse);
-        final result =
-            jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
         expect(jsonEncode(result), isNot(contains('sk-attacker')));
         expect(jsonEncode(result), isNot(contains('attacker.example')));
       });
@@ -1284,6 +1307,7 @@ void main() {
         ]);
 
         final tool = SwitchProviderTool(
+          proposals: tool_fakes.fakeProposals(),
           onSwitch: ({
             required LlmProvider provider,
             required String? model,
@@ -1965,15 +1989,12 @@ void main() {
           'I propose a rest day on 2026-02-20. Confirm and I will apply it.',
         ]);
 
-        final plannerService = tool_fakes.FakePlannerService();
-        // One gate shared by the tool and both runs, exactly like production:
-        // the proposal is minted in the first student turn and the student's
-        // confirmation arrives in the second (#3708).
-        final gate = ConfirmationGate();
+        final plannerService = tool_fakes.FakePlannerService()
+          ..clockNow = DateTime(2026, 2, 19, 9);
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: tool_fakes.fakeProposals(),
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1981,7 +2002,6 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
-          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -2001,34 +2021,13 @@ void main() {
         final resultMap = result as Map<String, dynamic>;
         expect(resultMap['success'], isFalse);
         expect(resultMap['requiresConfirmation'], isTrue);
-        expect(resultMap['confirmationToken'], isA<String>());
+        expect(resultMap['confirmationToken'], isNull);
+        expect(resultMap['pendingActionId'], isA<String>());
         expect(plannerService.markRestDayCallCount, 0);
 
-        // Step 2: the student explicitly confirms; echoing the one-time token
-        // is the only path that reaches PlannerService.markRestDay.
-        final token = resultMap['confirmationToken'] as String;
-        final confirmLlm = FakeAgentLlmService([
-          'TOOL_CALL: schedule_rest_day\n'
-          'ARGUMENTS: {"date": "2026-02-20T10:00:00Z", '
-          '"confirmationToken": "$token"}',
-          'Confirmed — your rest day is scheduled.',
-        ]);
-        final confirmLoop = AgentLoop(
-          llmService: confirmLlm,
-          modelId: 'test-model',
-          toolRegistry: registry,
-          confirmationGate: gate,
-        );
-        final confirmResponse = await confirmLoop.run(
-          userMessage: 'Yes, please confirm the rest day.',
-          studentId: 'rest-day-student',
-          systemPrompt: 'You are a mentor that protects students from burnout.',
-          feature: 'mentor',
-        );
-
-        expect(confirmResponse.toolCalls, hasLength(1));
-        final confirmed = jsonDecode(confirmResponse.toolCalls.first.result!)
-            as Map<String, dynamic>;
+        // Step 2: the student's tap is the only path that reaches
+        // PlannerService.markRestDay.
+        final confirmed = await tool_fakes.acceptProposal(tool, resultMap);
         expect(confirmed['success'], isTrue);
         expect(plannerService.markRestDayCallCount, 1);
         // Issue #731 acceptance: the marked day is the student's local
@@ -2050,14 +2049,10 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
-        // One gate shared by the tool and both runs, exactly like production:
-        // the proposal is minted in the first student turn and the student's
-        // confirmation arrives in the second (#3708).
-        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: tool_fakes.fakeProposals(),
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -2065,7 +2060,6 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
-          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -2092,23 +2086,9 @@ void main() {
           () async {
         // Feeds a realistic student utterance through the real
         // WellbeingAdjustScheduleTool → callback pattern.
-        //
-        // A mutating wellbeing call needs an explicit confirmation token;
-        // the proposal/confirmation exchange itself is covered by the tool's
-        // unit tests, so this reachability trace arms the shared gate with
-        // the exact proposal the LLM echoes back.
-        final gate = ConfirmationGate();
-        final token = gate.propose({
-          'reminderType': 'bedtime',
-          'time': '22:00',
-          'enabled': true,
-        });
-        // The confirming call arrives in a later student turn (#3708).
-        gate.beginStudentTurn();
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
-          'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00", '
-          '"confirmationToken": "$token"}',
+          'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00"}',
           'I set a bedtime reminder for 22:00 to help you wind down earlier. '
           'This will trigger 10 minutes before bedtime.',
         ]);
@@ -2118,7 +2098,7 @@ void main() {
         Map<String, dynamic>? receivedArgs;
         final tool = WellbeingAdjustScheduleTool(
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: tool_fakes.fakeProposals(),
           onAdjust: ({
             required String reminderType,
             required String time,
@@ -2140,7 +2120,6 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
-          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -2153,14 +2132,18 @@ void main() {
         expect(response.toolCalls, hasLength(1));
         expect(response.toolCalls.first.toolName, 'wellbeing_adjust_schedule');
 
-        // The tool validated and forwarded the parsed arguments to onAdjust.
+        // The tool validated the parsed arguments and forwards them to onAdjust
+        // once the student accepted (#166).
+        expect(receivedArgs, isNull);
+        final resultMap = await tool_fakes.acceptProposal(
+          tool,
+          jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>,
+        );
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['reminderType'], 'bedtime');
         expect(receivedArgs!['time'], '22:00');
         expect(receivedArgs!['enabled'], isTrue);
 
-        final result = jsonDecode(response.toolCalls.first.result!);
-        final resultMap = result as Map<String, dynamic>;
         expect(resultMap['success'], isTrue);
         expect(resultMap['reminderType'], 'bedtime');
         expect(resultMap['time'], '22:00');
@@ -2176,6 +2159,7 @@ void main() {
         bool callbackCalled = false;
         final tool = WellbeingAdjustScheduleTool(
           localeName: 'en',
+          proposals: tool_fakes.fakeProposals(),
           onAdjust: ({
             required String reminderType,
             required String time,
@@ -2222,6 +2206,7 @@ void main() {
         bool callbackCalled = false;
         final tool = WellbeingAdjustScheduleTool(
           localeName: 'en',
+          proposals: tool_fakes.fakeProposals(),
           onAdjust: ({
             required String reminderType,
             required String time,
@@ -2263,7 +2248,7 @@ void main() {
         // registered in llmAgentToolsProvider (llm_agent_providers.dart),
         // including search_sources, read_source_content, revisit_sources,
         // and reconstruct_chart (Vision Next-Term §24).
-        expect(registeredToolNames, hasLength(28));
+        expect(registeredToolNames, hasLength(30));
         // Verify no duplicate registration by checking the set size.
         expect(registeredToolNames.length, registeredToolNames.toSet().length);
       });

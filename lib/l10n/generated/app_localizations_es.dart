@@ -4003,6 +4003,156 @@ class AppLocalizationsEs extends AppLocalizations {
       'La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.';
 
   @override
+  String get planChangedSinceChangeProposal =>
+      'El plan activo cambió desde que se hizo esta propuesta, así que no se modificó nada. Pida a su mentor que proponga el cambio de nuevo.';
+
+  @override
+  String get cancelChangedSinceProposal =>
+      'La lección cambió desde que se propuso esta cancelación, así que no se canceló. Pida a su mentor que la proponga de nuevo.';
+
+  @override
+  String get cancelLessonActionTitle => 'Cancelar lección';
+
+  @override
+  String get changePlanActionTitle => 'Modificar plan de estudio';
+
+  @override
+  String changePlanPaceDetail(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutos al día',
+      one: '1 minuto al día',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanQuestionsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count preguntas al día',
+      one: '1 pregunta al día',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanExtendDetail(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días más',
+      one: '1 día más',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanCatchUpDetail(int minutes, String spread) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutos pendientes',
+      one: '1 minuto pendiente',
+    );
+    String _temp1 = intl.Intl.selectLogic(spread, {
+      'all': 'a repartir entre todos los días restantes',
+      'other': 'a repartir entre los próximos 3 días',
+    });
+    return '$_temp0, $_temp1';
+  }
+
+  @override
+  String changePlanSubjectHoursDetail(String subject, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours horas al día',
+      one: '1 hora al día',
+    );
+    return '$subject: $_temp0';
+  }
+
+  @override
+  String get addSubjectActionTitle => 'Agregar materia al plan';
+
+  @override
+  String addSubjectActionDetail(String subject, int days, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours horas al día',
+      one: '1 hora al día',
+    );
+    return '$subject: $_temp0, $_temp1';
+  }
+
+  @override
+  String restDayCancelsLessonsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cancela $count lecciones reservadas',
+      one: 'Cancela 1 lección reservada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String reminderActionDetail(String type, String time) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': 'Hora de dormir',
+      'break': 'Tomar un descanso',
+      'other': 'Revisar su ritmo',
+    });
+    return '$_temp0 a las $time';
+  }
+
+  @override
+  String reminderOffActionDetail(String type) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': 'Desactivar el recordatorio de dormir',
+      'break': 'Desactivar el recordatorio de descanso',
+      'other': 'Desactivar el recordatorio de ritmo',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get switchProviderActionTitle => 'Cambiar proveedor de IA';
+
+  @override
+  String get switchFocusActionTitle => 'Cambiar enfoque de estudio';
+
+  @override
+  String get clearFocusActionDetail => 'Quitar el enfoque actual';
+
+  @override
+  String get changeRoadmapActionTitle => 'Modificar ruta de aprendizaje';
+
+  @override
+  String milestoneDoneActionDetail(String title) {
+    return 'Marcar como completado: $title';
+  }
+
+  @override
+  String milestoneReopenActionDetail(String title) {
+    return 'Reabrir: $title';
+  }
+
+  @override
+  String get pendingActionReviewHint =>
+      'Es posible que este cambio ya se haya realizado, pero no se pudo confirmar. Compruébelo, por favor. Descartar solo oculta este aviso y no deshace nada.';
+
+  @override
   String get actionNeeded => 'Acción necesaria';
 
   @override

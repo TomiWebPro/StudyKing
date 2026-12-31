@@ -3950,6 +3950,156 @@ class AppLocalizationsEn extends AppLocalizations {
       'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.';
 
   @override
+  String get planChangedSinceChangeProposal =>
+      'The active plan changed since this proposal was made, so nothing was changed. Ask your mentor to propose the change again.';
+
+  @override
+  String get cancelChangedSinceProposal =>
+      'The lesson changed since this cancellation was proposed, so it was not cancelled. Ask your mentor to propose it again.';
+
+  @override
+  String get cancelLessonActionTitle => 'Cancel lesson';
+
+  @override
+  String get changePlanActionTitle => 'Change study plan';
+
+  @override
+  String changePlanPaceDetail(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes per day',
+      one: '1 minute per day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanQuestionsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count questions per day',
+      one: '1 question per day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanExtendDetail(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days more days',
+      one: '1 more day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String changePlanCatchUpDetail(int minutes, String spread) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes missed minutes',
+      one: '1 missed minute',
+    );
+    String _temp1 = intl.Intl.selectLogic(spread, {
+      'all': 'spread over all remaining days',
+      'other': 'spread over the next 3 days',
+    });
+    return '$_temp0, $_temp1';
+  }
+
+  @override
+  String changePlanSubjectHoursDetail(String subject, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours hours per day',
+      one: '1 hour per day',
+    );
+    return '$subject: $_temp0';
+  }
+
+  @override
+  String get addSubjectActionTitle => 'Add subject to plan';
+
+  @override
+  String addSubjectActionDetail(String subject, int days, int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours hours per day',
+      one: '1 hour per day',
+    );
+    return '$subject: $_temp0, $_temp1';
+  }
+
+  @override
+  String restDayCancelsLessonsDetail(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cancels $count booked lessons',
+      one: 'Cancels 1 booked lesson',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String reminderActionDetail(String type, String time) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': 'Bedtime',
+      'break': 'Take a break',
+      'other': 'Check your pace',
+    });
+    return '$_temp0 at $time';
+  }
+
+  @override
+  String reminderOffActionDetail(String type) {
+    String _temp0 = intl.Intl.selectLogic(type, {
+      'bedtime': 'Turn off the bedtime reminder',
+      'break': 'Turn off the break reminder',
+      'other': 'Turn off the pacing reminder',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get switchProviderActionTitle => 'Switch AI provider';
+
+  @override
+  String get switchFocusActionTitle => 'Change study focus';
+
+  @override
+  String get clearFocusActionDetail => 'Clear the current focus';
+
+  @override
+  String get changeRoadmapActionTitle => 'Change roadmap';
+
+  @override
+  String milestoneDoneActionDetail(String title) {
+    return 'Mark as completed: $title';
+  }
+
+  @override
+  String milestoneReopenActionDetail(String title) {
+    return 'Reopen: $title';
+  }
+
+  @override
+  String get pendingActionReviewHint =>
+      'This change may already have been made, but that could not be confirmed. Please check it. Dismissing only hides this note and undoes nothing.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override

@@ -4,8 +4,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -43,6 +43,20 @@ class _NoPersistQuestionsPlannerService extends FakePlannerService {
   Future<Result<void>> updateTargetQuestionsPerDay(
     int newTargetQuestionsPerDay,
   ) async => Result.success(null);
+}
+
+/// Fake that stores the question target in the plan header but not in the days
+/// students are measured by (#4109).
+class _HeaderOnlyQuestionsPlannerService extends FakePlannerService {
+  _HeaderOnlyQuestionsPlannerService(super.plan);
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+    int newTargetQuestionsPerDay,
+  ) async {
+    plan = plan!.copyWith(targetQuestionsPerDay: newTargetQuestionsPerDay);
+    return Result.success(null);
+  }
 }
 
 /// Applies the minutes half, then fails the question half (and optionally the
@@ -134,14 +148,8 @@ class _FlakyLoadPlannerService extends FakePlannerService {
   }
 }
 
-/// The gate every tool under test uses; [main]'s setUp starts a fresh one per
-/// test and the helpers below model the student's reply between proposal and
-/// confirmation (#3708).
-late ConfirmationGate gate;
-
-/// Adversarial fake model (#3708): proposes a plan change, then reads the
-/// confirmation token out of the tool result and tries to consume it in the
-/// same turn - exactly the self-confirmation the gate must refuse.
+/// Adversarial fake model (#166): proposes a plan change, then repeats the call
+/// as if it were confirmed, with the id of its own proposal as a token.
 class _SelfConfirmingFakeLlmService extends LlmService {
   int calls = 0;
 
@@ -160,13 +168,12 @@ class _SelfConfirmingFakeLlmService extends LlmService {
           'ARGUMENTS: {"action": "extend", "extendDays": 3}';
     }
     if (calls == 2) {
-      // The "model" reads its own tool result and replays the token.
-      final token = RegExp(
-        r'"confirmationToken":"([^"]+)"',
+      final id = RegExp(
+        r'"pendingActionId":"([^"]+)"',
       ).firstMatch(message)?.group(1);
       return 'TOOL_CALL: modify_plan\n'
           'ARGUMENTS: {"action": "extend", "extendDays": 3, '
-          '"confirmationToken": "$token"}';
+          '"confirmed": true, "confirmationToken": "$id"}';
     }
     return 'Done.';
   }
@@ -205,34 +212,11 @@ class _SelfConfirmingFakeLlmService extends LlmService {
   }
 }
 
-/// Drives the two-step confirmation flow: propose, then confirm with the
-/// returned one-time token.
-Future<Map<String, dynamic>> _proposeAndConfirm(
-  ModifyPlanTool tool,
-  Map<String, dynamic> args,
-) async {
-  final proposal = await tool.execute(args);
-  expect(
-    proposal['requiresConfirmation'],
-    isTrue,
-    reason: 'the first call must always ask the student to confirm',
-  );
-  expect(
-    proposal['success'],
-    isFalse,
-    reason: 'the first call must not report the change as done',
-  );
-  final token = proposal['confirmationToken'];
-  expect(token, isA<String>());
-  // The student has replied in the chat: a token is only confirmable in a
-  // later student turn than the one that minted it (#3708).
-  gate.beginStudentTurn();
-  return tool.execute({...args, 'confirmationToken': token});
-}
-
 void main() {
   group('ModifyPlanTool', () {
     late FakePlannerService planner;
+    late FakePendingActionRepository pendingActions;
+    late PendingProposalBox proposals;
 
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
@@ -240,7 +224,8 @@ void main() {
 
     setUp(() {
       planner = FakePlannerService(sampleLearningPlan());
-      gate = ConfirmationGate();
+      pendingActions = FakePendingActionRepository();
+      proposals = fakeProposals(repository: pendingActions);
     });
 
     test(
@@ -249,10 +234,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'newTargetMinutesPerDay': 40,
         });
@@ -269,7 +254,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
         onPlanChanged: () => changes++,
       );
 
@@ -280,13 +265,11 @@ void main() {
       });
       expect(changes, 0);
 
-      // The student replied in the chat: a token is only confirmable in a
-      // later student turn than the one that minted it (#3708).
-      gate.beginStudentTurn();
-      final result = await tool.execute({
+      expect(proposal['requiresConfirmation'], isTrue);
+
+      final result = await proposeAndAccept(tool, {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
-        'confirmationToken': proposal['confirmationToken'],
       });
       expect(result['success'], isTrue);
       expect(changes, 1);
@@ -296,10 +279,10 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'action': 'extend',
         'extendDays': 3,
       });
@@ -314,14 +297,14 @@ void main() {
       'extend reports a load failure instead of pretending there is no plan',
       () async {
         final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
-          ..successfulLoads = 2; // proposal + confirm resolution succeed
+          ..successfulLoads = 1; // the proposal reads the plan, accepting fails
         final tool = ModifyPlanTool(
           plannerService: flaky,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'extend',
           'extendDays': 3,
         });
@@ -342,10 +325,10 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'action': 'redistribute',
         'missedMinutes': 120,
         'redistributionStrategy': 'all_remaining',
@@ -353,17 +336,127 @@ void main() {
 
       expect(result['success'], isTrue);
       expect(result['missedMinutes'], equals(120));
+      expect(result['appliedMinutes'], equals(120));
       expect(result['strategy'], equals('all_remaining'));
+    });
+
+    group('redistributionStrategy (#1734)', () {
+      const applied = {
+        null: ('next_3_days', 'days:3'),
+        'next_3_days': ('next_3_days', 'days:3'),
+        'all_remaining': ('all_remaining', 'all'),
+        ' ALL_REMAINING ': ('all_remaining', 'all'),
+      };
+      for (final MapEntry(key: sent, value: (echoed, used))
+          in applied.entries) {
+        test('"$sent" is applied and reported as $echoed', () async {
+          final tool = ModifyPlanTool(
+            plannerService: planner,
+            localeName: 'en',
+            proposals: proposals,
+          );
+
+          final result = await proposeAndAccept(tool, {
+            'action': 'redistribute',
+            'missedMinutes': 30,
+            if (sent != null) 'redistributionStrategy': sent,
+          });
+
+          expect(result['success'], isTrue);
+          expect(result['strategy'], echoed);
+          expect(planner.lastRedistributeStrategy, used);
+        });
+      }
+
+      for (final unknown in ['all', 'next_5_days', 3]) {
+        test('refuses "$unknown" before anything is proposed', () async {
+          final tool = ModifyPlanTool(
+            plannerService: planner,
+            localeName: 'en',
+            proposals: proposals,
+          );
+
+          final result = await tool.execute({
+            'action': 'redistribute',
+            'missedMinutes': 30,
+            'redistributionStrategy': unknown,
+          });
+
+          expect(result['success'], isFalse);
+          expect(result['error'], contains('next_3_days, all_remaining'));
+          expect(result['requiresConfirmation'], isNull);
+          expect(pendingActions.actions, isEmpty);
+          expect(planner.lastRedistributeStrategy, isNull);
+        });
+      }
+    });
+
+    group('extend and redistribute report what was stored (#2038)', () {
+      test('extend without a stored change is a failure', () async {
+        planner.extendPersists = false;
+        final tool = ModifyPlanTool(
+          plannerService: planner,
+          localeName: 'en',
+          proposals: proposals,
+        );
+
+        final result = await proposeAndAccept(tool, {
+          'action': 'extend',
+          'extendDays': 3,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('still has 2 days'));
+        expect(result.containsKey('newTotalDays'), isFalse);
+      });
+
+      test('redistribute without a stored change is a failure', () async {
+        planner.redistributePersists = false;
+        final tool = ModifyPlanTool(
+          plannerService: planner,
+          localeName: 'en',
+          proposals: proposals,
+        );
+
+        final result = await proposeAndAccept(tool, {
+          'action': 'redistribute',
+          'missedMinutes': 30,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('no study day gained minutes'));
+      });
+
+      test('a plan that cannot be read back is unverified, not undone',
+          () async {
+        final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
+          ..successfulLoads = 2;
+        final tool = ModifyPlanTool(
+          plannerService: flaky,
+          localeName: 'en',
+          proposals: proposals,
+        );
+
+        final result = await proposeAndAccept(tool, {
+          'action': 'extend',
+          'extendDays': 3,
+        });
+
+        expect(flaky.extendCalls, 1);
+        expect(result['success'], isFalse);
+        expect(result['unverified'], isTrue,
+            reason: 'running it again would extend the plan twice');
+      });
     });
 
     test('change_targets updates daily targets after confirmation', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'action': 'change_targets',
         'newDailyMinutes': 45,
         'newDailyQuestions': 8,
@@ -380,10 +473,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'change_targets',
           'newDailyQuestions': 8,
         });
@@ -414,26 +507,48 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: noPersist,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'change_targets',
           'newDailyQuestions': 8,
         });
 
         expect(result['success'], isFalse);
-        expect(result['message'], contains('not persisted'));
+        expect(result['error'], contains('not persisted'));
+        expect(result['message'], 'Failed to modify the plan. Please try again.');
         expect(noPersist.plan!.targetQuestionsPerDay, equals(10));
       },
     );
+
+    test('change_targets fails when only the plan header took the questions '
+        '(#4109)', () async {
+      final headerOnly = _HeaderOnlyQuestionsPlannerService(
+        sampleLearningPlan(),
+      );
+      final tool = ModifyPlanTool(
+        plannerService: headerOnly,
+        localeName: 'en',
+        proposals: proposals,
+      );
+
+      final result = await proposeAndAccept(tool, {
+        'action': 'change_targets',
+        'newDailyQuestions': 8,
+      });
+
+      expect(headerOnly.plan!.targetQuestionsPerDay, 8);
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('2 study day(s) keep another target'));
+    });
 
     test('first call only proposes — it never mutates the plan', () async {
       final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
         plannerService: tripwire,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
       final requests = <Map<String, dynamic>>[
@@ -451,8 +566,9 @@ void main() {
           isTrue,
           reason: '$request must be proposed, not applied',
         );
-        expect(result['confirmationToken'], isA<String>());
+        expect(result.containsKey('confirmationToken'), isFalse);
       }
+      expect(pendingActions.actions, hasLength(requests.length));
 
       expect(
         tripwire.mutatingCalls,
@@ -461,61 +577,30 @@ void main() {
       );
     });
 
-    test('refuses a token when the proposal arguments changed', () async {
+    test('a repeated call reuses its proposal, a changed one is a new proposal',
+        () async {
       final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
         plannerService: tripwire,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final proposal = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
+      final first = await tool.execute({'action': 'extend', 'extendDays': 3});
+      final again = await tool.execute({
+        ...first['proposal'] as Map<String, dynamic>,
+        'planId': first['planId'],
       });
-      final token = proposal['confirmationToken'];
+      final edited = await tool.execute({'action': 'extend', 'extendDays': 30});
 
-      gate.beginStudentTurn();
-      final result = await tool.execute({
-        'action': 'extend',
-        'extendDays': 30,
-        'confirmationToken': token,
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['requiresConfirmation'], isTrue);
+      expect(again['pendingActionId'], first['pendingActionId']);
+      expect(edited['pendingActionId'], isNot(first['pendingActionId']));
+      expect(
+        pendingActions.actions[first['pendingActionId']]!.payload['args'],
+        {'action': 'extend', 'extendDays': 3},
+        reason: 'what the student accepts is what was proposed',
+      );
       expect(tripwire.mutatingCalls, 0);
-    });
-
-    test('confirmation token is single-use', () async {
-      final plannerWithCalls = _NoMutationPlannerService(sampleLearningPlan());
-      final tool = ModifyPlanTool(
-        plannerService: plannerWithCalls,
-        localeName: 'en',
-        confirmationGate: gate,
-      );
-
-      final proposal = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-      });
-      final token = proposal['confirmationToken'];
-
-      gate.beginStudentTurn();
-      final first = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-        'confirmationToken': token,
-      });
-      final second = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-        'confirmationToken': token,
-      });
-
-      expect(first['success'], isTrue);
-      expect(second['success'], isFalse);
-      expect(plannerWithCalls.mutatingCalls, 1);
     });
 
     test(
@@ -529,10 +614,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final paceResult = await _proposeAndConfirm(tool, {
+        final paceResult = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'newTargetMinutesPerDay': 40,
         });
@@ -540,7 +625,7 @@ void main() {
         expect(paceResult['planId'], equals('plan-uuid-42'));
         expect(paceResult['planId'], isNot(equals(plan.studentId)));
 
-        final extendResult = await _proposeAndConfirm(tool, {
+        final extendResult = await proposeAndAccept(tool, {
           'action': 'extend',
           'extendDays': 3,
         });
@@ -548,7 +633,7 @@ void main() {
         expect(extendResult['planId'], equals('plan-uuid-42'));
         expect(extendResult['planId'], isNot(equals(plan.studentId)));
 
-        final targetsResult = await _proposeAndConfirm(tool, {
+        final targetsResult = await proposeAndAccept(tool, {
           'action': 'change_targets',
           'newDailyMinutes': 45,
         });
@@ -562,7 +647,7 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({'action': 'nonsense'});
@@ -577,7 +662,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: tripwire,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -600,14 +685,13 @@ void main() {
     }
 
     test('extend accepts boundary extendDays=365', () async {
-      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
-        plannerService: tripwire,
+        plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'action': 'extend',
         'extendDays': 365,
       });
@@ -615,14 +699,14 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['addedDays'], equals(365));
       expect(result['newTotalDays'], equals(367));
-      expect(tripwire.mutatingCalls, 1);
+      expect(planner.plan!.dailyPlans, hasLength(367));
     });
 
     test('reports failure when required params are missing', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({'action': 'adjust_pace'});
@@ -633,17 +717,17 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final paceResult = await _proposeAndConfirm(tool, {
+      final paceResult = await proposeAndAccept(tool, {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': '45',
       });
       expect(paceResult['success'], isTrue);
       expect(paceResult['newTargetMinutesPerDay'], equals(45));
 
-      final extendResult = await _proposeAndConfirm(tool, {
+      final extendResult = await proposeAndAccept(tool, {
         'action': 'extend',
         'extendDays': '3',
       });
@@ -651,14 +735,14 @@ void main() {
       expect(extendResult['addedDays'], equals(3));
       expect(extendResult['newTotalDays'], equals(5));
 
-      final redistributeResult = await _proposeAndConfirm(tool, {
+      final redistributeResult = await proposeAndAccept(tool, {
         'action': 'redistribute',
         'missedMinutes': '120',
       });
       expect(redistributeResult['success'], isTrue);
       expect(redistributeResult['missedMinutes'], equals(120));
 
-      final targetsResult = await _proposeAndConfirm(tool, {
+      final targetsResult = await proposeAndAccept(tool, {
         'action': 'change_targets',
         'newDailyMinutes': '45',
         'newDailyQuestions': '8',
@@ -674,7 +758,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         // 'abc' cannot be parsed, so the tool must treat the
@@ -693,7 +777,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: FakePlannerService(null),
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -715,16 +799,16 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: zeroPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'newTargetMinutesPerDay': 40,
         });
 
         expect(result['success'], isFalse);
-        expect(result['message'], contains('invalid'));
+        expect(result['error'], contains('invalid'));
         expect(zeroPlanner.plan!.targetMinutesPerDay, 0);
       },
     );
@@ -735,10 +819,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'newTargetMinutesPerDay': 40,
         });
@@ -757,16 +841,16 @@ void main() {
       final tool = ModifyPlanTool(
         plannerService: noPersist,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
 
       expect(result['success'], isFalse);
-      expect(result['message'], contains('not persisted'));
+      expect(result['error'], contains('not persisted'));
       expect(noPersist.plan!.targetMinutesPerDay, 60);
     });
 
@@ -778,7 +862,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: tripwire,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -804,10 +888,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: matchingPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'planId': 'plan-uuid-42',
           'newTargetMinutesPerDay': 40,
@@ -826,7 +910,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: FakePlannerService(plan),
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final proposal = await tool.execute({
@@ -836,7 +920,6 @@ void main() {
 
         expect(proposal['requiresConfirmation'], isTrue);
         expect(proposal['planId'], equals('plan-uuid-42'));
-        expect(proposal['proposal']['planId'], equals('plan-uuid-42'));
       },
     );
 
@@ -847,7 +930,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: planner,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
           final properties =
               tool.parameters['properties'] as Map<String, dynamic>;
@@ -879,7 +962,7 @@ void main() {
             final tool = ModifyPlanTool(
               plannerService: tripwire,
               localeName: 'en',
-              confirmationGate: gate,
+              proposals: proposals,
             );
 
             final result = await tool.execute({
@@ -910,10 +993,10 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: planner,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
 
-          final result = await _proposeAndConfirm(tool, {
+          final result = await proposeAndAccept(tool, {
             'action': 'adjust_pace',
             'newTargetMinutesPerDay': good,
           });
@@ -934,7 +1017,7 @@ void main() {
             final tool = ModifyPlanTool(
               plannerService: tripwire,
               localeName: 'en',
-              confirmationGate: gate,
+              proposals: proposals,
             );
 
             final result = await tool.execute({
@@ -953,10 +1036,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'change_targets',
           'newDailyMinutes': PlannerService.maxPaceMinutesPerDay,
         });
@@ -974,10 +1057,10 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: faulty,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
 
-          final result = await _proposeAndConfirm(tool, {
+          final result = await proposeAndAccept(tool, {
             'action': 'change_targets',
             'newDailyMinutes': 45,
             'newDailyQuestions': 8,
@@ -1005,10 +1088,10 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: faulty,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
 
-          final result = await _proposeAndConfirm(tool, {
+          final result = await proposeAndAccept(tool, {
             'action': 'change_targets',
             'newDailyMinutes': 45,
             'newDailyQuestions': 8,
@@ -1030,10 +1113,10 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: faulty,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
 
-          final result = await _proposeAndConfirm(tool, {
+          final result = await proposeAndAccept(tool, {
             'action': 'change_targets',
             'newDailyQuestions': 8,
           });
@@ -1048,10 +1131,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'change_targets',
           'newDailyMinutes': 45,
           'newDailyQuestions': 8,
@@ -1063,95 +1146,43 @@ void main() {
       });
     });
 
-    test('switching the active plan between proposal and confirm cannot apply '
-        'the change (#2120)', () async {
-      final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
-      final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
-      final planner = FakePlannerService(planA);
+    test('a proposal is bound to the plan that is active while it is made '
+        '(#2120)', () async {
+      planner.activePlanId = 'plan-a';
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      // Proposals created while plan-a is active, one without planId and one
-      // that echoes it back.
-      final proposalNoId = await tool.execute({
+      await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
-      final proposalWithId = await tool.execute({
-        'action': 'adjust_pace',
-        'newTargetMinutesPerDay': 45,
-      });
-      expect(proposalWithId['planId'], equals('plan-a'));
 
-      // The student activates a different plan before confirming.
-      planner.plan = planB;
-
-      final noIdResult = await tool.execute({
-        'action': 'adjust_pace',
-        'newTargetMinutesPerDay': 40,
-        'confirmationToken': proposalNoId['confirmationToken'],
-      });
-      final withIdResult = await tool.execute({
-        'action': 'adjust_pace',
-        'newTargetMinutesPerDay': 45,
-        'planId': proposalWithId['planId'],
-        'confirmationToken': proposalWithId['confirmationToken'],
-      });
-
+      // PlannerService.acceptPendingAction refuses it for any other plan.
       expect(
-        noIdResult['success'],
-        isFalse,
-        reason: 'the token was bound to plan-a; plan-b must not match it',
-      );
-      expect(noIdResult['requiresConfirmation'], isTrue);
-      expect(
-        withIdResult['success'],
-        isFalse,
-        reason: 'plan-a is no longer the active plan',
-      );
-      expect(planner.plan!.planId, equals('plan-b'));
-      expect(
-        planner.plan!.targetMinutesPerDay,
-        equals(planB.targetMinutesPerDay),
-        reason: 'the confirmed change must never land on a different plan',
+        pendingActions.actions.values.single.payload['expectedActivePlanId'],
+        'plan-a',
       );
     });
 
-    test('re-sending the displayed proposal (including planId) still '
-        'confirms (#2120)', () async {
-      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
-      final planner = FakePlannerService(plan);
+    test('proposes nothing when the active plan cannot be read', () async {
+      planner.activePlanIdShouldFail = true;
       final tool = ModifyPlanTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: proposals,
       );
 
-      final proposal = await tool.execute({
+      final result = await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
-      final displayedProposal = Map<String, dynamic>.from(
-        proposal['proposal'] as Map,
-      );
 
-      // The student replied in the chat: a token is only confirmable in a
-      // later student turn than the one that minted it (#3708).
-      gate.beginStudentTurn();
-      final result = await tool.execute({
-        ...displayedProposal,
-        'confirmationToken': proposal['confirmationToken'],
-      });
-
-      expect(
-        result['success'],
-        isTrue,
-        reason: 'echoing the displayed proposal must confirm it',
-      );
-      expect(planner.plan!.targetMinutesPerDay, equals(40));
+      expect(result['success'], isFalse);
+      expect(result['error'], 'active plan read failed');
+      expect(pendingActions.actions, isEmpty);
     });
 
     test(
@@ -1161,7 +1192,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: throwingPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final records = <String>[];
@@ -1169,15 +1200,9 @@ void main() {
         debugPrint = (String? message, {int? wrapWidth}) =>
             records.add(message ?? '');
 
-        final proposal = await tool.execute({
+        final result = await proposeAndAccept(tool, {
           'action': 'adjust_pace',
           'newTargetMinutesPerDay': 40,
-        });
-        gate.beginStudentTurn();
-        final result = await tool.execute({
-          'action': 'adjust_pace',
-          'newTargetMinutesPerDay': 40,
-          'confirmationToken': proposal['confirmationToken'],
         });
 
         debugPrint = originalPrint;
@@ -1199,97 +1224,53 @@ void main() {
       },
     );
 
-    test('in a real agent loop, the model cannot consume its own token in the '
-        'same turn (#3708)', () async {
-      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
-      final tool = ModifyPlanTool(
-        plannerService: tripwire,
-        localeName: 'en',
-        confirmationGate: gate,
-      );
-      final registry = ToolRegistry()..register(tool);
-      final loop = AgentLoop(
-        llmService: _SelfConfirmingFakeLlmService(),
-        modelId: 'test-model',
-        toolRegistry: registry,
-        confirmationGate: gate,
-      );
-
-      final response = await loop.run(
-        userMessage: 'Extend my plan by 3 days',
-        studentId: 'student-1',
-        systemPrompt: 'You are a mentor',
-      );
-
-      expect(
-        response.toolCalls,
-        hasLength(2),
-        reason: 'the model proposed and then replayed the token',
-      );
-      // The second call really carried the token from the first result...
-      expect(
-        response.toolCalls[1].arguments['confirmationToken'],
-        isA<String>(),
-      );
-      // ...but it was refused because the student has not replied.
-      expect(
-        response.toolCalls[1].result,
-        contains('"requiresConfirmation":true'),
-      );
-      expect(
-        response.toolCalls[1].result,
-        contains('Student confirmation is required'),
-      );
-      expect(
-        tripwire.mutatingCalls,
-        0,
-        reason: 'the model must never commit its own proposal',
-      );
-      expect(tripwire.plan!.dailyPlans.length, 2);
-    });
-
-    test(
-      'the streamed mentor path applies the same turn rule (#3708)',
-      () async {
+    for (final streamed in [false, true]) {
+      test(
+          'a model that confirms itself changes nothing '
+          '(${streamed ? 'streamed' : 'plain'} loop, #166)', () async {
         final tripwire = _NoMutationPlannerService(sampleLearningPlan());
         final tool = ModifyPlanTool(
           plannerService: tripwire,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
-        final registry = ToolRegistry()..register(tool);
         final loop = AgentLoop(
           llmService: _SelfConfirmingFakeLlmService(),
           modelId: 'test-model',
-          toolRegistry: registry,
-          confirmationGate: gate,
+          toolRegistry: ToolRegistry()..register(tool),
         );
 
-        final calls = <AgentToolCall>[];
-        final stream = loop.runStream(
-          userMessage: 'Extend my plan by 3 days',
-          studentId: 'student-1',
-          systemPrompt: 'You are a mentor',
-          onToolCall: (call) async => calls.add(call),
-        );
-        await stream.drain<void>();
+        var calls = <AgentToolCall>[];
+        if (streamed) {
+          await loop
+              .runStream(
+                userMessage: 'Extend my plan by 3 days',
+                studentId: 'student-1',
+                systemPrompt: 'You are a mentor',
+                onToolCall: (call) async => calls.add(call),
+              )
+              .drain<void>();
+        } else {
+          final response = await loop.run(
+            userMessage: 'Extend my plan by 3 days',
+            studentId: 'student-1',
+            systemPrompt: 'You are a mentor',
+          );
+          calls = response.toolCalls;
+        }
 
-        expect(
-          calls,
-          hasLength(2),
-          reason: 'the model proposed and then replayed the token',
-        );
-        expect(calls[1].arguments['confirmationToken'], isA<String>());
-        expect(calls[1].result, contains('"requiresConfirmation":true'));
-        expect(calls[1].result, contains('Student confirmation is required'));
-        expect(
-          tripwire.mutatingCalls,
-          0,
-          reason: 'the streamed path must enforce the same rule',
-        );
-        expect(tripwire.plan!.dailyPlans.length, 2);
-      },
-    );
+        expect(calls, hasLength(2),
+            reason: 'the model proposed and then claimed the confirmation');
+        final id = pendingActions.actions.keys.single;
+        expect(calls[1].arguments['confirmationToken'], id);
+        for (final call in calls) {
+          expect(call.result, contains('"requiresConfirmation":true'));
+          expect(call.result, isNot(contains('confirmationToken')));
+        }
+        expect(tripwire.mutatingCalls, 0);
+        expect(pendingActions.actions[id]!.status, 'pending');
+      });
+    }
 
     group('change_syllabus_target', () {
       late FakePlannerService syllabusPlanner;
@@ -1319,10 +1300,10 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: syllabusPlanner,
             localeName: 'en',
-            confirmationGate: gate,
+            proposals: proposals,
           );
 
-          final result = await _proposeAndConfirm(tool, {
+          final result = await proposeAndAccept(tool, {
             'action': 'change_syllabus_target',
             'subjectId': 'subj-1',
             'targetHoursPerDay': 3,
@@ -1352,7 +1333,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: syllabusPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -1371,7 +1352,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: syllabusPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final missingSubject = await tool.execute({
@@ -1392,7 +1373,7 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: syllabusPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -1410,10 +1391,10 @@ void main() {
         final tool = ModifyPlanTool(
           plannerService: syllabusPlanner,
           localeName: 'en',
-          confirmationGate: gate,
+          proposals: proposals,
         );
 
-        final result = await _proposeAndConfirm(tool, {
+        final result = await proposeAndAccept(tool, {
           'action': 'change_syllabus_target',
           'subjectId': 'subj-1',
           'targetHoursPerDay': 3,

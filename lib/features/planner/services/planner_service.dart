@@ -114,6 +114,12 @@ class PlannerService {
   final bool Function() _lessonRemindersEnabledProvider;
   ActionExecutor? _actionExecutor;
 
+  /// Applies an accepted change that an agent tool proposed (#166). The tools
+  /// are built on top of this service, so they are handed in.
+  final Future<Result<ActionExecutionOutcome>> Function(
+    PendingActionModel action,
+  )? applyToolChange;
+
   /// Action ids with an accept call currently in flight on this
   /// instance; a second concurrent accept is refused instead of
   /// executing the same pending action twice (double tap).
@@ -141,6 +147,7 @@ class PlannerService {
     this.idleExecutor,
     this.advisor,
     this.fixedStudentId,
+    this.applyToolChange,
     String localeName = 'en',
     AppLocalizations? l10n,
     Clock? clock,
@@ -543,6 +550,19 @@ class PlannerService {
       return Result.success(result.data ?? []);
     } catch (e) {
       _logger.w('loadPendingActions failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Accepted actions whose result could not be confirmed (#4096). They cannot
+  /// be accepted again; the student checks the change and dismisses them.
+  Future<Result<List<PendingActionModel>>> loadActionsNeedingReview() async {
+    try {
+      final opened = await pendingActionRepo.init();
+      if (opened.isFailure) return Result.failure(opened.error);
+      return await pendingActionRepo.getNeedsReview(studentId);
+    } catch (e) {
+      _logger.w('loadActionsNeedingReview failed', e);
       return Result.failure(e.toString());
     }
   }
@@ -2343,8 +2363,10 @@ class PlannerService {
       // create-plan proposal reconciles the plan it was bound to (#2781/#166):
       // re-read the active plan and reject the action when it changed. Tool
       // results never carry a consumable token, so nothing else can commit
-      // the proposal.
-      if (action.actionType == PendingActionType.createPlan.name) {
+      // the proposal. A tool change of the plan is bound the same way.
+      final createsPlan =
+          action.actionType == PendingActionType.createPlan.name;
+      if (createsPlan || action.payload.containsKey('expectedActivePlanId')) {
         final l10n = lookupAppLocalizations(Locale(_localeName));
         final expected =
             action.payload['expectedActivePlanId']?.toString().trim() ?? '';
@@ -2390,11 +2412,14 @@ class PlannerService {
               rejectResult.error,
             );
           }
-          return Result.failure(l10n.planChangedSinceProposal);
+          return Result.failure(createsPlan
+              ? l10n.planChangedSinceProposal
+              : l10n.planChangedSinceChangeProposal);
         }
       }
 
-      // A reschedule proposal is bound to the session start it was made for.
+      // A reschedule or cancellation is bound to the session start it was
+      // proposed for.
       // Once that session moved, completed or was cancelled, every retry is
       // refused by the same guard in rescheduleLesson, so reverting to
       // `pending` would keep re-serving a stale time forever (#3834). Reject
@@ -2514,7 +2539,8 @@ class PlannerService {
     }
   }
 
-  /// Localized reason a pending reschedule can never succeed unchanged, or
+  /// Localized reason a pending reschedule or cancellation (the actions that
+  /// carry `originalSessionStart`) can never succeed unchanged, or
   /// null when it is still valid, is a legacy action without
   /// `originalSessionStart`, or the session cannot be read right now.
   ///
@@ -2523,7 +2549,6 @@ class PlannerService {
   /// is deliberately classified as retryable (null) so a transient Hive error
   /// never discards the student's pending reschedule.
   Future<String?> _staleRescheduleReason(PendingActionModel action) async {
-    if (action.actionType != PendingActionType.reschedule.name) return null;
     final originalStr = action.payload['originalSessionStart'] as String?;
     if (originalStr == null || originalStr.isEmpty) return null;
     final original = DateTime.tryParse(originalStr);
@@ -2537,12 +2562,18 @@ class PlannerService {
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure) return null;
       final session = result.data;
-      if (session == null) return l10n.mentorRescheduleNotFound;
+      if (session == null) {
+        return action.actionType == PendingActionType.reschedule.name
+            ? l10n.mentorRescheduleNotFound
+            : l10n.cancelChangedSinceProposal;
+      }
       if (session.completed ||
           session.status == SessionStatus.completed ||
           session.status == SessionStatus.cancelled ||
           !session.startTime.isAtSameMomentAs(original)) {
-        return l10n.rescheduleChangedSinceProposal;
+        return action.actionType == PendingActionType.reschedule.name
+            ? l10n.rescheduleChangedSinceProposal
+            : l10n.cancelChangedSinceProposal;
       }
       return null;
     } catch (e) {

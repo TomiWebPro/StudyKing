@@ -463,7 +463,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
               borderRadius: AppTheme.progressRadius,
             ),
           ),
-        if (state.pendingActions.isNotEmpty) ...[
+        if (state.pendingActions.isNotEmpty ||
+            state.actionsNeedingReview.isNotEmpty) ...[
           const PendingActionsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],

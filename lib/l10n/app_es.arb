@@ -4917,6 +4917,128 @@
   "@rescheduleChangedSinceProposal": {
     "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
+  "planChangedSinceChangeProposal": "El plan activo cambió desde que se hizo esta propuesta, así que no se modificó nada. Pida a su mentor que proponga el cambio de nuevo.",
+  "@planChangedSinceChangeProposal": {
+    "description": "Rejection shown when the active plan differs from the one a mentor-proposed plan change was made for"
+  },
+  "cancelChangedSinceProposal": "La lección cambió desde que se propuso esta cancelación, así que no se canceló. Pida a su mentor que la proponga de nuevo.",
+  "@cancelChangedSinceProposal": {
+    "description": "Rejection shown when a lesson moved or ended after its cancellation was proposed"
+  },
+  "cancelLessonActionTitle": "Cancelar lección",
+  "@cancelLessonActionTitle": {
+    "description": "Action title for a mentor-proposed lesson cancellation awaiting UI confirmation"
+  },
+  "changePlanActionTitle": "Modificar plan de estudio",
+  "@changePlanActionTitle": {
+    "description": "Action title for a mentor-proposed change of the active study plan awaiting UI confirmation"
+  },
+  "changePlanPaceDetail": "{minutes, plural, =1{1 minuto al día} other{{minutes} minutos al día}}",
+  "@changePlanPaceDetail": {
+    "description": "Proposed new daily study time of the plan",
+    "placeholders": {
+      "minutes": { "type": "int" }
+    }
+  },
+  "changePlanQuestionsDetail": "{count, plural, =1{1 pregunta al día} other{{count} preguntas al día}}",
+  "@changePlanQuestionsDetail": {
+    "description": "Proposed new daily question target of the plan",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "changePlanExtendDetail": "{days, plural, =1{1 día más} other{{days} días más}}",
+  "@changePlanExtendDetail": {
+    "description": "Proposed extension of the plan",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
+  "changePlanCatchUpDetail": "{minutes, plural, =1{1 minuto pendiente} other{{minutes} minutos pendientes}}, {spread, select, all{a repartir entre todos los días restantes} other{a repartir entre los próximos 3 días}}",
+  "@changePlanCatchUpDetail": {
+    "description": "Proposed redistribution of missed study time; spread is all or next",
+    "placeholders": {
+      "minutes": { "type": "int" },
+      "spread": { "type": "String" }
+    }
+  },
+  "changePlanSubjectHoursDetail": "{subject}: {hours, plural, =1{1 hora al día} other{{hours} horas al día}}",
+  "@changePlanSubjectHoursDetail": {
+    "description": "Proposed daily hours of one subject of the plan",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "hours": { "type": "int" }
+    }
+  },
+  "addSubjectActionTitle": "Agregar materia al plan",
+  "@addSubjectActionTitle": {
+    "description": "Action title for a mentor-proposed new subject in the study plan awaiting UI confirmation"
+  },
+  "addSubjectActionDetail": "{subject}: {days, plural, =1{1 día} other{{days} días}}, {hours, plural, =1{1 hora al día} other{{hours} horas al día}}",
+  "@addSubjectActionDetail": {
+    "description": "Details of a mentor-proposed new subject in the study plan",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "restDayCancelsLessonsDetail": "{count, plural, =1{Cancela 1 lección reservada} other{Cancela {count} lecciones reservadas}}",
+  "@restDayCancelsLessonsDetail": {
+    "description": "Warning on a proposed rest day that has booked lessons",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "reminderActionDetail": "{type, select, bedtime{Hora de dormir} break{Tomar un descanso} other{Revisar su ritmo}} a las {time}",
+  "@reminderActionDetail": {
+    "description": "Proposed wellbeing reminder; type is bedtime, break or pacing",
+    "placeholders": {
+      "type": { "type": "String" },
+      "time": { "type": "String" }
+    }
+  },
+  "reminderOffActionDetail": "{type, select, bedtime{Desactivar el recordatorio de dormir} break{Desactivar el recordatorio de descanso} other{Desactivar el recordatorio de ritmo}}",
+  "@reminderOffActionDetail": {
+    "description": "Proposal to turn a wellbeing reminder off; type is bedtime, break or pacing",
+    "placeholders": {
+      "type": { "type": "String" }
+    }
+  },
+  "switchProviderActionTitle": "Cambiar proveedor de IA",
+  "@switchProviderActionTitle": {
+    "description": "Action title for a mentor-proposed change of the AI provider awaiting UI confirmation"
+  },
+  "switchFocusActionTitle": "Cambiar enfoque de estudio",
+  "@switchFocusActionTitle": {
+    "description": "Action title for a mentor-proposed change of the subject in focus awaiting UI confirmation"
+  },
+  "clearFocusActionDetail": "Quitar el enfoque actual",
+  "@clearFocusActionDetail": {
+    "description": "Proposal to clear the subject in focus"
+  },
+  "changeRoadmapActionTitle": "Modificar ruta de aprendizaje",
+  "@changeRoadmapActionTitle": {
+    "description": "Action title for a mentor-proposed roadmap change awaiting UI confirmation"
+  },
+  "milestoneDoneActionDetail": "Marcar como completado: {title}",
+  "@milestoneDoneActionDetail": {
+    "description": "Proposal to mark a roadmap milestone as completed",
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "milestoneReopenActionDetail": "Reabrir: {title}",
+  "@milestoneReopenActionDetail": {
+    "description": "Proposal to reopen a completed roadmap milestone",
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "pendingActionReviewHint": "Es posible que este cambio ya se haya realizado, pero no se pudo confirmar. Compruébelo, por favor. Descartar solo oculta este aviso y no deshace nada.",
+  "@pendingActionReviewHint": {
+    "description": "Explains an accepted mentor action whose result could not be confirmed"
+  },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
     "description": "Fallback action title"

@@ -61,6 +61,20 @@ void main() {
     });
   });
 
+  group('AgentTool.enumArg', () {
+    const allowed = {'evenly', 'front_loaded'};
+
+    test('returns a listed value, normalized', () {
+      expect(AgentTool.enumArg({'s': ' Evenly '}, 's', allowed), 'evenly');
+    });
+
+    test('returns null for anything else, never a default (#1734)', () {
+      expect(AgentTool.enumArg({'s': 'backwards'}, 's', allowed), isNull);
+      expect(AgentTool.enumArg({'s': 3}, 's', allowed), isNull);
+      expect(AgentTool.enumArg(const {}, 's', allowed), isNull);
+    });
+  });
+
   group('AgentTool.intArg', () {
     test('parses a num argument to int', () {
       expect(AgentTool.intArg({'days': 30}, 'days'), equals(30));

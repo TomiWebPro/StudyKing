@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'student_confirmed_tool.dart';
 
 /// Agent tool that sets wellbeing reminders (bedtime, break, pacing) so the
 /// mentor can convert overwork / late-night context into a concrete,
@@ -18,21 +18,12 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// > explicit user confirmation when important changes are involved."
 ///
 /// Changing a wellbeing reminder alters the student's schedule, so the tool
-/// never persists on its first invocation:
-///
-/// 1. The first call validates the request and returns `requiresConfirmation`
-///    plus a one-time `confirmationToken`. Nothing is persisted.
-/// 2. The model presents the proposed reminder and asks the student to
-///    confirm.
-/// 3. Only a second call with the same arguments plus that token applies it.
-///
-/// The token is single-use and bound to the exact arguments, so a stale or
-/// edited proposal can never be applied with an earlier token.
+/// only proposes it; see [StudentConfirmedTool].
 ///
 /// Follows the [SwitchProviderTool] callback pattern: the tool validates the
 /// LLM-supplied arguments and delegates persistence to [onAdjust], keeping the
 /// tool independent of Hive / Riverpod at test time.
-class WellbeingAdjustScheduleTool extends AgentTool {
+class WellbeingAdjustScheduleTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('WellbeingAdjustScheduleTool');
 
   /// Valid reminder-type keys accepted by the tool.
@@ -43,7 +34,6 @@ class WellbeingAdjustScheduleTool extends AgentTool {
   };
 
   final String _localeName;
-  final ConfirmationGate _gate;
 
   /// Callback that persists the wellbeing reminder. In production this is
   /// wired (via the provider) to [SettingsService.saveWellbeingReminder];
@@ -56,11 +46,10 @@ class WellbeingAdjustScheduleTool extends AgentTool {
   }) onAdjust;
 
   WellbeingAdjustScheduleTool({
+    required super.proposals,
     required String localeName,
     required this.onAdjust,
-    ConfirmationGate? confirmationGate,
-  })  : _localeName = localeName,
-        _gate = confirmationGate ?? ConfirmationGate();
+  }) : _localeName = localeName;
 
   @override
   String get name => 'wellbeing_adjust_schedule';
@@ -71,12 +60,7 @@ class WellbeingAdjustScheduleTool extends AgentTool {
       'student. Call this only when the student explicitly asks to set or '
       'change a wellbeing reminder; do NOT call it for mere mentions, '
       'questions, negations, or hypotheticals. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
-      'anything. Present the proposed reminder to the student and ask them to '
-      'explicitly confirm. Only after the student agrees, call this tool again '
-      'with the SAME arguments plus the returned confirmationToken. Never '
-      'claim the reminder was set before the confirmation call succeeds.';
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -104,13 +88,6 @@ class WellbeingAdjustScheduleTool extends AgentTool {
         'type': 'string',
         'description': 'Optional free-text note from the student.',
       },
-      'confirmationToken': {
-        'type': 'string',
-        'description':
-            'The confirmationToken returned by the first (proposal) call. '
-            'Provide it only after the student has explicitly confirmed the '
-            'exact proposal. Omit it to create a proposal.',
-      },
     },
     'required': ['reminderType', 'time'],
   };
@@ -120,7 +97,7 @@ class WellbeingAdjustScheduleTool extends AgentTool {
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     final reminderTypeRaw = args['reminderType']?.toString() ?? '';
-    final timeRaw = args['time']?.toString() ?? '';
+    final timeRaw = args['time']?.toString().trim() ?? '';
     final enabled = AgentTool.boolArg(args, 'enabled') ?? true;
     final note = args['note']?.toString();
 
@@ -148,52 +125,29 @@ class WellbeingAdjustScheduleTool extends AgentTool {
       };
     }
 
-    // Bind the confirmation to every argument that reaches persistence, so a
-    // token proposed for one reminder can never apply an edited one.
-    final proposal = <String, dynamic>{
-      'reminderType': reminderType,
-      'time': timeRaw,
-      'enabled': enabled,
-      if (note != null) 'note': note,
-    };
-    final token = args['confirmationToken']?.toString().trim() ?? '';
+    // Exactly the values that reach persistence once the student accepts.
+    return propose(
+      {
+        'reminderType': reminderType,
+        'time': timeRaw,
+        'enabled': enabled,
+        if (note != null) 'note': note,
+      },
+      title: '',
+    );
+  }
 
-    if (token.isEmpty) {
-      final newToken = _gate.propose(proposal);
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'proposal': proposal,
-        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-        // stay in `en`); the model paraphrases this for the student.
-        'message':
-            'No wellbeing reminder has been changed. Present this proposal to '
-            'the student and ask them to explicitly confirm. Only after they '
-            'agree, call wellbeing_adjust_schedule again with the same '
-            'arguments plus confirmationToken "$newToken". In agent mode no '
-            'automatic confirmation dialog appears, so the chat message '
-            'itself must ask for confirmation.',
-      };
-    }
-
-    if (!_gate.consume(token, proposal)) {
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match these arguments. Nothing was changed. Present the '
-            'proposal again (call wellbeing_adjust_schedule without a token) '
-            'and ask the student to confirm.',
-      };
-    }
-
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final reminderType = args['reminderType'] as String;
+    final timeRaw = args['time'] as String;
+    final enabled = args['enabled'] as bool;
     final result = await onAdjust(
       reminderType: reminderType,
       time: timeRaw,
       enabled: enabled,
-      note: note,
+      note: args['note'] as String?,
     );
 
     if (result.isFailure) {

@@ -15,7 +15,6 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -39,6 +38,7 @@ import 'package:studyking/features/mentor/services/tools/search_questions_tool.d
 import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.dart';
 import 'package:studyking/features/mentor/services/tools/generate_lesson_blocks_tool.dart';
 import 'package:studyking/features/mentor/services/tools/create_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/lesson_change_tools.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/update_roadmap_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_daily_plan_tool.dart';
@@ -53,6 +53,7 @@ import 'package:studyking/features/mentor/services/tools/search_sources_tool.dar
 import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.dart';
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
+import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
     show LlmConfiguration;
@@ -229,18 +230,9 @@ final providerSwitchControllerProvider = Provider<ProviderSwitchController>(
   (ref) => ProviderSwitchController(ref),
 );
 
-/// Shared, long-lived [ConfirmationGate] for all gated agent tools (#1681).
-///
-/// Deliberately watches nothing: the tools registry is rebuilt whenever the
-/// LLM provider/config changes (it watches [llmServiceProvider]), and a
-/// per-tool gate would lose the pending proposal created before the rebuild.
-/// Keeping the gate here lets a proposal made by one registry generation be
-/// confirmed by the next.
-final confirmationGateProvider = Provider<ConfirmationGate>((ref) {
-  return ConfirmationGate();
-});
-
-final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerService = ref.watch(plannerServiceProvider);
+final Provider<List<AgentTool>> llmAgentToolsProvider =
+    Provider<List<AgentTool>>((ref) {
+  final plannerService = ref.watch(plannerServiceProvider);
   final questionRepo = ref.watch(questionRepositoryProvider);
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
@@ -257,9 +249,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final subjectRepo = ref.watch(subjectRepositoryProvider);
   final topicRepo = ref.watch(topicRepositoryProvider);
   final sourceRepo = ref.watch(sourceRepositoryProvider);
-  // One shared gate for every gated tool (#1681): a provider/config rebuild
-  // recreates the tools, but a pending confirmation must survive it.
-  final confirmationGate = ref.watch(confirmationGateProvider);
+  // Every tool that changes something the student relies on files its proposal
+  // here (#166): the box of the Planner's Pending Actions, where the student
+  // accepts it. It outlives a rebuild of the tools.
+  final proposals = PendingProposalBox(
+    repository: plannerService.pendingActionRepo,
+    studentId: () => plannerService.studentId,
+  );
 
   // Vision Next-Term §4.3 LLM prep toolbox dependencies. These are watched so
   // the prep tools can record spend against the correct [PrepCategory.taskTypeKey]
@@ -367,14 +363,20 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       localeName: localeName,
       pendingActionRepo: plannerService.pendingActionRepo,
     ),
-    ScheduleRestDayTool(
+    RescheduleLessonTool(proposals: proposals, plannerService: plannerService),
+    CancelLessonTool(
+      proposals: proposals,
       plannerService: plannerService,
       localeName: localeName,
-      confirmationGate: confirmationGate,
+    ),
+    ScheduleRestDayTool(
+      proposals: proposals,
+      plannerService: plannerService,
+      localeName: localeName,
     ),
     WellbeingAdjustScheduleTool(
+      proposals: proposals,
       localeName: localeName,
-      confirmationGate: confirmationGate,
       onAdjust: ({
         required String reminderType,
         required String time,
@@ -424,12 +426,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       localeName: localeName,
       pendingActionRepo: plannerService.pendingActionRepo,
     ),
-    // Shared gate (#1681): the pending proposal survives a provider/config
-    // rebuild of the tool registry instead of living in a throwaway instance.
     ModifyPlanTool(
+      proposals: proposals,
       plannerService: plannerService,
       localeName: localeName,
-      confirmationGate: confirmationGate,
       // Plan writes made by the mentor must refresh plan-scoped UI
       // providers (the planner progress card, #2122) just like notifier
       // actions do.
@@ -440,11 +440,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     GetDailyPlanTool(plannerService: plannerService),
     // Vision §Mentor ("creating or modifying study roadmaps", "modifying
     // learning objectives"): update a roadmap's goal/duration or toggle a
-    // milestone. ConfirmationGate-gated like every plan-mutation tool.
+    // milestone.
     UpdateRoadmapTool(
+      proposals: proposals,
       plannerService: plannerService,
       localeName: localeName,
-      confirmationGate: confirmationGate,
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
@@ -454,7 +454,8 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // fragments). Failure when no existing plan exists, directing the student to
     // create_plan first.
     AddSubjectToPlanTool(
-      confirmationGate: confirmationGate,
+      proposals: proposals,
+      loadActivePlanId: plannerService.getActivePlanId,
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
         // A failed load is NOT an empty planner (#2131): surfacing it as
@@ -484,6 +485,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // validates subjectId against the student's real SyllabusGoal ids and can
     // explicitly clear the focus instead of only replacing it.
     SwitchSyllabusFocusTool(
+      proposals: proposals,
       onFocusChanged: ({
         required String subjectId,
         String? subjectTitle,
@@ -540,6 +542,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // the provider's default, or the custom host already configured in
     // Settings, and the key always comes from secure storage.
     SwitchProviderTool(
+      proposals: proposals,
       // Keys come only from secure stored settings (#2500): never from chat
       // tool arguments, which would expose them to the previous provider
       // and persist them in conversation memory. The provider-scoped slot
@@ -794,7 +797,6 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final llmService = ref.watch(llmServiceProvider);
   final modelId = ref.watch(mentorModelIdProvider);
   final tools = ref.watch(llmAgentToolsProvider);
-  final confirmationGate = ref.watch(confirmationGateProvider);
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
@@ -854,10 +856,6 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: idleExecutor,
     l10n: ref.watch(l10nProvider),
-    // Same gate instance the plan-mutation tools use: the loop marks each
-    // student turn so a token can never be consumed in the turn that minted
-    // it (#3708).
-    confirmationGate: confirmationGate,
   );
 
   // Issue #1827: prep tools the agent deferred are persisted with a payload

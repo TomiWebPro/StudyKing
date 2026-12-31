@@ -103,4 +103,8 @@ enum PendingActionType {
   reschedule,
   planAdjustment,
   createPlan,
+
+  /// A change proposed by an agent tool (#166). The payload names the `tool`
+  /// and the `args` it applies once the student accepted.
+  toolChange,
 }

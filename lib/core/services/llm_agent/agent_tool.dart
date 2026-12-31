@@ -170,6 +170,20 @@ abstract class AgentTool {
     return null;
   }
 
+  /// The value of an enum argument, normalized; null unless it is one of
+  /// [allowed].
+  ///
+  /// An unknown value must be refused by the caller, never mapped to a default
+  /// (#1734): the answer would name a choice that was not applied.
+  static String? enumArg(
+    Map<String, dynamic> args,
+    String key,
+    Set<String> allowed,
+  ) {
+    final value = stringArg(args, key)?.normalized;
+    return allowed.contains(value) ? value : null;
+  }
+
   /// The subject id argument, normalized; empty when absent.
   ///
   /// The one reader of `subjectId` for tools that look a subject up or write
@@ -206,9 +220,8 @@ abstract class AgentTool {
 ///
 /// Models routinely emit numbers as strings (`"30"`), as integral doubles
 /// (`30.0`), with stray whitespace (`" 5 "`) or even `NaN`. Every layer that
-/// reads them (tool arguments, `ConfirmationGate` fingerprints, model JSON
-/// decoders such as `LessonSection.fromJson`) must agree on what counts as a
-/// number, otherwise the same value is a number in one layer and a missing
+/// reads them (tool arguments, model JSON decoders such as
+/// `LessonSection.fromJson`) must agree on what counts as a number, otherwise the same value is a number in one layer and a missing
 /// value in another (silently replaced by a local default). Do not add local
 /// re-implementations; extend this codec instead.
 abstract final class LlmNum {

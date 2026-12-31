@@ -1,57 +1,34 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
+import 'package:studyking/features/mentor/services/tools/student_confirmed_tool.dart';
 import 'package:studyking/features/mentor/services/tools/update_roadmap_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
 
-/// Drives the two-step confirmation flow: propose, then confirm with the
-/// returned one-time token.
-Future<Map<String, dynamic>> _proposeAndConfirm(
-  UpdateRoadmapTool tool,
-  Map<String, dynamic> args,
-) async {
-  final proposal = await tool.execute(args);
-  expect(
-    proposal['requiresConfirmation'],
-    isTrue,
-    reason: 'the first call must always ask the student to confirm',
-  );
-  expect(
-    proposal['success'],
-    isFalse,
-    reason: 'the first call must not report the change as done',
-  );
-  final token = proposal['confirmationToken'];
-  expect(token, isA<String>());
-  // A token is only confirmable in a later student turn (#3708).
-  _gate.beginStudentTurn();
-  return tool.execute({...args, 'confirmationToken': token});
-}
-
-late ConfirmationGate _gate;
-
 void main() {
   group('UpdateRoadmapTool', () {
     late FakePlannerService planner;
+    late FakePendingActionRepository pendingActions;
+    late PendingProposalBox proposals;
 
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
     setUp(() {
-      _gate = ConfirmationGate();
+      pendingActions = FakePendingActionRepository();
+      proposals = fakeProposals(repository: pendingActions);
       planner = FakePlannerService(sampleLearningPlan())
         ..roadmaps = [sampleRoadmap()];
     });
 
     test(
-      'first call changes nothing and returns requiresConfirmation + token',
+      'a call changes nothing and files a pending action (#166)',
       () async {
         final tool = UpdateRoadmapTool(
           plannerService: planner,
           localeName: 'en',
-          confirmationGate: _gate,
+          proposals: proposals,
         );
 
         final result = await tool.execute({
@@ -62,7 +39,8 @@ void main() {
 
         expect(result['success'], isFalse);
         expect(result['requiresConfirmation'], isTrue);
-        expect(result['confirmationToken'], isA<String>());
+        expect(result.containsKey('confirmationToken'), isFalse);
+        expect(pendingActions.actions.keys, [result['pendingActionId']]);
         expect(
           planner.lastUpdatedRoadmapId,
           isNull,
@@ -76,10 +54,10 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'roadmapId': 'roadmap-1',
         'goal': 'Master Calculus',
         'days': 90,
@@ -104,10 +82,10 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'roadmapId': 'roadmap-1',
         'milestoneId': 'm2',
         'milestoneCompleted': true,
@@ -130,7 +108,7 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({
@@ -147,7 +125,7 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({
@@ -163,7 +141,7 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({'roadmapId': 'roadmap-1'});
@@ -176,7 +154,7 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
       final result = await tool.execute({
@@ -190,51 +168,93 @@ void main() {
       expect(result['availableRoadmapIds'], equals(['roadmap-1']));
     });
 
-    test('a reused token is refused', () async {
+    test('an unknown milestone fails without proposing', () async {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
-      final args = {
-        'roadmapId': 'roadmap-1',
-        'goal': 'Master Calculus',
-        'days': 90,
-      };
-      final proposal = await tool.execute(args);
-      final token = proposal['confirmationToken'] as String;
-
-      _gate.beginStudentTurn();
-      final first = await tool.execute({...args, 'confirmationToken': token});
-      expect(first['success'], isTrue);
-
-      final second = await tool.execute({...args, 'confirmationToken': token});
-      expect(second['success'], isFalse);
-      expect(second['requiresConfirmation'], isTrue);
-    });
-
-    test('an edited proposal cannot reuse the original token', () async {
-      final tool = UpdateRoadmapTool(
-        plannerService: planner,
-        localeName: 'en',
-        confirmationGate: _gate,
-      );
-      final proposal = await tool.execute({
-        'roadmapId': 'roadmap-1',
-        'goal': 'Master Calculus',
-        'days': 90,
-      });
-      final token = proposal['confirmationToken'] as String;
 
       final result = await tool.execute({
         'roadmapId': 'roadmap-1',
-        'goal': 'Master Physics',
-        'days': 90,
-        'confirmationToken': token,
+        'milestoneId': 'missing',
+        'milestoneCompleted': true,
       });
 
       expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNull);
+      expect(pendingActions.actions, isEmpty);
+    });
+
+    test('the proposal carries what the student has to see', () async {
+      final tool = UpdateRoadmapTool(
+        plannerService: planner,
+        localeName: 'en',
+        proposals: proposals,
+      );
+
+      await tool.execute({
+        'roadmapId': 'roadmap-1',
+        'milestoneId': 'm2',
+        'milestoneCompleted': true,
+        'confirmationToken': 'invented',
+      });
+
+      final action = pendingActions.actions.values.single;
+      expect(action.topicTitle, 'Master Algebra');
+      expect(action.payload['args'], {
+        'roadmapId': 'roadmap-1',
+        'milestoneId': 'm2',
+        'milestoneTitle': planner.roadmaps.single.milestones
+            .firstWhere((m) => m.id == 'm2')
+            .title,
+        'milestoneCompleted': true,
+      });
+    });
+
+    test('a roadmap deleted before the student accepts is not changed',
+        () async {
+      final tool = UpdateRoadmapTool(
+        plannerService: planner,
+        localeName: 'en',
+        proposals: proposals,
+      );
+      await tool.execute({
+        'roadmapId': 'roadmap-1',
+        'goal': 'Master Calculus',
+        'days': 90,
+      });
+      planner.roadmaps = const [];
+
+      final result = await tool.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
+
+      expect(result['success'], isFalse);
       expect(planner.lastUpdatedRoadmapId, isNull);
+    });
+
+    test('a goal that was saved before the milestone failed is partial',
+        () async {
+      planner.toggleMilestoneShouldFail = true;
+      final tool = UpdateRoadmapTool(
+        plannerService: planner,
+        localeName: 'en',
+        proposals: proposals,
+      );
+
+      final result = await proposeAndAccept(tool, {
+        'roadmapId': 'roadmap-1',
+        'goal': 'Master Calculus',
+        'days': 90,
+        'milestoneId': 'm2',
+        'milestoneCompleted': true,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['partialSuccess'], isTrue);
+      expect(planner.roadmaps.single.goal, 'Master Calculus');
     });
 
     test('planner failure is reported, not claimed as success', () async {
@@ -242,10 +262,10 @@ void main() {
       final tool = UpdateRoadmapTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: _gate,
+        proposals: proposals,
       );
 
-      final result = await _proposeAndConfirm(tool, {
+      final result = await proposeAndAccept(tool, {
         'roadmapId': 'roadmap-1',
         'goal': 'Master Calculus',
         'days': 90,

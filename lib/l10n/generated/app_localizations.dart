@@ -6586,6 +6586,132 @@ abstract class AppLocalizations {
   /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
   String get rescheduleChangedSinceProposal;
 
+  /// Rejection shown when the active plan differs from the one a mentor-proposed plan change was made for
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was changed. Ask your mentor to propose the change again.'**
+  String get planChangedSinceChangeProposal;
+
+  /// Rejection shown when a lesson moved or ended after its cancellation was proposed
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this cancellation was proposed, so it was not cancelled. Ask your mentor to propose it again.'**
+  String get cancelChangedSinceProposal;
+
+  /// Action title for a mentor-proposed lesson cancellation awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel lesson'**
+  String get cancelLessonActionTitle;
+
+  /// Action title for a mentor-proposed change of the active study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Change study plan'**
+  String get changePlanActionTitle;
+
+  /// Proposed new daily study time of the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes, plural, =1{1 minute per day} other{{minutes} minutes per day}}'**
+  String changePlanPaceDetail(int minutes);
+
+  /// Proposed new daily question target of the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 question per day} other{{count} questions per day}}'**
+  String changePlanQuestionsDetail(int count);
+
+  /// Proposed extension of the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{1 more day} other{{days} more days}}'**
+  String changePlanExtendDetail(int days);
+
+  /// Proposed redistribution of missed study time; spread is all or next
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes, plural, =1{1 missed minute} other{{minutes} missed minutes}}, {spread, select, all{spread over all remaining days} other{spread over the next 3 days}}'**
+  String changePlanCatchUpDetail(int minutes, String spread);
+
+  /// Proposed daily hours of one subject of the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{subject}: {hours, plural, =1{1 hour per day} other{{hours} hours per day}}'**
+  String changePlanSubjectHoursDetail(String subject, int hours);
+
+  /// Action title for a mentor-proposed new subject in the study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Add subject to plan'**
+  String get addSubjectActionTitle;
+
+  /// Details of a mentor-proposed new subject in the study plan
+  ///
+  /// In en, this message translates to:
+  /// **'{subject}: {days, plural, =1{1 day} other{{days} days}}, {hours, plural, =1{1 hour per day} other{{hours} hours per day}}'**
+  String addSubjectActionDetail(String subject, int days, int hours);
+
+  /// Warning on a proposed rest day that has booked lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Cancels 1 booked lesson} other{Cancels {count} booked lessons}}'**
+  String restDayCancelsLessonsDetail(int count);
+
+  /// Proposed wellbeing reminder; type is bedtime, break or pacing
+  ///
+  /// In en, this message translates to:
+  /// **'{type, select, bedtime{Bedtime} break{Take a break} other{Check your pace}} at {time}'**
+  String reminderActionDetail(String type, String time);
+
+  /// Proposal to turn a wellbeing reminder off; type is bedtime, break or pacing
+  ///
+  /// In en, this message translates to:
+  /// **'{type, select, bedtime{Turn off the bedtime reminder} break{Turn off the break reminder} other{Turn off the pacing reminder}}'**
+  String reminderOffActionDetail(String type);
+
+  /// Action title for a mentor-proposed change of the AI provider awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Switch AI provider'**
+  String get switchProviderActionTitle;
+
+  /// Action title for a mentor-proposed change of the subject in focus awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Change study focus'**
+  String get switchFocusActionTitle;
+
+  /// Proposal to clear the subject in focus
+  ///
+  /// In en, this message translates to:
+  /// **'Clear the current focus'**
+  String get clearFocusActionDetail;
+
+  /// Action title for a mentor-proposed roadmap change awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Change roadmap'**
+  String get changeRoadmapActionTitle;
+
+  /// Proposal to mark a roadmap milestone as completed
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as completed: {title}'**
+  String milestoneDoneActionDetail(String title);
+
+  /// Proposal to reopen a completed roadmap milestone
+  ///
+  /// In en, this message translates to:
+  /// **'Reopen: {title}'**
+  String milestoneReopenActionDetail(String title);
+
+  /// Explains an accepted mentor action whose result could not be confirmed
+  ///
+  /// In en, this message translates to:
+  /// **'This change may already have been made, but that could not be confirmed. Please check it. Dismissing only hides this note and undoes nothing.'**
+  String get pendingActionReviewHint;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:

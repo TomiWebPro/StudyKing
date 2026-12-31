@@ -66,6 +66,22 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }, context: 'PendingActionRepository.getPending');
   }
 
+  /// Actions of [studentId] that ran without their result being confirmed.
+  ///
+  /// Kept apart from [getPending]: these must be checked and dismissed, never
+  /// accepted a second time (#4096).
+  Future<Result<List<PendingActionModel>>> getNeedsReview(
+    String studentId,
+  ) async {
+    return Result.capture(() async {
+      final byStudent = filterBy((a) => a.studentId, studentId);
+      return byStudent
+          .where((a) => a.status == 'executed-unconfirmed')
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }, context: 'PendingActionRepository.getNeedsReview');
+  }
+
   /// The only legal status transitions of a pending action. Every status
   /// mutation goes through [_transitionStatus], which refuses anything not
   /// listed here, so a stale tap (dismiss during execution, double accept,
