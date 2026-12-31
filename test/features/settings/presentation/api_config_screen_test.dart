@@ -2149,7 +2149,7 @@ void main() {
         );
       });
 
-      testWidgets('selecting Ollama does not change non-empty base URL', (tester) async {
+      testWidgets('selecting Ollama resets a custom base URL', (tester) async {
         await tester.pumpWidget(buildApiConfigScreen(
           initialBaseUrl: 'https://custom.url',
         ));
@@ -2161,7 +2161,7 @@ void main() {
         await tester.tap(find.text('Ollama').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('https://custom.url'), findsOneWidget);
+        expect(find.text('https://custom.url'), findsNothing);
       });
 
       testWidgets('selecting OpenAI auto-fills empty base URL', (tester) async {
@@ -3083,7 +3083,7 @@ void main() {
         );
       });
 
-      testWidgets('switching provider preserves non-default base URL', (tester) async {
+      testWidgets('switching provider resets a non-default base URL', (tester) async {
         await pumpApiConfigScreen(tester, initialBaseUrl: 'https://custom.endpoint.com');
 
         await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
@@ -3092,7 +3092,7 @@ void main() {
         await tester.tap(find.text('Ollama').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('https://custom.endpoint.com'), findsOneWidget);
+        expect(find.text('https://custom.endpoint.com'), findsNothing);
       });
     });
 
@@ -3316,7 +3316,7 @@ void main() {
         expect(find.text('https://api.openai.com/v1'), findsWidgets);
       });
 
-      testWidgets('backup provider dropdown does not change non-empty backup base URL', (tester) async {
+      testWidgets('backup provider dropdown resets a custom backup base URL', (tester) async {
         await pumpApiConfigScreen(tester, initialBackupBaseUrl: 'https://custom.backup.url');
 
         final dropdowns = find.byType(DropdownButtonFormField<LlmProvider>);
@@ -3326,7 +3326,7 @@ void main() {
         await tester.tap(find.text('Ollama').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('https://custom.backup.url'), findsOneWidget);
+        expect(find.text('https://custom.backup.url'), findsNothing);
       });
 
       testWidgets('backup API key field is obscured by default', (tester) async {
@@ -4119,6 +4119,92 @@ void main() {
         reason: 'switching back restores the backup key',
       );
     });
+  });
+
+  group('ApiConfigScreen - endpoint safety (#4221, #2624, #2750, #4168)', () {
+    Future<void> selectProvider(
+        WidgetTester tester, Finder field, String name) async {
+      await scrollToWidget(tester, field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+      if (tester.any(find.text('OK'))) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    Finder urlFieldWith(String url) =>
+        find.byWidgetPredicate((w) => w is TextField && w.controller?.text == url);
+
+    final providerFields = find.byType(DropdownButtonFormField<LlmProvider>);
+
+    testWidgets('switching from a custom gateway resets the shown endpoint',
+        (tester) async {
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-gateway',
+        initialBaseUrl: 'https://gateway.school.example/v1',
+        initialProvider: LlmProvider.custom,
+        initialSelectedModel: 'm',
+      );
+
+      await selectProvider(tester, providerFields.first, 'OpenAI');
+
+      expect(urlFieldWith('https://gateway.school.example/v1'), findsNothing);
+      expect(urlFieldWith(LlmProvider.openAI.profile.defaultBaseUrl),
+          findsOneWidget);
+    });
+
+    for (final backup in [false, true]) {
+      final slot = backup ? 'backup' : 'primary';
+
+      testWidgets('a disallowed $slot base URL is rejected and not saved',
+          (tester) async {
+        fakeApiRepo.failUpdateSettings = false;
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test',
+          initialBaseUrl: backup
+              ? 'https://openrouter.ai/api/v1'
+              : 'http://example.com',
+          initialBackupBaseUrl: backup ? 'https://a@evil.example' : '',
+          initialSelectedModel: 'm',
+        );
+        final storedUrl = fakeApiRepo.settings.apiBaseUrl;
+        final save = find.widgetWithText(ElevatedButton, 'Save API Keys');
+
+        await scrollToWidget(tester, save);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Enter an HTTPS endpoint'), findsOneWidget);
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(fakeApiRepo.settings.apiBaseUrl, storedUrl);
+      });
+
+      testWidgets('a failed $slot switch keeps the dropdown on the old provider',
+          (tester) async {
+        final secure = FakeSecureApiKeyService()..failSaves = true;
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-or',
+          initialBackupApiKey: 'sk-backup',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialSelectedModel: 'm',
+          secureApiKeyService: secure,
+        );
+        final field = backup ? providerFields.last : providerFields.first;
+
+        await selectProvider(tester, field, 'Ollama');
+
+        expect(
+          tester.state<FormFieldState<LlmProvider>>(field).value,
+          LlmProvider.openRouter,
+        );
+      });
+    }
   });
 
   group('ApiConfigScreen - Non-chat model filtering (#2580)', () {
