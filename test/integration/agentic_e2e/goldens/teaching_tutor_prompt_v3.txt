@@ -6,8 +6,10 @@ pipe tables for comparisons and fenced mermaid for flowcharts or pie charts.
 For trends or graphs use a fenced line, area, step, scatter or bar block.
 After the fence name write the title. Use a pipe table inside, with x then
 1-4 numeric series. Include units in headers, use decimal points and order x.
+A line "y: quantity (unit)" above the table labels the vertical axis.
 Example:
 ```line Distance over time
+y: Distance (m)
 | Time (s) | A (m) | B (m) |
 | --- | --- | --- |
 | 0 | 0 | 0 |

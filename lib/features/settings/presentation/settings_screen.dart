@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -242,6 +243,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               onPressed: () async {
                 final shareResult = await ShareHelper.shareWithOutcome(
                   ShareParams(
+                    sharePositionOrigin: defaultSharePositionOrigin(),
                     files: [XFile(filePath)],
                     text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
                   ),
@@ -1281,6 +1283,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       await lastBackupFile.length();
                       final shareResult = await ShareHelper.shareWithOutcome(
                         ShareParams(
+                          sharePositionOrigin: defaultSharePositionOrigin(),
                           files: [lastBackupFile],
                           text: l10n.backupShareText(dateLabel),
                         ),
@@ -1914,6 +1917,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           filePath: filePath,
           share: () => ShareHelper.shareWithOutcome(
             ShareParams(
+              sharePositionOrigin: defaultSharePositionOrigin(),
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
                   ' — ${l10n.recordCount(totalRecords)}${sizeStr.isEmpty ? '' : ', $sizeStr'}',

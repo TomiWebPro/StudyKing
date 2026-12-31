@@ -34,6 +34,26 @@ FocusSession _createSession({
 }
 
 void main() {
+  testWidgets("each breakdown row names its topic (#4279)", (tester) async {
+    TopicPerformance same(String id) => TopicPerformance(
+      topicId: id, correct: 1, total: 2,
+      accuracyPercent: 50, masteryDelta: 0,
+    );
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(
+        session: _createSession(
+          topicBreakdown: {"t1": same("t1"), "t2": same("t2")},
+        ),
+        topicTitles: const {"t1": "Algebra", "t2": "Optics"},
+      ),
+    ));
+
+    expect(find.text("Algebra"), findsOneWidget);
+    expect(find.text("Optics"), findsOneWidget);
+    expect(find.text("1/2 (50%)"), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders practice performance card with session data', (tester) async {
     await tester.pumpWidget(_buildTestApp(
       PracticePerformanceCard(session: _createSession()),

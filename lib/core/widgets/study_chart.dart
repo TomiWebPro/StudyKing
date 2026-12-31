@@ -3,6 +3,8 @@ import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/study_chart.dart';
@@ -13,6 +15,19 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class StudyChart extends StatelessWidget {
   const StudyChart({super.key, required this.data});
   final StudyChartData data;
+
+  /// The value axis. Bars and areas are measured from zero; lines and points
+  /// include it too when it is no further off than the data is wide.
+  ChartAxis _valueAxis(int intervals) {
+    final values = data.rows.expand((row) => row);
+    var low = values.reduce(math.min);
+    var high = values.reduce(math.max);
+    final fromZero = data.kind == PlotKind.bar || data.kind == PlotKind.area;
+    final spread = high - low;
+    if (fromZero || (low > 0 && low <= spread)) low = math.min(low, 0);
+    if (fromZero || (high < 0 && -high <= spread)) high = math.max(high, 0);
+    return ChartAxis.nice(low, high, intervals);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +42,9 @@ class StudyChart extends StatelessWidget {
         ? sci.format(n)
         : format.format(n);
     final colors = AppTheme.chartSeriesColors(cs);
+    // The 1999 and 2077 styles keep their solid lines and square keys.
+    final marks =
+        R99Style.maybeOf(context) == null && N77Style.maybeOf(context) == null;
     final table = [
       data.headers,
       for (final (i, row) in data.rows.indexed)
@@ -61,45 +79,90 @@ class StudyChart extends StatelessWidget {
                   ChartLegendEntry(
                     label: name,
                     color: colors[i % colors.length],
+                    series: marks ? i : null,
+                    mark: switch (data.kind) {
+                      PlotKind.bar => ChartMarkKind.bar,
+                      PlotKind.scatter => ChartMarkKind.point,
+                      _ => ChartMarkKind.line,
+                    },
                   ),
               ],
             ),
             const SizedBox(height: 12),
+            if (data.yLabel case final yLabel?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  yLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: LayoutBuilder(
                   builder: (context, bounds) {
-                    // Scale tick spacing along with the glyphs. The table keeps the
-                    // full system scale even when plot labels reach their limit.
-                    final scaler = MediaQuery.textScalerOf(
-                      context,
-                    ).clamp(maxScaleFactor: 1.6);
-                    final left = math.min(
-                      bounds.maxWidth * .35,
-                      scaler.scale(62),
-                    );
+                    // Plot labels follow the text scale like all other text;
+                    // the plot makes room with fewer ticks and a wider gutter.
+                    final scaler = MediaQuery.textScalerOf(context);
                     const right = 8.0;
-                    final plotWidth = bounds.maxWidth - left - right;
+                    // The plot area is 3:2 where there is room for it.
+                    double heightFor(double gutter) =>
+                        math.max(
+                          scaler.scale(120),
+                          (bounds.maxWidth - gutter - right) / 1.5,
+                        ) +
+                        scaler.scale(44);
+                    final tickStyle = theme.textTheme.labelSmall!.copyWith(
+                      color: cs.onSurfaceVariant,
+                    );
+                    final axis = _valueAxis(
+                      ((heightFor(scaler.scale(40)) - scaler.scale(44)) /
+                              scaler.scale(30))
+                          .floor()
+                          .clamp(2, 4),
+                    );
+                    final tickLabels = [
+                      for (final value in axis.ticks)
+                        axis.format(value, locale),
+                    ];
+                    final painter = TextPainter(
+                      textDirection: TextDirection.ltr,
+                      textScaler: scaler,
+                    );
+                    var widest = 0.0;
+                    for (final text in tickLabels) {
+                      painter.text = TextSpan(text: text, style: tickStyle);
+                      painter.layout();
+                      widest = math.max(widest, painter.width);
+                    }
+                    painter.dispose();
+                    final left = math.min(
+                      bounds.maxWidth * .4,
+                      widest.ceilToDouble() + 10,
+                    );
+                    final height = heightFor(left);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SizedBox(
-                          height:
-                              math.max(scaler.scale(120), plotWidth / 1.5) +
-                              scaler.scale(44),
+                          height: height,
                           child: CustomPaint(
+                            key: const ValueKey('study-chart-plot'),
                             painter: _PlotPainter(
                               data,
                               left,
                               right,
                               colors,
                               cs.outlineVariant,
-                              theme.textTheme.labelSmall!.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
+                              tickStyle,
                               scaler,
                               locale,
+                              axis,
+                              tickLabels,
+                              marks,
                             ),
                           ),
                         ),
@@ -221,7 +284,13 @@ class _PlotPainter extends CustomPainter {
     this.style,
     this.scaler,
     this.locale,
+    this.axis,
+    this.tickLabels,
+    this.marks,
   );
+  final ChartAxis axis;
+  final List<String> tickLabels;
+  final bool marks;
   final StudyChartData data;
   final double gutter;
   final double right;
@@ -234,19 +303,9 @@ class _PlotPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final count = data.rows.length;
-    final values = data.rows.expand((row) => row);
-    var low = values.reduce(math.min);
-    var high = values.reduce(math.max);
+    final low = axis.low;
+    final high = axis.high;
     final bars = data.kind == PlotKind.bar;
-    if (bars || data.kind == PlotKind.area) {
-      low = math.min(low, 0);
-      high = math.max(high, 0);
-    }
-    if (high == low) {
-      final margin = math.max(1.0, low.abs() * .1);
-      high += margin;
-      low -= margin;
-    }
     final x = data.xValues;
     final first = x?.reduce(math.min) ?? 0;
     final last = x?.reduce(math.max) ?? count - 1.0;
@@ -289,10 +348,10 @@ class _PlotPainter extends CustomPainter {
 
     double py(double y) => plot.bottom - (y - low) / (high - low) * plot.height;
     final rule = Paint()..color = grid;
-    for (var i = 0; i <= 4; i++) {
-      final y = plot.bottom - i * plot.height / 4;
+    for (final (i, value) in axis.ticks.indexed) {
+      final y = plot.bottom - (value - low) / (high - low) * plot.height;
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), rule);
-      measure(tick(low + (high - low) * i / 4), gutter - 6);
+      measure(tickLabels[i], gutter - 6);
       label.paint(
         canvas,
         Offset(gutter - label.width - 6, y - label.height / 2),
@@ -333,13 +392,11 @@ class _PlotPainter extends CustomPainter {
         final width = slot * .78 / seriesCount;
         for (final p in points) {
           final left = p.dx - slot * .39 + j * width;
-          canvas.drawRect(
-            Rect.fromPoints(
-              Offset(left, py(0)),
-              Offset(left + width * .93, p.dy),
-            ),
-            paint,
+          final bar = Rect.fromPoints(
+            Offset(left, py(0)),
+            Offset(left + width * .93, p.dy),
           );
+          ChartSeriesMark.bar(canvas, bar, marks ? j : 0, color);
         }
         continue;
       }
@@ -359,7 +416,7 @@ class _PlotPainter extends CustomPainter {
           canvas.drawPath(area, Paint()..color = color.withValues(alpha: .14));
         }
         canvas.drawPath(
-          line,
+          marks ? ChartSeriesMark.dashed(line, j) : line,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
@@ -369,7 +426,7 @@ class _PlotPainter extends CustomPainter {
       }
       if (data.kind == PlotKind.scatter || count < 40) {
         for (final p in points) {
-          canvas.drawCircle(p, 3.8, paint);
+          ChartSeriesMark.point(canvas, p, marks ? j : 0, paint);
         }
       }
     }
@@ -378,6 +435,7 @@ class _PlotPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PlotPainter old) =>
       data != old.data ||
+      marks != old.marks ||
       gutter != old.gutter ||
       right != old.right ||
       style != old.style ||

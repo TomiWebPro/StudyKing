@@ -408,5 +408,58 @@ void main() {
 
       expect(find.byTooltip('1,234'), findsOneWidget);
     });
+
+    testWidgets("bar heights are proportional on a zero baseline (#4267)", (tester) async {
+      await tester.pumpWidget(wrapApp(
+        const AnimatedBarChart(
+          data: {"a": 2, "b": 8, "c": 0},
+          reduceMotion: true,
+        ),
+      ));
+
+      double height(String day) =>
+          tester.getSize(find.byKey(ValueKey("fill_$day"))).height;
+      expect(height("b") / height("a"), closeTo(4, 0.01));
+      expect(height("c"), lessThan(height("a")));
+    });
+
+    testWidgets("adjacent bars are apart at phone and desktop widths (#4294)", (tester) async {
+      for (final width in [320.0, 1200.0]) {
+        await tester.pumpWidget(wrapApp(
+          SizedBox(
+            width: width,
+            child: const AnimatedBarChart(
+              data: {"a": 2, "b": 8, "c": 5},
+              reduceMotion: true,
+            ),
+          ),
+        ));
+
+        final a = tester.getRect(find.byKey(const ValueKey("fill_a")));
+        final b = tester.getRect(find.byKey(const ValueKey("fill_b")));
+        expect(b.left - a.right, greaterThanOrEqualTo(8));
+      }
+    });
+
+    testWidgets("a missing week has a tall mark that grows with the text (#4300)", (tester) async {
+      Future<double> gapHeight(double scale) async {
+        await tester.pumpWidget(wrapApp(
+          MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: const AnimatedBarChart(
+              data: {"a": 0, "b": 8},
+              gapWeeks: {"a"},
+              reduceMotion: true,
+            ),
+          ),
+        ));
+        return tester.getSize(find.byKey(const ValueKey("gap_a"))).height;
+      }
+
+      final normal = await gapHeight(1);
+      expect(normal, greaterThanOrEqualTo(20));
+      expect(await gapHeight(2), normal * 2);
+    });
   });
 }
+

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
@@ -39,6 +41,9 @@ class AnimatedBarChart extends StatefulWidget {
   });
 
   static const double minBarWidth = 24;
+  static const double _barGap = 8;
+  static const double _zeroHeight = 3;
+  static const double _minPositiveHeight = 6;
 
   @override
   State<AnimatedBarChart> createState() => _AnimatedBarChartState();
@@ -55,7 +60,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
     return computed.clamp(AnimatedBarChart.minBarWidth, widget.maxBarWidth);
   }
 
-  Widget _buildBar(BuildContext context, double height, String day, int count, int maxCount, ThemeData theme, double barWidth, Color accentColor) {
+  Widget _buildBar(BuildContext context, double height, String day, int count, ThemeData theme, double barWidth, Color accentColor) {
     final isGap = widget.gapWeeks.contains(day);
     final archive = R99Style.maybeOf(context);
     final city = N77Style.maybeOf(context);
@@ -76,50 +81,33 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
         ),
       );
     }
-    if (widget.reduceMotion) {
-      return Container(
+    if (isGap) {
+      return _GapMark(
+        key: ValueKey('gap_$day'),
         width: barWidth,
-        height: isGap ? widget.minBarHeight * 0.15 : height,
-        decoration: BoxDecoration(
-          color: isGap
-              ? Colors.transparent
-              : (count > 0
-                  ? accentColor.withValues(alpha: 0.7 + (count / maxCount * 0.3))
-                  : theme.disabledColor.withValues(alpha: 0.2)),
-          border: isGap ? Border.all(color: theme.colorScheme.outlineVariant, width: 1.5) : null,
-          borderRadius: BorderRadius.circular(AppRadius.resolve(widget.borderRadius)),
-        ),
-        child: isGap
-              ? Center(child: Text('\u2014', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outlineVariant)))
-            : null,
+        radius: widget.borderRadius,
       );
     }
-    final previousHeight = _previousHeights[day] ?? widget.minBarHeight;
+    Widget bar(double value) => Container(
+      key: ValueKey('fill_$day'),
+      width: barWidth,
+      height: value,
+      decoration: BoxDecoration(
+        color: count > 0 ? accentColor : theme.colorScheme.outline,
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppRadius.resolve(widget.borderRadius)),
+        ),
+      ),
+    );
+    if (widget.reduceMotion) return bar(height);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(
-        begin: previousHeight,
+        begin: _previousHeights[day] ?? 0,
         end: height,
       ),
       duration: Timeouts.barChartAnimation,
       curve: Curves.easeOutCubic,
-      builder: (context, value, child) {
-        return Container(
-          width: barWidth,
-          height: isGap ? widget.minBarHeight * 0.15 : value,
-          decoration: BoxDecoration(
-            color: isGap
-                ? Colors.transparent
-                : (count > 0
-                    ? accentColor.withValues(alpha: 0.7 + (count / maxCount * 0.3))
-                    : theme.disabledColor.withValues(alpha: 0.2)),
-            border: isGap ? Border.all(color: theme.colorScheme.outlineVariant, width: 1.5) : null,
-            borderRadius: BorderRadius.circular(AppRadius.resolve(widget.borderRadius)),
-          ),
-          child: isGap
-            ? Center(child: Text('\u2014', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outlineVariant)))
-              : null,
-        );
-      },
+      builder: (context, value, child) => bar(value),
     );
   }
 
@@ -127,15 +115,25 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
   void didUpdateWidget(AnimatedBarChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.data != widget.data) {
-      _previousHeights = Map.fromEntries(
-        oldWidget.data.entries.map((e) => MapEntry(e.key, _computeHeight(e.value, oldWidget.data.values.isNotEmpty ? oldWidget.data.values.reduce((a, b) => a > b ? a : b) : 0))),
-      );
+      final styled =
+          R99Style.maybeOf(context) != null || N77Style.maybeOf(context) != null;
+      final maxCount = oldWidget.data.values.fold(1, math.max);
+      _previousHeights = {
+        for (final e in oldWidget.data.entries)
+          e.key: _computeHeight(e.value, maxCount, styled),
+      };
     }
   }
 
-  double _computeHeight(int count, int maxCount) {
-    final rawMax = maxCount > 0 ? maxCount : 1;
-    return widget.minBarHeight + (count / rawMax * (widget.maxBarHeight - widget.minBarHeight));
+  /// The basic bars start at zero, so their heights compare as their values
+  /// do; a small count keeps a sliver that still reads as activity.
+  double _computeHeight(int count, int maxCount, bool styled) {
+    if (styled) {
+      return widget.minBarHeight +
+          (count / maxCount * (widget.maxBarHeight - widget.minBarHeight));
+    }
+    if (count <= 0) return AnimatedBarChart._zeroHeight;
+    return math.max(AnimatedBarChart._minPositiveHeight, count / maxCount * widget.maxBarHeight);
   }
 
   @override
@@ -182,16 +180,32 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
             ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final barWidth = _computeBarWidth(constraints.maxWidth);
+              final styled = archive != null || city != null;
+              var barWidth = _computeBarWidth(constraints.maxWidth);
+              var slotWidth = barWidth;
+              final count = widget.data.length;
+              if (!styled && widget.barWidth == null && count > 0) {
+                // Each category gets its own column, apart from its
+                // neighbours, without spreading a short series over a
+                // whole desktop card.
+                slotWidth = math.max(
+                  1,
+                  math.min(
+                    (constraints.maxWidth - AnimatedBarChart._barGap * (count - 1)) / count,
+                    widget.maxBarWidth * 2,
+                  ),
+                );
+                barWidth = math.min(slotWidth, widget.maxBarWidth);
+              }
               final totalBarWidth = widget.data.length * barWidth + 8 * (widget.data.length - 1);
               final surplus = (constraints.maxWidth - totalBarWidth).clamp(0.0, double.infinity);
               return Row(
-                mainAxisAlignment: archive == null && surplus > 0 ? MainAxisAlignment.center : MainAxisAlignment.spaceAround,
+                mainAxisAlignment: !styled || (archive == null && surplus > 0) ? MainAxisAlignment.center : MainAxisAlignment.spaceAround,
+                spacing: styled ? 0 : AnimatedBarChart._barGap,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: widget.data.keys.map((day) {
                   final count = widget.data[day] ?? 0;
-                  final height = widget.minBarHeight +
-                      (count / maxCount * (widget.maxBarHeight - widget.minBarHeight));
+                  final height = _computeHeight(count, maxCount, styled);
 
                   final isGapWeek = widget.gapWeeks.contains(day);
                   final gapLabel = l10n?.noActivity ?? 'No activity';
@@ -211,7 +225,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                               : '$day: $countLabel ${l10n?.sessionsLabel ?? 'sessions'}',
                     value: isGapWeek ? gapLabel : countLabel,
                     child: SizedBox(
-                      width: barWidth,
+                      width: slotWidth,
                       child: Column(
                         key: ValueKey('bar_$day'),
                         mainAxisSize: MainAxisSize.min,
@@ -225,21 +239,25 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontWeight: FontWeight.bold,
-                                  color: count > 0 ? accentColor : theme.colorScheme.onSurfaceVariant,
+                                  color: styled ? accentColor : theme.colorScheme.onSurface,
                                 ),
                               ),
                             ),
                           const SizedBox(height: 4),
-                          _buildBar(context, height, day, count, maxCount, theme, barWidth, accentColor),
+                          _buildBar(context, height, day, count, theme, barWidth, accentColor),
                           const SizedBox(height: 6),
-                          Text(
-                            day,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w500,
+                          // Shrinks rather than cuts a day name that is
+                          // wider than its column at large text sizes.
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              day,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
                             ),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),
@@ -253,4 +271,59 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
       ),
     );
   }
+}
+
+/// A week the student was away: an open, dashed column with a dash in it, so
+/// that it reads as neither a zero nor a value, with or without color.
+class _GapMark extends StatelessWidget {
+  const _GapMark({super.key, required this.width, required this.radius});
+
+  final double width;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return CustomPaint(
+      size: Size(width, MediaQuery.textScalerOf(context).scale(24)),
+      painter: _GapPainter(color, AppRadius.resolve(radius)),
+    );
+  }
+}
+
+class _GapPainter extends CustomPainter {
+  const _GapPainter(this.color, this.radius);
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final outline = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          (Offset.zero & size).deflate(.75),
+          Radius.circular(radius),
+        ),
+      );
+    for (final metric in outline.computeMetrics()) {
+      for (var at = 0.0; at < metric.length; at += 7) {
+        canvas.drawPath(metric.extractPath(at, at + 4), paint);
+      }
+    }
+    final center = size.center(Offset.zero);
+    canvas.drawLine(
+      center - Offset(size.width * .2, 0),
+      center + Offset(size.width * .2, 0),
+      paint..strokeWidth = 2.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GapPainter old) =>
+      color != old.color || radius != old.radius;
 }
