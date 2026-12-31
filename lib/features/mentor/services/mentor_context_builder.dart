@@ -489,9 +489,10 @@ class MentorContextBuilder {
     final mistakeLines = await _buildMistakeLines(bullet);
     if (mistakeLines.isNotEmpty) {
       buffer.writeln('$bullet Recent mistakes (per-question accuracy):');
-      for (final line in mistakeLines) {
-        buffer.writeln(line);
-      }
+      // The concept labels can come from a document (#4228).
+      buffer.writeln(
+        untrustedContentBlock('recent mistakes', mistakeLines.join('\n')),
+      );
     }
 
     if (todayMinutes != null && todayMinutes > 0) {
@@ -932,6 +933,9 @@ class MentorContextBuilder {
   ) {
     if (recaps.isEmpty) return;
     buffer.writeln('$bullet Recent lesson recaps (most recent first):');
+    // Topic titles, struggles and homework stem from documents and earlier
+    // model answers, so they are data as well (#4228).
+    final lines = StringBuffer();
     for (final recap in recaps) {
       final accuracy = formatPercent(
         recap.accuracyPercent,
@@ -939,16 +943,19 @@ class MentorContextBuilder {
         minFractionDigits: 0,
       );
       final date = localizedDateTime(recap.generatedAt, _localeName);
-      buffer.writeln('  $bullet${recap.topicTitle} ($date) — accuracy $accuracy');
+      lines.writeln('  $bullet${recap.topicTitle} ($date) — accuracy $accuracy');
       if (recap.struggles.isNotEmpty) {
         final struggles = recap.struggles.take(_maxRecapStruggles).join('; ');
-        buffer.writeln('    $bullet Struggled with: $struggles');
+        lines.writeln('    $bullet Struggled with: $struggles');
       }
       if (recap.homework.isNotEmpty) {
         final homework = recap.homework.take(_maxRecapHomework).join('; ');
-        buffer.writeln('    $bullet Homework: $homework');
+        lines.writeln('    $bullet Homework: $homework');
       }
     }
+    buffer.writeln(
+      untrustedContentBlock('lesson recaps', lines.toString().trimRight()),
+    );
   }
 
   /// Plan days whose adherence records meet their targets. A failed read
