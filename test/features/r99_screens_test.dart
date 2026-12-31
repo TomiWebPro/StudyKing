@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
@@ -151,5 +153,30 @@ void main() {
       expect(page.left, aside ? greaterThan(400) : 0);
       expect(page.right, size.width);
     }
+  });
+
+  testWidgets('practice leads with what is due and covers nothing', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 2300);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      _screens['practice']!(const Locale('en'), ThemeMode.light, 1),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(R99Floating), findsNothing);
+    final rows = tester
+        .widgetList<R99LedgerRow>(find.byType(R99LedgerRow))
+        .where((row) => row.order != null);
+    expect(rows.map((row) => row.order), [for (var i = 1; i <= 11; i++) i]);
+    expect(rows.first.title, 'Spaced Repetition');
+    expect(
+      tester.getTopLeft(find.text('Start Practice')).dy,
+      lessThan(tester.getTopLeft(find.text('Quick Practice')).dy),
+    );
   });
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
@@ -62,6 +63,24 @@ void main() {
       tester.getTopLeft(find.byType(N77Row).at(0)).dy,
       tester.getTopLeft(find.byType(N77Row).at(1)).dy,
     );
+  });
+
+  testWidgets('in 1999 it offers the same as entries of a ledger', (
+    tester,
+  ) async {
+    final asked = <String>[];
+    await tester.pumpWidget(
+      _mentor(
+        theme: AppTheme.archive1999Theme(brightness: Brightness.light),
+        onAsk: asked.add,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(R99LedgerRow), findsNWidgets(6));
+    await tester.tap(find.byType(R99LedgerRow).first);
+    expect(asked, [
+      lookupAppLocalizations(const Locale('en')).mentorAskNext,
+    ]);
   });
 
   testWidgets('elsewhere, or where nothing can be asked, it only says it', (

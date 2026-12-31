@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
@@ -56,6 +55,7 @@ import 'package:studyking/features/practice/services/practice_data_service.dart'
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/source_practice_sheet.dart';
@@ -1197,16 +1197,6 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
-  void _showSubjectSelector() {
-    SubjectSelectionSheet.show(
-      context,
-      subjects: _subjects,
-      onSubjectSelected: (subject) {
-        _startPractice(subject);
-      },
-    );
-  }
-
   void _showPracticeModeDialog() {
     PracticeModeSheet.show(
       context,
@@ -1448,19 +1438,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       // Keep every card inside a viewport that ends above the floating action.
       body: button == null
           ? _buildBody()
-          : switch (R99Style.maybeOf(context)?.background ??
-                N77Style.maybeOf(context)?.ground) {
-              // Here the list goes on below the button, and its end can still
-              // be scrolled clear of it.
-              final ground? => R99FootFade(
-                ground: ground,
-                child: _buildBody(foot: 96),
-              ),
-              null => Padding(
-                padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
-                child: _buildBody(),
-              ),
-            },
+          : Padding(
+              padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
+              child: _buildBody(),
+            ),
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
           end: ResponsiveUtils.columnInset(
@@ -1473,67 +1454,40 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
-  /// Builds the floating action button based on the current screen state.
+  /// The button that adds the first material.
   ///
-  /// - No subjects → no FAB (hidden entirely; empty state guides the user).
-  /// - Subjects exist but no questions → Upload Materials FAB.
-  /// - Subjects exist with questions → no FAB, since the Quick Practice card
-  ///   starts practice; the 1999 page keeps its Practice button.
+  /// It shows only while there are subjects without questions. An empty state
+  /// guides a student without subjects, and Quick Practice among the modes
+  /// starts practice (#4263). Beside a room the empty page has the same button
+  /// in its middle, and one is enough.
   Widget? _buildFloatingActionButton() {
-    final l10n = AppLocalizations.of(context)!;
-
-    // No subjects — hide FAB entirely. The PracticeEmptyState handles CTA.
-    if (_subjects.isEmpty) return null;
-    // The first of the modes is the button of the page there.
-    if (N77Style.maybeOf(context) != null) return null;
-
-    final needsMaterials = _totalQuestionCount == 0;
-    // The empty page has the same button in its middle, and one is enough.
-    if (needsMaterials && hasRoomBehind(context)) return null;
-    // Quick Practice among the modes is the same way in (#4263).
-    if (!needsMaterials && !hasRoomBehind(context)) return null;
-    final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
-    final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
-    void activate() {
-      if (needsMaterials) {
-        Navigator.pushNamed(context, AppRoutes.upload);
-      } else {
-        _showSubjectSelector();
-      }
+    if (_subjects.isEmpty ||
+        _totalQuestionCount > 0 ||
+        hasRoomBehind(context)) {
+      return null;
     }
+    final label = AppLocalizations.of(context)!.uploadMaterials;
+    void upload() => Navigator.pushNamed(context, AppRoutes.upload);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final colors = Theme.of(context).colorScheme;
-        final archive = R99Style.maybeOf(context);
-        final city = N77Style.maybeOf(context);
-        final background = city?.act ?? colors.primary;
-        final foreground = city?.onAct ?? colors.onPrimary;
-        if (archive != null) {
-          final narrow = constraints.maxWidth < 360;
-          return R99Floating(
-            onPressed: activate,
-            tooltip: narrow ? label : null,
-            icon: icon,
-            label: narrow ? null : Text(label, overflow: TextOverflow.ellipsis),
-          );
-        }
         if (constraints.maxWidth < 360) {
           return FloatingActionButton(
-            onPressed: activate,
+            onPressed: upload,
             tooltip: label,
-            backgroundColor: background,
-            foregroundColor: foreground,
-            child: icon,
+            backgroundColor: colors.primary,
+            foregroundColor: colors.onPrimary,
+            child: const Icon(Icons.upload),
           );
         }
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: FloatingActionButton.extended(
-            onPressed: activate,
-            backgroundColor: background,
-            foregroundColor: foreground,
-            icon: icon,
+            onPressed: upload,
+            backgroundColor: colors.primary,
+            foregroundColor: colors.onPrimary,
+            icon: const Icon(Icons.upload),
             label: Flexible(
               child: Text(label, overflow: TextOverflow.ellipsis),
             ),
@@ -1812,7 +1766,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                 padding: EdgeInsets.only(
                   top: N77Style.maybeOf(context) != null
                       ? 28
-                      : ResponsiveUtils.verticalSpacing(context) / 2,
+                      : ResponsiveUtils.verticalSpacing(context) * 2,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2034,6 +1988,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       ScreenBreakpoint.md => 3,
       ScreenBreakpoint.lg => 5,
     };
+    final ledger = R99Style.maybeOf(context) != null;
+    final room = hasRoomBehind(context);
     final modeCards = [
       _ExtraModeCard(
         icon: Icons.timer,
@@ -2083,7 +2039,34 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return Column(
       children: [
         SectionHeader(icon: Icons.apps, title: l10n.additionalModes),
-        ResponsiveUtils.cardRows(modeCards, columns: columns),
+        if (!room)
+          ResponsiveUtils.cardRows(modeCards, columns: columns)
+        else
+          // The list of the modes goes on, with the measures it has above.
+          LayoutBuilder(
+            builder: (context, constraints) => ResponsiveUtils.cardRows(
+              [
+                for (final (i, card) in modeCards.indexed)
+                  PracticeModeCard(
+                    order: i + 6,
+                    icon: card.icon,
+                    title: card.title,
+                    subtitle: card.description,
+                    color: card.iconColor,
+                    onTap: card.onTap,
+                  ),
+              ],
+              columns: ledger
+                  ? 1
+                  : (constraints.maxWidth /
+                            (MediaQuery.textScalerOf(context).scale(16) > 22
+                                ? 460
+                                : 340))
+                        .floor()
+                        .clamp(1, 2),
+              gap: ledger ? 0 : 10,
+            ),
+          ),
       ],
     );
   }
