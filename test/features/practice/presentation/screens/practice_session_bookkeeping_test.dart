@@ -120,6 +120,45 @@ Future<void> _tapNext(WidgetTester tester, {bool settle = true}) async {
 }
 
 void main() {
+  testWidgets('the next question opens at the top (#4139)', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 500);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        for (final id in ['q-1', 'q-2'])
+          question(
+            id: id,
+            text: '$id ${'A long question. ' * 30}',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+            subjectId: 'subject-math',
+          ),
+      ]),
+      orderedQuestionIds: const ['q-1', 'q-2'],
+      planOrchestrator: _FakePlanOrchestrator(),
+    ));
+    await _openSession(tester);
+    double offset() => tester
+        .state<ScrollableState>(find
+            .ancestor(
+                of: find.textContaining('A long question.'),
+                matching: find.byType(Scrollable))
+            .last)
+        .position
+        .pixels;
+
+    await _answerTyped(tester, 'a');
+    await tester.ensureVisible(find.text(_l10n.next));
+    await tester.pumpAndSettle();
+    expect(offset(), greaterThan(0));
+    await tester.tap(find.text(_l10n.next));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('q-2'), findsOneWidget);
+    expect(offset(), 0);
+  });
+
   testWidgets(
       'ordered session includes questions from every subject (#638)',
       (tester) async {

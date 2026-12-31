@@ -9,6 +9,7 @@ import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart'
     show IdleTask, PrepDeferralReason;
+import 'package:studyking/core/services/live_voice.dart' show OpenAiLiveVoice;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -1103,8 +1104,9 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                           ),
                         )
                       else if (PrepCategory.fromTaskTypeKey(task.taskType ?? '') !=
-                          null)
-                        // Only a known prep type has a student-facing label;
+                              null ||
+                          task.taskType == OpenAiLiveVoice.taskFeature)
+                        // Only a known type has a student-facing label;
                         // raw type keys and session ids stay internal (#4113).
                         Text(
                           _taskTypeFilterLabel(task.taskType!, l10n),
@@ -1352,6 +1354,7 @@ String _taskTypeFilterLabel(String taskType, AppLocalizations l10n) {
       PrepCategory.background => l10n.prepCategoryBackground,
     };
   }
+  if (taskType == OpenAiLiveVoice.taskFeature) return l10n.liveVoice;
   return taskType;
 }
 

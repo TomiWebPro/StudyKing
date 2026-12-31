@@ -668,8 +668,14 @@ void main() {
   });
 
   group('llmAnswerEvaluatorProvider messages (#3573)', () {
+    // The evaluator reads the student id. Without one the id store of the
+    // machine decides, and a read that fails in time throws.
+    final identified = [
+      studentIdValueProvider.overrideWithValue('student-1'),
+    ];
+
     test('falls back to English before the app locale is resolved', () async {
-      final container = ProviderContainer();
+      final container = ProviderContainer(overrides: identified);
       addTearDown(() => container.dispose());
 
       expect(container.read(l10nProvider), isNull);
@@ -684,7 +690,7 @@ void main() {
 
     test('uses the Spanish ARB verdicts once l10nProvider holds es', () async {
       final es = lookupAppLocalizations(const Locale('es'));
-      final container = ProviderContainer();
+      final container = ProviderContainer(overrides: identified);
       addTearDown(() => container.dispose());
       container.read(l10nProvider.notifier).state = es;
 
@@ -701,7 +707,7 @@ void main() {
     });
 
     test('rebuilds the evaluator when the locale changes', () async {
-      final container = ProviderContainer();
+      final container = ProviderContainer(overrides: identified);
       addTearDown(() => container.dispose());
 
       final before = container.read(llmAnswerEvaluatorProvider);

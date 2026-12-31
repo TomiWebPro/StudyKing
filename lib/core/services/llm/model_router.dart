@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/llm_defaults.dart'
     show defaultModelForProvider;
@@ -130,6 +132,12 @@ class TaskModelConfig {
   final String backgroundModelId;
   final bool useLocalForBackground;
 
+  /// Name of the [LlmProvider] these ids belong to, or empty for any. Another
+  /// provider does not know them, so [forProvider] leaves them out there.
+  final String providerName;
+
+  static final Logger _logger = const Logger('TaskModelConfig');
+
   const TaskModelConfig({
     this.tutorModelId = '',
     this.mentorModelId = '',
@@ -140,7 +148,57 @@ class TaskModelConfig {
     this.transcriptionModelId = '',
     this.backgroundModelId = '',
     this.useLocalForBackground = false,
+    this.providerName = '',
   });
+
+  /// Reads what [encode] stored. Nothing stored and unreadable text both give
+  /// the defaults, so a damaged setting never stops the app (#1072).
+  factory TaskModelConfig.decode(String stored) {
+    if (stored.isEmpty) return const TaskModelConfig();
+    try {
+      final json = jsonDecode(stored);
+      if (json is Map<String, dynamic>) return TaskModelConfig.fromJson(json);
+      _logger.w('Stored task models are not an object; using the defaults');
+    } catch (e) {
+      _logger.w('Stored task models are unreadable; using the defaults', e);
+    }
+    return const TaskModelConfig();
+  }
+
+  /// Text for the settings; empty when nothing differs from the defaults.
+  String encode() => copyWith(providerName: '') == const TaskModelConfig()
+      ? ''
+      : jsonEncode(toJson());
+
+  /// This configuration as far as [provider] can use it.
+  TaskModelConfig forProvider(LlmProvider provider) =>
+      providerName.isEmpty || providerName == provider.name
+          ? this
+          : const TaskModelConfig();
+
+  /// The model chosen for [task], or empty for the default.
+  String modelFor(LlmTaskType task) => switch (task) {
+    LlmTaskType.tutor => tutorModelId,
+    LlmTaskType.mentor => mentorModelId,
+    LlmTaskType.classification => classificationModelId,
+    LlmTaskType.generation => generationModelId,
+    LlmTaskType.summarization => summarizationModelId,
+    LlmTaskType.evaluation => evaluationModelId,
+    LlmTaskType.transcription => transcriptionModelId,
+    LlmTaskType.background => backgroundModelId,
+  };
+
+  /// A copy with [modelId] for [task]; an empty id restores the default.
+  TaskModelConfig withModel(LlmTaskType task, String modelId) => switch (task) {
+    LlmTaskType.tutor => copyWith(tutorModelId: modelId),
+    LlmTaskType.mentor => copyWith(mentorModelId: modelId),
+    LlmTaskType.classification => copyWith(classificationModelId: modelId),
+    LlmTaskType.generation => copyWith(generationModelId: modelId),
+    LlmTaskType.summarization => copyWith(summarizationModelId: modelId),
+    LlmTaskType.evaluation => copyWith(evaluationModelId: modelId),
+    LlmTaskType.transcription => copyWith(transcriptionModelId: modelId),
+    LlmTaskType.background => copyWith(backgroundModelId: modelId),
+  };
 
   factory TaskModelConfig.fromJson(Map<String, dynamic> json) {
     String asString(dynamic value) => value?.toString() ?? '';
@@ -154,6 +212,7 @@ class TaskModelConfig {
       transcriptionModelId: asString(json['transcriptionModelId']),
       backgroundModelId: asString(json['backgroundModelId']),
       useLocalForBackground: json['useLocalForBackground'] as bool? ?? false,
+      providerName: asString(json['providerName']),
     );
   }
 
@@ -167,6 +226,7 @@ class TaskModelConfig {
         'transcriptionModelId': transcriptionModelId,
         'backgroundModelId': backgroundModelId,
         'useLocalForBackground': useLocalForBackground,
+        'providerName': providerName,
       };
 
   TaskModelConfig copyWith({
@@ -179,6 +239,7 @@ class TaskModelConfig {
     String? transcriptionModelId,
     String? backgroundModelId,
     bool? useLocalForBackground,
+    String? providerName,
   }) {
     return TaskModelConfig(
       tutorModelId: tutorModelId ?? this.tutorModelId,
@@ -190,6 +251,7 @@ class TaskModelConfig {
       transcriptionModelId: transcriptionModelId ?? this.transcriptionModelId,
       backgroundModelId: backgroundModelId ?? this.backgroundModelId,
       useLocalForBackground: useLocalForBackground ?? this.useLocalForBackground,
+      providerName: providerName ?? this.providerName,
     );
   }
 
@@ -206,7 +268,8 @@ class TaskModelConfig {
           evaluationModelId == other.evaluationModelId &&
           transcriptionModelId == other.transcriptionModelId &&
           backgroundModelId == other.backgroundModelId &&
-          useLocalForBackground == other.useLocalForBackground;
+          useLocalForBackground == other.useLocalForBackground &&
+          providerName == other.providerName;
 
   @override
   int get hashCode => Object.hash(
@@ -219,6 +282,7 @@ class TaskModelConfig {
         transcriptionModelId,
         backgroundModelId,
         useLocalForBackground,
+        providerName,
       );
 }
 
@@ -280,7 +344,7 @@ class ModelRouter {
   /// or the student's selected model, and an empty configuration is a failure
   /// instead of an invented model id.
   Result<String> tryResolve(LlmTaskType taskType) {
-    final configured = _configuredFor(taskType);
+    final configured = config.modelFor(taskType);
     final candidate = configured.isNotEmpty ? configured : _defaultFor(taskType);
 
     final profile = provider.profile;
@@ -371,27 +435,6 @@ class ModelRouter {
     final metadataSupport = modelMetadata[modelId]?.supportsVision;
     if (metadataSupport != null) return metadataSupport;
     return _isMultimodal(modelId);
-  }
-
-  String _configuredFor(LlmTaskType taskType) {
-    switch (taskType) {
-      case LlmTaskType.tutor:
-        return config.tutorModelId;
-      case LlmTaskType.mentor:
-        return config.mentorModelId;
-      case LlmTaskType.classification:
-        return config.classificationModelId;
-      case LlmTaskType.generation:
-        return config.generationModelId;
-      case LlmTaskType.summarization:
-        return config.summarizationModelId;
-      case LlmTaskType.evaluation:
-        return config.evaluationModelId;
-      case LlmTaskType.transcription:
-        return config.transcriptionModelId;
-      case LlmTaskType.background:
-        return config.backgroundModelId;
-    }
   }
 
   String _defaultFor(LlmTaskType taskType) {

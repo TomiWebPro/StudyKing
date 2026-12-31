@@ -200,6 +200,7 @@ void main() {
       expect(SettingsBox.credentialBoundJsonFields, {
         'apiBaseUrl',
         'selectedModel',
+        'taskModelConfigJson',
         'llmProviderName',
         'backupLlmProviderName',
         'backupBaseUrl',

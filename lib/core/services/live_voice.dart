@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' hide MessageType;
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:uuid/uuid.dart';
 
 extension on String {
   String takeChars(int limit) =>
@@ -83,10 +87,35 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
     http.Client? client,
     this.createPeer = createPeerConnection,
     Future<MediaStream> Function()? microphone,
-  }) : _client = client ?? http.Client(),
+    LlmUsageMeter? usageMeter,
+    LlmTaskManager? taskManager,
+  }) : _usageMeter = usageMeter,
+       _taskManager = taskManager,
+       _client = client ?? http.Client(),
        _microphone = microphone ?? _openMic;
 
   static final _log = const Logger('OpenAiLiveVoice');
+
+  /// Feature and task type of a session in the task portal and usage history.
+  static const taskFeature = 'live_voice';
+  static const _model = 'gpt-live-1.1';
+
+  // Live is billed by the second of session, not by tokens
+  // (developers.openai.com/api/docs/pricing). Standby is cheaper, but the
+  // usage events do not tell the two apart, so this never understates.
+  static const _dollarsPerMinute = 0.05;
+  static const _minimumSeconds = 15;
+
+  final LlmUsageMeter? _usageMeter;
+  final LlmTaskManager? _taskManager;
+  String? _taskId;
+  Clock? _clock;
+
+  /// When the server accepted the session, which is when billing begins.
+  DateTime? _sessionStart;
+
+  /// Latest cumulative voice seconds; each report replaces the one before.
+  num? _reportedSeconds;
   final ApiCredential _key;
   final http.Client _client;
   final Future<RTCPeerConnection> Function(Map<String, dynamic>) createPeer;
@@ -171,6 +200,14 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
     if (message.isBinary) return;
     try {
       final event = jsonDecode(message.text) as Map<String, dynamic>;
+      if (event['type'] == 'session.usage.updated' ||
+          event['type'] == 'session.closed') {
+        final usage = event['usage'];
+        final seconds = usage is Map ? usage['seconds'] : null;
+        if (seconds is num && seconds.isFinite && seconds >= 0) {
+          _reportedSeconds = seconds;
+        }
+      }
       if (event['type'] == 'session.closed') {
         if (!_closed.isCompleted) _closed.complete();
         unawaited(stop());
@@ -212,6 +249,8 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
       return Result.failure('Unavailable');
     }
     _record = lesson.call;
+    _clock = lesson.clock;
+    _openTask();
     _update(LivePhase.connecting);
     try {
       final connected = await _connect(
@@ -274,7 +313,7 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
       },
       body: jsonEncode({
         'session': {
-          'model': 'gpt-live-1.1',
+          'model': _model,
           'instructions': lesson.instructions,
           'store': false,
           'wake_policy': {'type': 'speech'},
@@ -296,6 +335,7 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
         'transport': {'type': 'webrtc', 'sdp': offer.sdp},
       }),
     );
+    if (response.statusCode == 201) _sessionStart = lesson.clock.now();
     if (_stopping != null) return false;
     if (response.statusCode != 201) {
       if ([401, 403, 404].contains(response.statusCode)) {
@@ -310,6 +350,54 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
 
   @override
   Future<Result<void>> stop() => _stopping ??= Future.microtask(_shutdown);
+
+  void _openTask() {
+    final tasks = _taskManager;
+    if (tasks == null) return;
+    final id = tasks.createTask(
+      feature: taskFeature,
+      modelId: _model,
+      taskType: taskFeature,
+    );
+    _taskId = id;
+    tasks.startTask(id);
+    // Cancelling the session in the task portal hangs up.
+    final cancelled = tasks.registerCancelCompleter(id);
+    if (cancelled != null) {
+      unawaited(cancelled.future.then((_) => stop()));
+    }
+  }
+
+  /// Closes the task and enters what the session cost. Runs once, at the end
+  /// of the only shutdown (#3884).
+  void _settle() {
+    final failed = phase == LivePhase.failed || phase == LivePhase.denied;
+    final started = _sessionStart;
+    var cost = 0.0;
+    if (started != null) {
+      // Without a report from the server the clock is the best estimate.
+      final seconds =
+          _reportedSeconds ?? _clock!.now().difference(started).inSeconds;
+      cost = math.max(seconds, _minimumSeconds) / 60 * _dollarsPerMinute;
+      _usageMeter?.recordUsage(
+        id: _taskId ?? 'live_${const Uuid().v4()}',
+        feature: taskFeature,
+        modelId: _model,
+        inputTokens: 0,
+        outputTokens: 0,
+        success: !failed,
+        taskType: taskFeature,
+        cost: cost,
+      );
+    }
+    final taskId = _taskId;
+    if (taskId == null) return;
+    if (failed) {
+      _taskManager?.failTask(taskId, 'Live session ${phase.name}');
+    } else {
+      _taskManager?.completeTask(taskId, estimatedCost: cost);
+    }
+  }
 
   Future<void> _releaseMic(MediaStream stream) async {
     try {
@@ -353,6 +441,7 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
       await release(_peer!.close);
       await release(_peer!.dispose);
     }
+    _settle();
     return ok
         ? Result.success(null)
         : Result.failure('Incomplete Live cleanup');

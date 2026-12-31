@@ -20,6 +20,8 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
@@ -30,6 +32,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
@@ -42,6 +45,21 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeSettingsRepository implements SettingsRepository {
+  /// Holds back the next settings writes until it completes.
+  Completer<void>? writeGate;
+
+  @override
+  Result<({DateTime? date, String? path})> lastAutoBackup() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      return Result.failure('the settings box is closed');
+    }
+    final box = Hive.box(HiveBoxNames.settings);
+    return Result.success((
+      date: AutoBackupSettings.lastBackupDate(box),
+      path: AutoBackupSettings.lastBackupPath(box),
+    ));
+  }
+
   SettingsBox settings = SettingsBox();
   final Map<String, dynamic> auxiliaryValues = {};
   bool failAuxiliaryWrite = false;
@@ -103,6 +121,7 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
+    await writeGate?.future;
     settings = update.applyTo(settings);
     final forced = forcedDailyReminderTime;
     if (forced != null &&
@@ -505,6 +524,7 @@ Widget buildSettingsScreen({
   OnboardingService? onboardingService,
   NotificationService? notificationService,
   bool realNotificationService = false,
+  Future<StudyTotals?> Function()? readStudyTotals,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -522,6 +542,9 @@ Widget buildSettingsScreen({
   return ProviderScope(
     overrides: [
       settingsRepositoryProvider.overrideWith((ref) => fakeRepo),
+      studyTotalsProvider.overrideWith((ref) => readStudyTotals != null
+          ? readStudyTotals()
+          : (sessions: 0, questions: 0, time: Duration.zero)),
       if (useThrowingNotifier)
         settingsProvider.overrideWith((ref) => _ThrowingSettingsNotifier())
       else
@@ -591,6 +614,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   OnboardingService? onboardingService,
   NotificationService? notificationService,
   bool realNotificationService = false,
+  Future<StudyTotals?> Function()? readStudyTotals,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -617,6 +641,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     onboardingService: onboardingService,
     notificationService: notificationService,
     realNotificationService: realNotificationService,
+    readStudyTotals: readStudyTotals,
   ));
   await tester.pumpAndSettle();
 }

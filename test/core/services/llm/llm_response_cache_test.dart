@@ -373,6 +373,9 @@ void main() {
           'planner_advisor_plan_generation',
           'planner_advisor_plan_adaptation',
           'transcription',
+          // Metering-only label for speech recognition requests; audio is never
+          // answered from the chat completion cache (#3974).
+          'transcription_asr',
         };
         final featureArg = RegExp(r'feature:\s*(.+)$');
         final quotedId = RegExp(r"'([a-z][a-z0-9_]*)'");

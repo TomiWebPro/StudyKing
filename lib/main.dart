@@ -40,6 +40,7 @@ import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
 import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
+import 'core/services/llm/model_router.dart' show TaskModelConfig;
 import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
@@ -1365,6 +1366,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
       ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
       ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
+      ref.read(taskModelConfigProvider.notifier).state =
+          TaskModelConfig.decode(settings.taskModelConfigJson);
       final providerName = settings.llmProviderName;
       if (providerName.isNotEmpty) {
         final provider = LlmProvider.tryParse(providerName);

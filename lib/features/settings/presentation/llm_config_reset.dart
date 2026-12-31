@@ -9,6 +9,8 @@ import 'package:studyking/core/providers/shared_providers.dart'
 import 'package:studyking/core/providers/study_progress_provider.dart'
     show studyProgressTrackerProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart'
+    show TaskModelConfig;
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
@@ -30,6 +32,7 @@ void resetLlmConfig(WidgetRef ref) {
   ref.read(apiBaseUrlProvider.notifier).state = ApiConfig.openRouterBaseUrlString;
   ref.read(llmProviderProvider.notifier).state = LlmProvider.openRouter;
   ref.read(selectedModelProvider.notifier).state = '';
+  ref.read(taskModelConfigProvider.notifier).state = const TaskModelConfig();
   ref.read(backupLlmProviderProvider.notifier).state = LlmProvider.openRouter;
   ref.read(jevApiKeyProvider.notifier).state = const ApiCredential('');
   ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');

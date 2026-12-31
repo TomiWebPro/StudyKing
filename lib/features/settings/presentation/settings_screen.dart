@@ -26,6 +26,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -43,6 +44,7 @@ import 'package:studyking/features/settings/presentation/widgets/migration_quara
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/presentation/task_models_screen.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -57,14 +59,13 @@ import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, taskModelConfigProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
-import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/data_failure.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -99,6 +100,15 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+/// Closes the sheet [sheet] belongs to, unless it is closed or closing: a
+/// second option tapped while the first is being saved, or a swipe, must not
+/// close the screen below (#4094).
+void _closeSheet(BuildContext sheet) {
+  if (sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) {
+    Navigator.pop(sheet);
+  }
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
@@ -321,15 +331,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
-    // What the student really did. The settings only hold what an old backup
-    // brought along.
-    final totals =
-        ref.watch(studyTotalsProvider).valueOrNull ??
-        (
-          sessions: settings.totalSessionCount,
-          questions: settings.totalQuestions,
-          time: Duration(milliseconds: settings.totalStudyTimeMs),
-        );
+    // What the student really did. The counters in the settings record are
+    // never written, so they are no stand-in for a failed read (#4088).
+    final totalsRead = ref.watch(studyTotalsProvider);
+    final totals = totalsRead.valueOrNull;
+    final totalsUnknown =
+        totalsRead.isLoading ? l10n.loading : l10n.somethingWentWrong;
     // Platform capability and the Android 13+ permission state decide
     // whether the reminder switches can be shown as armed
     // (#312, #313, #478).
@@ -440,6 +447,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,
                   () => _showAiModelSelection(settings.selectedModel, apiKey, llmProvider, apiBaseUrl),
                   warn: settings.selectedModel.isEmpty),
+              _taskModelsTile(l10n, apiKey, llmProvider, apiBaseUrl),
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
@@ -727,14 +735,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => Navigator.pushNamed(context, AppRoutes.sessionHistory)),
             ]),
             _section(l10n.studyAnalytics, [
-              _tile(l10n.totalStudySessions, l10n.sessionsCount(totals.sessions),
-                  Icons.show_chart, () => _showAnalytics(totals)),
+              _tile(
+                l10n.totalStudySessions,
+                totals == null
+                    ? totalsUnknown
+                    : l10n.sessionsCount(totals.sessions),
+                Icons.show_chart,
+                () => totals == null
+                    ? ref.invalidate(studyTotalsProvider)
+                    : _showAnalytics(totals),
+              ),
               ListTile(
                 leading: const Icon(Icons.access_time),
                 title: Text(l10n.totalStudyTime),
-                subtitle: Text(formatDuration(
-                    totals.time,
-                    showDays: true)),
+                subtitle: Text(
+                  totals == null
+                      ? totalsUnknown
+                      : formatDuration(totals.time, showDays: true),
+                ),
               ),
             ]),
             _section(l10n.tokenUsageSummary, [
@@ -752,7 +770,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 8),
-              const _PrepBudgetSection(),
+              // Not const: the usage revision watched by this screen has to
+              // reach its counters (#4079).
+              // ignore: prefer_const_constructors
+              _PrepBudgetSection(),
             ]),
             _section(l10n.backupAndRestore, [
               BackupRestoreSection(
@@ -923,7 +944,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         shrinkWrap: true,
         children: [
           ListTile(
@@ -932,7 +953,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.light,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
-              if (saved && mounted) Navigator.pop(context);
+              if (saved) _closeSheet(sheet);
             },
           ),
           ListTile(
@@ -941,7 +962,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.dark,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
-              if (saved && mounted) Navigator.pop(context);
+              if (saved) _closeSheet(sheet);
             },
           ),
           ListTile(
@@ -950,7 +971,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.system,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
-              if (saved && mounted) Navigator.pop(context);
+              if (saved) _closeSheet(sheet);
             },
           ),
         ],
@@ -1011,7 +1032,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
+  Widget _taskModelsTile(
+    AppLocalizations l10n,
+    String apiKey,
+    LlmProvider llmProvider,
+    String apiBaseUrl,
+  ) {
+    final config = ref.watch(taskModelConfigProvider).forProvider(llmProvider);
+    final chosen = LlmTaskType.values
+        .where((task) => config.modelFor(task).isNotEmpty)
+        .length;
+    return _tile(
+      l10n.taskModels,
+      chosen == 0 ? l10n.taskModelsDefault : l10n.taskModelsChanged(chosen),
+      Icons.tune,
+      () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => TaskModelsScreen(
+            pickModel: (current, onSelected) => _showAiModelSelection(
+              current,
+              apiKey,
+              llmProvider,
+              apiBaseUrl,
+              onModelSelected: onSelected,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAiModelSelection(
+    String currentModel,
+    String apiKey,
+    LlmProvider llmProvider,
+    String apiBaseUrl, {
+    Future<bool> Function(String modelId)? onModelSelected,
+  }) async {
     final l10n = AppLocalizations.of(context)!;
     // The one capability decision from the configuration: keyless local
     // providers (Ollama / loopback custom) can list models without an API key.
@@ -1049,7 +1107,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
         localeName: l10n.localeName,
-        onModelSelected: (modelId) async {
+        onModelSelected: onModelSelected ?? (modelId) async {
           final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
           if (saved) {
             ref.read(selectedModelProvider.notifier).state = modelId;
@@ -1151,7 +1209,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final l10n = AppLocalizations.of(context)!;
       await showModalBottomSheet(
         context: context,
-        builder: (_) => ListView(
+        builder: (sheet) => ListView(
           children: options
               .map((days) => ListTile(
                     title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
@@ -1172,8 +1230,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       }
                       if (mounted) {
                         setState(() {});
-                        Navigator.pop(context);
                       }
+                      _closeSheet(sheet);
                     },
                   ))
               .toList(),
@@ -1200,7 +1258,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final l10n = AppLocalizations.of(context)!;
       showModalBottomSheet(
         context: context,
-        builder: (_) => ListView(
+        builder: (sheet) => ListView(
           children: options
               .map((m) => ListTile(
                     title: Text(m == 0 ? l10n.noLimit : l10n.minutesValue(m)),
@@ -1211,7 +1269,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                       final saved = await _persistSettings(
                           SettingsUpdate(dailyCapMinutes: m), l10n);
-                      if (saved && mounted) Navigator.pop(context);
+                      if (saved) _closeSheet(sheet);
                     },
                   ))
               .toList(),
@@ -1231,14 +1289,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     ];
 
     try {
-      final box = Hive.box(HiveBoxNames.settings);
-      // The interval is a typed setting now; the last-backup metadata stays
-      // raw box data. Malformed persisted values (a non-ISO date, a path
-      // from another device) must neither crash this dialog nor silently
-      // disable auto-backup (#1488).
+      // Malformed persisted values (a non-ISO date, a path from another
+      // device) must neither crash this dialog nor silently disable
+      // auto-backup (#1488).
       final current = ref.read(settingsProvider).autoBackupIntervalDays;
-      final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
-      final lastBackupPathRaw = AutoBackupSettings.lastBackupPath(box);
+      final lastBackup = ref.read(settingsRepositoryProvider).lastAutoBackup();
+      if (lastBackup.isFailure) {
+        _logger.w('Last backup is unknown', lastBackup.error);
+      }
+      final lastBackupDate = lastBackup.data?.date;
+      final lastBackupPathRaw = lastBackup.data?.path;
       // Never trust the persisted absolute path (it can be restored from an
       // edited/foreign backup): re-derive it from the file name inside the
       // app documents directory and only offer sharing when that file
@@ -1424,7 +1484,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final options = [60, 120, 180, 300, 420, 600, 900];
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         children: options
             .map((s) => ListTile(
                   title: Text(l10n.minutesValue(s ~/ 60)),
@@ -1434,7 +1494,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       : null,
                   onTap: () async {
                     final saved = await _persistSettings(SettingsUpdate(breakDurationSeconds: s), l10n);
-                    if (saved && mounted) Navigator.pop(context);
+                    if (saved) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1448,7 +1508,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final options = [1, 2, 3, 5, 7, 14, 30];
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         children: options
             .map((d) => ListTile(
                   title: Text(l10n.daysCount(d)),
@@ -1459,7 +1519,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srMinIntervalDays: d), l10n);
-                    if (saved && mounted) Navigator.pop(context);
+                    if (saved) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1473,7 +1533,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final options = [30, 60, 90, 180, 365];
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         children: options
             .map((d) => ListTile(
                   title: Text(l10n.daysCount(d)),
@@ -1484,7 +1544,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srMaxIntervalDays: d), l10n);
-                    if (saved && mounted) Navigator.pop(context);
+                    if (saved) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1503,7 +1563,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final options = [0, 5, 10, 15, 20, 30, 50];
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         children: options
             .map((d) => ListTile(
                   title: Text(d == 0 ? l10n.noLimit : l10n.questionsCount(d)),
@@ -1514,7 +1574,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srDailyReviewLimit: d), l10n);
-                    if (saved && mounted) Navigator.pop(context);
+                    if (saved) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1527,7 +1587,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final options = [15, 30, 45, 60, 90];
     showModalBottomSheet(
       context: context,
-      builder: (_) => ListView(
+      builder: (sheet) => ListView(
         children: options
             .map((m) => ListTile(
                   title: Text(l10n.minutesValue(m)),
@@ -1537,7 +1597,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       : null,
                   onTap: () async {
                     final saved = await _persistSettings(SettingsUpdate(sessionDurationMinutes: m), l10n);
-                    if (saved && mounted) Navigator.pop(context);
+                    if (saved) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -2765,6 +2825,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final clearedSettings = await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
       apiKey: '',
       selectedModel: '',
+      taskModelConfig: TaskModelConfig(),
       backupApiKey: '',
       backupModel: '',
     ));
@@ -3074,7 +3135,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
                               : null,
                           onTap: () async {
                             final saved = await widget.onModelSelected(m.id);
-                            if (saved && context.mounted) Navigator.pop(context);
+                            if (saved && context.mounted) _closeSheet(context);
                           },
                         );
                       })

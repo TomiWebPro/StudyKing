@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 
 import 'settings_box.dart';
@@ -43,6 +44,7 @@ class SettingsUpdate {
   final bool? weakTopicsEnabled;
   final bool? experimentalModeEnabled;
   final AppUiStyle? uiStyle;
+  final TaskModelConfig? taskModelConfig;
 
   const SettingsUpdate({
     this.apiKey,
@@ -84,6 +86,7 @@ class SettingsUpdate {
     this.weakTopicsEnabled,
     this.experimentalModeEnabled,
     this.uiStyle,
+    this.taskModelConfig,
   });
 
   SettingsUpdate copyWith({
@@ -126,6 +129,7 @@ class SettingsUpdate {
     bool? weakTopicsEnabled,
     bool? experimentalModeEnabled,
     AppUiStyle? uiStyle,
+    TaskModelConfig? taskModelConfig,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -169,6 +173,7 @@ class SettingsUpdate {
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
+      taskModelConfig: taskModelConfig ?? this.taskModelConfig,
     );
   }
 
@@ -216,6 +221,7 @@ class SettingsUpdate {
       weakTopicsEnabled: weakTopicsEnabled,
       experimentalModeEnabled: experimentalModeEnabled,
       uiStyle: uiStyle?.storageKey,
+      taskModelConfigJson: taskModelConfig?.encode(),
     );
   }
 
@@ -268,6 +274,9 @@ class SettingsUpdate {
       map['experimentalModeEnabled'] = experimentalModeEnabled;
     }
     if (uiStyle != null) map['uiStyle'] = uiStyle!.storageKey;
+    if (taskModelConfig != null) {
+      map['taskModelConfigJson'] = taskModelConfig!.encode();
+    }
     return map;
   }
 }

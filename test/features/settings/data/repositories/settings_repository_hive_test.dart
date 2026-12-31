@@ -326,6 +326,20 @@ void main() {
       });
     });
 
+    test('lastAutoBackup reads the date and path, and skips bad values (#1143)',
+        () async {
+      await repository.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('lastAutoBackupDate', '2026-12-01T10:00:00.000');
+      await box.put('lastAutoBackupPath', 'backup.skb');
+      expect(repository.lastAutoBackup().data,
+          (date: DateTime(2026, 12, 1, 10), path: 'backup.skb'));
+
+      await box.put('lastAutoBackupDate', 'yesterday');
+      await box.put('lastAutoBackupPath', '');
+      expect(repository.lastAutoBackup().data, (date: null, path: null));
+    });
+
     group('uninitialized operations return failure', () {
       test('getSettings before init', () async {
         final result = await repository.getSettings();
@@ -345,6 +359,10 @@ void main() {
       test('updateSettings before init', () async {
         final result = await repository.updateSettings(SettingsUpdate());
         expect(result.isFailure, isTrue);
+      });
+
+      test('lastAutoBackup before init', () {
+        expect(repository.lastAutoBackup().isFailure, isTrue);
       });
 
       test('updateStats before init', () async {
