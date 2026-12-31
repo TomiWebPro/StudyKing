@@ -285,6 +285,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final result = await _service.setActivePlanId(planId);
       if (result.isFailure) {
         _logger.w('Failed to set active plan id: ${result.error}');
+        state = state.copyWith(error: 'failedToSwitchPlan');
         return;
       }
       final notifier = _ref?.read(activePlanIdProvider.notifier);
@@ -308,6 +309,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       _ref?.invalidate(syllabusProgressForCardsProvider(_service.studentId));
     } catch (e) {
       _logger.w('Failed to switch active plan', e);
+      state = state.copyWith(error: 'failedToSwitchPlan');
     }
   }
 
@@ -411,9 +413,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final loaded = roadmapsResult.isSuccess
           ? _stateAfterSuccessfulLoad(otherLoadError: 'failedToLoadPlan')
           : state;
+      // A failed read keeps what was on screen and says so; it is not an
+      // empty list (#2843).
       state = loaded.copyWith(
-        roadmaps: roadmapsResult.data ?? [],
+        roadmaps: roadmapsResult.data ?? state.roadmaps,
         isLoadingRoadmaps: false,
+        error: roadmapsResult.isFailure ? 'failedToLoadRoadmaps' : null,
       );
     } catch (e) {
       _logger.w('Failed to load roadmaps', e);
@@ -427,9 +432,14 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadPendingActions() async {
     try {
       final actionsResult = await _service.loadPendingActions();
-      state = state.copyWith(pendingActions: actionsResult.data ?? []);
+      state = state.copyWith(
+        pendingActions: actionsResult.data ?? state.pendingActions,
+        error:
+            actionsResult.isFailure ? 'failedToLoadPendingActions' : null,
+      );
     } catch (e) {
       _logger.w('Failed to load pending actions', e);
+      state = state.copyWith(error: 'failedToLoadPendingActions');
     }
   }
 

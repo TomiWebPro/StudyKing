@@ -183,7 +183,23 @@ class MentorScheduleHandler {
 
   Future<ScheduleProposal> extractScheduleProposal(
       String topicTitle, int extractedDurationMinutes,
-      {String? topicId, String? subjectId}) async {
+      {String? topicId, String? subjectId, DateTime? requestedTime}) async {
+    final durationMinutes = extractedDurationMinutes > 0
+        ? extractedDurationMinutes
+        : _getDefaultDurationMinutes();
+
+    // A time the student asked for is proposed as asked; the confirmation
+    // checks availability and conflicts and says why it cannot be booked.
+    if (requestedTime != null && requestedTime.isAfter(_plannerService.now)) {
+      return ScheduleProposal(
+        topicTitle: topicTitle,
+        topicId: topicId,
+        subjectId: subjectId,
+        proposedTime: requestedTime,
+        durationMinutes: durationMinutes,
+      );
+    }
+
     final availability = await _loadAvailability();
     final proposedTime = _plannerService.now.add(Timeouts.hour);
     var nextHour = DateTime(
@@ -193,10 +209,6 @@ class MentorScheduleHandler {
       proposedTime.hour,
       0,
     );
-
-    final durationMinutes = extractedDurationMinutes > 0
-        ? extractedDurationMinutes
-        : _getDefaultDurationMinutes();
 
     if (availability != null) {
       final lessonsResult = await _plannerService.getScheduledLessons();

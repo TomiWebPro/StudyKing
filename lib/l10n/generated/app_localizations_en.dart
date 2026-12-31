@@ -513,6 +513,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardLoadFailed => 'Could not load the dashboard.';
 
   @override
+  String get planSwitchFailed => 'Could not switch the study plan.';
+
+  @override
   String get plannerLoadFailed => 'Could not load the planner.';
 
   @override
@@ -2260,6 +2263,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get coverage => 'Coverage';
 
   @override
+  String get summaryReviewTopics => 'Review topics';
+
+  @override
+  String get summaryNewTopics => 'New topics';
+
+  @override
   String focusLabel(String areas) {
     return 'Focus: $areas';
   }
@@ -2647,11 +2656,6 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 question',
     );
     return '$_temp0';
-  }
-
-  @override
-  String questionsAbbreviation(int count) {
-    return '${count}Q';
   }
 
   @override
@@ -3362,9 +3366,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get generateRoadmap => 'Generate Roadmap';
-
-  @override
-  String get myRoadmaps => 'My Roadmaps';
 
   @override
   String get milestones => 'Milestones';
@@ -4387,6 +4388,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get timeConflict => 'Time conflict with existing scheduled lesson';
 
   @override
+  String get lessonTimeInPast =>
+      'That time has already passed. Choose a later time.';
+
+  @override
   String get planGeneratedSuccessfully => 'Plan generated successfully';
 
   @override
@@ -4418,6 +4423,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get milestoneUpdated => 'Milestone updated';
+
+  @override
+  String get roadmapDaysRange => 'Enter a number of days from 1 to 365.';
 
   @override
   String get enterValidNumber => 'Enter a valid number';
@@ -4886,6 +4894,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catchUpTitle => 'How would you like to catch up?';
 
   @override
+  String get catchUpApply => 'Apply';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4900,6 +4911,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catchUpRedistribute => 'Redistribute across remaining days';
 
   @override
+  String get catchUpRedistributeHint =>
+      'Spreads the missed work over the remaining days. Your end date stays the same.';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4908,6 +4923,21 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 day',
     );
     return 'Extend plan by $_temp0';
+  }
+
+  @override
+  String get catchUpRegenerateHint =>
+      'Builds a new plan from today and replaces your current schedule.';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Adds $days days',
+      one: 'Adds 1 day',
+    );
+    return '$_temp0 to the end of your plan for the missed work.';
   }
 
   @override
@@ -5469,6 +5499,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge =>
+      'Backup not created: your data is larger than the app can restore. Your previous backup was kept.';
+
+  @override
   String backupPartialWarning(String boxes) {
     return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
@@ -5845,6 +5879,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deleteSourceTitle => 'Delete Source';
+
+  @override
+  String get deleteSourceLessonsNotice =>
+      'This also removes the lessons generated from this source.';
 
   @override
   String get deleteSourceBody => 'Are you sure you want to delete this source?';
@@ -6596,7 +6634,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sensitiveDataWillBeExcluded =>
-      'Sensitive data will be excluded. You will need to re-enter your API key after restore.';
+      'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.';
 
   @override
   String get selectBoxesToRestore => 'Select sections to restore';
@@ -6693,6 +6731,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return 'The backup was restored, but its legacy API keys could not be saved: $error';
   }
+
+  @override
+  String get scheduleTimeInPast => 'Pick a time in the future.';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -7926,6 +7967,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'No usable questions were generated from this material. Please try again, or choose a different generation model.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

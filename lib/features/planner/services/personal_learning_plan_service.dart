@@ -21,6 +21,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -44,7 +45,13 @@ class PlanGenerationConfig {
   final bool includeRestDays;
   final int restDayFrequency;
 
+  /// Whether generation writes the plan itself. A caller that stores the
+  /// result under its own plan id passes false, so one generation leaves
+  /// exactly one record (#660).
+  final bool persist;
+
   PlanGenerationConfig({
+    this.persist = true,
     int planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
@@ -494,6 +501,7 @@ class PersonalLearningPlanService {
       metadata: metadata,
     );
 
+    if (!config.persist) return Result.success(plan);
     try {
       await _planRepository.init();
       final saveResult = await _planRepository.savePlan(plan);
@@ -680,6 +688,7 @@ class PersonalLearningPlanService {
       metadata: metadata,
     );
 
+    if (!config.persist) return Result.success(plan);
     try {
       await _planRepository.init();
       final saveResult = await _planRepository.savePlan(plan);
@@ -1168,6 +1177,7 @@ class PersonalLearningPlanService {
       final roadmaps = roadmapsResult.data ?? [];
       for (final roadmap in roadmaps) {
         if (roadmap.status == 'completed') continue;
+        // Progress here only grows, so this never demotes a roadmap.
         bool changed = false;
         final updatedMilestones = roadmap.milestones.map((m) {
           if (m.isCompleted) return m;
@@ -1210,7 +1220,7 @@ class PersonalLearningPlanService {
           final saveResult = await _roadmapRepository.saveRoadmap(roadmap.copyWith(
             milestones: updatedMilestones,
             completionPercentage: newPercentage,
-            status: newPercentage >= 100 ? 'completed' : roadmap.status,
+            status: RoadmapModel.statusFor(newPercentage, roadmap.status),
           ));
           // A discarded save Result would report success while the
           // milestone completion was never persisted (#518).

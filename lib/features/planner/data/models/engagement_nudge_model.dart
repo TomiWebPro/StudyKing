@@ -44,6 +44,11 @@ class EngagementNudgeModel extends HiveObject {
   @HiveField(10)
   final int? dayCount;
 
+  /// The OS notification for this nudge is still owed: posting it failed or
+  /// quiet hours held it back (#2880, #2881).
+  @HiveField(11)
+  final bool deliveryPending;
+
   EngagementNudgeModel({
     required this.id,
     required this.studentId,
@@ -56,6 +61,7 @@ class EngagementNudgeModel extends HiveObject {
     this.actedUponAt,
     this.hoursStudied,
     this.dayCount,
+    this.deliveryPending = false,
   }) : sentAt = sentAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
@@ -70,6 +76,7 @@ class EngagementNudgeModel extends HiveObject {
     'actedUponAt': actedUponAt?.toIso8601String(),
     'hoursStudied': hoursStudied,
     'dayCount': dayCount,
+    'deliveryPending': deliveryPending,
   };
 
   factory EngagementNudgeModel.fromJson(Map<String, dynamic> json) {
@@ -94,6 +101,7 @@ class EngagementNudgeModel extends HiveObject {
       actedUponAt: json['actedUponAt'] != null ? DateTime.tryParse(json['actedUponAt'] as String) : null,
       hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
       dayCount: (json['dayCount'] as num?)?.toInt(),
+      deliveryPending: json['deliveryPending'] as bool? ?? false,
     );
   }
 
@@ -109,6 +117,7 @@ class EngagementNudgeModel extends HiveObject {
     DateTime? actedUponAt,
     double? hoursStudied,
     int? dayCount,
+    bool? deliveryPending,
   }) {
     return EngagementNudgeModel(
       id: id ?? this.id,
@@ -122,6 +131,7 @@ class EngagementNudgeModel extends HiveObject {
       actedUponAt: actedUponAt ?? this.actedUponAt,
       hoursStudied: hoursStudied ?? this.hoursStudied,
       dayCount: dayCount ?? this.dayCount,
+      deliveryPending: deliveryPending ?? this.deliveryPending,
     );
   }
 }
@@ -131,7 +141,6 @@ enum NudgeType {
   revision,
   planAdjustment,
   lessonReminder,
-  autoRegeneration,
 
   /// Weak-topic warning. Persisted (not notification-only) so it shares the
   /// per-day dedupe and daily cap of the nudge repository (#475).

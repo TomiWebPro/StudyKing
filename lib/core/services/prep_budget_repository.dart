@@ -99,6 +99,31 @@ class PrepBudgetRepository {
           'Failed to load prep budget: incomplete persisted state',
         );
       }
+      final quietStartRaw = box.get(_quietStartKey);
+      final quietEndRaw = box.get(_quietEndKey);
+      final disabledList = box.get(_disabledSubjectsKey);
+      final windowRaw = box.get(_windowKey);
+      // A value that does not decode is a failure, never a default: defaults
+      // could re-enable preparation the student had switched off (#1805).
+      final malformed = <String>[
+        if (PrepCategory.values.any((c) =>
+            stored[c.taskTypeKey] != null && stored[c.taskTypeKey] is! num))
+          _capsKey,
+        if (quietStartRaw != null && quietStartRaw is! int) _quietStartKey,
+        if (quietEndRaw != null && quietEndRaw is! int) _quietEndKey,
+        if (disabledList != null &&
+            (disabledList is! List || disabledList.any((e) => e is! String)))
+          _disabledSubjectsKey,
+        if (windowRaw != null &&
+            !PrepBudgetWindow.values.any((w) => w.name == windowRaw))
+          _windowKey,
+      ];
+      if (malformed.isNotEmpty) {
+        _logger.w('Prep budget has malformed values: ${malformed.join(', ')}');
+        return Result.failure(
+          'Failed to load prep budget: malformed ${malformed.join(', ')}',
+        );
+      }
       final enabled = enabledRaw;
       final caps = <PrepCategory, int>{};
       for (final category in PrepCategory.values) {
@@ -107,13 +132,12 @@ class PrepBudgetRepository {
             ? storedCap.toInt()
             : (PrepBudget.defaults.caps[category] ?? 0);
       }
-      final quietStart = box.get(_quietStartKey) as int?;
-      final quietEnd = box.get(_quietEndKey) as int?;
-      final disabledList = box.get(_disabledSubjectsKey);
+      final quietStart = quietStartRaw as int?;
+      final quietEnd = quietEndRaw as int?;
       final disabledSubjects = disabledList is List
           ? disabledList.whereType<String>().toSet()
           : <String>{};
-      final window = PrepBudgetWindow.fromName(box.get(_windowKey) as String?);
+      final window = PrepBudgetWindow.fromName(windowRaw as String?);
       final budget = PrepBudget(
         enabled: enabled,
         caps: caps,

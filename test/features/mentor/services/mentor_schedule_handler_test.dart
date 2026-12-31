@@ -247,6 +247,21 @@ void main() {
         expect(proposal.proposedTime.isAfter(DateTime.now()), isTrue);
       });
 
+      test('proposes the requested time, never a past one (#663)', () async {
+        final handler = _createHandler();
+        final now = DateTime.now();
+        final wanted = DateTime(now.year, now.month, now.day + 1, 17);
+        expect(
+          (await handler.extractScheduleProposal('Algebra', 60,
+                  requestedTime: wanted))
+              .proposedTime,
+          wanted,
+        );
+        final fallback = await handler.extractScheduleProposal('Algebra', 60,
+            requestedTime: now.subtract(const Duration(days: 1)));
+        expect(fallback.proposedTime.isAfter(now), isTrue);
+      });
+
       test('uses default duration when extracted duration is zero', () async {
         final handler = _createHandler();
         final proposal = await handler.extractScheduleProposal('Algebra', 0);

@@ -861,6 +861,18 @@ void main() {
       expect(notificationCount, greaterThan(0));
     });
 
+    test('a listener that removes itself does not skip the next (#1932)', () {
+      var later = 0;
+      late void Function() once;
+      once = () => manager.removeListener(once);
+      manager.addListener(once);
+      manager.addListener(() => later++);
+
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+
+      expect(later, greaterThan(0));
+    });
+
     test('addListener is notified on startTask', () {
       int notificationCount = 0;
       manager.addListener(() {

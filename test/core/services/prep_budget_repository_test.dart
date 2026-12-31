@@ -175,6 +175,39 @@ void main() {
       expect(result.data!.caps[PrepCategory.background], 45454);
     });
 
+    // Issue #1805: a value that does not decode fails the load instead of
+    // becoming a permissive default.
+    for (final entry in <String, Object>{
+      'prepBudgetCaps': {'background': 'lots'},
+      'prepBudgetDisabledSubjects': ['math', 7],
+      'prepBudgetWindow': 'fortnight',
+      'prepBudgetQuietStart': 'late',
+    }.entries) {
+      test('load fails on a malformed ${entry.key}', () async {
+        await repo.init();
+        await repo.save(PrepBudget.defaults);
+        final box = Hive.box(HiveBoxNames.settings);
+        final key = box.keys.cast<String>().firstWhere(
+              (k) => k == entry.key,
+              orElse: () => entry.key,
+            );
+        await box.put(key, entry.value);
+
+        final result = repo.load();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+      });
+    }
+
+    test('a negative cap is zeroed without inflating the others', () {
+      final clamped = const PrepBudget(enabled: true, caps: {
+        PrepCategory.lessonPrep: 100000,
+        PrepCategory.pdfIngestion: -5,
+      }).clampedToReferenceBudget();
+      expect(clamped.caps[PrepCategory.lessonPrep], 100000);
+      expect(clamped.caps[PrepCategory.pdfIngestion], 0);
+    });
+
     test('save clamps over-allocated caps before persisting', () async {
       await repo.init();
       final overAllocated = PrepBudget(

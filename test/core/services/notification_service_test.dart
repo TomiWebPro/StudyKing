@@ -635,6 +635,17 @@ void main() {
         expect(next.timeZoneOffset, const Duration(hours: -4)); // EDT
       });
 
+      test('a failed zone lookup keeps the device wall clock, not UTC (#881)',
+          () {
+        final location = NotificationService.locationMatchingDeviceClock(
+          now: DateTime(2026, 6, 1),
+          offsetAt: (_) => const Duration(hours: 5, minutes: 30),
+        );
+
+        expect(tz.TZDateTime(location, 2026, 6, 1).timeZoneOffset,
+            const Duration(hours: 5, minutes: 30));
+      });
+
       test('resolves an ambiguous fall-back time to its first occurrence', () {
         // 01:30 happens twice in New York on 2026-11-01.
         final now = tz.TZDateTime(newYork, 2026, 11, 1, 0, 30);

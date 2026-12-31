@@ -93,6 +93,10 @@ class MentorPlanningIntentDecision {
   /// Requested lesson length in minutes (1–480), or null when unspecified.
   final int? durationMinutes;
 
+  /// Local date and time the student asked for, or null when they asked for
+  /// none. Never in the past.
+  final DateTime? requestedTime;
+
   /// Requested plan length in days, or null when unspecified.
   final int? days;
 
@@ -110,6 +114,7 @@ class MentorPlanningIntentDecision {
     this.lessonId,
     this.topic,
     this.durationMinutes,
+    this.requestedTime,
     this.days,
     this.goal,
     this.ambiguousAction,
@@ -147,11 +152,15 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   final LlmService _llmService;
   final String _modelId;
 
+  final DateTime Function() _now;
+
   LlmMentorPlanningIntentResolver({
     required LlmService llmService,
     required String modelId,
+    DateTime Function()? now,
   }) : _llmService = llmService,
-       _modelId = modelId;
+       _modelId = modelId,
+       _now = now ?? DateTime.now;
 
   /// MCP-style description of the decision the model must emit. Written for
   /// the model: what to match, what NOT to match, and the allowed values, in
@@ -162,13 +171,16 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
       'resolve_mentor_planning_intent: Decide whether the student\'s latest '
       'message explicitly requests a planning action, and return ONLY a JSON '
       'object with keys: "intent", "lessonId", "topicId", "durationMinutes", '
-      '"days", "goal", "action".\n'
+      '"days", "goal", "action", "startTime".\n'
       '\n'
       'Allowed intent values:\n'
       '- "schedule": the student explicitly asks to book/schedule a NEW '
       'lesson. "topicId" MUST be exactly one of the schedule topic candidate '
       'topicIds listed in the user message; "durationMinutes" when they state '
-      'a length. If the student names no topic, or names one that is not in '
+      'a length. "startTime" is the date AND time of day they asked for, as '
+      'local ISO 8601 without a zone (yyyy-MM-ddTHH:mm), worked out from the '
+      'current local date and time in the user message; omit it when they '
+      'did not say when. If the student names no topic, or names one that is not in '
       'the candidate list, return "ambiguous" with "action":"schedule" '
       'instead of guessing.\n'
       '- "reschedule": the student explicitly asks to MOVE an existing '
@@ -237,7 +249,11 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
     final topicsJson = jsonEncode(
       topicCandidates.map((t) => t.toJson()).toList(),
     );
+    final now = _now();
     final prompt =
+        'Current local date and time: ${now.toIso8601String()} '
+        '(ISO weekday ${now.weekday}, Monday = 1)\n'
+        '\n'
         'Scheduled lesson candidates (JSON): $candidatesJson\n'
         '\n'
         'Schedule topic candidates (JSON, pick topicId only from here): '
@@ -311,6 +327,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
                 min: 1,
                 max: 480,
               ),
+              requestedTime: _futureTimeArg(decoded, 'startTime'),
             ),
           );
         }
@@ -324,6 +341,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
               min: 1,
               max: 480,
             ),
+            requestedTime: _futureTimeArg(decoded, 'startTime'),
           ),
         );
       case 'plan':
@@ -375,6 +393,16 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
   static String? _stringArg(Map<String, dynamic> args, String key) {
     final value = args[key]?.toString().trim();
     return (value == null || value.isEmpty) ? null : value;
+  }
+
+  /// A future date with a time of day, else null: a bare date or a past time
+  /// is dropped so the caller falls back to the next free slot (#663).
+  DateTime? _futureTimeArg(Map<String, dynamic> args, String key) {
+    final raw = _stringArg(args, key);
+    if (raw == null || !raw.contains(':')) return null;
+    final value = DateTime.tryParse(raw)?.toLocal();
+    if (value == null || !value.isAfter(_now())) return null;
+    return value;
   }
 
   /// Which planning action an `ambiguous` answer was about, when the model

@@ -144,8 +144,15 @@ void main() {
         }
       });
 
+      test('a level name decodes like the Hive adapter does (#2619)', () {
+        for (final level in MasteryLevel.values) {
+          final json = baseJson()..['masteryLevel'] = level.name;
+          expect(MasteryState.fromJson(json).masteryLevel, level);
+        }
+      });
+
       test('non-int masteryLevel restores as novice', () {
-        for (final raw in <Object?>['expert', 2.5, true, null]) {
+        for (final raw in <Object?>['unknown', 2.5, true, null]) {
           final json = baseJson()..['masteryLevel'] = raw;
           expect(
             MasteryState.fromJson(json).masteryLevel,

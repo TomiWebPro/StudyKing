@@ -33,6 +33,38 @@ void main() {
   }
 
   group('MilestoneTimeline', () {
+    testWidgets('each chip carries the number of its marker', (tester) async {
+      final now = DateTime(2026, 6, 15);
+      await tester.pumpWidget(buildApp(
+        MilestoneTimeline(
+          asOf: now,
+          roadmap: RoadmapModel(
+            id: 'r1',
+            studentId: 's1',
+            goal: 'Goal',
+            createdAt: DateTime(2026, 6, 1),
+            milestones: [
+              MilestoneModel(
+                id: 'm1',
+                title: 'Chapter one',
+                deadline: DateTime(2026, 6, 10),
+                order: 1,
+              ),
+              MilestoneModel(
+                id: 'm2',
+                title: 'Chapter two',
+                deadline: DateTime(2026, 6, 20),
+                order: 2,
+              ),
+            ],
+          ),
+        ),
+      ));
+
+      expect(find.textContaining('M1 · Chapter one'), findsOneWidget);
+      expect(find.textContaining('M2 · Chapter two'), findsOneWidget);
+    });
+
     testWidgets('shows nothing when no milestones', (tester) async {
       await tester.pumpWidget(buildApp(
         MilestoneTimeline(

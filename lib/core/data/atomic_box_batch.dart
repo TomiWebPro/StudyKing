@@ -10,6 +10,9 @@ abstract interface class AtomicBoxTarget {
   Map<dynamic, dynamic> readAll();
   Future<void> writeAll(Map<dynamic, dynamic> records);
   Future<void> deleteKeys(Iterable<dynamic> keys);
+
+  /// Makes the writes so far durable.
+  Future<void> flush();
 }
 
 /// [AtomicBoxTarget] over a plain Hive [Box], for repository batches that
@@ -28,6 +31,9 @@ class BoxAtomicTarget implements AtomicBoxTarget {
   @override
   Future<void> deleteKeys(Iterable<dynamic> keys) =>
       _box.deleteAll(keys.toList());
+
+  @override
+  Future<void> flush() => _box.flush();
 }
 
 /// One step of an atomic multi-box batch.
@@ -80,7 +86,8 @@ final Logger _logger = const Logger('AtomicBoxBatch');
 
 /// Runs [steps] as one atomic batch over the boxes they touch: every box is
 /// snapshotted before the first step and every touched box is restored from
-/// its snapshot when any step throws.
+/// its snapshot when any step throws. Touched boxes are flushed before the
+/// batch reports success, and after a rollback.
 ///
 /// Shared by backup restore, the destructive clear, and any repository batch
 /// delete so a mid-way storage failure never leaves some boxes changed and
@@ -134,6 +141,11 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
       await step.run();
       failing = null;
     }
+    // Success means on disk, not only written to the open file (#1804).
+    for (final entry in order) {
+      failing = steps.firstWhere((step) => step.target == entry.target);
+      await entry.target.flush();
+    }
     return null;
   } catch (e, stackTrace) {
     final unrecovered = <String>[];
@@ -144,6 +156,7 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
           snapshots[entry.target]!,
           writtenKeys: writtenKeys[entry.target],
         );
+        await entry.target.flush();
       } catch (rollbackError, rollbackStack) {
         unrecovered.add(entry.boxName);
         _logger.w(

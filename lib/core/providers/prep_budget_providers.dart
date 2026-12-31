@@ -84,8 +84,15 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   final PrepBudgetRepository _repository;
   final void Function(String? error)? _onLoadErrorChanged;
   final void Function(String? error)? _onSaveErrorChanged;
-  bool _initialized = false;
-  bool _isLoading = false;
+  /// Loads requested and not yet finished.
+  int _pendingLoads = 0;
+
+  /// Whether the most recent load succeeded. Until it has, [state] is the
+  /// fail-closed placeholder (or a stale copy) and must never be saved (#2421).
+  bool _loaded = false;
+
+  /// Tail of the load chain: loads run one after another (#2677).
+  Future<void>? _loadFuture;
 
   /// Error from the most recent failed load/init, or null when the last
   /// load succeeded. Exposed so the Settings UI (and tests) can surface the
@@ -99,7 +106,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// Whether the initial (or a retried) load is still in flight. Settings
   /// disables its controls while true, and edits are ignored, so a late load
   /// can never silently revert a just-made toggle (issue #1557).
-  bool get isLoading => _isLoading;
+  bool get isLoading => _pendingLoads > 0;
 
   // Reactive preparation gate wired so IdleExecutor can always see fresh
   // budget predicates (subject-opt-in in particular must reflect the loaded
@@ -130,30 +137,36 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   }
 
   /// Retries loading the persisted budget (Settings "Retry" affordance).
-  Future<void> reload() async {
-    _initialized = false;
-    await _load();
-  }
+  Future<void> reload() => _load();
 
-  Future<void> _load() async {
-    if (_initialized) return;
-    _initialized = true;
-    _isLoading = true;
+  /// Queues one load behind any load still in flight, so two loads never
+  /// overlap and an older result cannot replace a newer one (#2677).
+  Future<void> _load() {
+    _pendingLoads++;
+    final previous = _loadFuture;
+    final next =
+        previous == null ? _runLoad() : previous.then((_) => _runLoad());
+    _loadFuture = next;
     // Notify so a reload disables the Settings controls for its duration
     // (issue #1557).
     state = state.copyWith();
+    return next;
+  }
+
+  Future<void> _runLoad() async {
     final initResult = await _repository.init();
-    if (!mounted) return;
+    _pendingLoads--;
+    // A newer load is queued behind this one: its result wins.
+    if (!mounted || _pendingLoads > 0) return;
     if (initResult.isFailure) {
       final error = initResult.error ?? 'Failed to open prep budget storage';
       _logger.w('Prep budget repository init failed: $error');
-      _isLoading = false;
       _failLoad(error);
       return;
     }
     final result = _repository.load();
-    _isLoading = false;
     if (result.isSuccess && result.data != null) {
+      _loaded = true;
       _setLoadError(null);
       state = result.data!;
       // Notify the reactive preparation gate so IdleExecutor's subject-opt-in
@@ -171,6 +184,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// state guarantees watchers rebuild to read the new error even when the
   /// controller was constructed without an error callback.
   void _failLoad(String error) {
+    _loaded = false;
     _setLoadError(error);
     state = state.copyWith();
   }
@@ -180,13 +194,17 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// The state is never assigned optimistically: a failed save leaves the
   /// visible budget at its last persisted value, mirrors the error to
   /// [saveError] for the Settings banner (#1557) and returns the failure to
-  /// the caller. Edits are ignored while a load is in flight: the late load
-  /// result would silently overwrite them, and saving the fail-closed
-  /// placeholder would clobber the persisted budget.
+  /// the caller. Edits are refused while a load is in flight (the late load
+  /// result would silently overwrite them) and after a failed load: saving the
+  /// fail-closed placeholder would clobber the persisted budget (#2421).
   Future<Result<void>> _persist(PrepBudget updated, String what) async {
-    if (_isLoading) {
+    if (isLoading) {
       _logger.w('$what: edit ignored while the prep budget is loading');
       return Result.failure('$what: still loading');
+    }
+    if (!_loaded) {
+      _logger.w('$what: edit refused, the saved prep budget did not load');
+      return Result.failure('$what: prep budget not loaded');
     }
     final result = await _repository.save(updated);
     if (!mounted) return result;

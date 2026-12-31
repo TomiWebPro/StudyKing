@@ -522,6 +522,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dashboardLoadFailed => 'No se pudo cargar el panel.';
 
   @override
+  String get planSwitchFailed => 'No se pudo cambiar de plan de estudio.';
+
+  @override
   String get plannerLoadFailed => 'No se pudo cargar el planificador.';
 
   @override
@@ -2291,6 +2294,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get coverage => 'Cobertura';
 
   @override
+  String get summaryReviewTopics => 'Temas de repaso';
+
+  @override
+  String get summaryNewTopics => 'Temas nuevos';
+
+  @override
   String focusLabel(String areas) {
     return 'Enfoque: $areas';
   }
@@ -2680,11 +2689,6 @@ class AppLocalizationsEs extends AppLocalizations {
       one: '1 pregunta',
     );
     return '$_temp0';
-  }
-
-  @override
-  String questionsAbbreviation(int count) {
-    return '${count}P';
   }
 
   @override
@@ -3406,9 +3410,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get generateRoadmap => 'Generar ruta de aprendizaje';
-
-  @override
-  String get myRoadmaps => 'Mis rutas de aprendizaje';
 
   @override
   String get milestones => 'Hitos';
@@ -4445,6 +4446,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get timeConflict => 'Conflicto de horario con una lección programada';
 
   @override
+  String get lessonTimeInPast =>
+      'Esa hora ya ha pasado. Elija una hora posterior.';
+
+  @override
   String get planGeneratedSuccessfully => 'Plan generado exitosamente';
 
   @override
@@ -4477,6 +4482,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get milestoneUpdated => 'Hito actualizado';
+
+  @override
+  String get roadmapDaysRange => 'Introduzca un número de días entre 1 y 365.';
 
   @override
   String get enterValidNumber => 'Ingrese un número válido';
@@ -4950,6 +4958,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get catchUpTitle => '¿Cómo le gustaría ponerse al día?';
 
   @override
+  String get catchUpApply => 'Aplicar';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4964,6 +4975,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get catchUpRedistribute => 'Redistribuir en los días restantes';
 
   @override
+  String get catchUpRedistributeHint =>
+      'Reparte el trabajo pendiente entre los días restantes. La fecha final no cambia.';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4972,6 +4987,21 @@ class AppLocalizationsEs extends AppLocalizations {
       one: '1 día',
     );
     return 'Extender plan por $_temp0';
+  }
+
+  @override
+  String get catchUpRegenerateHint =>
+      'Crea un plan nuevo a partir de hoy y sustituye su calendario actual.';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Añade $days días',
+      one: 'Añade 1 día',
+    );
+    return '$_temp0 al final de su plan para el trabajo pendiente.';
   }
 
   @override
@@ -5537,6 +5567,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge =>
+      'No se creó la copia de seguridad: sus datos superan el tamaño que la aplicación puede restaurar. Se conservó la copia anterior.';
+
+  @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
   }
@@ -5919,6 +5953,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get deleteSourceTitle => 'Eliminar fuente';
+
+  @override
+  String get deleteSourceLessonsNotice =>
+      'También se eliminarán las lecciones generadas a partir de esta fuente.';
 
   @override
   String get deleteSourceBody =>
@@ -6680,7 +6718,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get sensitiveDataWillBeExcluded =>
-      'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.';
+      'Los datos sensibles serán excluidos: su clave API, perfil, memoria del mentor e historial de chat no se incluyen, por lo que restaurar esta copia no los recuperará.';
 
   @override
   String get selectBoxesToRestore => 'Seleccionar secciones para restaurar';
@@ -6778,6 +6816,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
   }
+
+  @override
+  String get scheduleTimeInPast => 'Elija una hora futura.';
 
   @override
   String scheduleTimeLabel(String time) {
@@ -8023,6 +8064,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {
