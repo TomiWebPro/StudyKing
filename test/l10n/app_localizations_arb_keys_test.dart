@@ -2014,6 +2014,8 @@ void main() {
     test('studyTime', () => expect(l10n.studyTime, 'Study Time'));
     test('studyTimeBySubject', () => expect(l10n.studyTimeBySubject, 'Study Time by Subject'));
     test('studyTimeSaved', () => expect(l10n.studyTimeSaved('test_time'), isNotEmpty));
+    test('studyWeekDays', () => expect(l10n.studyWeekDays('test_days'), isNotEmpty));
+    test('studyWeekEmpty', () => expect(l10n.studyWeekEmpty, 'No study days yet this week'));
     test('subject', () => expect(l10n.subject, 'Subject'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Subject added to plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'Subject already in plan'));
@@ -4343,6 +4345,8 @@ void main() {
     test('studyTime', () => expect(l10n.studyTime, 'Tiempo de estudio'));
     test('studyTimeBySubject', () => expect(l10n.studyTimeBySubject, 'Tiempo de estudio por materia'));
     test('studyTimeSaved', () => expect(l10n.studyTimeSaved('test_time'), isNotEmpty));
+    test('studyWeekDays', () => expect(l10n.studyWeekDays('test_days'), isNotEmpty));
+    test('studyWeekEmpty', () => expect(l10n.studyWeekEmpty, 'Esta semana aún no hay días de estudio'));
     test('subject', () => expect(l10n.subject, 'Materia'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Materia añadida al plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'La materia ya está en el plan'));
