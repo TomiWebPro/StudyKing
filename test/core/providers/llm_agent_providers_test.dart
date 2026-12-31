@@ -1583,6 +1583,7 @@ void main() {
         currentKey: '',
         currentBaseUrl: 'https://my-proxy.example',
         currentModel: '',
+        keepCustomBaseUrl: true,
       );
       expect(kept.data!.baseUrl, 'https://my-proxy.example');
 
@@ -1593,9 +1594,27 @@ void main() {
         currentKey: '',
         currentBaseUrl: 'https://my-proxy.example',
         currentModel: '',
-        keepCustomBaseUrl: false,
       );
       expect(reset.data!.baseUrl, ApiConfig.openAIDefaultUrl);
+    });
+
+    test('a custom gateway never follows the switch to another provider (#4221)',
+        () async {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
+
+      final switched = await container
+          .read(providerSwitchControllerProvider)
+          .switchProvider(
+            from: LlmProvider.custom,
+            to: LlmProvider.openAI,
+            backup: false,
+            currentKey: '',
+            currentBaseUrl: 'https://gw.example/v1',
+            currentModel: '',
+          );
+
+      expect(switched.data!.baseUrl, ApiConfig.openAIDefaultUrl);
     });
   });
 
