@@ -186,6 +186,8 @@ The theme puts all this into every button (`R99Press`, through `ButtonStyle.back
 
 ## Credits
 
+Art direction and collaborative frontend work on this interface: **[@Zyyandrop](https://github.com/Zyyandrop)**.
+
 The visual rules follow the **re1999-design** skill by Wendystar, <https://github.com/Wendystar0628/AI-All-Round-Bench/tree/77f0315e89535c2416559132444c9a2b9475d900/topics/%E5%AE%A1%E7%BE%8E%E5%85%A8%E8%83%BD/%E8%AE%BE%E8%AE%A1/re1999-design-skill>, at commit `77f0315e89535c2416559132444c9a2b9475d900`. That folder names no license, so nothing from it is copied into this repository: neither its text, nor its templates, nor its pictures.
 
 All pictures are rendered and all marks are drawn by code written for StudyKing. No artwork, logo, name or other asset of any game is included, and StudyKing is not affiliated with one.

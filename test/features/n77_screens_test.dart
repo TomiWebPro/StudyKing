@@ -66,7 +66,9 @@ Future<void> _lightRoom(WidgetTester tester) async {
 
 void main() {
   setUpAll(() async {
-    await loadAppFonts();
+    // With the face of the device: the boxes a test shows otherwise are twice
+    // as wide as its letters.
+    await loadAppFonts(device: true);
     // Held here, so that it is not read again for every screen.
     if (exportingScreenshots) await N77Scene.take(rootBundle);
   });

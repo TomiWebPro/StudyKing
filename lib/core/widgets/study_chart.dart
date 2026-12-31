@@ -3,8 +3,6 @@ import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/n77_style.dart';
-import 'package:studyking/core/theme/r99_style.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/study_chart.dart';
@@ -42,9 +40,6 @@ class StudyChart extends StatelessWidget {
         ? sci.format(n)
         : format.format(n);
     final colors = AppTheme.chartSeriesColors(cs);
-    // The 1999 and 2077 styles keep their solid lines and square keys.
-    final marks =
-        R99Style.maybeOf(context) == null && N77Style.maybeOf(context) == null;
     final table = [
       data.headers,
       for (final (i, row) in data.rows.indexed)
@@ -79,7 +74,7 @@ class StudyChart extends StatelessWidget {
                   ChartLegendEntry(
                     label: name,
                     color: colors[i % colors.length],
-                    series: marks ? i : null,
+                    series: i,
                     mark: switch (data.kind) {
                       PlotKind.bar => ChartMarkKind.bar,
                       PlotKind.scatter => ChartMarkKind.point,
@@ -162,7 +157,6 @@ class StudyChart extends StatelessWidget {
                               locale,
                               axis,
                               tickLabels,
-                              marks,
                             ),
                           ),
                         ),
@@ -286,11 +280,9 @@ class _PlotPainter extends CustomPainter {
     this.locale,
     this.axis,
     this.tickLabels,
-    this.marks,
   );
   final ChartAxis axis;
   final List<String> tickLabels;
-  final bool marks;
   final StudyChartData data;
   final double gutter;
   final double right;
@@ -396,7 +388,7 @@ class _PlotPainter extends CustomPainter {
             Offset(left, py(0)),
             Offset(left + width * .93, p.dy),
           );
-          ChartSeriesMark.bar(canvas, bar, marks ? j : 0, color);
+          ChartSeriesMark.bar(canvas, bar, j, color);
         }
         continue;
       }
@@ -416,7 +408,7 @@ class _PlotPainter extends CustomPainter {
           canvas.drawPath(area, Paint()..color = color.withValues(alpha: .14));
         }
         canvas.drawPath(
-          marks ? ChartSeriesMark.dashed(line, j) : line,
+          ChartSeriesMark.dashed(line, j),
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
@@ -426,7 +418,7 @@ class _PlotPainter extends CustomPainter {
       }
       if (data.kind == PlotKind.scatter || count < 40) {
         for (final p in points) {
-          ChartSeriesMark.point(canvas, p, marks ? j : 0, paint);
+          ChartSeriesMark.point(canvas, p, j, paint);
         }
       }
     }
@@ -435,7 +427,6 @@ class _PlotPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PlotPainter old) =>
       data != old.data ||
-      marks != old.marks ||
       gutter != old.gutter ||
       right != old.right ||
       style != old.style ||

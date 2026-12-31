@@ -255,6 +255,18 @@ Map<String, ScreenBuild> roomScreens(RoomLook look) => {
     (locale, mode, scale) =>
         buildPlannerGolden(locale, mode, scale, 'student', populated: true),
   ),
+  for (final (tab, name) in [(1, 'calendar'), (2, 'roadmaps')])
+    'planner_$name': _pushed(
+      look,
+      (locale, mode, scale) => buildPlannerGolden(
+        locale,
+        mode,
+        scale,
+        'student',
+        tab: tab,
+        populated: true,
+      ),
+    ),
   'lessons': _pushed(look, buildLessonGolden),
   'tutor': _pushed(look, buildTutorGolden),
   'states': _pushed(

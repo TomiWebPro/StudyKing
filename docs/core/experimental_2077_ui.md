@@ -139,3 +139,7 @@ The plates in the app were made with 100 samples for the room (17 minutes on 20 
 - `test/core/theme/n77_theme_test.dart`, `n77_shapes_test.dart`: contrast, cuts.
 - `test/core/widgets/n77/`: one file for each part, among them the light at every height of the sun, the changes of the hologram and the order in which the way in happens.
 - `test/features/n77_screens_test.dart`: every screen of the golden registry on a phone and on a desktop, by night and by day. Nothing may overflow and everything that can be tapped is large enough. Set `STUDYKING_SCREENSHOT_OUTPUT` to a folder to get the pictures.
+
+## Credits
+
+Art direction and collaborative frontend work on this interface: **[@Zyyandrop](https://github.com/Zyyandrop)**.
