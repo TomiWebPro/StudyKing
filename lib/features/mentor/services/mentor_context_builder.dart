@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -488,9 +489,10 @@ class MentorContextBuilder {
     final mistakeLines = await _buildMistakeLines(bullet);
     if (mistakeLines.isNotEmpty) {
       buffer.writeln('$bullet Recent mistakes (per-question accuracy):');
-      for (final line in mistakeLines) {
-        buffer.writeln(line);
-      }
+      // The concept labels can come from a document (#4228).
+      buffer.writeln(
+        untrustedContentBlock('recent mistakes', mistakeLines.join('\n')),
+      );
     }
 
     if (todayMinutes != null && todayMinutes > 0) {
@@ -557,7 +559,12 @@ class MentorContextBuilder {
     }
 
     if (consecutiveDays != null) {
-      if (consecutiveDays >= 1 && todayMinutes == 0) {
+      // A planned rest day never breaks the streak, so nothing is at risk
+      // then; same rule as ProactiveEngagementTriggers.checkStreakAtRisk
+      // (#4089).
+      final isRestDay =
+          plan?.restDays.contains(_plannerService.now.dateOnly) ?? false;
+      if (consecutiveDays >= 1 && todayMinutes == 0 && !isRestDay) {
         // Streak at risk: student has a streak but hasn't studied today.
         // Inject the at-risk directive so the LLM can proactively nudge
         // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
@@ -595,7 +602,7 @@ class MentorContextBuilder {
         // reported as late-night study before it takes place (#2839).
         final lateNight = todaySessions
             .where((s) =>
-                s.startTime.hour >= lateNightHour &&
+                isLateNight(s.startTime) &&
                 SessionRepository.sessionActuallyHappened(s))
             .toList();
         if (lateNight.isNotEmpty) {
@@ -926,6 +933,9 @@ class MentorContextBuilder {
   ) {
     if (recaps.isEmpty) return;
     buffer.writeln('$bullet Recent lesson recaps (most recent first):');
+    // Topic titles, struggles and homework stem from documents and earlier
+    // model answers, so they are data as well (#4228).
+    final lines = StringBuffer();
     for (final recap in recaps) {
       final accuracy = formatPercent(
         recap.accuracyPercent,
@@ -933,16 +943,19 @@ class MentorContextBuilder {
         minFractionDigits: 0,
       );
       final date = localizedDateTime(recap.generatedAt, _localeName);
-      buffer.writeln('  $bullet${recap.topicTitle} ($date) — accuracy $accuracy');
+      lines.writeln('  $bullet${recap.topicTitle} ($date) — accuracy $accuracy');
       if (recap.struggles.isNotEmpty) {
         final struggles = recap.struggles.take(_maxRecapStruggles).join('; ');
-        buffer.writeln('    $bullet Struggled with: $struggles');
+        lines.writeln('    $bullet Struggled with: $struggles');
       }
       if (recap.homework.isNotEmpty) {
         final homework = recap.homework.take(_maxRecapHomework).join('; ');
-        buffer.writeln('    $bullet Homework: $homework');
+        lines.writeln('    $bullet Homework: $homework');
       }
     }
+    buffer.writeln(
+      untrustedContentBlock('lesson recaps', lines.toString().trimRight()),
+    );
   }
 
   /// Plan days whose adherence records meet their targets. A failed read
@@ -1211,7 +1224,11 @@ class MentorContextBuilder {
   Future<Result<int>> _getConsecutiveStudyDays({
     Set<DateTime> restDays = const {},
   }) async {
-    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
+    // Only this student's sessions: the box can hold several (#4222).
+    return _sessionRepository.getStudentStudyStreak(
+      _plannerService.studentId,
+      restDays: restDays,
+    );
   }
 
   /// Queries the ingestion state (uploaded sources) for the current student.
@@ -1265,16 +1282,23 @@ class MentorContextBuilder {
     }
 
     buffer.writeln('${bullet}Uploaded study materials (${sources.length}):');
+    // Titles come from the documents themselves, so they are data (#4228).
+    final listing = StringBuffer();
     for (final entry in bySubject.entries) {
       final subjectTitle = subjectTitleById[entry.key] ?? entry.key;
       final list = entry.value;
-      buffer.writeln('  $bullet$subjectTitle: ${list.length}');
+      listing.writeln('  $bullet$subjectTitle: ${list.length}');
       for (final source in list.take(_maxSourceTitlesPerSubject)) {
-        buffer.writeln('    $bullet${source.title}');
+        listing.writeln('    $bullet${source.title}');
       }
       if (list.length > _maxSourceTitlesPerSubject) {
-        buffer.writeln('    $bullet+${list.length - _maxSourceTitlesPerSubject} more');
+        listing.writeln('    $bullet+${list.length - _maxSourceTitlesPerSubject} more');
       }
+    }
+    if (listing.isNotEmpty) {
+      buffer.writeln(
+        untrustedContentBlock('source list', listing.toString().trimRight()),
+      );
     }
     if (unattributed.isNotEmpty) {
       buffer.writeln('  ${bullet}Unattributed materials: ${unattributed.length}');
@@ -1405,6 +1429,8 @@ class MentorContextBuilder {
   }
 
   /// Appends a bounded list of source chunk excerpts to the mentor prompt.
+  /// Header and text of an excerpt are written by whoever wrote the document,
+  /// so both go into a data block that they cannot close (#4228).
   /// LLM-facing: invariant English per AGENTS.md i18n convention.
   void _appendSourceExcerpts(
     StringBuffer buffer,
@@ -1414,8 +1440,12 @@ class MentorContextBuilder {
     if (excerpts.isEmpty) return;
     buffer.writeln('$bullet Relevant source excerpts:');
     for (final match in excerpts) {
-      buffer.writeln('  $bullet${_formatExcerptHeader(match)}');
-      buffer.writeln('    ${match.excerpt}');
+      buffer.writeln(
+        untrustedContentBlock(
+          'source excerpt',
+          '  $bullet${_formatExcerptHeader(match)}\n    ${match.excerpt}',
+        ),
+      );
     }
   }
 

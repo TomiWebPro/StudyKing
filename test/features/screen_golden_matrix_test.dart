@@ -1236,6 +1236,16 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
                 processingStatus: 'pending',
                 createdAt: _fixedDate,
               ),
+              // The longest status label (#4202).
+              Source(
+                id: 'src3',
+                title: 'Optics Lecture',
+                type: SourceType.video,
+                subjectId: 'sub1',
+                studentId: 'stu1',
+                processingStatus: ProcessingStatus.generatingFlashcards.name,
+                createdAt: _fixedDate,
+              ),
             ]),
           ),
           questionRepositoryProvider.overrideWithValue(

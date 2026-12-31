@@ -1363,6 +1363,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get subjectCreatedSuccessfully => 'Fach erstellt';
 
   @override
+  String get subjectCreatedApiKeyUnreadable =>
+      'Fach erstellt, aber dein gespeicherter API-Schlüssel ließ sich nicht lesen. Prüfe ihn in den Einstellungen. Material kannst du trotzdem hochladen.';
+
+  @override
   String uploadPrompt(String subject) {
     return 'Möchtest du Lernmaterial für $subject hochladen?';
   }
@@ -2226,6 +2230,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get subjectOptional => 'Fach (optional)';
+
+  @override
+  String get subjectAutoDetectHint => 'Ohne Fach sucht die KI das passende.';
 
   @override
   String get none => 'Keine Angabe';
@@ -5545,6 +5552,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Kein KI-Modell eingerichtet. Wähle in den Einstellungen einen Modellanbieter, bevor du Fragen erstellst.';
 
   @override
+  String get uploadTopicsUnavailable =>
+      'Die Themen dieses Fachs ließen sich nicht lesen, deshalb wurde nichts hochgeladen. Versuche es noch einmal oder speichere das Material ohne Analyse.';
+
+  @override
   String get generateQuestionsFromContent =>
       'Fragen aus diesem Inhalt erstellen';
 
@@ -6190,6 +6201,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get allSubjects => 'Alle Fächer';
+
+  @override
+  String unassignedQuestionsFilter(int count) {
+    return 'Ohne Fach ($count)';
+  }
 
   @override
   String get allTypes => 'Alle Typen';
@@ -8160,7 +8176,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden.';
+      'Dieses Dokument ist passwortgeschützt oder verschlüsselt und kann nicht gelesen werden. Entferne das Passwort oder lade eine ungeschützte Kopie hoch.';
 
   @override
   String get pipelineErrorNoTextFound =>

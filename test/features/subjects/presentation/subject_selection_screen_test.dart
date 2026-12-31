@@ -72,6 +72,12 @@ class _FakeSessionRepository extends SessionRepository {
       Result.success(const []);
 }
 
+class _UnreadableApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async =>
+      Result.failure('secure storage unavailable');
+}
+
 class _FailingSubjectRepository extends SubjectRepository {
   _FailingSubjectRepository();
 
@@ -397,6 +403,34 @@ void main() {
       await tester.tap(find.byType(SnackBarAction));
       await tester.pumpAndSettle();
       expect(find.text('Upload Mock'), findsOneWidget);
+    });
+
+    testWidgets('an unreadable API key is not reported as a missing one (#1113)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        _FakeSubjectRepository(_FakeSubjectBox()),
+        extraOverrides: [
+          secureApiKeyServiceProvider
+              .overrideWith((ref) => _UnreadableApiKeyService()),
+        ],
+        below: const Scaffold(body: Text('Before')),
+      ));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const SubjectSelectionScreen(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.textContaining('your saved API key could not be read'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No curriculum topics found'), findsOneWidget);
     });
 
     testWidgets('color selector is interactive', (tester) async {

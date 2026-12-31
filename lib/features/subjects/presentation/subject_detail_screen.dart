@@ -338,6 +338,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     subjectName: _subject.name,
                     sourceRepository: widget.sourceRepository,
                     onUpload: _openUpload,
+                    onSourcesChanged: _loadSourceCount,
                   ),
                   SubjectHistoryTab(
                     subjectId: widget.subject.id,
@@ -969,11 +970,15 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
   // count and recreates this tab so the new sources appear (#513).
   final Future<void> Function() onUpload;
 
+  /// Called when a source may have been deleted or reprocessed.
+  final Future<void> Function() onSourcesChanged;
+
   const _SubjectSourcesTab({
     super.key,
     required this.subjectId,
     required this.subjectName,
     required this.onUpload,
+    required this.onSourcesChanged,
     this.sourceRepository,
   });
 
@@ -998,8 +1003,18 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() { _isLoading = true; _loadFailed = false; });
+  /// The detail screen can delete or reprocess the source, so list and count
+  /// are read again on return (#4095), as the content library does. The list
+  /// stays on screen meanwhile and keeps its scroll position.
+  Future<void> _openSource(String id) async {
+    await Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: id);
+    if (!mounted) return;
+    unawaited(widget.onSourcesChanged());
+    await _load(showProgress: false);
+  }
+
+  Future<void> _load({bool showProgress = true}) async {
+    setState(() { _isLoading = showProgress; _loadFailed = false; });
     try {
       final sourceInit = await _sourceRepo.init();
       if (sourceInit.isFailure) {
@@ -1107,7 +1122,12 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                   child: Icon(_typeIcon(item.type), color: theme.colorScheme.primary, size: 20),
                 ),
                 title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                subtitle: Row(
+                // #4202: at large text sizes the label wraps and the count
+                // moves below it.
+                subtitle: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -1120,14 +1140,12 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                         style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                       ),
                     ),
-                    if (item.questionCount > 0) ...[
-                      const SizedBox(width: 8),
+                    if (item.questionCount > 0)
                       Text(l10n.questionsCount(item.questionCount), style: theme.textTheme.bodySmall),
-                    ],
                   ],
                 ),
                 trailing: DirectionalChevron(),
-                onTap: () => Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: item.id),
+                onTap: () => _openSource(item.id),
               );
             },
           ),

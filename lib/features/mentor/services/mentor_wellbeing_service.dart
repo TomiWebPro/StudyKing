@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart' show addCalendarDays;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -36,6 +39,7 @@ class MentorWellbeingService {
   /// Optional: null keeps the plain walk, and a failed read is logged
   /// and falls back to no rest days - never to a zeroed streak.
   final Future<Result<Set<DateTime>>> Function()? _restDaysLoader;
+  final Clock _clock;
 
   MentorWellbeingService({
     required SessionRepository sessionRepository,
@@ -44,12 +48,14 @@ class MentorWellbeingService {
     required String localeName,
     required String studentId,
     Future<Result<Set<DateTime>>> Function()? restDaysLoader,
+    Clock? clock,
   })  : _sessionRepository = sessionRepository,
         _nudgeRepo = nudgeRepo,
         _masteryService = masteryService,
         _localeName = localeName,
         _studentId = studentId,
-        _restDaysLoader = restDaysLoader;
+        _restDaysLoader = restDaysLoader,
+        _clock = clock ?? SystemClock();
 
   /// [isNudgeEnabled] optionally decides whether a nudge may be delivered
   /// (#2800). It receives the whole record so the gate can decide by cause
@@ -173,7 +179,7 @@ class MentorWellbeingService {
         // Deterministic per-day id (#1865): re-running the check later
         // the same day targets the same record instead of minting a new
         // millisecond id every chat turn.
-        id: 'overwork_${_dayKey(DateTime.now())}_$_studentId',
+        id: 'overwork_${_dayKey(_clock.now())}_$_studentId',
         studentId: _studentId,
         nudgeType: NudgeType.overwork.name,
         message: msg,
@@ -184,7 +190,7 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
-    final now = DateTime.now();
+    final now = _clock.now();
     final todayResult = await _sessionRepository.getByDate(_studentId, now);
     if (!todayResult.isSuccess) {
       _logger.w(
@@ -202,7 +208,9 @@ class MentorWellbeingService {
     var sessions = todayResult.data!;
     final yesterdayResult = await _sessionRepository.getByDate(
       _studentId,
-      now.subtract(const Duration(days: 1)),
+      // A calendar day back, not 24 hours: around a clock change those are
+      // different days (#1588).
+      addCalendarDays(now, -1),
     );
     if (!yesterdayResult.isSuccess) {
       // Skipping only yesterday would silently under-count last night's
@@ -214,7 +222,12 @@ class MentorWellbeingService {
       );
       return null;
     }
-    sessions = [...sessions, ...yesterdayResult.data!];
+    // Of yesterday only the evening belongs to last night; its own small hours
+    // were the night before and had their nudge that day.
+    sessions = [
+      ...sessions,
+      ...yesterdayResult.data!.where((s) => s.startTime.hour >= lateNightHour),
+    ];
     final seenIds = <String>{};
     // Only sessions that actually happened count: a lesson merely booked
     // for later tonight (planned, no recorded duration) or a cancelled one
@@ -223,7 +236,7 @@ class MentorWellbeingService {
     // (shared with the mentor context builder and the study-time folds).
     final lateNight = sessions
         .where((s) =>
-            s.startTime.hour >= lateNightHour &&
+            isLateNight(s.startTime) &&
             SessionRepository.sessionActuallyHappened(s) &&
             seenIds.add(s.id))
         .toList();
@@ -234,7 +247,7 @@ class MentorWellbeingService {
     // inactivity, which is planAdjustment at every severity.
     return (
       nudge: EngagementNudgeModel(
-        id: 'wellbeing_${_dayKey(DateTime.now())}_$_studentId',
+        id: 'wellbeing_${_dayKey(_clock.now())}_$_studentId',
         studentId: _studentId,
         nudgeType: NudgeType.overwork.name,
         message: msg,
@@ -252,7 +265,7 @@ class MentorWellbeingService {
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeRevisionNeeded(atRiskCount);
     return (
       nudge: EngagementNudgeModel(
-        id: 'revision_${_dayKey(DateTime.now())}_$_studentId',
+        id: 'revision_${_dayKey(_clock.now())}_$_studentId',
         studentId: _studentId,
         nudgeType: NudgeType.revision.name,
         message: msg,
@@ -279,7 +292,7 @@ class MentorWellbeingService {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (
         nudge: EngagementNudgeModel(
-          id: 'streak_${_dayKey(DateTime.now())}_$_studentId',
+          id: 'streak_${_dayKey(_clock.now())}_$_studentId',
           studentId: _studentId,
           nudgeType: NudgeType.planAdjustment.name,
           message: msg,
@@ -290,22 +303,27 @@ class MentorWellbeingService {
       );
     }
     if (consecutiveDays > 0) return null;
-    final allResult = await _sessionRepository.getAll();
+    final allResult = await _sessionRepository.getByStudent(_studentId);
     if (!allResult.isSuccess) {
       _logger.w(
-        'Failed to read all sessions; skipping the inactivity check',
+        'Failed to read the sessions; skipping the inactivity check',
         allResult.error,
       );
       return null;
     }
-    final lastStudy = allResult.data!.where((s) => s.completed).fold<DateTime?>(
-      null, (prev, s) {
+    // The same rule as the streak above: real study by this student, however it
+    // was recorded, and nothing that lies ahead (#1245, #4222).
+    final now = _clock.now();
+    final lastStudy = allResult.data!
+        .where((s) =>
+            sessionQualifiesForStudyStreak(s) && !s.startTime.isAfter(now))
+        .fold<DateTime?>(null, (prev, s) {
         if (prev == null || s.startTime.isAfter(prev)) return s.startTime;
         return prev;
       });
-    if (lastStudy == null || DateTime.now().difference(lastStudy).inHours < 48) return null;
+    if (lastStudy == null || now.difference(lastStudy).inHours < 48) return null;
     final l10nCtx = lookupAppLocalizations(Locale(_localeName));
-    final hoursSince = DateTime.now().difference(lastStudy).inHours;
+    final hoursSince = now.difference(lastStudy).inHours;
     final daysSince = hoursSince ~/ 24;
     String msg;
     String nudgeType;
@@ -333,7 +351,7 @@ class MentorWellbeingService {
     }
     return (
       nudge: EngagementNudgeModel(
-        id: 'inactive_${_dayKey(DateTime.now())}_$_studentId',
+        id: 'inactive_${_dayKey(_clock.now())}_$_studentId',
         studentId: _studentId,
         nudgeType: nudgeType,
         message: msg,
@@ -375,6 +393,9 @@ class MentorWellbeingService {
         );
       }
     }
-    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
+    return _sessionRepository.getStudentStudyStreak(
+      _studentId,
+      restDays: restDays,
+    );
   }
 }

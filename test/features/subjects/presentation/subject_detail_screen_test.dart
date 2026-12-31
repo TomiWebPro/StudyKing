@@ -11,6 +11,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show ShellTab, shellTabRequestProvider;
 import 'package:studyking/core/providers/service_providers.dart';
@@ -1556,6 +1557,106 @@ void main() {
       expect(find.text('Uploaded Notes'), findsOneWidget);
       expect(find.text('1 source'), findsOneWidget);
     });
+
+    testWidgets('a source deleted on its detail screen leaves the list (#4095)',
+        (tester) async {
+      final kept = Source(
+        id: 's-kept',
+        title: 'Kept Notes',
+        type: SourceType.textbook,
+      );
+      final sourceRepo = _FakeSourceRepository(false, [
+        Source(id: 's-gone', title: 'Old Notes', type: SourceType.pdf),
+        kept,
+      ]);
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          onGenerateRoute: (settings) => settings.name == AppRoutes.sourceDetail
+              ? MaterialPageRoute(
+                  settings: settings,
+                  builder: (routeContext) => Scaffold(
+                    body: ElevatedButton(
+                      onPressed: () {
+                        sourceRepo.setSources([kept]);
+                        Navigator.pop(routeContext);
+                      },
+                      child: Text('Delete ${settings.arguments}'),
+                    ),
+                  ),
+                )
+              : _testRoute(settings),
+          home: SubjectDetailScreen(
+            subject: _testSubject,
+            sourceRepository: sourceRepo,
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 sources'), findsOneWidget);
+
+      await tester.tap(find.text('Old Notes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete s-gone'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Old Notes'), findsNothing);
+      expect(find.text('Kept Notes'), findsOneWidget);
+      expect(find.text('1 source'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await tester.pumpAndSettle();
+      expect(find.text('1 Source'), findsOneWidget);
+    });
+
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets('source status wraps at 2x text on a 320 dp phone, $locale '
+          '(#4202)', (tester) async {
+        tester.view.physicalSize = const Size(320, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final l10n = await AppLocalizations.delegate.load(locale);
+        await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery.withClampedTextScaling(
+              minScaleFactor: 2,
+              maxScaleFactor: 2,
+              child: child!,
+            ),
+            home: SubjectDetailScreen(
+              subject: _testSubject,
+              sourceRepository: _FakeSourceRepository(false, [
+                Source(
+                  id: 's1',
+                  title: 'Notes',
+                  type: SourceType.pdf,
+                  processingStatus: ProcessingStatus.generatingFlashcards.name,
+                  generatedQuestionIds: const ['q1', 'q2'],
+                ),
+              ]),
+            ),
+          ),
+        ));
+        await tester.pump();
+        await tester.ensureVisible(find.text(l10n.sources).first);
+        await tester.tap(find.text(l10n.sources).first);
+        await tester.pumpAndSettle();
+
+        final status = find.text(
+          processingStatusLabel(ProcessingStatus.generatingFlashcards, l10n),
+        );
+        expect(status, findsOneWidget);
+        expect(find.text(l10n.questionsCount(2)), findsOneWidget);
+        expect(tester.getRect(status).right, lessThanOrEqualTo(320));
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('menu source count refreshes after returning from upload',
         (tester) async {

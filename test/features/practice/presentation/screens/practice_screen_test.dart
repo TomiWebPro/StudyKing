@@ -2510,7 +2510,10 @@ void main() {
     // #637: Source Practice used to ignore the selected source and serve an
     // arbitrary set of the whole subject.
     group('source practice (#637)', () {
-      testWidgets('passes the selected source to the session', (tester) async {
+      // #3956: material uploaded without a subject has questions without one.
+      for (final subjectId in ['1', '']) {
+      testWidgets('passes the selected source to the session, '
+          'subject "$subjectId"', (tester) async {
         final box = _FakeSubjectBox()
           ..addSubject(_subject(id: '1', name: 'Math'));
         final observer = TestNavigatorObserver();
@@ -2522,11 +2525,15 @@ void main() {
               id: 'src1',
               title: 'Lecture Notes',
               type: SourceType.pdf,
-              subjectId: '1',
+              subjectId: subjectId,
             ),
           ]),
           questionRepo: _FakeQuestionRepository([
-            _makeQuestion(id: 'q1', sourceIds: ['src1']),
+            _makeQuestion(
+              id: 'q1',
+              subjectId: subjectId,
+              sourceIds: ['src1'],
+            ),
             _makeQuestion(id: 'q2', sourceIds: ['src2']),
           ]),
           navigatorObserver: observer,
@@ -2552,8 +2559,9 @@ void main() {
         final args =
             sessionPushes.single.settings.arguments as PracticeSessionArgs;
         expect(args.sourceId, 'src1');
-        expect(args.subjectId, '1');
+        expect(args.subjectId, subjectId);
       });
+      }
     });
 
     // #1196: the prerequisite dialog's primary action must launch practice
