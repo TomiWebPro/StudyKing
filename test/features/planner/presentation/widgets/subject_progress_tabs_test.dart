@@ -84,6 +84,62 @@ void main() {
       expect(find.byType(SizedBox), findsOneWidget);
     });
 
+    testWidgets('a shared day counts only the subject\'s own topics (#4081)',
+        (tester) async {
+      Map<String, dynamic> topic(String id, String subject) => {
+            'topicId': id,
+            'topicTitle': id,
+            'reason': 'New',
+            'subjectId': subject,
+          };
+      final day = {
+        'date': '2026-01-01',
+        'dayNumber': 1,
+        'priorityTopics': [
+          topic('m1', 'math'),
+          topic('p1', 'physics'),
+          topic('p2', 'physics'),
+        ],
+        'targetQuestions': 1,
+        'targetMinutes': 10,
+      };
+      final plan = PersonalLearningPlan(
+        studentId: 'student',
+        generatedAt: DateTime(2026),
+        dailyPlans: [],
+        summary: PlanSummary(
+          totalQuestions: 1,
+          totalMinutes: 10,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 1,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        metadata: {
+          'syllabus_goals': [
+            SyllabusGoal(
+                    subjectId: 'math', subjectTitle: 'Math', targetDays: 1)
+                .toJson(),
+          ],
+          'subject_plans': {
+            'math': [day],
+          },
+        },
+      );
+      await tester.pumpWidget(buildApp(
+        const SubjectProgressTabs(fixedStudentId: 'student'),
+        plan: plan,
+      ));
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectProgressTabs)),
+        listen: false,
+      );
+      await scope.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+      expect(find.text('1 day, 1 topic'), findsOneWidget);
+    });
+
     for (final (language, days, expected) in [
       ('en', 1, '1 day, 1 topic'),
       ('es', 1, '1 día, 1 tema'),

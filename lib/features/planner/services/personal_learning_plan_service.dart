@@ -186,49 +186,66 @@ class PersonalLearningPlanService {
     }
 
     var emptyCoursePlan = false;
-    if (courseName.isNotEmpty) {
+    // With no mastery at all there is nothing to leak from another subject;
+    // the course gets its empty-mastery plan below.
+    if (courseName.isNotEmpty && topicMastery.isNotEmpty) {
+      // Every failure here ends the generation: falling through would plan
+      // all subjects under this course's name (#4225).
       try {
-        final subjectRepo = _subjectRepository;
-        final subjectInitResult = await subjectRepo.init();
+        final subjectInitResult = await _subjectRepository.init();
         if (subjectInitResult.isFailure) {
-          _logger.w(
-            'Failed to initialize subject repository for mastery filtering',
-            subjectInitResult.error,
-          );
+          _logger.w('Failed to open subjects for plan scope',
+              subjectInitResult.error);
+          return Result.failure(subjectInitResult.error);
         }
-        final subjectsResult = await subjectRepo.getAll();
-        if (subjectsResult.isSuccess) {
-          final matchingSubject = (subjectsResult.data ?? []).where(
-          (s) => AnswerComparator.areEquivalent(s.name, courseName),
-        ).firstOrNull;
-          if (matchingSubject != null) {
-            await _topicRepository.init();
-            final topicsResult = await _topicRepository.getBySubject(matchingSubject.id);
-            if (topicsResult.isSuccess) {
-              final subjectTopicIds = (topicsResult.data ?? []).map((t) => t.id).toSet();
-              final filteredMastery = topicMastery.where((s) => subjectTopicIds.contains(s.topicId)).toList();
-              // A course-scoped plan must only use that subject's mastery.
-              // Keeping another subject's states when the filter matches
-              // nothing would schedule Physics topics under a Chemistry
-              // plan and skew the summary denominator (#519), so an empty
-              // filter falls back to the course's empty-mastery plan.
-              if (filteredMastery.isEmpty) {
-                emptyCoursePlan = true;
-              } else {
-                topicMastery = filteredMastery;
-                completedTopicIds = topicMastery
-                    .where((s) => MasteryThresholds.isStateMastered(
-                          s,
-                          threshold: config.masteryThreshold,
-                        ))
-                    .map((s) => s.topicId)
-                    .toSet();
-              }
-            }
-          }
+        final subjectsResult = await _subjectRepository.getAll();
+        if (subjectsResult.isFailure) {
+          _logger.w(
+              'Failed to read subjects for plan scope', subjectsResult.error);
+          return Result.failure(subjectsResult.error);
+        }
+        final matches = (subjectsResult.data ?? [])
+            .where((s) => AnswerComparator.areEquivalent(s.name, courseName))
+            .toList();
+        if (matches.length != 1) {
+          final refusal = matches.isEmpty
+              ? 'No subject is called "$courseName". Use the exact subject name.'
+              : 'Several subjects are called "$courseName". Rename one first.';
+          _logger.w('Plan scope unresolved: $refusal');
+          return Result.failure(refusal);
+        }
+        await _topicRepository.init();
+        final topicsResult =
+            await _topicRepository.getBySubject(matches.single.id);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to read topics for plan scope', topicsResult.error);
+          return Result.failure(topicsResult.error);
+        }
+        final subjectTopicIds =
+            (topicsResult.data ?? []).map((t) => t.id).toSet();
+        final filteredMastery = topicMastery
+            .where((s) => subjectTopicIds.contains(s.topicId))
+            .toList();
+        // A course-scoped plan must only use that subject's mastery.
+        // Keeping another subject's states when the filter matches
+        // nothing would schedule Physics topics under a Chemistry
+        // plan and skew the summary denominator (#519), so an empty
+        // filter falls back to the course's empty-mastery plan.
+        if (filteredMastery.isEmpty) {
+          emptyCoursePlan = true;
+        } else {
+          topicMastery = filteredMastery;
+          completedTopicIds = topicMastery
+              .where((s) => MasteryThresholds.isStateMastered(
+                    s,
+                    threshold: config.masteryThreshold,
+                  ))
+              .map((s) => s.topicId)
+              .toSet();
         }
       } catch (e) {
         _logger.w('Failed to resolve subject for mastery filtering', e);
+        return Result.failure(e.toString());
       }
     }
     if (emptyCoursePlan) {
@@ -896,7 +913,12 @@ class PersonalLearningPlanService {
       // planned target. Scoring each session against the whole-day target
       // under-reports multi-session days and can trigger redistribution
       // while the day is still on track.
-      final existingResult = await _adherenceRepository.getByStudent(studentId);
+      // One row per day AND per plan: another plan's row for today keeps its
+      // own actuals after a mid-day plan switch (#4200).
+      final rowPlanId =
+          planId == null || planId.isEmpty ? plan.planId : planId;
+      final existingResult =
+          await _adherenceRepository.getByPlan(studentId, rowPlanId);
       // A failed read is not "no records today": the earlier sessions'
       // actuals are unknown, so the day row cannot be computed safely.
       // Return failure before writing or redistributing on partial data.
@@ -948,7 +970,8 @@ class PersonalLearningPlanService {
       final isOffPlan = adherenceScore == null;
 
       final model = PlanAdherenceModel(
-        id: recordId ?? 'adh_${today.millisecondsSinceEpoch}_$studentId',
+        id: recordId ??
+            'adh_${today.millisecondsSinceEpoch}_${studentId}_$rowPlanId',
         studentId: studentId,
         date: recordDate,
         plannedQuestions: plannedQuestions,
@@ -956,7 +979,7 @@ class PersonalLearningPlanService {
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
         adherenceScore: adherenceScore ?? 0.0,
-        planId: planId ?? plan.planId,
+        planId: rowPlanId,
         reportedDimensions: reportedToday,
         isOffPlan: isOffPlan,
       );

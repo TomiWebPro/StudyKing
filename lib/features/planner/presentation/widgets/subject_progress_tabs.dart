@@ -87,8 +87,14 @@ class SubjectProgressTabs extends ConsumerWidget {
         ...goals.map((goal) {
           final subjectPlans = state.plan!.subjectPlans;
           final plansForSubject = subjectPlans[goal.subjectId] ?? [];
+          // A stored day is shared by every subject on it (#4081). Days from
+          // before topics carried a subject id keep counting as a whole.
           final uniqueTopicCount = plansForSubject
-              .expand((plan) => plan.priorityTopics)
+              .expand((plan) =>
+                  plan.priorityTopics.every((t) => t.subjectId.isEmpty)
+                      ? plan.priorityTopics
+                      : plan.priorityTopics
+                          .where((t) => t.subjectId == goal.subjectId))
               .map((t) => t.topicId)
               .toSet()
               .length;

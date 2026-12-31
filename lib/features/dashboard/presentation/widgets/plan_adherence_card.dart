@@ -19,7 +19,7 @@ class PlanAdherenceCard extends StatelessWidget {
   final int lowAdherenceDays;
 
   /// Mean adherence per day for the last 7 days, oldest first.
-  final List<double> weeklyTrend;
+  final List<double?> weeklyTrend;
 
   // No welcome-back/absence message here: the screen-level AbsenceBanner
   // owns that text (#1741), so rendering it in both places showed the
@@ -138,23 +138,27 @@ class PlanAdherenceCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  height: 6 + 42 * score.clamp(0.0, 1.0),
+                  height: 6 + 42 * (score ?? 0.0).clamp(0.0, 1.0),
                   margin: const EdgeInsets.symmetric(horizontal: 3),
                   decoration: BoxDecoration(
-                    color: score >= 0.5
-                        ? colorScheme.primary
-                        : colorScheme.error,
+                    color: score == null
+                        ? colorScheme.surfaceContainerHighest
+                        : score >= 0.5
+                            ? colorScheme.primary
+                            : colorScheme.error,
                     borderRadius: AppRadius.circularSm,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  formatPercent(
-                    score * 100,
-                    l10n.localeName,
-                    minFractionDigits: 0,
-                    maxFractionDigits: 0,
-                  ),
+                  score == null
+                      ? ''
+                      : formatPercent(
+                          score * 100,
+                          l10n.localeName,
+                          minFractionDigits: 0,
+                          maxFractionDigits: 0,
+                        ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],

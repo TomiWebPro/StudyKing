@@ -1647,6 +1647,29 @@ void main() {
         expect(dayOf('lin2'), lessThan(dayOf('lin3')));
       });
 
+      test('a course name that resolves to no subject is refused (#4225)',
+          () async {
+        final scopedService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          subjectRepository: FakeSubjectRepository([
+            Subject(id: 'chem-1', name: 'IB Chemistry HL', topicIds: const []),
+          ]),
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'physics-topic-1'),
+        ];
+
+        final result = await scopedService.generatePlan('student1',
+            courseName: 'Chemistry');
+
+        expect(result.isFailure, isTrue);
+      });
+
       test('a course-filtered plan never schedules another subject\'s mastery topics', () async {
         // Issue #519: with mastery only in Physics and a Chemistry course
         // filter, the empty filtered list used to keep the Physics mastery,
@@ -2264,6 +2287,43 @@ void main() {
             actualMinutes: 30,
           );
           expect(result.isSuccess, isTrue);
+        });
+
+        test('each plan keeps its own row after a mid-day switch (#4200)',
+            () async {
+          final now = DateTime.now();
+          PersonalLearningPlan plan(String id) => PersonalLearningPlan(
+                planId: id,
+                studentId: 'student1',
+                generatedAt: now,
+                dailyPlans: [
+                  DailyPlan(
+                    date: now,
+                    dayNumber: 1,
+                    priorityTopics: [],
+                    reviewQuestionIds: [],
+                    stretchGoalQuestionIds: [],
+                    targetQuestions: 15,
+                    targetMinutes: 30,
+                  ),
+                ],
+                summary: PlanSummary(
+                  totalQuestions: 15, totalMinutes: 30,
+                  newTopics: 1, reviewTopics: 0,
+                  estimatedCoverage: 0.5, focusAreas: [],
+                ),
+                recommendations: [],
+              );
+          for (final (id, minutes) in [('a', 20), ('b', 10)]) {
+            await planRepo.savePlan(plan(id));
+            await svc.recordDailyAdherence(
+                studentId: 'student1',
+                actualQuestions: 0,
+                actualMinutes: minutes);
+          }
+          final rows = (await adherenceRepo.getByStudent('student1')).data!;
+          expect({for (final r in rows) r.planId: r.actualMinutes},
+              {'a': 20, 'b': 10});
         });
 
         test('records adherence with good score', () async {

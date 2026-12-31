@@ -196,12 +196,11 @@ int longestStreakLength(Set<DateTime> qualifyingDays) {
 ///   must not end a streak, and a session recorded on a rest day must
 ///   not add a streak day. Callers pass the plan's rest days as
 ///   `restDays`.
-/// - **Evaluated days only.** An adherence record evaluates its day as
-///   soon as it exists, so a day present in the scores below the
-///   threshold breaks the current streak even when it is today. A
-///   missing day only gets the in-progress grace for today: a missing
-///   day before today breaks the streak, so stale records from weeks
-///   ago never surface as current.
+/// - **Today is still in progress.** Its record is a running total, so a
+///   today that is missing or still below the threshold neither counts
+///   nor breaks the current streak (#1589). From the next day on, a
+///   missing or low day breaks it, so stale records from weeks ago never
+///   surface as current.
 /// - **Calendar-day stepping** uses [addCalendarDays] (wall-clock
 ///   construction), never elapsed `Duration` arithmetic, so 23h/25h
 ///   DST-transition days step correctly.
@@ -229,9 +228,8 @@ int longestStreakLength(Set<DateTime> qualifyingDays) {
 }
 
 /// Consecutive qualifying days ending today, walking backwards and
-/// bridging rest days. Today may be missing (still in progress); every
-/// other missing day, and any evaluated day below [threshold], ends
-/// the run.
+/// bridging rest days. Today may be missing or still below [threshold];
+/// every other such day ends the run.
 int _currentStreak(
   Map<DateTime, double> scores,
   DateTime today,
@@ -240,24 +238,17 @@ int _currentStreak(
 ) {
   var streak = 0;
   var walk = today;
-  var firstActiveDay = true;
   while (true) {
     if (restDays.contains(walk)) {
       walk = addCalendarDays(walk, -1);
       continue;
     }
     final score = scores[walk];
-    if (score == null) {
-      if (firstActiveDay && walk == today) {
-        firstActiveDay = false;
-        walk = addCalendarDays(walk, -1);
-        continue;
-      }
-      break;
+    if (score == null || score < threshold) {
+      if (walk != today) break;
+    } else {
+      streak++;
     }
-    if (score < threshold) break;
-    streak++;
-    firstActiveDay = false;
     walk = addCalendarDays(walk, -1);
   }
   return streak;

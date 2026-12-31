@@ -40,8 +40,10 @@ class _AdherenceSnapshot {
   final int plannedMinutes;
   final int actualMinutes;
   final Set<AdherenceDimension> reportedDimensions;
+  final double score;
 
   const _AdherenceSnapshot({
+    required this.score,
     required this.date,
     required this.plannedQuestions,
     required this.actualQuestions,
@@ -161,6 +163,7 @@ class GetAdherenceTrendsTool extends AgentTool {
       records.map(
         (record) => _AdherenceSnapshot(
           date: record.date,
+          score: record.adherenceScore,
           plannedQuestions: record.plannedQuestions,
           plannedMinutes: record.plannedMinutes,
           actualQuestions: record.actualQuestions,
@@ -284,24 +287,16 @@ class GetAdherenceTrendsTool extends AgentTool {
         0,
         (sum, m) => sum + m.actualMinutes,
       );
-      // A day reports a dimension when any of its sessions observed it;
-      // never infer missingness from the summed values (#1938).
-      final reportedDimensions = <AdherenceDimension>{
-        for (final record in dayRecords) ...record.reportedDimensions,
-      };
-      final adherence = calculateAdherenceScore(
-        plannedQuestions: plannedQuestions,
-        actualQuestions: actualQuestions,
-        plannedMinutes: plannedMinutes,
-        actualMinutes: actualMinutes,
-        questionsReported:
-            reportedDimensions.contains(AdherenceDimension.questions),
-        minutesReported:
-            reportedDimensions.contains(AdherenceDimension.minutes),
-      );
       // No planned workload: no adherence to report (#2629). Excluded from
       // the per-day summary and every aggregate derived from it.
-      if (adherence == null) return const <_DayAdherence>[];
+      if (plannedQuestions == 0 && plannedMinutes == 0) {
+        return const <_DayAdherence>[];
+      }
+      // The day's score is the canonical mean of its sessions' scores, the
+      // same number the dashboard and planner show (#4187). The summed
+      // actuals and latest target above are for display.
+      final adherence = dayRecords.fold<double>(0, (sum, r) => sum + r.score) /
+          dayRecords.length;
       return [
         _DayAdherence(
           date: entry.key,

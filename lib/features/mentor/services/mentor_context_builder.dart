@@ -379,7 +379,7 @@ class MentorContextBuilder {
       final extraMinutes =
           RedistributionWindow.appliedExtraMinutesForCurrentAbsence(
         plan,
-        today: DateTime.now(),
+        today: _plannerService.now,
         absenceDays: daysSinceLastActivity,
       );
       if (extraMinutes != null) {
@@ -387,7 +387,7 @@ class MentorContextBuilder {
         if (extraMinutes > 0) {
           final window = RedistributionWindow.compute(
             plan,
-            today: DateTime.now(),
+            today: _plannerService.now,
             strategy: 'days:3',
             absenceDays: daysSinceLastActivity,
           );
@@ -578,7 +578,7 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$wellbeingLine');
     }
 
-    final recentResult = await _sessionRepository.getByDate(_plannerService.studentId, DateTime.now());
+    final recentResult = await _sessionRepository.getByDate(_plannerService.studentId, _plannerService.now);
     final todaySessions = recentResult.data;
     if (recentResult.isFailure || todaySessions == null) {
       // A failed session read must not read as "no sessions today": that is a
@@ -963,7 +963,7 @@ class MentorContextBuilder {
     PersonalLearningPlan plan,
     Set<DateTime> completedDays,
   ) {
-    final today = DateTime.now().dateOnly;
+    final today = _plannerService.now.dateOnly;
     final remainingDays = plan.dailyPlans
         .where((d) =>
             !d.isRestDay &&
@@ -983,7 +983,7 @@ class MentorContextBuilder {
   /// The plan day matching today, or null when today falls outside the plan
   /// (expired plan, or one starting in the future). Callers omit the phase
   /// line for null instead of describing the plan as "day 0 of N" (#1261).
-  int? _getPlanDay(PersonalLearningPlan plan) {    final now = DateTime.now();
+  int? _getPlanDay(PersonalLearningPlan plan) {    final now = _plannerService.now;
     final today = now.dateOnly;
     for (final day in plan.dailyPlans) {
       final dDay = day.date.dateOnly;
@@ -1006,7 +1006,7 @@ class MentorContextBuilder {
     PersonalLearningPlan plan,
     String bullet,
   ) {
-    final today = DateTime.now().dateOnly;
+    final today = _plannerService.now.dateOnly;
     final horizon =
         today.add(const Duration(days: _maxPlanDaysInContext - 1));
     final days = plan.dailyPlans

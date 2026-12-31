@@ -285,6 +285,20 @@ void main() {
       expect(find.text('75%'), findsOneWidget);
     });
 
+    testWidgets('a day without data shows no percentage (#4056)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const PlanAdherenceCard(
+          averageAdherence: 0.8,
+          weeklyAdherence: 0.6,
+          weeklyTrend: [null, 0.0, null, null, null, null, null],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0%'), findsOneWidget);
+    });
+
     testWidgets('hides summary section when no summary data supplied',
         (tester) async {
       await tester.pumpWidget(_buildTestApp(

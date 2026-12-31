@@ -221,7 +221,11 @@ class PlannerState {
 
 class PlannerNotifier extends StateNotifier<PlannerState> {
   static final Logger _logger = const Logger('PlannerNotifier');
-  final PlannerService _service;
+  PlannerService _service;
+
+  /// Takes over a rebuilt service (a language switch rebuilds it) without
+  /// recreating this notifier, so the planner state survives (#1735).
+  set service(PlannerService value) => _service = value;
   final Ref? _ref;
   final Clock _clock;
 
@@ -870,6 +874,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
         );
+        // Otherwise the next reload resolves the previously active plan
+        // again (#2289).
+        await _afterPlanCreated(plan);
         _markPlanChanged();
       } else {
         state = state.copyWith(isGenerating: false, error: l10n.failedToRegeneratePlan);
@@ -1201,6 +1208,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
 final plannerProvider =
     StateNotifierProvider<PlannerNotifier, PlannerState>((ref) {
-  final service = ref.watch(plannerServiceProvider);
-  return PlannerNotifier(service, ref, ref.read(clockProvider));
+  final notifier = PlannerNotifier(
+      ref.read(plannerServiceProvider), ref, ref.read(clockProvider));
+  ref.listen<PlannerService>(
+      plannerServiceProvider, (_, next) => notifier.service = next);
+  return notifier;
 });
