@@ -1400,6 +1400,8 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
         () => next.taskFn!(),
         zoneValues: {
           prepAttributionKey: attributionId,
+          // A prep run is never part of the agent turn that queued it (#1761).
+          runTaskScopeKey: null,
           // #3442: the lease taken above is the single reservation for this
           // run - prep tools reuse it (reservePrepBudget) instead of
           // reserving the same estimate again in their own category.
@@ -1749,7 +1751,8 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   void addListener(VoidCallback listener) => _listeners.add(listener);
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {
-    for (final listener in _listeners) {
+    // A copy: a listener may remove itself while being notified (#1932).
+    for (final listener in List.of(_listeners)) {
       listener();
     }
   }
