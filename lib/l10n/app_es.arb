@@ -10606,5 +10606,7 @@
   "invalidBackupFormat": "El archivo de copia de seguridad tiene un formato no válido",
   "backupPasswordRequired": "Esta copia está protegida. Ingrese su contraseña.",
   "backupDecryptionFailed": "No se pudo descifrar la copia. Revise la contraseña.",
-  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo."
+  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo.",
+  "studyWeekDays": "Días de estudio de esta semana: {days}",
+  "studyWeekEmpty": "Esta semana aún no hay días de estudio"
 }

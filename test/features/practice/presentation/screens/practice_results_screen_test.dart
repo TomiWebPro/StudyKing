@@ -71,7 +71,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('10'), findsOneWidget);
-      expect(find.text('Correct: 7/10'), findsOneWidget);
+      expect(find.text('7 / 10'), findsOneWidget);
       expect(find.text('70%'), findsOneWidget);
     });
 
@@ -322,7 +322,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('100%'), findsOneWidget);
-        expect(find.text('Correct: 1/1'), findsOneWidget);
+        expect(find.text('1 / 1'), findsOneWidget);
       });
 
       testWidgets('renders with 1 question all wrong', (tester) async {
@@ -336,7 +336,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('0%'), findsOneWidget);
-        expect(find.text('Correct: 0/1'), findsOneWidget);
+        expect(find.text('0 / 1'), findsOneWidget);
       });
 
       testWidgets('stat rows render with locale-aware values', (tester) async {

@@ -321,6 +321,13 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   }
 
   @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async {
+    return Result.success({for (final id in subjectIds) id: 0});
+  }
+
+  @override
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
     return Result.success([]);
   }
@@ -1136,10 +1143,10 @@ void main() {
     group('mastery progress', () {
       testWidgets('shows mastery overview derived from mastery states', (tester) async {
         final masteryService = FakeMasteryGraphService(allMastery: [
-          _masteryState(topicId: 't1', accuracy: 0.9, masteryLevel: MasteryLevel.proficient, readinessScore: 0.4),
-          _masteryState(topicId: 't2', accuracy: 0.8, masteryLevel: MasteryLevel.proficient, readinessScore: 0.2),
-          _masteryState(topicId: 't3', accuracy: 0.4, readinessScore: 0.3),
-          _masteryState(topicId: 't4', accuracy: 0.6, readinessScore: 0.1),
+          _masteryState(topicId: 't1', accuracy: 0.9, totalAttempts: 10, correctAttempts: 9, masteryLevel: MasteryLevel.proficient, readinessScore: 0.4),
+          _masteryState(topicId: 't2', accuracy: 0.8, totalAttempts: 10, correctAttempts: 8, masteryLevel: MasteryLevel.proficient, readinessScore: 0.2),
+          _masteryState(topicId: 't3', accuracy: 0.4, totalAttempts: 10, correctAttempts: 4, readinessScore: 0.3),
+          _masteryState(topicId: 't4', accuracy: 0.6, totalAttempts: 10, correctAttempts: 6, readinessScore: 0.1),
         ]);
         final tracker = FakeStudyProgressTracker();
         final instrumentation = FakeInstrumentationService();
@@ -1183,9 +1190,9 @@ void main() {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(allMastery: [
-            _masteryState(topicId: 'a', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
-            _masteryState(topicId: 'b', accuracy: 0.9, masteryLevel: MasteryLevel.expert),
-            _masteryState(topicId: 'c', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
+            _masteryState(topicId: 'a', accuracy: 0.9, totalAttempts: 10, correctAttempts: 9, masteryLevel: MasteryLevel.proficient),
+            _masteryState(topicId: 'b', accuracy: 0.9, totalAttempts: 10, correctAttempts: 9, masteryLevel: MasteryLevel.expert),
+            _masteryState(topicId: 'c', accuracy: 0.9, totalAttempts: 10, correctAttempts: 9, masteryLevel: MasteryLevel.proficient),
           ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),

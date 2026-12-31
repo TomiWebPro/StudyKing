@@ -188,4 +188,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('the week is told once in words (#4242)', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _pump(tester, activeDays: {DateTime(2026, 12, 21)});
+    expect(
+      find.bySemanticsLabel(RegExp('this week', caseSensitive: false)),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Days studied this week: Monday'),
+      findsOneWidget,
+    );
+    handle.dispose();
+  });
 }

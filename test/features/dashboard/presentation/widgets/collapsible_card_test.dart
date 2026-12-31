@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsFlag;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -149,5 +151,36 @@ void main() {
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('Card Content'), findsOneWidget);
     });
+  });
+
+  testWidgets('a card that failed to load says so once (#4165)', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _buildTestApp(
+        DashboardCard(
+          asyncValue: const AsyncValue<int>.loading(),
+          onRetry: () {},
+          body: const Text('Body'),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      _buildTestApp(
+        DashboardCard(
+          asyncValue: AsyncValue<int>.error('offline', StackTrace.empty),
+          onRetry: () {},
+          body: const Text('Body'),
+        ),
+      ),
+    );
+    await tester.pump();
+    final live = find.semantics.byFlag(SemanticsFlag.isLiveRegion).evaluate();
+    expect(live.map((node) => node.label), [
+      lookupAppLocalizations(const Locale('en')).somethingWentWrong,
+    ]);
+    expect(find.text('Retry').hitTestable(), findsOneWidget);
+    handle.dispose();
   });
 }

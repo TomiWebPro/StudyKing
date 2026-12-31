@@ -80,6 +80,43 @@ class R99PosterTitle extends StatelessWidget {
       spacing: size * -0.005,
     );
     final article = _article.firstMatch(text);
+    return LayoutBuilder(
+      builder: (context, constraints) => _set(
+        context,
+        base,
+        article,
+        _scaler(context, base, constraints.maxWidth - size * 0.06),
+      ),
+    );
+  }
+
+  /// The student's own text size (#4218), as far as the longest word still
+  /// stands on one line.
+  TextScaler _scaler(BuildContext context, TextStyle type, double width) {
+    final wanted = MediaQuery.textScalerOf(context);
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    );
+    var longest = 0.0;
+    for (final word in text.split(' ')) {
+      painter
+        ..text = TextSpan(text: word, style: type)
+        ..layout();
+      longest = math.max(longest, painter.width);
+    }
+    painter.dispose();
+    if (longest == 0) return wanted;
+    // A pixel to spare: letters are set in whole ones.
+    return wanted.clamp(maxScaleFactor: math.max(1, (width - 1) / longest));
+  }
+
+  Widget _set(
+    BuildContext context,
+    TextStyle base,
+    RegExpMatch? article,
+    TextScaler scaler,
+  ) {
     final line = Text.rich(
       TextSpan(
         style: base,
@@ -98,8 +135,7 @@ class R99PosterTitle extends StatelessWidget {
               ],
       ),
       semanticsLabel: text,
-      // Already poster size: more would push the actions off the page.
-      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.25),
+      textScaler: scaler,
     );
     return Semantics(
       headingLevel: headingLevel,
@@ -761,20 +797,48 @@ class _TicketPainter extends CustomPainter {
 class R99RulerDay {
   const R99RulerDay({
     required this.label,
+    this.initial,
     required this.number,
     required this.active,
   });
 
   final String label;
+
+  /// Stands for [label] where large text leaves no room for it.
+  final String? initial;
   final String number;
 
   /// The student did something that day: the day gets a star.
   final bool active;
+
+  /// Whether every label of [days] fits into [width], set in [type].
+  static bool labelsFit(
+    BuildContext context,
+    List<R99RulerDay> days,
+    TextStyle type,
+    double width,
+  ) {
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    try {
+      return days.every((day) {
+        painter
+          ..text = TextSpan(text: day.label, style: type)
+          ..layout();
+        return painter.width <= width;
+      });
+    } finally {
+      painter.dispose();
+    }
+  }
 }
 
 /// The week as a ruler: what has passed is lit, what is to come is not.
-/// A summary of figures told in full elsewhere, so it is decoration for
-/// assistive technology.
+/// Its marks are decoration for assistive technology: who shows it says in
+/// words which days are lit.
 ///
 /// The mark goes on with the day: it stands at the line of today's date at
 /// midnight, and has come to the line of tomorrow when the day is over.
@@ -827,41 +891,51 @@ class R99WeekRuler extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (index, day) in days.indexed)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      day.number,
-                      textScaler: TextScaler.noScaling,
-                      style: R99Type.style(
-                        size: 15,
-                        color: _ink(index),
-                        weight: FontWeight.w600,
-                        height: 1.1,
-                        features: R99Type.tabular,
-                      ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final whole = R99RulerDay.labelsFit(
+              context,
+              days,
+              R99Type.body(size: 12, color: style.text, height: 1.4),
+              constraints.maxWidth / days.length - 2,
+            );
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (index, day) in days.indexed)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          day.number,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: R99Type.style(
+                            size: 15,
+                            color: _ink(index),
+                            weight: FontWeight.w600,
+                            height: 1.1,
+                            features: R99Type.tabular,
+                          ),
+                        ),
+                        Text(
+                          whole ? day.label : day.initial ?? day.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.clip,
+                          softWrap: false,
+                          style: R99Type.body(
+                            size: 12,
+                            color: _ink(index),
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      day.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      softWrap: false,
-                      textScaler: TextScaler.noScaling,
-                      style: R99Type.body(
-                        size: 12,
-                        color: _ink(index),
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
+                  ),
+              ],
+            );
+          },
         ),
       ],
     ),

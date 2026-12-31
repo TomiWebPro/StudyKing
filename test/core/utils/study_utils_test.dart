@@ -2,6 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 void main() {
+  test('isLateNight runs from 22:00 over midnight to 06:00 (#1596)', () {
+    bool at(int hour, [int minute = 0]) =>
+        isLateNight(DateTime(2026, 3, 10, hour, minute));
+    expect([at(22), at(23, 59), at(0), at(0, 30), at(5, 59)],
+        everyElement(isTrue));
+    expect([at(6), at(12), at(21, 59)], everyElement(isFalse));
+  });
+
   group('calculateAdherenceScore', () {
     test('returns null (not applicable) when both planned values are zero', () {
       final score = calculateAdherenceScore(

@@ -138,7 +138,7 @@ class PracticeResultsScreen extends StatelessWidget {
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                   MergeSemantics(
-                    child: _buildStatRow(context, l10n.correctAnswers, l10n.correctOf(correctAnswers, totalQuestions)),
+                    child: _buildStatRow(context, l10n.correctAnswers, '${formatDecimal(correctAnswers.toDouble(), l10n.localeName)} / ${formatDecimal(totalQuestions.toDouble(), l10n.localeName)}'),
                   ),
                 ],
                 // Told by the figure at the top.

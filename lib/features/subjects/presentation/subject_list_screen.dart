@@ -422,6 +422,8 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
     final code = subject.code;
     final l10n = AppLocalizations.of(context)!;
     final due = ref.watch(subjectDigestProvider).value?[subject.id]?.due ?? 0;
+    // Large text leaves no room for the figure beside the name.
+    final below = !wide && MediaQuery.textScalerOf(context).scale(16) > 24;
     return Semantics(
       label: subject.name,
       button: true,
@@ -438,11 +440,19 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
             ? null
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [if (code != null) Text(code), if (!wide) count],
+                children: [
+                  if (code != null) Text(code),
+                  if (!wide) count,
+                  if (below && due > 0)
+                    Text(
+                      l10n.dueQuestionsCount(due),
+                      style: TextStyle(color: style.signalText),
+                    ),
+                ],
               ),
         trailing: wide
             ? count
-            : due > 0
+            : due > 0 && !below
             ? N77Count(style: style, value: l10n.dueQuestionsCount(due))
             : null,
         onTap: () => _openSubject(context, subject),

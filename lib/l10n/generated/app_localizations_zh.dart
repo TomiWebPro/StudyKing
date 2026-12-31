@@ -8416,4 +8416,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupFromNewerSchema => '此备份由较新版本的 App 创建。请更新 StudyKing 后重试。';
+
+  @override
+  String studyWeekDays(String days) {
+    return '本周学习日：$days';
+  }
+
+  @override
+  String get studyWeekEmpty => '本周还没有学习记录';
 }

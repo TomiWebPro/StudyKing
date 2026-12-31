@@ -414,14 +414,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     final hasPlanSwitcher =
         (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
             .isNotEmpty;
-    // Beside a large title on a phone the switcher leaves the title no room,
-    // so it takes its own row under it (#4266).
+    // On a phone the switcher leaves the title no room, so it takes its own
+    // row under it (#4266). The 2077 title carries the name of the plan.
     final switcherBelow =
         hasPlanSwitcher &&
-        ResponsiveUtils.breakpointOf(context).isMobile &&
-        MediaQuery.textScalerOf(context).scale(16) > 20 &&
-        N77Style.maybeOf(context) == null &&
-        R99Style.maybeOf(context) == null;
+        (isXs ||
+            ResponsiveUtils.breakpointOf(context).isMobile &&
+                MediaQuery.textScalerOf(context).scale(16) > 20) &&
+        N77Style.maybeOf(context) == null;
     final switcherInBar = hasPlanSwitcher && !switcherBelow;
     final titleLines = isXs && !switcherInBar ? 1 : 2;
 
@@ -503,16 +503,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       controller: _tabController,
       tabs: [for (final label in tabLabels) Tab(text: label)],
     );
-    PreferredSizeWidget bottom = tabBar;
-    if (N77Style.maybeOf(context) == null &&
-        R99Style.maybeOf(context) == null) {
-      bottom = OverflowCueTabBar(
-        tabBar: tabBar,
-        background:
-            Theme.of(context).appBarTheme.backgroundColor ??
-            Theme.of(context).colorScheme.surface,
-      );
-    }
+    PreferredSizeWidget bottom = OverflowCueTabBar(
+      tabBar: tabBar,
+      background:
+          N77Style.maybeOf(context)?.ground ??
+          R99Style.maybeOf(context)?.background ??
+          Theme.of(context).appBarTheme.backgroundColor ??
+          Theme.of(context).colorScheme.surface,
+    );
     if (switcherBelow) {
       final height = math.max(
         kMinInteractiveDimension,

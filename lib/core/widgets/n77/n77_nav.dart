@@ -42,10 +42,12 @@ class N77Rail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = MaterialLocalizations.of(context);
-    return SafeArea(
-      right: false,
-      child: SizedBox(
-        width: widthIn(context),
+    // The width holds the inset, so the page beside it starts where the room
+    // reckons (#4160).
+    return SizedBox(
+      width: widthIn(context),
+      child: SafeArea(
+        right: false,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             child: ConstrainedBox(

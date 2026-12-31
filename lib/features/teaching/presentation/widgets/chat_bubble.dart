@@ -10,7 +10,9 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/n77_shapes.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -181,7 +183,6 @@ class ChatBubble extends StatelessWidget {
   /// words of a student.
   Widget _offers(
     BuildContext context,
-    N77Style style,
     ValueChanged<String> onAsk,
     String question,
   ) {
@@ -203,16 +204,23 @@ class ChatBubble extends StatelessWidget {
           builder: (context, constraints) => ResponsiveUtils.cardRows(
             [
               for (final offer in offers)
-                N77Row(
-                  style: style,
-                  dense: true,
-                  margin: EdgeInsets.zero,
-                  title: offer,
-                  onTap: () => onAsk(offer),
-                ),
+                if (R99Style.maybeOf(context) case final archive?)
+                  R99LedgerRow(
+                    style: archive,
+                    title: offer,
+                    onTap: () => onAsk(offer),
+                  )
+                else
+                  N77Row(
+                    style: N77Style.maybeOf(context)!,
+                    dense: true,
+                    margin: EdgeInsets.zero,
+                    title: offer,
+                    onTap: () => onAsk(offer),
+                  ),
             ],
             columns: constraints.maxWidth >= 520 ? 2 : 1,
-            gap: 8,
+            gap: R99Style.maybeOf(context) == null ? 8 : 0,
           ),
         ),
       ],
@@ -353,9 +361,8 @@ class ChatBubble extends StatelessWidget {
     if (message.role == MessageRole.mentor && message.id == 'welcome') {
       final lines = _localizations(context).mentorWelcomeBody.split('\n');
       final text = Theme.of(context).textTheme;
-      final city = N77Style.maybeOf(context);
-      if ((city, onAsk) case (final city?, final onAsk?)) {
-        return _offers(context, city, onAsk, lines.last);
+      if (onAsk case final onAsk? when hasRoomBehind(context)) {
+        return _offers(context, onAsk, lines.last);
       }
       // The list reads as the rest of the talk does, with air between its
       // points (#4268). The 1999 page keeps its own measure.

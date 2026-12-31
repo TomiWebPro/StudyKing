@@ -286,6 +286,19 @@ void main() {
       expect(insights['preferredBlockType'], 'quiz');
     });
 
+    test('getLearningInsights reports a failed read as a failure (#1807)',
+        () async {
+      final empty = await service.getLearningInsights('nobody');
+      expect(empty.isSuccess, isTrue);
+      expect(empty.data!['hasData'], isFalse);
+
+      await Hive.box<LearningPreference>(HiveBoxNames.learningPreferences)
+          .close();
+      final failed = await service.getLearningInsights('nobody');
+      expect(failed.isFailure, isTrue);
+      expect(failed.data, isNull);
+    });
+
     test('getAllPreferences returns stored preferences', () async {
       await service.recordBlockTypeEngagement(
         studentId: 'stu1',

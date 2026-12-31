@@ -98,6 +98,13 @@ void main() {
           PlanText.planNeedsAttention());
     });
 
+    test('recommendationReason puts an overdue review first (#1703)', () {
+      expect(PlanText.recommendationReason(accuracy: 0.85, reviewUrgency: 0.9),
+          PlanText.planAtRisk());
+      expect(PlanText.recommendationReason(accuracy: 0.95, reviewUrgency: 0.9),
+          PlanText.planAtRisk());
+    });
+
     test('focusLabel mirrors the old weak-ratio ladder', () {
       expect(PlanText.focusLabel(isEmpty: true, weakRatio: 0),
           PlanText.planGeneralReview());
