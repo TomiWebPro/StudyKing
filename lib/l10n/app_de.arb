@@ -1719,6 +1719,7 @@
   "slides": "Folien",
   "connectionHealth": "Verbindungsstatus",
   "notTested": "Nicht getestet",
+  "mentorMessageFailed": "Deine Nachricht konnte nicht gesendet werden.",
   "messageFailedRetry": "Nachricht nicht gesendet. Tippe, um es erneut zu versuchen.",
   "share": "Teilen",
   "shareFailed": "Ergebnis konnte nicht geteilt werden.",

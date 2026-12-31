@@ -1719,6 +1719,7 @@
   "slides": "幻灯片",
   "connectionHealth": "连接状态",
   "notTested": "未测试",
+  "mentorMessageFailed": "消息发送失败。",
   "messageFailedRetry": "消息发送失败，点按重试。",
   "share": "分享",
   "shareFailed": "无法分享结果。",

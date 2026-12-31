@@ -11251,6 +11251,12 @@ abstract class AppLocalizations {
   /// **'Not tested'**
   String get notTested;
 
+  /// Mentor banner after a message could not be sent; a Retry button stands beside it
+  ///
+  /// In en, this message translates to:
+  /// **'Your message could not be sent.'**
+  String get mentorMessageFailed;
+
   /// Label on retry banner for failed chat messages
   ///
   /// In en, this message translates to:

@@ -6980,6 +6980,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notTested => 'Not tested';
 
   @override
+  String get mentorMessageFailed => 'Your message could not be sent.';
+
+  @override
   String get messageFailedRetry => 'Message failed. Tap to retry.';
 
   @override

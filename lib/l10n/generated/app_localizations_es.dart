@@ -7064,6 +7064,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get notTested => 'No probado';
 
   @override
+  String get mentorMessageFailed => 'No se pudo enviar su mensaje.';
+
+  @override
   String get messageFailedRetry => 'Mensaje fallido. Toque para reintentar.';
 
   @override

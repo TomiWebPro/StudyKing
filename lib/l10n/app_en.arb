@@ -8935,6 +8935,10 @@
     "@notTested": {
       "description": "Label when connection has not been tested yet"
     },
+    "mentorMessageFailed": "Your message could not be sent.",
+    "@mentorMessageFailed": {
+      "description": "Mentor banner after a message could not be sent; a Retry button stands beside it"
+    },
     "messageFailedRetry": "Message failed. Tap to retry.",
     "@messageFailedRetry": {
       "description": "Label on retry banner for failed chat messages"

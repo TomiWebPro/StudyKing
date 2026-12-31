@@ -7025,6 +7025,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get notTested => 'Nicht getestet';
 
   @override
+  String get mentorMessageFailed =>
+      'Deine Nachricht konnte nicht gesendet werden.';
+
+  @override
   String get messageFailedRetry =>
       'Nachricht nicht gesendet. Tippe, um es erneut zu versuchen.';
 

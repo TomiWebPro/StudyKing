@@ -6678,6 +6678,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notTested => '未测试';
 
   @override
+  String get mentorMessageFailed => '消息发送失败。';
+
+  @override
   String get messageFailedRetry => '消息发送失败，点按重试。';
 
   @override
