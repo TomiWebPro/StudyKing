@@ -442,13 +442,10 @@ class MasteryRecorder {
         );
       }
 
-      final updatedQuestion = question.copyWith(
+      final questionSaveResult = await _questionRepo.updateSchedule(
+        questionId,
         nextReview: srResult.nextReview,
         srDataJson: _serializeSrData(srResult.updatedData),
-      );
-      final questionSaveResult = await _questionRepo.save(
-        questionId,
-        updatedQuestion,
       );
       if (questionSaveResult.isFailure) {
         return _partialFailure(

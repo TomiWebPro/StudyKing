@@ -152,14 +152,17 @@ class PracticeSessionStatsBar extends StatelessWidget {
         children: [
           Semantics(
             label: '${l10n.time}: $elapsedTime',
+            excludeSemantics: true,
             child: _buildMiniStat(context, l10n.time, elapsedTime ?? '0:00', Icons.access_time, Theme.of(context).colorScheme.primary),
           ),
           Semantics(
             label: '${l10n.score}: $scoreValue',
+            excludeSemantics: true,
             child: _buildMiniStat(context, l10n.score, scoreValue, Icons.star, _getColorForScore(context, score)),
           ),
           Semantics(
             label: '${l10n.correct}: ${formatDecimal(correctAnswers.toDouble(), l10n.localeName)}',
+            excludeSemantics: true,
             child: _buildMiniStat(context, l10n.correct, formatDecimal(correctAnswers.toDouble(), l10n.localeName), Icons.check_circle, Theme.of(context).colorScheme.primary),
           ),
         ],

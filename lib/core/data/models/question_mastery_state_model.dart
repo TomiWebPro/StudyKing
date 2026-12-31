@@ -159,7 +159,8 @@ class QuestionMasteryState extends HiveObject {
     final newMasteryLevel = _updateMasteryLevel(
       accuracy: newCorrectCount / newTotalAttempts,
       currentStreak: newCurrentStreak,
-      lastAttempt: lastAttempt,
+      // The attempt being recorded is the latest engagement (#4147).
+      lastAttempt: now,
       now: now,
     );
     final newReviewUrgency = _updateReviewUrgency(

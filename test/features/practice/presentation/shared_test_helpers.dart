@@ -292,7 +292,7 @@ class FakeQuestionVariantService extends QuestionVariantService {
 class FakeMistakeReviewService extends MistakeReviewService {
   FakeMistakeReviewService() : super(attemptRepo: FakeAttemptRepository(), questionRepo: FakeQuestionRepository(Result.success([])));
   @override
-  Future<Result<List<MistakeEntry>>> getMistakesFromSession({required String studentId, required String subjectId, DateTime? after}) async => Result.success([]);
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({required String studentId, required String subjectId, DateTime? after, Set<String>? questionIds}) async => Result.success([]);
 }
 
 class FakeVoiceService extends VoiceService {

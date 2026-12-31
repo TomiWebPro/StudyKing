@@ -349,6 +349,27 @@ class QuestionRepository extends Repository<Question>
   /// write happen inside one serialized critical section, so two concurrent
   /// generations can never overwrite each other from a stale snapshot. Returns
   /// the updated source question (unchanged when there was nothing to add).
+  /// Writes the spaced-repetition schedule onto the stored row, in the same
+  /// queue as variant linking so neither write drops the other's (#4186).
+  Future<Result<void>> updateSchedule(
+    String questionId, {
+    required DateTime nextReview,
+    required String srDataJson,
+  }) {
+    return _variantWrites.run(questionId, () async {
+      final current = await get(questionId);
+      if (current.isFailure) return Result.failure(current.error);
+      final question = current.data;
+      if (question == null) {
+        return Result.failure('Question_not_found: $questionId');
+      }
+      return save(
+        questionId,
+        question.copyWith(nextReview: nextReview, srDataJson: srDataJson),
+      );
+    });
+  }
+
   Future<Result<Question>> addVariantLinks(
     String sourceId, {
     required List<String> variantIds,

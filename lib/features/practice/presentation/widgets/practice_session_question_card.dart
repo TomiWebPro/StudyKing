@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/theme/n77_shapes.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
@@ -183,9 +184,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                question.text,
-                style: text.titleLarge?.copyWith(height: 1.4),
+              RichContentRenderer(
+                content: question.text,
+                textStyle: text.titleLarge?.copyWith(height: 1.4),
               ),
               const SizedBox(height: 22),
               _buildQuestionWidget(context, ref),
@@ -250,9 +251,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
             ],
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-          Text(
-            question.text,
-            style: city != null
+          RichContentRenderer(
+            content: question.text,
+            textStyle: city != null
                 // To be read, so it is not in the cut face.
                 ? Theme.of(context).textTheme.bodyLarge?.copyWith(
                     fontSize: 22,

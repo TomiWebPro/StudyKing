@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -74,9 +75,9 @@ class PracticeFeedbackWidget extends StatelessWidget {
             ],
             if (hasExplanation) ...[
               const SizedBox(height: 12),
-              Text(
-                explanation!,
-                style: Theme.of(context).textTheme.bodyMedium,
+              RichContentRenderer(
+                content: explanation!,
+                textStyle: Theme.of(context).textTheme.bodyMedium,
               ),
             ],
             if (steps.isNotEmpty) ...[

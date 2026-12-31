@@ -359,4 +359,31 @@ void main() {
       });
     });
   });
+
+  test('an answer after a long gap is scored as recent (#4147)', () {
+    final now = DateTime(2024, 6, 1);
+    QuestionMasteryState answeredAt(DateTime before) =>
+        QuestionMasteryState.initial(
+          studentId: 's',
+          questionId: 'q',
+          now: before,
+        )
+            .recordAttempt(
+              isCorrect: true,
+              timeSpentMs: 1000,
+              confidence: 3,
+              now: before,
+            )
+            .recordAttempt(
+              isCorrect: true,
+              timeSpentMs: 1000,
+              confidence: 3,
+              now: now,
+            );
+
+    expect(
+      answeredAt(now.subtract(const Duration(days: 30))).masteryLevel,
+      answeredAt(now).masteryLevel,
+    );
+  });
 }
