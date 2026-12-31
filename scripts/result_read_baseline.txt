@@ -3,7 +3,7 @@ lib/core/services/conversation_memory.dart 2
 lib/core/widgets/result_state_view.dart 1
 lib/features/dashboard/presentation/widgets/next_up_card.dart 1
 lib/features/dashboard/presentation/widgets/weak_areas_card.dart 2
-lib/features/dashboard/providers/dashboard_data_providers.dart 12
+lib/features/dashboard/providers/dashboard_data_providers.dart 1
 lib/features/dashboard/services/dashboard_service.dart 7
 lib/features/flashcards/data/repositories/flashcard_repository.dart 1
 lib/features/flashcards/providers/flashcard_providers.dart 1

@@ -49,6 +49,13 @@ void main() {
       expect(planRecommendationReason(0.5, 0.8, l10n), equals(l10n.planAtRisk));
       expect(planRecommendationReason(0.5, 0.5, l10n), equals(l10n.planNeedsAttention));
     });
+
+    test('an overdue review is not praised, whatever the accuracy (#1703)', () {
+      expect(planRecommendationReason(0.85, 0.9, l10n), equals(l10n.planAtRisk));
+      expect(planRecommendationReason(0.95, 0.9, l10n), equals(l10n.planAtRisk));
+      // At the threshold itself the accuracy still speaks.
+      expect(planRecommendationReason(0.85, 0.8, l10n), equals(l10n.planGoodProgress));
+    });
   });
 
   group('planFocusLabel', () {
