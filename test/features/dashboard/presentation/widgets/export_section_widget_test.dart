@@ -137,10 +137,10 @@ class _FakeBackupService extends DataBackupService {
   final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
-      Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
+    final snapshot = Result.success(
         BackupSnapshot(
-          boxData: {
+          boxData: <String, List<Map<String, dynamic>>>{
             HiveBoxNames.settings: [
               {
                 '_backupKey': 'settings',
@@ -159,6 +159,11 @@ class _FakeBackupService extends DataBackupService {
           unreadableRecords: unreadableRecords,
         ),
       );
+    if (excludeSensitive) {
+      DataBackupService.stripSensitiveSettings(snapshot.data!.boxData);
+    }
+    return snapshot;
+  }
 
   @override
   Future<Result<String>> exportAllData({
@@ -515,7 +520,7 @@ void main() {
       // Default choice promises exclusion, so no plaintext-key warning.
       expect(
         find.text(
-          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+          'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.',
         ),
         findsOneWidget,
       );
@@ -565,7 +570,7 @@ void main() {
       // Copy now warns about plaintext API keys instead of promising exclusion.
       expect(
         find.text(
-          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+          'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.',
         ),
         findsNothing,
       );

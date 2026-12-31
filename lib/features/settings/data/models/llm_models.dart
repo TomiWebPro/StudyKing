@@ -214,9 +214,22 @@ class OpenRouterResponse {
   });
 
   factory OpenRouterResponse.fromJson(Map<String, dynamic> json) {
-    final List<Message> choices = (json['choices'] as List?)
-        ?.map((item) => Message.fromJson(item as Map<String, dynamic>))
-        .toList() ?? [];
+    // A wire choice wraps the message: {index, message, finish_reason}.
+    final List<Message> choices = (json['choices'] as List?)?.map((item) {
+          final choice = item as Map<String, dynamic>;
+          final message = choice['message'];
+          return Message.fromJson(message is Map<String, dynamic>
+              ? {
+                  ...message,
+                  'index': choice['index'],
+                  'finish_reason': choice['finish_reason'],
+                }
+              : choice);
+        }).toList() ??
+        [];
+    final usage = json['usage'];
+    final details = json['prompt_tokens_details'] ??
+        (usage is Map ? usage['prompt_tokens_details'] : null);
 
     return OpenRouterResponse(
       id: json['id'],
@@ -225,7 +238,7 @@ class OpenRouterResponse {
       choices: choices,
       usage: json['usage'] ?? {},
       effectiveDurationMs: json['effective_duration_ms'] ?? 0,
-      promptTokensDetails: json['prompt_tokens_details'] ?? {},
+      promptTokensDetails: details ?? {},
     );
   }
 
@@ -245,9 +258,14 @@ class Message {
   final String role;
   final String content;
   final Map<String, dynamic>? reasoning;
-  final Map<String, dynamic>? tool;
-  final Map<String, dynamic>? index;
-  final Map<String, dynamic>? finish;
+  /// Tool calls (`tool_calls` on the wire).
+  final Object? tool;
+
+  /// Position of the choice (an integer on the wire).
+  final Object? index;
+
+  /// Why generation stopped (`finish_reason` on the wire).
+  final Object? finish;
 
   const Message({
     this.role = '',
@@ -263,9 +281,9 @@ class Message {
       role: json['role'] ?? 'unknown',
       content: json['content'] ?? '',
       reasoning: json['reasoning'] as Map<String, dynamic>?,
-      tool: json['tool'] as Map<String, dynamic>?,
-      index: json['index'] as Map<String, dynamic>?,
-      finish: json['finish'] as Map<String, dynamic>?,
+      tool: json['tool_calls'] ?? json['tool'],
+      index: json['index'],
+      finish: json['finish_reason'] ?? json['finish'],
     );
   }
 

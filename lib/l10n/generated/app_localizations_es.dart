@@ -5580,6 +5580,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get backupExportTooLarge =>
+      'No se creó la copia de seguridad: sus datos superan el tamaño que la aplicación puede restaurar. Se conservó la copia anterior.';
+
+  @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
   }
@@ -6723,7 +6727,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get sensitiveDataWillBeExcluded =>
-      'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.';
+      'Los datos sensibles serán excluidos: su clave API, perfil, memoria del mentor e historial de chat no se incluyen, por lo que restaurar esta copia no los recuperará.';
 
   @override
   String get selectBoxesToRestore => 'Seleccionar secciones para restaurar';
