@@ -116,7 +116,6 @@ void main() {
           NudgeType.revision,
           NudgeType.planAdjustment,
           NudgeType.lessonReminder,
-          NudgeType.autoRegeneration,
           NudgeType.weakTopics,
         ]);
       });
