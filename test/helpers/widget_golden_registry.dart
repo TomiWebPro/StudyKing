@@ -49,6 +49,7 @@ import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/sheet_header.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
@@ -135,6 +136,12 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
       title: l10n.upcomingLessons,
       trailing: TextButton(onPressed: () {}, child: Text(l10n.viewAll)),
     ),
+  ),
+  WidgetGoldenEntry(
+    name: 'sheet_header',
+    files: ['sheet_header.dart'],
+    height: 160,
+    build: (context, l10n) => SheetHeader(title: l10n.weakAreas),
   ),
   WidgetGoldenEntry(
     name: 'status_badge',
