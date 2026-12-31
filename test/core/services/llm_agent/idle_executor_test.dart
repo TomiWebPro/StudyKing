@@ -5916,7 +5916,8 @@ class _FakeMeter extends LlmUsageMeter {
       String? taskType,
       String? sessionId,
       String? provider,
-      DateTime? timestamp}) =>
+      DateTime? timestamp,
+      double? cost}) =>
       throw UnimplementedError();
 
   @override
