@@ -79,6 +79,61 @@ void main() {
       expect(first['overallProgress'], equals(0.5));
     });
 
+    test('list and tree report the same progress for a subject, and neither '
+        'invents one (#2040)', () async {
+      // Readiness and mastery level are independent fields: t1 is ready but
+      // only a developing level, t2 the other way round.
+      mastery.allMastery = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't1').copyWith(
+          readinessScore: 0.9,
+          masteryLevel: MasteryLevel.developing,
+        ),
+        MasteryState.initial(studentId: 'student-1', topicId: 't2').copyWith(
+          readinessScore: 0.5,
+          masteryLevel: MasteryLevel.expert,
+        ),
+        MasteryState.initial(studentId: 'student-1', topicId: 't3').copyWith(
+          readinessScore: 0.85,
+          masteryLevel: MasteryLevel.novice,
+        ),
+      ];
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: FakeSubjectRepository([
+          Subject(id: 's1', name: 'Math', topicIds: ['t1', 't2', 't3', 't4']),
+        ]),
+        topicRepo: FakeTopicRepository([
+          for (final id in ['t1', 't2', 't3', 't4'])
+            Topic(
+              id: id,
+              subjectId: 's1',
+              title: id,
+              description: '',
+              syllabusText: '',
+            ),
+        ]),
+        masteryService: mastery,
+        dependencyRepo: FakeTopicDependencyRepository(),
+        studentIdService: studentIdService,
+      );
+
+      final list = await tool.execute({});
+      final listed = (list['subjects'] as List).single as Map<String, dynamic>;
+      final tree = await tool.execute({'subjectId': 's1'});
+      final bare = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+      });
+
+      expect(listed['completedTopics'], 2);
+      expect(listed['overallProgress'], 0.5);
+      expect(tree['completedTopics'], listed['completedTopics']);
+      expect(tree['overallProgress'], listed['overallProgress']);
+      expect(tree['suggestedNextTopic'], 't2',
+          reason: 'the suggestion skips exactly what counts as complete');
+      expect(bare.containsKey('completedTopics'), isFalse);
+      expect(bare.containsKey('overallProgress'), isFalse);
+    });
+
     test('empty ids behave like omitted ones (#2140)', () async {
       subjectRepo = FakeSubjectRepository([Subject(id: 's1', name: 'Math')]);
       topicRepo = FakeTopicRepository();
