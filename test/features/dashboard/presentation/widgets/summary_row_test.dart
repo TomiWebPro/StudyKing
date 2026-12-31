@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
+import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -142,8 +143,11 @@ void main() {
         for (var index = 0; index < 5; index++) {
           final card = cards.at(index);
           final icon = find.descendant(of: card, matching: find.byType(Icon));
-          // Eight logical pixels inside the one-pixel gradient border.
-          expect(tester.getTopLeft(icon).dx - tester.getTopLeft(card).dx, 9);
+          // Eight logical pixels inside the edge, then the badge.
+          expect(
+            tester.getTopLeft(icon).dx - tester.getTopLeft(card).dx,
+            8 + StatTile.badgeInset,
+          );
         }
       }
     });

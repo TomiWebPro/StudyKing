@@ -35,11 +35,25 @@ Rect _inkBounds(WidgetTester tester, Finder card) {
   return rects.reduce((a, b) => a.expandToInclude(b));
 }
 
+Color _cardFill(WidgetTester tester) =>
+    (tester
+                .widget<Container>(
+                  find
+                      .descendant(
+                        of: find.byType(MetricCard),
+                        matching: find.byType(Container),
+                      )
+                      .first,
+                )
+                .decoration!
+            as BoxDecoration)
+        .color!;
+
 void main() {
   group('MetricCard', () {
     for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
       testWidgets(
-        'labels meet contrast at both gradient stops in ${theme.brightness}',
+        'labels and figures meet contrast on the card in ${theme.brightness}',
         (tester) async {
           final colors = theme.colorScheme;
           for (final accent in [
@@ -63,22 +77,14 @@ void main() {
             await tester.pumpAndSettle();
             final text = tester.widget<Text>(find.text('Topics')).style!.color!;
             expect(text, colors.onSurfaceVariant);
-            final container = tester.widget<Container>(
-              find
-                  .descendant(
-                    of: find.byType(GradientContainer),
-                    matching: find.byType(Container),
-                  )
-                  .first,
-            );
-            final gradient = (container.decoration! as BoxDecoration).gradient!;
-            for (final stop in gradient.colors) {
-              final background = Color.alphaBlend(
-                stop,
-                theme.scaffoldBackgroundColor,
-              );
+            final background = _cardFill(tester);
+            expect(background, theme.cardTheme.color);
+            final figure = tester
+                .widget<StatTile>(find.byType(StatTile))
+                .valueColor!;
+            for (final ink in [text, figure]) {
               final values = [
-                text.computeLuminance(),
+                ink.computeLuminance(),
                 background.computeLuminance(),
               ]..sort();
               expect(
@@ -125,7 +131,7 @@ void main() {
       expect(find.text('Completed'), findsOneWidget);
     });
 
-    testWidgets('includes GradientContainer', (tester) async {
+    testWidgets('marks the figure with its accent on the badge only', (tester) async {
       await tester.pumpWidget(
         wrapApp(
           const MetricCard(
@@ -137,7 +143,12 @@ void main() {
         ),
       );
 
-      expect(find.byType(GradientContainer), findsOneWidget);
+      final context = tester.element(find.byType(StatTile));
+      expect(tester.widget<Icon>(find.byIcon(Icons.access_time)).color, Colors.blue);
+      expect(
+        tester.widget<StatTile>(find.byType(StatTile)).valueColor,
+        Theme.of(context).colorScheme.onSurface,
+      );
     });
 
     testWidgets('displays icon with accent color', (tester) async {
@@ -214,7 +225,7 @@ void main() {
       expect(labelText.style!.fontSize, greaterThan(0));
     });
 
-    testWidgets('renders within GradientContainer', (tester) async {
+    testWidgets('sits on the surface of a card', (tester) async {
       await tester.pumpWidget(
         wrapApp(
           const MetricCard(
@@ -227,7 +238,8 @@ void main() {
       );
 
       expect(find.byType(MetricCard), findsOneWidget);
-      expect(find.byType(GradientContainer), findsOneWidget);
+      final context = tester.element(find.byType(StatTile));
+      expect(_cardFill(tester), Theme.of(context).colorScheme.surfaceContainerLow);
     });
 
     testWidgets('has combined semantics label', (tester) async {
@@ -291,9 +303,10 @@ void main() {
         tester.widget<StatTile>(find.byType(StatTile)).startAligned,
         isTrue,
       );
-      final card = tester.getRect(find.byType(GradientContainer));
-      final ink = _inkBounds(tester, find.byType(MetricCard));
-      expect(ink.center.dx, lessThan(card.center.dx - 24));
+      final card = tester.getRect(find.byType(MetricCard));
+      for (final words in [find.text('12', findRichText: true), find.text('Topics')]) {
+        expect(tester.getRect(words).left, lessThan(card.left + 32));
+      }
     });
 
     testWidgets('startAligned: false centers the KPI ink in the card', (
@@ -318,7 +331,7 @@ void main() {
         tester.widget<StatTile>(find.byType(StatTile)).startAligned,
         isFalse,
       );
-      final card = tester.getRect(find.byType(GradientContainer));
+      final card = tester.getRect(find.byType(MetricCard));
       final ink = _inkBounds(tester, find.byType(MetricCard));
       expect(ink.center.dx, closeTo(card.center.dx, 1));
     });

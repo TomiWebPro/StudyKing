@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 
 void main() {
@@ -174,7 +175,7 @@ void main() {
   group('AppTheme.bottomSheetShape', () {
     test('has correct border radius', () {
       final shape = AppTheme.bottomSheetShape;
-      expect(shape.borderRadius, BorderRadius.vertical(top: Radius.circular(16)));
+      expect(shape.borderRadius, const BorderRadius.vertical(top: Radius.circular(AppRadius.xl)));
     });
 
     test('is a RoundedRectangleBorder', () {
@@ -193,16 +194,16 @@ void main() {
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
       expect(theme.appBarTheme.scrolledUnderElevation, 0);
-      expect(theme.cardTheme.elevation, 0);
+      expect(theme.cardTheme.elevation, 1);
       expect(theme.cardTheme.margin, EdgeInsets.zero);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
-      expect(cardShape.borderRadius, BorderRadius.circular(12));
+      expect(cardShape.borderRadius, BorderRadius.circular(AppRadius.md));
       expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLowest);
       expect(theme.floatingActionButtonTheme.elevation, 4);
-      expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primaryContainer);
-      expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimaryContainer);
+      expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primary);
+      expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimary);
       final fabShape = theme.floatingActionButtonTheme.shape as RoundedRectangleBorder;
-      expect(fabShape.borderRadius, const BorderRadius.all(Radius.circular(16)));
+      expect(fabShape.borderRadius, BorderRadius.circular(AppRadius.lg));
 
       expect(theme.scaffoldBackgroundColor, theme.colorScheme.surface);
     });
@@ -228,7 +229,7 @@ void main() {
       );
 
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('filled button style contains configured values', () {
@@ -239,7 +240,7 @@ void main() {
         const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
       );
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('outlined button style contains configured values', () {
@@ -250,20 +251,20 @@ void main() {
         const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
       );
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('navigationBar theme contains configured values', () {
       final theme = AppTheme.lightTheme();
 
-      expect(theme.navigationBarTheme.elevation, 2);
+      expect(theme.navigationBarTheme.elevation, 0);
       expect(
         theme.navigationBarTheme.labelBehavior,
         NavigationDestinationLabelBehavior.alwaysShow,
       );
       expect(
         theme.navigationBarTheme.backgroundColor,
-        theme.colorScheme.surfaceContainerHigh,
+        theme.cardTheme.color,
       );
       expect(
         theme.navigationBarTheme.indicatorColor,
@@ -284,7 +285,7 @@ void main() {
 
     test('navigationRail theme contains configured values', () {
       final theme = AppTheme.lightTheme();
-      expect(theme.navigationRailTheme.backgroundColor, theme.colorScheme.surfaceContainerHigh);
+      expect(theme.navigationRailTheme.backgroundColor, theme.cardTheme.color);
       expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.primary);
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
@@ -314,13 +315,13 @@ void main() {
       final theme = AppTheme.lightTheme();
       expect(theme.snackBarTheme.behavior, SnackBarBehavior.floating);
       final shape = theme.snackBarTheme.shape as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('dialog theme has rounded corners', () {
       final theme = AppTheme.lightTheme();
       final shape = theme.dialogTheme.shape as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(16));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.xl));
     });
 
     test('textSelection theme uses primary color', () {
@@ -348,9 +349,13 @@ void main() {
       expect(inputTheme.disabledBorder, isA<OutlineInputBorder>());
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, AppTheme.nestedSurface(theme.colorScheme));
-      expect(inputTheme.fillColor, theme.bottomSheetTheme.backgroundColor);
-      expect(inputTheme.fillColor, isNot(theme.cardTheme.color));
+      expect(inputTheme.fillColor, AppTheme.fieldFill(theme.colorScheme));
+      // White like a card in the light, so the outline has to hold it.
+      final edge = (inputTheme.enabledBorder! as OutlineInputBorder).borderSide.color;
+      expect(
+        (inputTheme.fillColor!.computeLuminance() + .05) / (edge.computeLuminance() + .05),
+        greaterThanOrEqualTo(3),
+      );
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
       expect(inputTheme.hintStyle?.color, theme.colorScheme.onSurfaceVariant);
       expect(inputTheme.errorStyle?.color, theme.colorScheme.error);
@@ -406,16 +411,16 @@ void main() {
       expect(theme.appBarTheme.elevation, 0);
       expect(theme.appBarTheme.surfaceTintColor, Colors.transparent);
       expect(theme.appBarTheme.scrolledUnderElevation, 0);
-      expect(theme.cardTheme.elevation, 0);
+      expect(theme.cardTheme.elevation, 1);
       expect(theme.cardTheme.margin, EdgeInsets.zero);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
-      expect(cardShape.borderRadius, BorderRadius.circular(12));
+      expect(cardShape.borderRadius, BorderRadius.circular(AppRadius.md));
       expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLow);
       expect(theme.floatingActionButtonTheme.elevation, 4);
-      expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primaryContainer);
-      expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimaryContainer);
+      expect(theme.floatingActionButtonTheme.backgroundColor, theme.colorScheme.primary);
+      expect(theme.floatingActionButtonTheme.foregroundColor, theme.colorScheme.onPrimary);
       final fabShape = theme.floatingActionButtonTheme.shape as RoundedRectangleBorder;
-      expect(fabShape.borderRadius, const BorderRadius.all(Radius.circular(16)));
+      expect(fabShape.borderRadius, BorderRadius.circular(AppRadius.lg));
 
       expect(theme.scaffoldBackgroundColor, theme.colorScheme.surface);
     });
@@ -435,33 +440,33 @@ void main() {
         const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
       );
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('filled button style contains configured values', () {
       final style = AppTheme.darkTheme().filledButtonTheme.style!;
       expect(style.elevation?.resolve({}), 0);
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('outlined button style contains configured values', () {
       final style = AppTheme.darkTheme().outlinedButtonTheme.style!;
       expect(style.elevation?.resolve({}), 0);
       final shape = style.shape?.resolve({}) as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(8));
+      expect(shape.borderRadius, BorderRadius.circular(AppRadius.sm));
     });
 
     test('navigationBar theme contains configured values', () {
       final theme = AppTheme.darkTheme();
-      expect(theme.navigationBarTheme.elevation, 2);
+      expect(theme.navigationBarTheme.elevation, 0);
       expect(
         theme.navigationBarTheme.labelBehavior,
         NavigationDestinationLabelBehavior.alwaysShow,
       );
       expect(
         theme.navigationBarTheme.backgroundColor,
-        theme.colorScheme.surfaceContainerHigh,
+        theme.cardTheme.color,
       );
       expect(
         theme.navigationBarTheme.indicatorColor,
@@ -482,7 +487,7 @@ void main() {
 
     test('navigationRail theme contains configured values', () {
       final theme = AppTheme.darkTheme();
-      expect(theme.navigationRailTheme.backgroundColor, theme.colorScheme.surfaceContainerHigh);
+      expect(theme.navigationRailTheme.backgroundColor, theme.cardTheme.color);
       expect(theme.navigationRailTheme.indicatorColor, theme.colorScheme.primary);
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
@@ -494,7 +499,7 @@ void main() {
       final inputTheme = theme.inputDecorationTheme;
 
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.fillColor, AppTheme.nestedSurface(theme.colorScheme));
+      expect(inputTheme.fillColor, AppTheme.fieldFill(theme.colorScheme));
       expect(inputTheme.fillColor, theme.bottomSheetTheme.backgroundColor);
       expect(inputTheme.fillColor, isNot(theme.cardTheme.color));
       expect(inputTheme.labelStyle?.color, theme.colorScheme.onSurface);
@@ -531,7 +536,7 @@ void main() {
       expect(theme.cardTheme.surfaceTintColor, Colors.transparent);
       expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerHighest);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
-      expect(cardShape.borderRadius, BorderRadius.circular(12));
+      expect(cardShape.borderRadius, BorderRadius.circular(AppRadius.md));
       expect(cardShape.side.color, theme.colorScheme.outline);
       expect(cardShape.side.width, 1);
       expect(theme.dividerTheme.color, theme.colorScheme.outlineVariant);
@@ -604,7 +609,7 @@ void main() {
       expect(theme.cardTheme.surfaceTintColor, Colors.transparent);
       expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerHighest);
       final cardShape = theme.cardTheme.shape as RoundedRectangleBorder;
-      expect(cardShape.borderRadius, BorderRadius.circular(12));
+      expect(cardShape.borderRadius, BorderRadius.circular(AppRadius.md));
       expect(cardShape.side.color, theme.colorScheme.outline);
       expect(cardShape.side.width, 1);
       expect(theme.dividerTheme.color, theme.colorScheme.outlineVariant);
@@ -724,9 +729,9 @@ void main() {
       expect(AppTheme.highContrastDarkTheme().bottomSheetTheme.shape, AppTheme.bottomSheetShape);
     });
 
-    test('high contrast themes have card elevation 2 while normal themes have 0', () {
-      expect(AppTheme.lightTheme().cardTheme.elevation, 0);
-      expect(AppTheme.darkTheme().cardTheme.elevation, 0);
+    test('high contrast themes have card elevation 2 while normal themes have 1', () {
+      expect(AppTheme.lightTheme().cardTheme.elevation, 1);
+      expect(AppTheme.darkTheme().cardTheme.elevation, 1);
       expect(AppTheme.highContrastLightTheme().cardTheme.elevation, 2);
       expect(AppTheme.highContrastDarkTheme().cardTheme.elevation, 2);
     });

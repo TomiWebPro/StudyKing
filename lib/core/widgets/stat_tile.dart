@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
@@ -19,6 +20,7 @@ class StatTile extends StatelessWidget {
     this.valueColor,
     this.minLabelHeight = 0,
     this.valueScale,
+    this.iconBadge = false,
   });
 
   final IconData icon;
@@ -37,6 +39,13 @@ class StatTile extends StatelessWidget {
   /// Shared scale for the value text so sibling tiles keep one effective KPI
   /// size. Null keeps the per-value [FittedBox] behaviour.
   final double? valueScale;
+
+  /// Sets the icon on a soft tint of its accent, so that the accent marks the
+  /// figure without colouring the whole tile.
+  final bool iconBadge;
+
+  /// The tint around the icon of an [iconBadge].
+  static const double badgeInset = 5;
 
   /// Keep the three figures aligned when they fit. In narrow layouts give
   /// each label a full row so scaled words never collide with their neighbors.
@@ -103,11 +112,23 @@ class StatTile extends StatelessWidget {
     );
   }
 
-  Widget _icon(BuildContext context) => Icon(
-    icon,
-    size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
-    color: accent ?? Theme.of(context).colorScheme.primary,
-  );
+  Widget _icon(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final color = accent ?? colors.primary;
+    final glyph = Icon(
+      icon,
+      size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+      color: color,
+    );
+    if (!iconBadge) return glyph;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceTint(colors, color),
+        borderRadius: AppRadius.circularSm,
+      ),
+      child: Padding(padding: const EdgeInsets.all(badgeInset), child: glyph),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -137,6 +158,15 @@ class StatTile extends StatelessWidget {
     }
     final theme = Theme.of(context);
     final alignment = startAligned ? TextAlign.start : TextAlign.center;
+    final figure = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text.rich(
+        _valueSpan(context),
+        maxLines: 1,
+        softWrap: false,
+        textAlign: alignment,
+      ),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: startAligned
@@ -145,15 +175,7 @@ class StatTile extends StatelessWidget {
       spacing: 4,
       children: [
         _icon(context),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text.rich(
-            _valueSpan(context),
-            maxLines: 1,
-            softWrap: false,
-            textAlign: alignment,
-          ),
-        ),
+        figure,
         ConstrainedBox(
           constraints: BoxConstraints(minHeight: minLabelHeight),
           child: Text(
