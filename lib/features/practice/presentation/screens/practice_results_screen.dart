@@ -12,6 +12,7 @@ import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
+import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -504,7 +505,10 @@ class PracticeResultsScreen extends StatelessWidget {
       }
     }
     final shareResult = await ShareHelper.shareWithOutcome(
-      ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
+      ShareParams(
+        text: buffer.toString(), subject: l10n.sessionResults,
+        sharePositionOrigin: defaultSharePositionOrigin(),
+      ),
     );
     if (!context.mounted) return;
     if (shareResult.isFailure) {

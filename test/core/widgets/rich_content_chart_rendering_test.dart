@@ -40,6 +40,40 @@ Widget lesson(String source, {double scale = 1}) => visualApp(
 );
 
 void main() {
+  testWidgets("a y line labels the vertical axis, also at 2x (#4302)", (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      lesson(
+        example.replaceFirst("| Time (s)", "y: Distance (m)\n| Time (s)"),
+        scale: 2,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text("Distance (m)"), findsOneWidget);
+    expect(
+      tester.widget<StudyChart>(find.byType(StudyChart)).data.yLabel,
+      "Distance (m)",
+    );
+  });
+
+  testWidgets("legend keys differ by more than color (#4261)", (tester) async {
+    await tester.pumpWidget(lesson(example));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widgetList<ChartLegendEntry>(find.byType(ChartLegendEntry))
+          .map((e) => e.series),
+      [0, 1],
+    );
+  });
+
   testWidgets('large chart titles can wrap above the legend', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = phone;
@@ -66,17 +100,17 @@ void main() {
       await tester.pumpWidget(lesson(example));
       await tester.pumpAndSettle();
       final plot = tester.getRect(
-        find
-            .byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter != null && w.child == null,
-            )
-            .first,
+        find.byKey(const ValueKey('study-chart-plot')),
       );
       expect(plot.width, lessThanOrEqualTo(480));
-      expect((plot.width - 70) / (plot.height - 44), closeTo(1.5, .01));
+      // The caption is centred under the plot area, right of the tick gutter.
+      final gutter =
+          (tester.getCenter(find.text('Time (s)')).dx - plot.center.dx) * 2 +
+          8;
+      expect(gutter, inInclusiveRange(16, 62));
       expect(
-        tester.getCenter(find.text('Time (s)')).dx,
-        closeTo(plot.center.dx + 27, 1),
+        (plot.width - gutter - 8) / (plot.height - 44),
+        closeTo(1.5, .01),
       );
     }
   });

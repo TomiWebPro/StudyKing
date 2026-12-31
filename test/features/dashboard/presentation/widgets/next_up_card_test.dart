@@ -54,6 +54,18 @@ class _FakeMasteryService extends MasteryGraphService {
   }
 }
 
+class _FlakyPlannerService extends PlannerService {
+  int calls = 0;
+  Completer<void>? gate;
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    await gate?.future;
+    if (++calls == 1) return Result.failure('box closed');
+    return Result.success([_makeSession()]);
+  }
+}
+
 class _FakePlannerService extends PlannerService {
   final List<Session> scheduledLessons;
 
@@ -162,6 +174,46 @@ Widget _buildTestApp({
 
 void main() {
   group('NextUpCard', () {
+    testWidgets("a failed lessons read offers a retry, not All caught up (#217)", (
+      tester,
+    ) async {
+      final planner = _FlakyPlannerService()..gate = Completer<void>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectListProvider.overrideWith((ref) async => const []),
+            topicTitlesProvider.overrideWith((ref) async => const {}),
+            dashboardInitProvider.overrideWith((ref) => Future.value()),
+            masteryGraphServiceProvider.overrideWithValue(
+              _FakeMasteryService(),
+            ),
+            plannerServiceProvider.overrideWith((ref) => planner),
+            dashboardDueReviewsProvider.overrideWith(
+              (ref, id) async => const DueReviewsData(totalDue: 0, subjectBreakdown: []),
+            ),
+          ],
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(body: NextUpCard(studentId: "test")),
+          ),
+        ),
+      );
+      await tester.pump();
+      final l10n = lookupAppLocalizations(const Locale("en"));
+      expect(find.text(l10n.allCaughtUp), findsNothing);
+
+      planner.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.allCaughtUp), findsNothing);
+      expect(find.text(l10n.nextUpLessonsUnavailable), findsOneWidget);
+
+      await tester.tap(find.text(l10n.retry));
+      await tester.pumpAndSettle();
+      expect(find.text("Algebra 101"), findsOneWidget);
+      expect(find.text(l10n.nextUpLessonsUnavailable), findsNothing);
+    });
+
     testWidgets('renders with empty state when no data', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await tester.pump();

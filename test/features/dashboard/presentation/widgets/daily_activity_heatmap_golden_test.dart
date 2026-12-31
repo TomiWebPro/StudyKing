@@ -33,7 +33,8 @@ List<DailyTrendEntry> _buildFixedTrend(DateTime anchorDate) {
 void main() {
   setUpAll(loadScreenshotFonts);
   final anchorDate = DateTime(2026, 10, 20);
-  const sizes = [Size(375, 480), Size(1200, 480)];
+  // Tall enough for the axis labels at 2x; on the dashboard the page scrolls.
+  const sizes = [Size(375, 600), Size(1200, 480)];
 
   Widget build(
     Locale locale,

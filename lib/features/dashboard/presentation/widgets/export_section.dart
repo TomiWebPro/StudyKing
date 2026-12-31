@@ -17,6 +17,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -35,10 +36,7 @@ class ExportSection extends ConsumerWidget {
   static final Logger _logger = const Logger('ExportSection');
   final String studentId;
 
-  const ExportSection({
-    super.key,
-    required this.studentId,
-  });
+  const ExportSection({super.key, required this.studentId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,11 +51,13 @@ class ExportSection extends ConsumerWidget {
           header: true,
           child: Text(
             l10n.exportComprehensiveReport,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: AppWeight.emphasis,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
           ),
         ),
+        const SizedBox(height: 4),
+        Text(l10n.exportFullReportHint, style: _hintStyle(context)),
         const SizedBox(height: 12),
         // One filled button on the page with the cover, and it is up there.
         if (hasRoomBehind(context))
@@ -75,7 +75,7 @@ class ExportSection extends ConsumerWidget {
               label: Text(l10n.exportPdf),
             ),
           ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -92,72 +92,66 @@ class ExportSection extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const Divider(height: 32),
+        _heading(context, l10n.exportProgressOnlyTitle),
+        const SizedBox(height: 4),
+        Text(l10n.exportProgressOnlyHint, style: _hintStyle(context)),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: () => _exportProgressCSV(context, tracker, studentId),
+          icon: const Icon(Icons.download, size: AppIconSize.inline),
+          label: Text(l10n.exportProgressCsv),
+        ),
+        const Divider(height: 32),
+        _heading(context, l10n.exportOtherTitle),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             TextButton.icon(
-              onPressed: () => _exportProgressCSV(context, tracker, studentId),
-              icon: Icon(Icons.download, size: AppIconSize.small,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-              label: Text(
-                l10n.exportProgressCsv,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.sessionHistory),
-              icon: Icon(Icons.history, size: AppIconSize.small,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-              label: Text(
-                l10n.sessionHistory,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
-              ),
+              onPressed: () =>
+                  Navigator.pushNamed(context, AppRoutes.sessionHistory),
+              icon: const Icon(Icons.history, size: AppIconSize.inline),
+              label: Text(l10n.sessionHistory),
             ),
             TextButton.icon(
               onPressed: () =>
                   _exportInstrumentation(context, instrumentation, studentId),
-              icon: Icon(Icons.analytics, size: AppIconSize.small,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-              label: Text(
-                l10n.instrumentation,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
-              ),
+              icon: const Icon(Icons.analytics, size: AppIconSize.inline),
+              label: Text(l10n.instrumentation),
             ),
             // The browser version has no backup, as Settings says.
-            if (!kIsWeb) TextButton.icon(
-              onPressed: () =>
-                  _exportBackupDirect(context, ref),
-              icon: Icon(Icons.backup, size: AppIconSize.small,
-                  color: Theme.of(context).colorScheme.primary),
-              label: Text(
-                l10n.exportBackup,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
+            if (!kIsWeb)
+              TextButton.icon(
+                onPressed: () => _exportBackupDirect(context, ref),
+                icon: const Icon(Icons.backup, size: AppIconSize.inline),
+                label: Text(l10n.exportBackup),
               ),
-            ),
           ],
         ),
         if (!kIsWeb) ...[
           const SizedBox(height: 8),
-          Text(
-            l10n.backupRestoreHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
+          Text(l10n.backupRestoreHint, style: _hintStyle(context)),
         ],
       ],
     );
   }
+
+  Widget _heading(BuildContext context, String text) => Semantics(
+    header: true,
+    child: Text(
+      text,
+      style: Theme.of(
+        context,
+      ).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis),
+    ),
+  );
+
+  TextStyle? _hintStyle(BuildContext context) => Theme.of(context)
+      .textTheme
+      .bodySmall
+      ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
 
   Future<bool> _showExportConfirmation(
     BuildContext context,
@@ -181,7 +175,9 @@ class ExportSection extends ConsumerWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                color: Theme.of(
+                  ctx,
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
                 borderRadius: AppRadius.circularSm,
               ),
               child: Text(
@@ -231,13 +227,17 @@ class ExportSection extends ConsumerWidget {
       },
     );
     if (message != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
-  Future<void> _exportCSV(BuildContext context, ProgressExportService exportService, String studentId) async {
+  Future<void> _exportCSV(
+    BuildContext context,
+    ProgressExportService exportService,
+    String studentId,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
@@ -248,7 +248,10 @@ class ExportSection extends ConsumerWidget {
     );
     if (!confirmed || !context.mounted) return;
     try {
-      final csvResult = await exportService.exportComprehensiveCSV(studentId, l10n: l10n);
+      final csvResult = await exportService.exportComprehensiveCSV(
+        studentId,
+        l10n: l10n,
+      );
       if (!context.mounted) return;
       if (csvResult.isFailure) {
         _logger.w('Comprehensive CSV export failed', csvResult.error);
@@ -262,8 +265,14 @@ class ExportSection extends ConsumerWidget {
         context,
         l10n,
         ShareParams(
+          sharePositionOrigin: defaultSharePositionOrigin(),
           files: [
-            XFile.fromData(csvBytes(csv), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(
+              csvBytes(csv),
+              name:
+                  'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv',
+              mimeType: 'text/csv',
+            ),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -277,7 +286,11 @@ class ExportSection extends ConsumerWidget {
     }
   }
 
-  Future<void> _exportPDF(BuildContext context, ProgressExportService exportService, String studentId) async {
+  Future<void> _exportPDF(
+    BuildContext context,
+    ProgressExportService exportService,
+    String studentId,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
@@ -288,7 +301,10 @@ class ExportSection extends ConsumerWidget {
     );
     if (!confirmed || !context.mounted) return;
     try {
-      final pdfResult = await exportService.exportComprehensivePDF(studentId, l10n);
+      final pdfResult = await exportService.exportComprehensivePDF(
+        studentId,
+        l10n,
+      );
       if (!context.mounted) return;
       if (pdfResult.isFailure) {
         _logger.w('Comprehensive PDF export failed', pdfResult.error);
@@ -302,8 +318,14 @@ class ExportSection extends ConsumerWidget {
         context,
         l10n,
         ShareParams(
+          sharePositionOrigin: defaultSharePositionOrigin(),
           files: [
-            XFile.fromData(Uint8List.fromList(pdfBytes), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.pdf', mimeType: 'application/pdf'),
+            XFile.fromData(
+              Uint8List.fromList(pdfBytes),
+              name:
+                  'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.pdf',
+              mimeType: 'application/pdf',
+            ),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -317,7 +339,11 @@ class ExportSection extends ConsumerWidget {
     }
   }
 
-  Future<void> _exportJSON(BuildContext context, ProgressExportService exportService, String studentId) async {
+  Future<void> _exportJSON(
+    BuildContext context,
+    ProgressExportService exportService,
+    String studentId,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
@@ -328,7 +354,10 @@ class ExportSection extends ConsumerWidget {
     );
     if (!confirmed || !context.mounted) return;
     try {
-      final jsonResult = await exportService.exportComprehensiveJSON(studentId, l10n);
+      final jsonResult = await exportService.exportComprehensiveJSON(
+        studentId,
+        l10n,
+      );
       if (!context.mounted) return;
       if (jsonResult.isFailure) {
         _logger.w('Comprehensive JSON export failed', jsonResult.error);
@@ -342,8 +371,14 @@ class ExportSection extends ConsumerWidget {
         context,
         l10n,
         ShareParams(
+          sharePositionOrigin: defaultSharePositionOrigin(),
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(jsonStr)), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
+            XFile.fromData(
+              Uint8List.fromList(utf8.encode(jsonStr)),
+              name:
+                  'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.json',
+              mimeType: 'application/json',
+            ),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -358,7 +393,10 @@ class ExportSection extends ConsumerWidget {
   }
 
   Future<void> _exportProgressCSV(
-      BuildContext context, StudyProgressTracker tracker, String studentId) async {
+    BuildContext context,
+    StudyProgressTracker tracker,
+    String studentId,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
@@ -384,8 +422,14 @@ class ExportSection extends ConsumerWidget {
         context,
         l10n,
         ShareParams(
+          sharePositionOrigin: defaultSharePositionOrigin(),
           files: [
-            XFile.fromData(csvBytes(csv), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(
+              csvBytes(csv),
+              name:
+                  'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv',
+              mimeType: 'text/csv',
+            ),
           ],
           text: l10n.shareProgressReport,
         ),
@@ -420,9 +464,8 @@ class ExportSection extends ConsumerWidget {
                 Text(l10n.backupContainsSensitiveData),
                 CheckboxListTile(
                   value: excludeSensitive,
-                  onChanged: (value) => setDialogState(
-                    () => excludeSensitive = value ?? true,
-                  ),
+                  onChanged: (value) =>
+                      setDialogState(() => excludeSensitive = value ?? true),
                   title: Text(l10n.excludeSensitiveData),
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
@@ -438,10 +481,9 @@ class ExportSection extends ConsumerWidget {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Theme.of(ctx)
-                          .colorScheme
-                          .errorContainer
-                          .withValues(alpha: 0.3),
+                      color: Theme.of(
+                        ctx,
+                      ).colorScheme.errorContainer.withValues(alpha: 0.3),
                       borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
@@ -588,6 +630,7 @@ class ExportSection extends ConsumerWidget {
           filePath: filePath,
           share: () => ShareHelper.shareWithOutcome(
             ShareParams(
+              sharePositionOrigin: defaultSharePositionOrigin(),
               files: [XFile(filePath)],
               text: shareText,
             ),
@@ -614,9 +657,9 @@ class ExportSection extends ConsumerWidget {
             sharedMessage: l10n.backupExported,
           );
           if (message != null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(message)),
-            );
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(message)));
           }
         }
       }
@@ -624,14 +667,21 @@ class ExportSection extends ConsumerWidget {
       if (context.mounted) {
         _logger.w('Dashboard backup failed', e);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.backupExportFailedWithError(l10n.somethingWentWrong))),
+          SnackBar(
+            content: Text(
+              l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+            ),
+          ),
         );
       }
     }
   }
 
   Future<void> _exportInstrumentation(
-      BuildContext context, InstrumentationService instrumentation, String studentId) async {
+    BuildContext context,
+    InstrumentationService instrumentation,
+    String studentId,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
@@ -642,7 +692,9 @@ class ExportSection extends ConsumerWidget {
     );
     if (!confirmed || !context.mounted) return;
     try {
-      final result = await instrumentation.getInstrumentationDashboard(studentId);
+      final result = await instrumentation.getInstrumentationDashboard(
+        studentId,
+      );
       if (result.isFailure) {
         if (!context.mounted) return;
         _logger.w('Instrumentation fetch failed', result.error);
@@ -656,15 +708,20 @@ class ExportSection extends ConsumerWidget {
       // shared as .txt / text/plain; naming it .json made JSON tools reject
       // it (#591).
       final report = formatInstrumentation(data, l10n);
-      final name = 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.txt';
+      final name =
+          'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.txt';
       if (!context.mounted) return;
       await _shareExport(
         context,
         l10n,
         ShareParams(
+          sharePositionOrigin: defaultSharePositionOrigin(),
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(report)),
-                name: name, mimeType: 'text/plain'),
+            XFile.fromData(
+              Uint8List.fromList(utf8.encode(report)),
+              name: name,
+              mimeType: 'text/plain',
+            ),
           ],
           // Native XFile.fromData ignores name when materializing the file.
           fileNameOverrides: [name],
@@ -682,7 +739,9 @@ class ExportSection extends ConsumerWidget {
 
   @visibleForTesting
   String formatInstrumentation(
-      Map<String, dynamic> data, AppLocalizations l10n) {
+    Map<String, dynamic> data,
+    AppLocalizations l10n,
+  ) {
     final buffer = StringBuffer();
     buffer.writeln(l10n.instrumentationDashboard);
     buffer.writeln(l10n.instrumentationGenerated(data['generatedAt'] ?? ''));
@@ -716,8 +775,8 @@ String buildBackupShareText({
   final sizeStr = fileSize > 1048576
       ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
       : fileSize > 1024
-          ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-          : '$fileSize B';
+      ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+      : '$fileSize B';
   return '${l10n.exportBackup} — '
       '${DateFormat.yMd(localeName).format(now ?? DateTime.now())} — $sizeStr';
 }
