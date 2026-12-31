@@ -971,6 +971,9 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Upcoming'));
         expect(result.data, contains('Algebra'));
+        expect(result.data, contains('[sessionId: s1]'),
+            reason: 'the mentor names the lesson it moves or cancels by id '
+                '(#4129)');
       });
 
       test('handles empty states gracefully', () async {

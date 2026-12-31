@@ -117,6 +117,7 @@ PlannerService _buildPlannerService(MasteryGraphService mastery) {
     ),
     syllabusResolver: SyllabusResolver(),
     adherenceRepo: PlanAdherenceRepository(),
+    fixedStudentId: 'student-1',
   );
 }
 

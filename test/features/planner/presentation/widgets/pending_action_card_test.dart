@@ -120,6 +120,127 @@ void main() {
       expect(find.byIcon(Icons.playlist_add), findsOneWidget);
     });
 
+    // The card must say what accepting does, from the very arguments that
+    // will be applied (#166).
+    const changes = <String, (Map<String, dynamic>, String, List<String>)>{
+      'modify_plan': (
+        {'extendDays': 7, 'newDailyQuestions': 12},
+        'Change study plan',
+        ['7 more days', '12 questions per day'],
+      ),
+      'add_subject_to_plan': (
+        {'subjectTitle': 'Biology', 'targetDays': 90, 'targetHoursPerDay': 1},
+        'Add subject to plan',
+        ['Biology: 90 days, 1 hour per day'],
+      ),
+      'schedule_rest_day': (
+        {
+          'date': '2026-04-01T00:00:00.000',
+          'lessons': [
+            {'id': 'l1', 'startTime': '2026-04-01T09:00:00.000'},
+          ],
+        },
+        'Rest day',
+        ['Wed, Apr 1, 2026', 'Cancels 1 booked lesson'],
+      ),
+      'wellbeing_adjust_schedule': (
+        {'reminderType': 'bedtime', 'time': '22:00', 'enabled': true},
+        'Wellbeing Reminder',
+        ['Bedtime at 22:00'],
+      ),
+      'switch_provider': (
+        {'provider': 'ollama', 'model': 'llama3'},
+        'Switch AI provider',
+        ['ollama · llama3'],
+      ),
+      'switch_syllabus_focus': (
+        {'action': 'clear'},
+        'Change study focus',
+        ['Clear the current focus'],
+      ),
+      'update_roadmap': (
+        {
+          'milestoneId': 'm1',
+          'milestoneTitle': 'Vectors',
+          'milestoneCompleted': true,
+        },
+        'Change roadmap',
+        ['Mark as completed: Vectors'],
+      ),
+      'cancel_lesson': (
+        {
+          'topicTitle': 'Algebra',
+          'scheduledTime': '2026-04-01T09:00:00.000',
+          'durationMinutes': 45,
+        },
+        'Cancel lesson',
+        ['Algebra'],
+      ),
+    };
+    for (final MapEntry(key: tool, value: (args, title, details))
+        in changes.entries) {
+      testWidgets('a $tool change names what it does (#166)', (tester) async {
+        await tester.pumpWidget(buildApp(
+          PendingActionCard(
+            action: PendingActionModel(
+              id: 'change',
+              studentId: 's1',
+              actionType: 'toolChange',
+              payload: {'tool': tool, 'args': args},
+            ),
+            onAccept: () {},
+            onDismiss: () {},
+          ),
+        ));
+
+        expect(find.text(title), findsOneWidget);
+        for (final detail in details) {
+          expect(find.text(detail), findsOneWidget);
+        }
+      });
+    }
+
+    testWidgets('a malformed tool change falls back to its title',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'change',
+            studentId: 's1',
+            actionType: 'toolChange',
+            topicTitle: 'Chemistry',
+            payload: const {'tool': 'modify_plan', 'args': 'not-a-map'},
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Chemistry'), findsOneWidget);
+    });
+
+    testWidgets('an unconfirmed action can only be dismissed (#4096)',
+        (tester) async {
+      var dismissed = 0;
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'unsure',
+            studentId: 's1',
+            actionType: 'schedule',
+            status: 'executed-unconfirmed',
+          ),
+          onAccept: null,
+          onDismiss: () => dismissed++,
+        ),
+      ));
+
+      expect(find.byTooltip('Accept'), findsNothing);
+      expect(find.textContaining('could not be confirmed'), findsOneWidget);
+      await tester.tap(find.byTooltip('Dismiss'));
+      expect(dismissed, 1);
+    });
+
     testWidgets('createPlan falls back to topic title on malformed payload',
         (tester) async {
       await tester.pumpWidget(buildApp(

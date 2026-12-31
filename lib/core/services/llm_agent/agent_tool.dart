@@ -221,8 +221,9 @@ abstract class AgentTool {
 /// Models routinely emit numbers as strings (`"30"`), as integral doubles
 /// (`30.0`), with stray whitespace (`" 5 "`) or even `NaN`. Every layer that
 /// reads them (tool arguments, model JSON decoders such as
-/// `LessonSection.fromJson`) must agree on what counts as a number, otherwise the same value is a number in one layer and a missing
-/// value in another (silently replaced by a local default). Do not add local
+/// `LessonSection.fromJson`) must agree on what counts as a number, otherwise
+/// the same value is a number in one layer and a missing value in another
+/// (silently replaced by a local default). Do not add local
 /// re-implementations; extend this codec instead.
 abstract final class LlmNum {
   static final Logger _logger = const Logger('LlmNum');

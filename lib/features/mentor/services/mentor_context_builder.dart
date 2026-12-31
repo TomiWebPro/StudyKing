@@ -1055,7 +1055,6 @@ class MentorContextBuilder {
     );
   }
 
-  /// Locale-neutral ISO date for LLM-facing plan lines.
   /// What a pending action would do: a change proposed by a tool is only told
   /// apart from the others by the name of that tool.
   static String _actionName(PendingActionModel action) =>
@@ -1063,6 +1062,7 @@ class MentorContextBuilder {
           ? '${action.payload['tool']}'
           : action.actionType;
 
+  /// Locale-neutral ISO date for LLM-facing plan lines.
   static String _formatPlanDate(DateTime date) {
     final month = date.month.toString().padLeft(2, '0');
     final day = date.day.toString().padLeft(2, '0');

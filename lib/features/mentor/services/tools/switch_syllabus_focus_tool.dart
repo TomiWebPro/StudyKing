@@ -15,9 +15,9 @@ import 'student_confirmed_tool.dart';
 /// > mentor should adjust the plan's pacing for Math."
 ///
 /// The tool validates the LLM-supplied arguments and files the change for the
-/// student to accept (#166). Accepting it delegates the focus change to [onFocusChanged] / [onClearFocus], callbacks that, in
-/// production, write to [SyllabusFocusService]; in tests these callbacks are
-/// recording stubs.
+/// student to accept (#166). Accepting it delegates the focus change to
+/// [onFocusChanged] / [onClearFocus], callbacks that, in production, write to
+/// [SyllabusFocusService]; in tests these callbacks are recording stubs.
 ///
 /// `subjectId` is validated against the student's real [SyllabusGoal] ids
 /// (#2506): a hallucinated id must never become the active focus, because
