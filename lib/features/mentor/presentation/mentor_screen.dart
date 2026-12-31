@@ -1439,10 +1439,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                l10n.errorOccurred,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: cs.onErrorContainer,
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  l10n.errorOccurred,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: cs.onErrorContainer,
+                  ),
                 ),
               ),
               OverflowBar(

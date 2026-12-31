@@ -2328,5 +2328,7 @@
   "dataFailureBackupInvalid": "备份文件无效。",
   "dataFailureBackupFailed": "无法恢复备份。",
   "dataFailureUnknown": "出了点问题。",
-  "restoreRecoveryIncomplete": "中断的恢复操作未能完成。部分数据可能缺失——如有需要，请在设置中恢复最新备份。"
+  "restoreRecoveryIncomplete": "中断的恢复操作未能完成。部分数据可能缺失——如有需要，请在设置中恢复最新备份。",
+  "studyWeekDays": "本周学习日：{days}",
+  "studyWeekEmpty": "本周还没有学习记录"
 }

@@ -14,6 +14,7 @@ import 'package:studyking/core/widgets/r99/r99_page_turn.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/study_week.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Opening screen of the dashboard in the 2077 interface.
@@ -247,12 +248,7 @@ class CityCover extends StatelessWidget {
           clear,
           textScaler: TextScaler.noScaling,
           style: N77Type.style(
-            size: _fit(
-              clear,
-              width,
-              math.min(size * 0.42, 76),
-              line: line,
-            ),
+            size: _fit(clear, width, math.min(size * 0.42, 76), line: line),
             color: style.text,
             height: 1.02,
           ),
@@ -260,9 +256,7 @@ class CityCover extends StatelessWidget {
         const SizedBox(height: 12),
         Text(
           l10n.cityCoverClearNote,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge?.copyWith(
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
             // Pipes run along the wall behind it.
             color: line ? style.textSoft : style.text,
           ),
@@ -443,25 +437,15 @@ class CityCover extends StatelessWidget {
   ];
 
   Widget _week(BuildContext context, DateTime now) {
-    final locale = AppLocalizations.of(context)!.localeName;
-    final today = DateUtils.dateOnly(now);
-    final first = MaterialLocalizations.of(context).firstDayOfWeekIndex;
-    final since = (today.weekday % 7 - first) % 7;
-    final weekday = DateFormat.E(locale);
-    final active = {for (final day in activeDays) DateUtils.dateOnly(day)};
-    return N77Week(
-      style: style,
-      today: since,
-      passed: R99WeekRuler.passedAt(now),
-      days: [
-        for (var i = 0; i < 7; i++)
-          if (DateUtils.addDaysToDate(today, i - since) case final day)
-            R99RulerDay(
-              label: weekday.format(day),
-              number: '${day.day}',
-              active: active.contains(day),
-            ),
-      ],
+    final week = studyWeek(context, now: now, activeDays: activeDays);
+    return Semantics(
+      label: week.summary,
+      child: N77Week(
+        style: style,
+        today: week.today,
+        passed: R99WeekRuler.passedAt(now),
+        days: week.days,
+      ),
     );
   }
 }

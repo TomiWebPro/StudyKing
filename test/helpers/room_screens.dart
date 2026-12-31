@@ -291,3 +291,55 @@ Future<void> exportScreen(
   });
   await expectVisualGolden(png!, name);
 }
+
+/// The languages and text sizes a phone is swept with besides English at 1x
+/// (#4237). The full matrix of the regular interface would take the suites of
+/// both rooms half an hour, so each size has one language and one brightness.
+const roomSweep = [
+  (Locale('es'), 2.0, ThemeMode.light),
+  (Locale('en'), 1.5, ThemeMode.dark),
+];
+
+/// Shows every one of [screens] on a phone in each cell of [roomSweep]:
+/// nothing may overflow, and everything that can be tapped is large enough and
+/// has a name. [wrap] stands around the app.
+void sweepRoomScreens(
+  String look,
+  Map<String, ScreenBuild> screens, {
+  Widget Function(ThemeMode mode, Widget app)? wrap,
+}) {
+  for (final MapEntry(key: name, value: build) in screens.entries) {
+    for (final (locale, scale, mode) in roomSweep) {
+      testWidgets('$name 375 ${locale.languageCode} ${scale}x', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone;
+        // The size of the device reaches the room and the navigation too, not
+        // only the page.
+        tester.platformDispatcher
+          ..textScaleFactorTestValue = scale
+          ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+            disableAnimations: true,
+          );
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final app = build(locale, mode, scale);
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(key: key, child: wrap?.call(mode, app) ?? app),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        if (exportingScreenshots) {
+          await hangPictures(tester);
+          await tester.pumpAndSettle();
+          await exportScreen(
+            tester,
+            key,
+            'goldens/${look}_${name}_375_${locale.languageCode}_${scale}x.png',
+          );
+        }
+        await expectAccessible(tester, checkContrast: false);
+      });
+    }
+  }
+}

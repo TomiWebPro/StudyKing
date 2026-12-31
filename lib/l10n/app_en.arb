@@ -11011,5 +11011,18 @@
   "backupDecryptionFailed": "Could not decrypt the backup. Check the password.",
   "@backupDecryptionFailed": {"description":"Restore error: the backup password is wrong"},
   "backupFromNewerSchema": "This backup was made by a newer app version. Update StudyKing and try again.",
-  "@backupFromNewerSchema": {"description":"Restore error: backup schema is newer than the app"}
+  "@backupFromNewerSchema": {"description":"Restore error: backup schema is newer than the app"},
+  "studyWeekDays": "Days studied this week: {days}",
+  "@studyWeekDays": {
+    "description": "Read by screen readers for the week strip on the home cover",
+    "placeholders": {
+      "days": {
+        "type": "String"
+      }
+    }
+  },
+  "studyWeekEmpty": "No study days yet this week",
+  "@studyWeekEmpty": {
+    "description": "Read by screen readers when no day of the week strip is marked"
+  }
 }

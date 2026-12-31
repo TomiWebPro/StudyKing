@@ -2787,32 +2787,29 @@ class StudyKingShell extends StatelessWidget {
                     ),
                   ),
                 ),
-                // The label role owns the 1.35x cap (#293); the policy
-                // replaces the former raw clamp. Labels are capped, so they
-                // can all stay (#266).
-                child: ResponsiveUtils.withTextScaleRole(
-                  TextScaleRole.label,
-                  _withLight(
-                    city,
-                    destinations.length,
-                    NavigationBar(
-                      selectedIndex: selectedIndex,
-                      onDestinationSelected: onSelected,
-                      labelBehavior:
-                          NavigationDestinationLabelBehavior.alwaysShow,
-                      destinations: [
-                        for (final (index, d) in destinations.indexed)
-                          NavigationDestination(
-                            icon: _withRemaining(index, Icon(d.icon)),
-                            selectedIcon: _withRemaining(
-                              index,
-                              Icon(d.selectedIcon),
-                            ),
-                            tooltip: d.tooltip,
-                            label: d.label,
+                // Flutter caps the labels of the bar at 1.3x, so they can all
+                // stay (#266). The name shown on a long press is not capped
+                // (#3422).
+                child: _withLight(
+                  city,
+                  destinations.length,
+                  NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    destinations: [
+                      for (final (index, d) in destinations.indexed)
+                        NavigationDestination(
+                          icon: _withRemaining(index, Icon(d.icon)),
+                          selectedIcon: _withRemaining(
+                            index,
+                            Icon(d.selectedIcon),
                           ),
-                      ],
-                    ),
+                          tooltip: d.tooltip,
+                          label: d.label,
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -2883,6 +2880,9 @@ class StudyKingShell extends StatelessWidget {
             AppLocalizations.of(
               context,
             )!.minutesShort((left.inSeconds / 60).ceil()),
+            textScaler: MediaQuery.textScalerOf(
+              context,
+            ).clamp(maxScaleFactor: TextScaleRole.label.maxScaleFactor),
           ),
           child: child,
         );

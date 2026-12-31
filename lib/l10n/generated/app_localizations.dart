@@ -14092,6 +14092,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
   String get backupFromNewerSchema;
+
+  /// Read by screen readers for the week strip on the home cover
+  ///
+  /// In en, this message translates to:
+  /// **'Days studied this week: {days}'**
+  String studyWeekDays(String days);
+
+  /// Read by screen readers when no day of the week strip is marked
+  ///
+  /// In en, this message translates to:
+  /// **'No study days yet this week'**
+  String get studyWeekEmpty;
 }
 
 class _AppLocalizationsDelegate

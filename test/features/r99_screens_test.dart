@@ -78,6 +78,8 @@ void main() {
     }
   }
 
+  sweepRoomScreens('r99', _screens);
+
   testWidgets('a confirmation and a message are paper too', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1440, 900);
@@ -150,6 +152,35 @@ void main() {
       final page = tester.getRect(find.byType(SubjectListScreen));
       expect(page.left, aside ? greaterThan(400) : 0);
       expect(page.right, size.width);
+    }
+  });
+
+  testWidgets('the caption of the figure follows the text size (#4218)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    var last = 0.0;
+    for (final scale in [1.0, 1.5, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(
+        _screens['subject_list_screen']!(
+          const Locale('en'),
+          ThemeMode.dark,
+          scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final height = tester
+          .getSize(find.text(R99Plate.subjects.caption))
+          .height;
+      expect(height, greaterThan(last * 1.2));
+      last = height;
     }
   });
 }
