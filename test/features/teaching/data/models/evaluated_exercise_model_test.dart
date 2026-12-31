@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 
@@ -20,8 +21,10 @@ void main() {
     test('treats answers at or above the in-lesson mastery threshold as correct',
         () {
       expect(build(1.0).isCorrect, isTrue);
-      expect(build(0.7).isCorrect, isTrue);
-      expect(build(0.69).isCorrect, isFalse);
+      // The constant ConversationManager counts with (#4104).
+      const threshold = MasteryThresholds.defaultThreshold;
+      expect(build(threshold).isCorrect, isTrue);
+      expect(build(threshold - 0.05).isCorrect, isFalse);
       expect(build(0.0).isCorrect, isFalse);
     });
 

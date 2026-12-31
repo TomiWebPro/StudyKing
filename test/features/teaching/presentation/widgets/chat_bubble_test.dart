@@ -479,7 +479,7 @@ void main() {
     testWidgets('evaluation content with text type still renders evaluation via isEvaluationMessage', (tester) async {
       final evalData = {
         'type': 'evaluation',
-        'score': 0.75,
+        'score': 0.85,
         'explanation': 'Good effort.',
       };
 
@@ -496,7 +496,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('75%'), findsOneWidget);
+      expect(find.text('85%'), findsOneWidget);
       expect(find.text('Good effort.'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
@@ -603,10 +603,34 @@ void main() {
       expect(find.text(''), findsOneWidget);
     });
 
-    testWidgets('evaluation at exact score 0.7 boundary shows correct feedback', (tester) async {
+    for (final score in [8, -1]) {
+      testWidgets('a score of $score is not shown as a grade (#1750)',
+          (tester) async {
+        await tester.pumpWidget(wrapApp(
+          ChatBubble(
+            message: ConversationMessage(
+              id: 'range',
+              sessionId: 's1',
+              role: MessageRole.system,
+              type: MessageType.feedback,
+              content: jsonEncode(
+                  {'type': 'evaluation', 'score': score, 'explanation': 'x'}),
+              timestamp: now,
+            ),
+          ),
+        ));
+
+        expect(find.textContaining('%'), findsNothing);
+        expect(find.byIcon(Icons.check_circle), findsNothing);
+        expect(find.byIcon(Icons.cancel), findsNothing);
+        expect(find.text('Unable to display evaluation result'), findsOneWidget);
+      });
+    }
+
+    testWidgets('evaluation at the mastery threshold shows correct feedback', (tester) async {
       final evalData = {
         'type': 'evaluation',
-        'score': 0.7,
+        'score': 0.8,
         'explanation': 'Passing.',
       };
 
@@ -623,7 +647,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('70%'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
       expect(find.text('Passing.'), findsOneWidget);
     });
@@ -879,7 +903,7 @@ void main() {
       expect(find.text('Tutor'), findsOneWidget);
     });
 
-    testWidgets('evaluation semantics label for score >= 0.7', (tester) async {
+    testWidgets('evaluation semantics label for a correct score', (tester) async {
       final evalData = {
         'type': 'evaluation',
         'score': 0.85,
@@ -905,7 +929,7 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
 
-    testWidgets('evaluation semantics label for score between 0.3 and 0.7', (tester) async {
+    testWidgets('evaluation semantics label for a partial score', (tester) async {
       final evalData = {
         'type': 'evaluation',
         'score': 0.45,
