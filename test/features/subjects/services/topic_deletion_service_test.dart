@@ -3,7 +3,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/services/topic_deletion_service.dart';
@@ -32,7 +32,9 @@ class _Topics extends TopicRepository {
   }
 }
 
-class _Dependencies extends TopicDependencyRepository {
+class _Dependencies extends Repository<TopicDependency> {
+  _Dependencies() : super(boxName: 'unused');
+
   final rows = <String, TopicDependency>{};
   bool failRead = false;
   bool throwOnDelete = false;
@@ -41,12 +43,12 @@ class _Dependencies extends TopicDependencyRepository {
   String? failUpdateOnce;
 
   @override
-  Future<Result<List<TopicDependency>>> getAllDependencies() async => failRead
+  Future<Result<List<TopicDependency>>> getAll() async => failRead
       ? Result.failure('dependencies unreadable')
       : Result.success(rows.values.toList());
 
   @override
-  Future<Result<void>> updateTopicDependency(TopicDependency row) async {
+  Future<Result<void>> put(String key, TopicDependency row) async {
     if (failUpdateOnce == row.topicId) {
       failUpdateOnce = null;
       return Result.failure('update failed');

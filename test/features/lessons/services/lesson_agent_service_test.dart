@@ -1223,7 +1223,7 @@ void main() {
         sourceContent: 'Cells divide.\n$injectedLine\nMore text.',
         localeName: locale,
       );
-      expectInjectionFenced(llm, calls: 1);
+      expect(injectionLeaks(llm, calls: 1), isEmpty);
     }
   });
 }

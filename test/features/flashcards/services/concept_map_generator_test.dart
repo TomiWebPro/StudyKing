@@ -395,6 +395,6 @@ void main() {
       topicTitle: 'Cells',
       modelId: 'm',
     );
-    expectInjectionFenced(llm, calls: 1);
+    expect(injectionLeaks(llm, calls: 1), isEmpty);
   });
 }

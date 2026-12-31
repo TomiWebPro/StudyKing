@@ -1419,7 +1419,7 @@ void main() {
       questionParser: QuestionParser(),
     );
     // Two chunks each, and one consolidation.
-    expectInjectionFenced(llm, calls: 7);
+    expect(injectionLeaks(llm, calls: 7), isEmpty);
   });
 }
 

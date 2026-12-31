@@ -1403,7 +1403,7 @@ void main() {
         generationModelId: 'm',
         generateQuestions: true,
       );
-      expectInjectionFenced(llm, calls: expected);
+      expect(injectionLeaks(llm, calls: expected), isEmpty);
     }
   });
 }

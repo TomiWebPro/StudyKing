@@ -660,6 +660,6 @@ void main() {
       subjectId: 'sub1',
       modelId: 'm',
     );
-    expectInjectionFenced(llm, calls: 1);
+    expect(injectionLeaks(llm, calls: 1), isEmpty);
   });
 }

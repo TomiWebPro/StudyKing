@@ -229,6 +229,13 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
     if (getAllReturnsFailure) return Result.failure('dependencies box broken');
     return Result.success(_storage.values.toList());
   }
+
+  @override
+  Future<Result<List<TopicDependency>>> getAll() => getAllDependencies();
+
+  @override
+  Future<Result<void>> put(String key, TopicDependency item) =>
+      updateTopicDependency(item);
 }
 
 /// Renders the session-cached title map so a test can observe what

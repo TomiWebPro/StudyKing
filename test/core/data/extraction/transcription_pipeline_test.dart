@@ -2721,42 +2721,42 @@ void main() {
     const exactFit = prefixBytes - 10 - 417;
     for (final tagBody in [exactFit, exactFit + 1, prefixBytes - 200, 70000]) {
       test('sniffs MP3 frames past a $tagBody byte ID3 tag and still chunks', () async {
-      final dir = Directory.systemTemp.createTempSync('pipeline_id3_sniff_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final largeFile = File('${dir.path}/tagged.mp3');
-      await largeFile.writeAsBytes(_buildMp3WithId3Tag(1200, tagBody));
+        final dir = Directory.systemTemp.createTempSync('pipeline_id3_sniff_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final largeFile = File('${dir.path}/tagged.mp3');
+        await largeFile.writeAsBytes(_buildMp3WithId3Tag(1200, tagBody));
 
-      var callCount = 0;
-      final asrEngine = _FakeAsrEngine(
-        available: true,
-        onTranscribeFile: (_) async {
-          callCount++;
-          return TranscriptionResult(
-            text: 'chunk $callCount',
-            extractionMethod: 'whisper_api',
-            confidence: 0.90,
-          );
-        },
-      );
-      final extractor = TranscriptionExtractor(
-        modelId: 'test-model',
-        localeName: 'en',
-        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
-      );
-      final pipeline = TranscriptionPipeline(
-        extractor: extractor,
-        asrEngine: asrEngine,
-        maxFileSizeBytes: 1024,
-      );
+        var callCount = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            callCount++;
+            return TranscriptionResult(
+              text: 'chunk $callCount',
+              extractionMethod: 'whisper_api',
+              confidence: 0.90,
+            );
+          },
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          extractor: extractor,
+          asrEngine: asrEngine,
+          maxFileSizeBytes: 1024,
+        );
 
-      final result = (await pipeline.transcribe(
-        rawContent: 'file://${largeFile.path}',
-      )).data!;
+        final result = (await pipeline.transcribe(
+          rawContent: 'file://${largeFile.path}',
+        )).data!;
 
-      expect(result.extractionMethod, 'chunked_asr');
-      expect(result.text, isNotEmpty);
-      expect(callCount, greaterThan(0));
-      pipeline.dispose();
+        expect(result.extractionMethod, 'chunked_asr');
+        expect(result.text, isNotEmpty);
+        expect(callCount, greaterThan(0));
+        pipeline.dispose();
       });
     }
 

@@ -1,8 +1,8 @@
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 
@@ -17,12 +17,12 @@ class TopicDeletionService {
   static final Logger _logger = const Logger('TopicDeletionService');
 
   final TopicRepository _topics;
-  final TopicDependencyRepository _dependencies;
+  final Repository<TopicDependency> _dependencies;
   final SubjectRepository _subjects;
 
   TopicDeletionService({
     required TopicRepository topics,
-    required TopicDependencyRepository dependencies,
+    required Repository<TopicDependency> dependencies,
     required SubjectRepository subjects,
   })  : _topics = topics,
         _dependencies = dependencies,
@@ -36,7 +36,7 @@ class TopicDeletionService {
   }) async {
     final topics = await _topics.getAll();
     if (topics.isFailure) return Result.propagate(topics);
-    final dependencies = await _dependencies.getAllDependencies();
+    final dependencies = await _dependencies.getAll();
     if (dependencies.isFailure) return Result.propagate(dependencies);
     final subject = await _subjects.get(subjectId);
     if (subject.isFailure) return Result.propagate(subject);
@@ -56,9 +56,9 @@ class TopicDeletionService {
       } else {
         final scrubbed = _without(row, topic);
         if (scrubbed == null) continue;
-        write = () => _dependencies.updateTopicDependency(scrubbed);
+        write = () => _dependencies.put(scrubbed.topicId, scrubbed);
       }
-      undo.add(() => _dependencies.updateTopicDependency(row));
+      undo.add(() => _dependencies.put(row.topicId, row));
       result = await _attempt(write);
     }
 

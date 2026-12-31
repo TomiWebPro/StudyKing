@@ -2028,6 +2028,6 @@ void main() {
       localeName: 'en',
     );
     // The structure call and one chapter call.
-    expectInjectionFenced(llm, calls: 2);
+    expect(injectionLeaks(llm, calls: 2), isEmpty);
   });
 }
