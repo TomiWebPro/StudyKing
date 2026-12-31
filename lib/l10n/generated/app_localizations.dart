@@ -5848,10 +5848,34 @@ abstract class AppLocalizations {
   /// **'Shared, but this device cannot confirm the result'**
   String get shareResultUnavailable;
 
+  /// Dashboard export section: explanation of a group of exports
+  ///
+  /// In en, this message translates to:
+  /// **'Every attempt, topic mastery, weekly trend and badges, as PDF, CSV or JSON.'**
+  String get exportFullReportHint;
+
+  /// Dashboard export section: group heading
+  ///
+  /// In en, this message translates to:
+  /// **'Progress summary only'**
+  String get exportProgressOnlyTitle;
+
+  /// Dashboard export section: explanation of a group of exports
+  ///
+  /// In en, this message translates to:
+  /// **'Summary statistics without individual attempts, as CSV.'**
+  String get exportProgressOnlyHint;
+
+  /// Dashboard export section: group heading
+  ///
+  /// In en, this message translates to:
+  /// **'History, analytics and backup'**
+  String get exportOtherTitle;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:
-  /// **'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.'**
+  /// **'For a full data backup (subjects, questions, settings), go to Settings > Backup & Restore.'**
   String get backupRestoreHint;
 
   /// Label for active roadmaps count

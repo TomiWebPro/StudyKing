@@ -4346,7 +4346,11 @@
   "@shareResultUnavailable": {
     "description": "Message when the platform cannot report the share outcome"
   },
-  "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.",
+  "exportFullReportHint": "Todos los intentos, dominio de temas, tendencia semanal e insignias, en PDF, CSV o JSON.",
+  "exportProgressOnlyTitle": "Solo resumen del progreso",
+  "exportProgressOnlyHint": "Estadísticas resumidas sin los intentos individuales, en CSV.",
+  "exportOtherTitle": "Historial, estadísticas y copia de seguridad",
+  "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes > Copia de seguridad y Restauración.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
   },

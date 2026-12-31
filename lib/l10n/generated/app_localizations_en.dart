@@ -3518,8 +3518,22 @@ class AppLocalizationsEn extends AppLocalizations {
       'Shared, but this device cannot confirm the result';
 
   @override
+  String get exportFullReportHint =>
+      'Every attempt, topic mastery, weekly trend and badges, as PDF, CSV or JSON.';
+
+  @override
+  String get exportProgressOnlyTitle => 'Progress summary only';
+
+  @override
+  String get exportProgressOnlyHint =>
+      'Summary statistics without individual attempts, as CSV.';
+
+  @override
+  String get exportOtherTitle => 'History, analytics and backup';
+
+  @override
   String get backupRestoreHint =>
-      'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.';
+      'For a full data backup (subjects, questions, settings), go to Settings > Backup & Restore.';
 
   @override
   String get activeRoadmaps => 'Active Roadmaps';

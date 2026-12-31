@@ -3544,8 +3544,22 @@ class AppLocalizationsDe extends AppLocalizations {
       'Geteilt, aber dieses Gerät kann das Ergebnis nicht bestätigen';
 
   @override
+  String get exportFullReportHint =>
+      'Alle Versuche, Können nach Themen, Wochentrend und Abzeichen als PDF, CSV oder JSON.';
+
+  @override
+  String get exportProgressOnlyTitle => 'Nur Fortschrittsübersicht';
+
+  @override
+  String get exportProgressOnlyHint =>
+      'Kennzahlen ohne einzelne Versuche, als CSV.';
+
+  @override
+  String get exportOtherTitle => 'Verlauf, Analyse und Sicherung';
+
+  @override
   String get backupRestoreHint =>
-      'Eine vollständige Sicherung (Fächer, Fragen, Einstellungen) findest du unter Einstellungen → Sichern & Wiederherstellen.';
+      'Eine vollständige Sicherung (Fächer, Fragen, Einstellungen) findest du unter Einstellungen > Sichern & Wiederherstellen.';
 
   @override
   String get activeRoadmaps => 'Aktive Roadmaps';

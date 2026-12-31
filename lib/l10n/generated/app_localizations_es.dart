@@ -3566,8 +3566,22 @@ class AppLocalizationsEs extends AppLocalizations {
       'Se compartió, pero este dispositivo no puede confirmar el resultado';
 
   @override
+  String get exportFullReportHint =>
+      'Todos los intentos, dominio de temas, tendencia semanal e insignias, en PDF, CSV o JSON.';
+
+  @override
+  String get exportProgressOnlyTitle => 'Solo resumen del progreso';
+
+  @override
+  String get exportProgressOnlyHint =>
+      'Estadísticas resumidas sin los intentos individuales, en CSV.';
+
+  @override
+  String get exportOtherTitle => 'Historial, estadísticas y copia de seguridad';
+
+  @override
   String get backupRestoreHint =>
-      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.';
+      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes > Copia de seguridad y Restauración.';
 
   @override
   String get activeRoadmaps => 'Rutas de aprendizaje activas';
