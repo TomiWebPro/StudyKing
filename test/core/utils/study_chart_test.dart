@@ -36,4 +36,18 @@ void main() {
       );
     }
   });
+
+  test("axis ticks are round, even and contain the data (#4264)", () {
+    final axis = ChartAxis.nice(0, 4);
+    expect(axis.ticks, [0, 1, 2, 3, 4]);
+    expect(ChartAxis.nice(1.5, 4).ticks, [1, 2, 3, 4]);
+    expect(ChartAxis.nice(-7, 13).ticks, [-10, -5, 0, 5, 10, 15]);
+    expect(ChartAxis.nice(5, 5).ticks.first, lessThan(5));
+    expect(ChartAxis.nice(0, 1).format(0.25, "es"), "0,25");
+    final tiny = ChartAxis.nice(0, 2e-6);
+    expect(tiny.ticks.last, greaterThanOrEqualTo(2e-6));
+    final huge = ChartAxis.nice(-1e100, 1e100);
+    expect(huge.low, lessThanOrEqualTo(-1e100));
+    expect(huge.high, greaterThanOrEqualTo(1e100));
+  });
 }
