@@ -913,6 +913,7 @@
   "dailyLimitReached": "Tageslimit erreicht",
   "dailyLimitReachedBody": "Du hast dein Lernlimit für heute erreicht – gut gemacht! Ruh dich aus und komm morgen wieder.",
   "breakTime": "Zeit für eine Pause!",
+  "breakOver": "Deine Pause ist vorbei",
   "sessionCompleted": "Sitzung beendet: {minutes} Min.",
   "focus": "Fokus",
   "focusForMinutes": "{minutes,plural,=1{1 Minute Fokus} other{{minutes} Minuten Fokus}}",

@@ -24,7 +24,7 @@ import 'package:studyking/features/questions/data/adapters/question_adapter.dart
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/features/settings/data/adapters/legacy_safe_settings_box_adapter.dart';
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
+import 'package:studyking/features/settings/data/adapters/retired_accessibility_preferences_adapter.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
@@ -87,7 +87,6 @@ class _CompatiblePendingActionAdapter extends TypeAdapter<LegacyType5> {
       studentId: fields[2] as String?,
       avatarIcon: fields[3] as String?,
       learningGoal: fields[4] as String?,
-      preferredStudyTime: fields[5] as String?,
       notificationsEnabled: notifications,
       language: fields[7] as String? ?? '',
     );
@@ -135,7 +134,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(QuestionEvaluationAdapter());
   visit(EvaluationStepAdapter());
   visit(SessionAdapter());
-  visit(AccessibilityPreferencesAdapter());
+  visit(RetiredAccessibilityPreferencesAdapter());
   visit(LegacySafeSettingsBoxAdapter());
   visit(UserProfileAdapter());
   visit(SubjectAdapter());

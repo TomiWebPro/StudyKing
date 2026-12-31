@@ -1549,9 +1549,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              l10n.practiceComplete,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
+            // The results also replace the exam when its time is up, so the
+            // heading announces them (#4130).
+            Semantics(
+              container: true,
+              header: true,
+              liveRegion: true,
+              child: Text(
+                l10n.practiceComplete,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
+              ),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildResultRow(l10n.totalQuestions, formatDecimal(result.questionResults.length.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),

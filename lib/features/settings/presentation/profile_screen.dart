@@ -307,8 +307,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       // Merge onto the loaded profile so fields this form does not edit
-      // (studentId, preferredStudyTime, accessibilityPrefs) round-trip
-      // instead of being dropped by a freshly built record. Built
+      // (studentId) round-trip instead of being dropped by a freshly built
+      // record. Built
       // explicitly rather than via copyWith because copyWith cannot
       // clear the nullable edited fields (learningGoal/avatarIcon).
       final base =
@@ -320,10 +320,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         studentId: base.studentId,
         avatarIcon: _avatarIconKey,
         learningGoal: trimmedGoal.isEmpty ? null : trimmedGoal,
-        preferredStudyTime: base.preferredStudyTime,
         notificationsEnabled: _notificationsEnabled,
         language: _language,
-        accessibilityPrefs: base.accessibilityPrefs,
       );
 
       // Save to repository

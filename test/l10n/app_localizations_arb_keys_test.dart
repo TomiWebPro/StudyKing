@@ -278,6 +278,7 @@ void main() {
     test('boldTextDescription', () => expect(l10n.boldTextDescription, 'Use bold font weight for text throughout the app'));
     test('boxCountLabel', () => expect(l10n.boxCountLabel(3), isNotEmpty));
     test('breakDuration', () => expect(l10n.breakDuration, 'Break Duration'));
+    test('breakOver', () => expect(l10n.breakOver, 'Your break is over'));
     test('breakRemainingLabel', () => expect(l10n.breakRemainingLabel('test_formattedTime'), isNotEmpty));
     test('breakTime', () => expect(l10n.breakTime, 'Break Time!'));
     test('browseAndManageQuestions', () => expect(l10n.browseAndManageQuestions, 'Browse and manage questions'));
@@ -2628,6 +2629,7 @@ void main() {
     test('boldTextDescription', () => expect(l10n.boldTextDescription, 'Usar fuente en negrita para el texto en toda la aplicación'));
     test('boxCountLabel', () => expect(l10n.boxCountLabel(3), isNotEmpty));
     test('breakDuration', () => expect(l10n.breakDuration, 'Duración del descanso'));
+    test('breakOver', () => expect(l10n.breakOver, 'Su descanso ha terminado'));
     test('breakRemainingLabel', () => expect(l10n.breakRemainingLabel('test_formattedTime'), isNotEmpty));
     test('breakTime', () => expect(l10n.breakTime, '¡Descanso!'));
     test('browseAndManageQuestions', () => expect(l10n.browseAndManageQuestions, 'Explorar y gestionar preguntas'));

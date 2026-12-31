@@ -39,11 +39,95 @@ class SessionMigrationService {
   }) => Result.capture(() async {
     final versions =
         versionsBox ?? await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get(flag) == 1) return const SessionMigrationReport();
     HiveInitializer.registerAdapters();
     final target = await HiveInitializer.box<Session>(
       HiveBoxNames.sessionsTyped,
     );
+    final report = versions.get(flag) == 1
+        ? const SessionMigrationReport()
+        : await _migrateLegacy(versions, target);
+    // The flag covers the legacy rows only. Focus mode keeps writing to its
+    // own box, so its new rows are unified on every start (#1724).
+    final copied = await _copyFocusRows(
+      await HiveInitializer.box<String>(HiveBoxNames.focusSessions),
+      target,
+      versions,
+    );
+    return SessionMigrationReport(
+      moved: report.moved + copied,
+      skippedInvalid: report.skippedInvalid,
+      collisions: report.collisions,
+      skippedKeys: report.skippedKeys,
+    );
+  }, context: 'migrate sessions');
+
+  /// Brings focus rows saved since startup into the unified store right away,
+  /// so today's focus time and the daily cap count them. Does nothing before
+  /// the boxes are open; the next start catches up.
+  static Future<Result<void>> unifyFocusRows() => Result.capture(() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.dbVersion) ||
+        !Hive.isBoxOpen(HiveBoxNames.sessionsTyped) ||
+        !Hive.isBoxOpen(HiveBoxNames.focusSessions)) {
+      return;
+    }
+    await _copyFocusRows(
+      Hive.box<String>(HiveBoxNames.focusSessions),
+      Hive.box<Session>(HiveBoxNames.sessionsTyped),
+      Hive.box<int>(HiveBoxNames.dbVersion),
+    );
+  }, context: 'unify focus sessions');
+
+  static const _focusRowPrefix = 'focus_row:';
+
+  /// Copies each focus row into [target] once and returns how many were new.
+  ///
+  /// The source rows stay: the focus screen and the dashboard read them. The
+  /// marker per row keeps a session the student deleted from its history from
+  /// coming back on the next start.
+  static Future<int> _copyFocusRows(
+    Box<String> source,
+    Box<Session> target,
+    Box<int> versions,
+  ) async {
+    var copied = 0;
+    final done = <String>[];
+    for (final key in source.keys) {
+      final marker = '$_focusRowPrefix$key';
+      if (versions.get(marker) == 1) continue;
+      try {
+        final row = jsonDecode(source.get(key)!) as Map<String, dynamic>;
+        final id = row['id'] as String;
+        if (!target.containsKey(id)) {
+          await target.put(
+            id,
+            _focus(row, id, DateTime.parse(row['startTime'] as String)),
+          );
+          copied++;
+        }
+        done.add(marker);
+      } catch (e) {
+        _logger.w('Focus session $key is not in the history yet', e);
+      }
+    }
+    if (done.isEmpty) return copied;
+    // Same order as the move below: the session first, its marker second.
+    await target.flush();
+    await versions.putAll({for (final marker in done) marker: 1});
+    // The focus box is capped; markers of pruned rows go with them.
+    await versions.deleteAll([
+      for (final marker in versions.keys.whereType<String>())
+        if (marker.startsWith(_focusRowPrefix) &&
+            !source.containsKey(marker.substring(_focusRowPrefix.length)))
+          marker,
+    ]);
+    await versions.flush();
+    return copied;
+  }
+
+  static Future<SessionMigrationReport> _migrateLegacy(
+    Box<int> versions,
+    Box<Session> target,
+  ) async {
     var moved = 0;
     var skippedInvalid = 0;
     final collisions = <String>[];
@@ -93,7 +177,7 @@ class SessionMigrationService {
       collisions: List.unmodifiable(collisions),
       skippedKeys: List.unmodifiable(skippedKeys),
     );
-  }, context: 'migrate sessions');
+  }
 
   /// Moves one legacy [source] box's rows into [target].
   ///

@@ -3684,6 +3684,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get breakTime => 'Zeit für eine Pause!';
 
   @override
+  String get breakOver => 'Deine Pause ist vorbei';
+
+  @override
   String sessionCompleted(int minutes) {
     return 'Sitzung beendet: $minutes Min.';
   }

@@ -25,7 +25,6 @@ import 'package:studyking/core/services/notification_service.dart'
     show NotificationService;
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdServiceProvider;
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -3191,7 +3190,7 @@ void main() {
     'profile-save-drops-fields (#2260) and notifications wiring (#2644)',
     () {
       testWidgets(
-        'saving preserves studentId, preferredStudyTime and accessibilityPrefs while applying edits',
+        'saving preserves studentId while applying edits',
         (tester) async {
           await fakeRepo.saveProfileData(
             UserProfile(
@@ -3200,15 +3199,8 @@ void main() {
               studentId: 'stu-42',
               avatarIcon: 'Icons.person',
               learningGoal: 'Old goal',
-              preferredStudyTime: '08:00',
               notificationsEnabled: true,
               language: 'en',
-              accessibilityPrefs: AccessibilityPreferences(
-                boldText: true,
-                highContrast: true,
-                reduceMotion: false,
-                largeTouchTargets: true,
-              ),
             ),
           );
           fakeRepo.seedStudyRemindersEnabled(true);
@@ -3230,12 +3222,6 @@ void main() {
           expect(saved.learningGoal, 'New goal');
           // Unedited fields must round-trip, not be dropped (#2260).
           expect(saved.studentId, 'stu-42');
-          expect(saved.preferredStudyTime, '08:00');
-          expect(saved.accessibilityPrefs, isNotNull);
-          expect(saved.accessibilityPrefs!.boldText, isTrue);
-          expect(saved.accessibilityPrefs!.highContrast, isTrue);
-          expect(saved.accessibilityPrefs!.reduceMotion, isFalse);
-          expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
         },
       );
 
@@ -3248,7 +3234,6 @@ void main() {
               name: 'Goal User',
               studentId: 'stu-7',
               learningGoal: 'Old goal',
-              preferredStudyTime: '21:30',
               language: 'en',
             ),
           );
@@ -3266,7 +3251,6 @@ void main() {
           expect(saved, isNotNull);
           expect(saved!.learningGoal, isNull);
           expect(saved.studentId, 'stu-7');
-          expect(saved.preferredStudyTime, '21:30');
         },
       );
 

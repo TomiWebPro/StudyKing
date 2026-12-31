@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -26,6 +28,7 @@ import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -37,7 +40,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:intl/intl.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class SessionHistoryScreen extends StatefulWidget {
+class SessionHistoryScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
 
   /// The current student, overriding the shared [StudentIdService].
@@ -77,10 +80,11 @@ class SessionHistoryScreen extends StatefulWidget {
   });
 
   @override
-  State<SessionHistoryScreen> createState() => _SessionHistoryScreenState();
+  ConsumerState<SessionHistoryScreen> createState() =>
+      _SessionHistoryScreenState();
 }
 
-class _SessionHistoryScreenState extends State<SessionHistoryScreen>
+class _SessionHistoryScreenState extends ConsumerState<SessionHistoryScreen>
     with AutomaticKeepAliveClientMixin, InFlightStateMixin<SessionHistoryScreen> {
   static final Logger _logger = const Logger('SessionHistoryScreen');
   static const String _exportKey = 'export';
@@ -490,8 +494,45 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       !session.completed &&
       !_isStale(session);
 
+  /// Whether an OS alarm may be waiting for [session].
+  static bool _mayRemind(Session session) =>
+      session.reminderScheduled && session.startTime.isAfter(DateTime.now());
+
+  /// Puts a deleted session back, with its lesson reminder (#4073).
+  ///
+  /// The row is saved as not armed first: if arming fails, the scheduler sees
+  /// that and arms it on its next pass.
+  Future<Result<void>> _restoreSession(
+    Session session,
+    NotificationService notifications,
+    String fallbackTitle,
+  ) async {
+    if (!_mayRemind(session)) {
+      return _sessionRepository.save(session.id, session);
+    }
+    final saved = await _sessionRepository.save(
+      session.id,
+      session.copyWith(reminderScheduled: false),
+    );
+    if (saved.isFailure) return saved;
+    final armed = await notifications.scheduleLessonReminder(
+      sessionId: session.id,
+      lessonTitle:
+          session.tutorMetadata?.topicTitle ?? session.topicId ?? fallbackTitle,
+      startTime: session.startTime,
+    );
+    if (armed.isFailure) {
+      _logger.w('Restored lesson has no reminder yet', armed.error);
+      return Result.success(null);
+    }
+    // Null means that notifications are off: there is no alarm to record.
+    if (armed.data == null) return Result.success(null);
+    return _sessionRepository.save(session.id, session);
+  }
+
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
+    final notifications = ref.read(notificationServiceProvider);
     if (_isRunningLive(session)) {
       showAppSnackBar(context, l10n.sessionRunningCannotDelete, kind: AppSnackBarKind.info);
       return false;
@@ -525,6 +566,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           }
           return false;
         }
+        // The lesson is gone, so its alarm goes too, after the delete.
+        if (_mayRemind(session)) {
+          final cancelled =
+              await notifications.cancelLessonReminder(session.id);
+          if (cancelled.isFailure) {
+            _logger.w('Reminder of a deleted lesson stayed armed', cancelled.error);
+          }
+        }
         if (mounted) {
           setState(() {
             _allSessions.remove(session);
@@ -538,8 +587,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
               label: l10n.undo,
               onPressed: () async {
                   try {
-                    final saveResult =
-                        await _sessionRepository.save(session.id, session);
+                    final saveResult = await _restoreSession(
+                        session, notifications, l10n.lesson);
                     if (saveResult.isFailure) {
                       _logger.w(
                           'Failed to restore session on undo', saveResult.error);

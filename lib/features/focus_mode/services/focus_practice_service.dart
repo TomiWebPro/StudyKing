@@ -2,22 +2,18 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 
 class FocusPracticeService {
   static final Logger _logger = const Logger('FocusPracticeService');
-  final SpacedRepetitionService _srService;
   final MasteryGraphService _masteryGraphService;
   final QuestionRepository _questionRepository;
 
   FocusPracticeService({
-    required SpacedRepetitionService srService,
     required MasteryGraphService masteryGraphService,
     required QuestionRepository questionRepository,
-  })  : _srService = srService,
-        _masteryGraphService = masteryGraphService,
+  })  : _masteryGraphService = masteryGraphService,
         _questionRepository = questionRepository;
 
   Future<Result<List<Question>>> getDueQuestions({
@@ -65,9 +61,9 @@ class FocusPracticeService {
 
   /// Builds the due queue from this student's own question-mastery state so
   /// another student's attempts can never mark questions due here (#1369).
-  /// Ordered most-overdue first, then by review urgency. The global
-  /// spaced-repetition queue is only a fallback for a failed per-student
-  /// lookup.
+  /// Ordered most-overdue first, then by review urgency. A failed lookup
+  /// is a failure: the shared review dates of all students are no stand-in
+  /// for this student's queue (#4058).
   Future<Result<List<Question>>> _loadDueForStudent(String studentId) async {
     final masteryDueResult =
         await _masteryGraphService.getQuestionsDueForReview(studentId);
@@ -94,17 +90,13 @@ class FocusPracticeService {
     }
 
     _logger.w(
-        'Per-student review queue unavailable, falling back to global spaced repetition: ${masteryDueResult.error}');
-    final dueResult = await _srService.getQuestionsDueForReview();
-    if (dueResult.isFailure) {
-      _logger.w('Failed to get due questions: ${dueResult.error}');
-      return Result.failure(dueResult.error);
-    }
-    if (dueResult.data == null) {
-      _logger.w('Due questions data is null');
-      return Result.failure('FocusPracticeService.getDueQuestions: data is null');
-    }
-    return Result.success(dueResult.data!);
+      'Per-student review queue unavailable',
+      masteryDueResult.error,
+    );
+    return Result.failure(
+      masteryDueResult.error ?? 'The review queue could not be read',
+      errorKind: masteryDueResult.errorKind,
+    );
   }
 
   /// Weak topics are defined once by

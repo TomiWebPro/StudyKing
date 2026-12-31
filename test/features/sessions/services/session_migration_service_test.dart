@@ -206,7 +206,9 @@ void main() {
         },
       );
 
-      test('a clean migration sets the flag and is not re-run', () async {
+      test('the flag ends the legacy move, not the focus rows (#1724)',
+          () async {
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
         await Hive.openBox<String>(HiveBoxNames.focusSessions);
         await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
         final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
@@ -221,14 +223,93 @@ void main() {
           'late',
           jsonEncode(createFocusSessionJson(id: 'late-1')),
         );
+        await legacy.put(
+          'late-legacy',
+          jsonEncode(createFocusSessionJson(id: 'late-legacy')),
+        );
         await SessionMigrationService.migrateIfNeeded();
 
+        final typed = Hive.box<Session>(HiveBoxNames.sessionsTyped);
         expect(focusBox.containsKey('late'), isTrue);
+        expect(typed.get('late-1')?.actualDurationMs, 25 * msPerMinute);
         expect(
-          Hive.box<Session>(HiveBoxNames.sessionsTyped).containsKey('late-1'),
+          typed.containsKey('late-legacy'),
           isFalse,
-          reason: 'a completed migration must not scan again',
+          reason: 'the finished legacy move must not scan again',
         );
+      });
+
+      test('a focus row saved after a first start reaches the history once '
+          '(#1724)', () async {
+        Future<void> start() async {
+          await Hive.close();
+          await Hive.openBox<String>(HiveBoxNames.sessions);
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+          await Hive.openBox<int>(HiveBoxNames.dbVersion);
+        }
+
+        // Fresh install: the first start has nothing to migrate.
+        await start();
+        await SessionMigrationService.migrateIfNeeded();
+        await Hive.box<String>(HiveBoxNames.focusSessions).put(
+          'focus_1',
+          jsonEncode(createFocusSessionJson(id: 'focus_1')),
+        );
+
+        await start();
+        final second = await SessionMigrationService.migrateIfNeeded();
+        expect(second.data!.moved, 1);
+        final typed = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+        expect(typed.keys, ['focus_1']);
+
+        // The student deletes it from the history: it must stay deleted.
+        await typed.delete('focus_1');
+        await start();
+        final third = await SessionMigrationService.migrateIfNeeded();
+        expect(third.data!.moved, 0);
+        expect(Hive.box<Session>(HiveBoxNames.sessionsTyped).keys, isEmpty);
+        expect(
+          Hive.box<String>(HiveBoxNames.focusSessions).keys,
+          ['focus_1'],
+          reason: 'the focus screen still shows its last session',
+        );
+      });
+
+      test('an unreadable focus row is retried and stops nothing', () async {
+        await SessionMigrationService.migrateIfNeeded();
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        await focusBox.put('a', 'not json');
+        await focusBox.put('b', jsonEncode(createFocusSessionJson(id: 'b')));
+
+        expect((await SessionMigrationService.unifyFocusRows()).isSuccess, isTrue);
+        final typed = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+        expect(typed.keys, ['b']);
+
+        await focusBox.put('a', jsonEncode(createFocusSessionJson(id: 'a')));
+        await SessionMigrationService.unifyFocusRows();
+        expect(typed.keys, ['a', 'b']);
+      });
+
+      test('markers of pruned focus rows are dropped', () async {
+        await SessionMigrationService.migrateIfNeeded();
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        await focusBox.put('a', jsonEncode(createFocusSessionJson(id: 'a')));
+        await SessionMigrationService.unifyFocusRows();
+        await focusBox.delete('a');
+        await focusBox.put('b', jsonEncode(createFocusSessionJson(id: 'b')));
+        await SessionMigrationService.unifyFocusRows();
+
+        expect(
+          Hive.box<int>(HiveBoxNames.dbVersion).keys,
+          unorderedEquals([SessionMigrationService.flag, 'focus_row:b']),
+        );
+      });
+
+      test('unifyFocusRows waits for the boxes to be open', () async {
+        final result = await SessionMigrationService.unifyFocusRows();
+        expect(result.isSuccess, isTrue);
+        expect(Hive.isBoxOpen(HiveBoxNames.sessionsTyped), isFalse);
       });
 
       test('rows already in the typed box do not block the flag', () async {

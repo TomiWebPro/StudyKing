@@ -1,15 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -33,77 +30,6 @@ class _FakeQuestionRepository extends QuestionRepository {
     return Result.success(
       _storage.values.where((q) => q.subjectId == subjectId).toList(),
     );
-  }
-}
-
-class _FakeSpacedRepetitionService extends SpacedRepetitionService {
-  final _FakeQuestionRepository _fakeQuestionRepo;
-
-  _FakeSpacedRepetitionService({required _FakeQuestionRepository questionRepo})
-      : _fakeQuestionRepo = questionRepo,
-        super(
-          questionRepo: questionRepo,
-          attemptRepo: _FakeAttemptRepository(),
-        );
-
-  @override
-  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
-    final reviewDate = asOf ?? DateTime.now();
-    final allResult = await _fakeQuestionRepo.getAll();
-    final all = allResult.data ?? [];
-    final due = all.where((q) =>
-        (q.nextReview ?? DateTime.now()).isBefore(reviewDate)).toList();
-    return Result.success(due);
-  }
-}
-
-class _FakeAttemptRepository extends AttemptRepository {
-  final List<StudentAttempt> _attempts = [];
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
-    return Result.success(_attempts.where((a) => a.studentId == studentId).toList());
-  }
-
-  @override
-  Future<Result<List<StudentAttempt>>> getByStudentAndSubject(
-    String studentId,
-    String subjectId,
-  ) async {
-    return Result.success(
-      _attempts.where((a) => a.studentId == studentId && a.subjectId == subjectId).toList(),
-    );
-  }
-
-  @override
-  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
-    return Result.success(_attempts.where((a) => a.questionId == questionId).toList());
-  }
-
-  @override
-  Future<Result<List<StudentAttempt>>> getBySubject(String subjectId) async {
-    return Result.success(_attempts.where((a) => a.subjectId == subjectId).toList());
-  }
-
-  @override
-  Future<Result<void>> create(StudentAttempt attempt) async {
-    _attempts.add(attempt);
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<Map<String, dynamic>>> getSubjectStats(String subjectId) async {
-    final bySubject = _attempts.where((a) => a.subjectId == subjectId).toList();
-    final correct = bySubject.where((a) => a.isCorrect).length;
-    return Result.success({
-      'total': bySubject.length,
-      'correct': correct,
-      'incorrect': bySubject.length - correct,
-      'accuracy': bySubject.isNotEmpty ? correct / bySubject.length : 0.0,
-    });
   }
 }
 
@@ -179,15 +105,12 @@ void main() {
   group('FocusPracticeService', () {
     late _FakeQuestionRepository fakeQuestionRepo;
     late _FakeMasteryGraphService fakeMasteryGraphService;
-    late SpacedRepetitionService srService;
     late FocusPracticeService service;
 
     setUp(() {
       fakeQuestionRepo = _FakeQuestionRepository();
       fakeMasteryGraphService = _FakeMasteryGraphService();
-      srService = _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo);
       service = FocusPracticeService(
-        srService: srService,
         masteryGraphService: fakeMasteryGraphService,
         questionRepository: fakeQuestionRepo,
       );
@@ -296,9 +219,7 @@ void main() {
         );
         fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
         fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q2'));
-        final fakeSr = _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo);
         service = FocusPracticeService(
-          srService: fakeSr,
           masteryGraphService: fakeMasteryGraphService,
           questionRepository: fakeQuestionRepo,
         );
@@ -358,7 +279,7 @@ void main() {
         expect(result.data!.map((q) => q.id), ['earlier', 'later']);
       });
 
-      test('falls back to the global queue when the per-student lookup fails', () async {
+      test('a failed per-student lookup is a failure, never the shared queue (#4058)', () async {
         final now = DateTime.now();
         fakeQuestionRepo.seed(_q(
           id: 'q1', text: 'Due Q', type: QuestionType.typedAnswer,
@@ -369,16 +290,13 @@ void main() {
 
         final result = await service.getDueQuestions(studentId: 'student-1');
 
-        expect(result.isSuccess, isTrue);
-        expect(result.data!.map((q) => q.id), ['q1']);
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
       });
 
       test('returns failure when repository throws', () async {
         final throwingRepo = _FakeQuestionRepository()..throwOnGetAll = true;
-        final brokenSrService = _FakeSpacedRepetitionService(questionRepo: throwingRepo);
-
         final throwingService = FocusPracticeService(
-          srService: brokenSrService,
           masteryGraphService: fakeMasteryGraphService,
           questionRepository: throwingRepo,
         );
@@ -411,7 +329,6 @@ void main() {
           ),
         ]);
         final throwingService = FocusPracticeService(
-          srService: srService,
           masteryGraphService: weakGraph,
           questionRepository: throwingRepo,
         );
@@ -444,7 +361,6 @@ void main() {
           ],
         );
         final service65 = FocusPracticeService(
-          srService: srService,
           masteryGraphService: weak65Service,
           questionRepository: fakeQuestionRepo,
         );
@@ -633,7 +549,6 @@ void main() {
           ],
         );
         service = FocusPracticeService(
-          srService: _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo),
           masteryGraphService: fakeMasteryGraphService,
           questionRepository: fakeQuestionRepo,
         );

@@ -10,7 +10,7 @@ The Settings feature provides comprehensive app configuration including API prov
 |---|---|
 | Services | `DataBackupService` |
 | Repositories | `SettingsRepository` |
-| Models | `SettingsBox`, `SettingsUpdate`, `UserProfile`, `ModelPrice`, `DynamicModel`, `AccessibilityPreferences`, `LLMSettingsModel`, `UsageRecord` |
+| Models | `SettingsBox`, `SettingsUpdate`, `UserProfile`, `ModelPrice`, `DynamicModel`, `LLMSettingsModel`, `UsageRecord` |
 | Providers | `dataBackupServiceProvider` |
 | Screens | `SettingsScreen`, `ProfileScreen`, `ApiConfigScreen` |
 
@@ -83,7 +83,6 @@ Provides typed access to Hive-stored settings:
 | `SettingsBox` | Hive type adapter with fields for base URL, model, theme, font size, study stats, reminders, accessibility flags |
 | `SettingsUpdate` | Partial update model with all mutable settings fields as nullable properties |
 | `UserProfile` | Hive-stored profile with name, student ID, avatar, learning goal, preferred study time (stored but not editable in the UI), notification preference, language, accessibility prefs |
-| `AccessibilityPreferences` | Bold text, high contrast, reduce motion, large touch targets |
 | `DynamicModel` | LLM model info with provider, name, pricing data, metadata |
 | `ModelPrice` | Per-model pricing with input/output/cache read costs and context window |
 | `LLMSettingsModel` | In-memory model pricing and usage history (`ChangeNotifier`); API keys are deliberately not stored here |

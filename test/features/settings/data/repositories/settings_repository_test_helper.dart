@@ -427,7 +427,6 @@ void sharedSettingsRepositoryTests({
         name: 'Test User',
         studentId: '12345',
         learningGoal: 'Learn Flutter',
-        preferredStudyTime: 'Morning',
       );
       await repo.saveProfileData(profile);
 
@@ -438,7 +437,6 @@ void sharedSettingsRepositoryTests({
       expect(retrieved.data!.name, equals('Test User'));
       expect(retrieved.data!.studentId, equals('12345'));
       expect(retrieved.data!.learningGoal, equals('Learn Flutter'));
-      expect(retrieved.data!.preferredStudyTime, equals('Morning'));
     });
 
     test('saves multiple profiles and tracks current', () async {

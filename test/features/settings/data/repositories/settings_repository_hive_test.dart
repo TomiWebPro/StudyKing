@@ -12,7 +12,6 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/adapters/legacy_safe_settings_box_adapter.dart';
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -193,11 +192,6 @@ void main() {
       Hive.registerAdapter(UserProfileAdapter());
     } catch (e, st) {
       _logger.w('UserProfileAdapter already registered: $e', e, st);
-    }
-    try {
-      Hive.registerAdapter(AccessibilityPreferencesAdapter());
-    } catch (e, st) {
-      _logger.w('AccessibilityPreferencesAdapter already registered: $e', e, st);
     }
   });
 
@@ -1351,7 +1345,6 @@ void main() {
           name: 'Test User',
           studentId: '12345',
           learningGoal: 'Learn Flutter',
-          preferredStudyTime: 'Morning',
           notificationsEnabled: false,
           language: 'es',
           avatarIcon: 'Icons.school',
@@ -1364,7 +1357,6 @@ void main() {
         expect(result.data!.name, equals('Test User'));
         expect(result.data!.studentId, equals('12345'));
         expect(result.data!.learningGoal, equals('Learn Flutter'));
-        expect(result.data!.preferredStudyTime, equals('Morning'));
         expect(result.data!.notificationsEnabled, isFalse);
         expect(result.data!.language, equals('es'));
         expect(result.data!.avatarIcon, equals('Icons.school'));
@@ -1398,28 +1390,6 @@ void main() {
         final result = await repository.getProfileData();
         expect(result.data!.name, equals('Updated Name'));
         expect(result.data!.studentId, equals('222'));
-      });
-
-      test('handles profile with accessibility preferences', () async {
-        final prefs = AccessibilityPreferences(
-          boldText: true,
-          highContrast: true,
-          reduceMotion: true,
-          largeTouchTargets: true,
-        );
-        final profile = UserProfile(
-          id: 'acc-profile',
-          name: 'Accessibility User',
-          accessibilityPrefs: prefs,
-        );
-        await repository.saveProfileData(profile);
-
-        final result = await repository.getProfileData();
-        expect(result.data!.accessibilityPrefs, isNotNull);
-        expect(result.data!.accessibilityPrefs!.boldText, isTrue);
-        expect(result.data!.accessibilityPrefs!.highContrast, isTrue);
-        expect(result.data!.accessibilityPrefs!.reduceMotion, isTrue);
-        expect(result.data!.accessibilityPrefs!.largeTouchTargets, isTrue);
       });
 
       test('finds profile by scanning when current_profile is not set', () async {

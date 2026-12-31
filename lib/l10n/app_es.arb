@@ -4464,6 +4464,7 @@
   "@breakTime": {
     "description": "Title shown during break after a focus session"
   },
+  "breakOver": "Su descanso ha terminado",
   "dailyLimitReached": "Límite diario alcanzado",
   "@dailyLimitReached": {
     "description": "Dialog title when daily study limit is reached"

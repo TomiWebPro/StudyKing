@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -252,7 +256,6 @@ class _FakeFocusPracticeService extends FocusPracticeService {
   FocusSessionType? lastSessionType;
   _FakeFocusPracticeService(this._questions)
       : super(
-          srService: _FakeSpacedRepetitionService([]),
           masteryGraphService: _FakeMasteryGraphService([]),
           questionRepository: _FakeQuestionRepository([]),
         );
@@ -2953,6 +2956,46 @@ void main() {
       expect(latest.data?.data, isNotNull);
       expect(latest.data!.data!.questionsAnswered, 1);
       expect(find.byType(InlinePracticeWidget), findsNothing);
+    });
+
+    testWidgets('a saved inline practice is in the study history at once '
+        '(#1724)', (tester) async {
+      if (!Hive.isAdapterRegistered(SessionAdapter().typeId)) {
+        Hive.registerAdapter(SessionAdapter());
+      }
+      // Boxes in memory: no file IO inside the fake clock.
+      final rows = await Hive.openBox<String>(
+        HiveBoxNames.focusSessions,
+        bytes: Uint8List(0),
+      );
+      final sessions = await Hive.openBox<Session>(
+        HiveBoxNames.sessionsTyped,
+        bytes: Uint8List(0),
+      );
+      await Hive.openBox<int>(HiveBoxNames.dbVersion, bytes: Uint8List(0));
+      addTearDown(Hive.close);
+      final timerService = _FakeStudyTimerService();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+        focusPracticeService: _FakeFocusPracticeService([practiceQuestion()]),
+        focusSessionRepo: FocusSessionRepository()..attachBox(rows),
+        timerService: timerService,
+        settings: SettingsBox(firstFocusVisit: false, sessionDurationMinutes: 25),
+      ));
+      await startInlinePractice(tester);
+      await answerOnlyQuestion(tester);
+      final statsBefore = timerService.todayStatsCalls;
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(rows, hasLength(1));
+      expect(sessions.values.map((s) => s.questionsAnswered), [1]);
+      expect(timerService.todayStatsCalls, greaterThan(statsBefore));
     });
 
     testWidgets('Close on the summary persists exactly one FocusSession (#2198)',

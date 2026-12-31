@@ -138,8 +138,13 @@ final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
 /// "check nudges now" runs: a second, lazily-created scheduler never receives
 /// settings or `init()`, so it would ignore the notification toggles and
 /// reuse notification ids / timestamp nudge ids owned by the real scheduler.
+///
+/// Nothing that follows the language or the AI settings is watched here: a
+/// rebuild disposes the scheduler that is running, timers included, and leaves
+/// one behind that nobody started (#3911). Those are read once and kept up to
+/// date by the listeners below.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
-  final l10n = ref.watch(l10nProvider);
+  final l10n = ref.read(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
     return lookupAppLocalizations(const Locale('en'));
@@ -147,16 +152,16 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final studentId = ref.watch(studentIdValueProvider);
   final scheduler = EngagementScheduler(
     dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
-    tracker: ref.watch(studyProgressTrackerProvider),
+    tracker: ref.read(studyProgressTrackerProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     notificationService: ref.watch(notificationServiceProvider),
     nudgeRepository: ref.watch(engagementNudgeRepoProvider),
     adherenceRepository: ref.watch(engagementAdherenceRepoProvider),
-    planOrchestrator: ref.watch(planOrchestratorProvider),
+    planOrchestrator: ref.read(planOrchestratorProvider),
     sessionRepository: ref.watch(databaseProvider).sessionRepository,
     displayNameResolver: ref.watch(displayNameResolverProvider),
-    plannerService: ref.watch(engagementPlannerServiceProvider),
-    mentorService: ref.watch(mentorServiceProvider(studentId)),
+    plannerService: ref.read(engagementPlannerServiceProvider),
+    mentorService: ref.read(mentorServiceProvider(studentId)),
     // Without this the scheduler cannot resolve its proactive triggers
     // (streak/revision/pre-lesson) and every proactive entry point is a
     // silent no-op in the shipped app.
@@ -181,6 +186,10 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   ref.listen(l10nProvider, (_, next) {
     if (next != null) scheduler.updateLocalization(next);
   });
+  ref.listen(
+    mentorServiceProvider(studentId),
+    (_, next) => unawaited(scheduler.updateMentorService(next)),
+  );
   ref.listen(settingsProvider, (_, next) {
     unawaited(scheduler.updateSettings(next).then(
       (result) {

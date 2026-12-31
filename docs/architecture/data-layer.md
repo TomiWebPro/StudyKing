@@ -142,7 +142,6 @@ Models are plain Dart classes stored in Hive. They typically include:
 | `Badge` | `features/dashboard/data/models/` | Achievement badge |
 | `FocusSession` | `features/focus_mode/data/models/` | Focus timer session |
 | `UserProfile` | `features/settings/data/models/` | User profile and preferences |
-| `AccessibilityPreferences` | `features/settings/data/models/` | Accessibility settings |
 
 ## DatabaseService
 

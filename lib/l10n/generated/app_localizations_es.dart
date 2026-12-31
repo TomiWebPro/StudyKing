@@ -3708,6 +3708,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get breakTime => '¡Descanso!';
 
   @override
+  String get breakOver => 'Su descanso ha terminado';
+
+  @override
   String sessionCompleted(int minutes) {
     return 'Sesión completada: ${minutes}m';
   }

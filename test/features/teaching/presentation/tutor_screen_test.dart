@@ -2342,6 +2342,15 @@ void main() {
         find.text("Lesson time has ended. Click 'End Lesson' to finish."),
         findsOneWidget,
       );
+      // The clock put it there, so a screen reader has to be told (#4130).
+      final banner = tester.getSemantics(
+        find.text("Lesson time has ended. Click 'End Lesson' to finish."),
+      );
+      expect(banner.flagsCollection.isLiveRegion, isTrue);
+      expect(
+        banner.label,
+        "Lesson time has ended. Click 'End Lesson' to finish.",
+      );
     });
 
     testWidgets(

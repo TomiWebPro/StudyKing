@@ -28,20 +28,17 @@ class UserProfileAdapter extends TypeAdapter<UserProfile> {
       studentId: AdapterDecodeUtils.optional<String>(fields, 2, _adapter, 'studentId'),
       avatarIcon: AdapterDecodeUtils.optional<String>(fields, 3, _adapter, 'avatarIcon'),
       learningGoal: AdapterDecodeUtils.optional<String>(fields, 4, _adapter, 'learningGoal'),
-      preferredStudyTime: AdapterDecodeUtils.optional<String>(fields, 5, _adapter, 'preferredStudyTime'),
       notificationsEnabled: AdapterDecodeUtils.migrated<bool>(
           fields, 6, true, _adapter, 'notificationsEnabled'),
       language: AdapterDecodeUtils.migrated<String>(
           fields, 7, '', _adapter, 'language'),
-      accessibilityPrefs: AdapterDecodeUtils.optional<AccessibilityPreferences>(
-          fields, 8, _adapter, 'accessibilityPrefs'),
     );
   }
 
   @override
   void write(BinaryWriter writer, UserProfile obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(7)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -52,14 +49,10 @@ class UserProfileAdapter extends TypeAdapter<UserProfile> {
       ..write(obj.avatarIcon)
       ..writeByte(4)
       ..write(obj.learningGoal)
-      ..writeByte(5)
-      ..write(obj.preferredStudyTime)
       ..writeByte(6)
       ..write(obj.notificationsEnabled)
       ..writeByte(7)
-      ..write(obj.language)
-      ..writeByte(8)
-      ..write(obj.accessibilityPrefs);
+      ..write(obj.language);
   }
 
   @override
