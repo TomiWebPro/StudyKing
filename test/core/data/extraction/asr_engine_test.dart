@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 
 class _MockHttpClient extends http.BaseClient {
   final Future<http.Response> Function(Uri url) _onGet;
@@ -144,6 +145,58 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     }
+
+    group('usage (#3974)', () {
+      late LlmUsageMeter meter;
+      setUp(() => meter = LlmUsageMeter());
+
+      Future<TranscriptionResult> transcribe(
+        String body, {
+        int status = 200,
+        String? baseUrl,
+      }) async {
+        final dir = Directory.systemTemp.createTempSync('whisper_usage_test_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          baseUrl: baseUrl,
+          usageMeter: meter,
+          httpClient: _MockHttpClient(
+            (_) async => http.Response('', 404),
+            onSend: (_) async => http.StreamedResponse(
+              Stream.value(utf8.encode(body)),
+              status,
+            ),
+          ),
+        );
+        return engine.transcribeFile(filePath: file.path);
+      }
+
+      test('a transcription is entered once, by the minute', () async {
+        await transcribe('{"text": "ok", "duration": 90}');
+        final record = meter.getRecords().single;
+        expect(record.feature, 'transcription_asr');
+        expect(record.modelId, 'whisper-1');
+        expect(record.totalTokens, 0);
+        expect(record.cost, closeTo(0.009, 1e-9));
+      });
+
+      test('a server of one\'s own costs nothing', () async {
+        await transcribe(
+          '{"text": "ok", "duration": 90}',
+          baseUrl: 'http://localhost:8000/v1',
+        );
+        expect(meter.getRecords().single.cost, 0);
+      });
+
+      test('no duration or no transcript, no record', () async {
+        await transcribe('{"text": "ok"}');
+        await transcribe('{"error": "no"}', status: 500);
+        expect(meter.getRecords(), isEmpty);
+      });
+    });
 
     test('sends the default whisper-1 model in the multipart request',
         () async {

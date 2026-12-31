@@ -261,6 +261,7 @@ class FakeRecordingUsageMeter extends LlmUsageMeter {
     String? sessionId,
     String? provider,
     DateTime? timestamp,
+    double? cost,
   }) {
     final record = LlmUsageRecord(
       id: id,
@@ -269,7 +270,7 @@ class FakeRecordingUsageMeter extends LlmUsageMeter {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: cachedInputTokens,
-      cost: 0,
+      cost: cost ?? 0,
       timestamp: timestamp ?? DateTime.now(),
       success: success,
       taskType: taskType,

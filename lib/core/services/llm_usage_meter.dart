@@ -204,6 +204,10 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
   final Map<int, Map<String, _TaskSpend>> _windowBuckets = {};
 
   Box? _box;
+
+  /// The box holds history that this instance could not read. A save rewrites
+  /// the whole box, so it would delete that history (#4162).
+  bool _restoreIncomplete = false;
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
@@ -347,6 +351,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    _restoreIncomplete = true;
     final loaded = <LlmUsageRecord>[];
     Object? lifetimeValue;
     Object? windowValue;
@@ -464,6 +469,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       }
     }
     _pruneBuckets(DateTime.now());
+    _restoreIncomplete = false;
     _notifyListeners();
   }
 
@@ -550,8 +556,18 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     _windowBuckets.clear();
     final box = _box;
     if (box != null && box.isOpen) {
-      _loadFromBox();
+      _tryLoadFromBox();
     } else {
+      _notifyListeners();
+    }
+  }
+
+  /// Reloads without breaking the save chain; an unreadable box is left alone.
+  void _tryLoadFromBox() {
+    try {
+      _loadFromBox();
+    } catch (e) {
+      _logger.w('Could not reload the usage history', e);
       _notifyListeners();
     }
   }
@@ -594,6 +610,13 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       }
       return;
     }
+    if (_restoreIncomplete) {
+      _logger.w(
+        'LlmUsageMeter did not restore its history; '
+        '${_records.length} record(s) kept in memory only',
+      );
+      return;
+    }
     try {
       // Snapshot: a record added while a write is pending must not change the
       // list being iterated. rewriteBox writes new values first and removes
@@ -632,7 +655,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
   /// Queued on the save chain so it cannot interleave with the clear/put
   /// sequence of an in-flight save.
   Future<void> reloadFromBox() {
-    _saveChain = _saveChain.then((_) async => _loadFromBox());
+    _saveChain = _saveChain.then((_) async => _tryLoadFromBox());
     return _saveChain;
   }
 
@@ -673,6 +696,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     return Result.success(null);
   }
 
+  /// Records one call. [cost] is for what is not billed by tokens, such as
+  /// transcription by the minute (#3974); otherwise the price table decides.
   LlmUsageRecord recordUsage({
     required String id,
     required String feature,
@@ -685,6 +710,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     String? sessionId,
     String? provider,
     DateTime? timestamp,
+    double? cost,
   }) {
     // Normalize to UTC (#2215) so bucketing, ordering and persistence all
     // agree on one instant regardless of the device timezone.
@@ -696,7 +722,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     final input = inputTokens < 0 ? 0 : inputTokens;
     final output = outputTokens < 0 ? 0 : outputTokens;
     final cached = cachedInputTokens.clamp(0, input);
-    final rawCost = TokenPricingConfig.costForModel(
+    final rawCost = cost ?? TokenPricingConfig.costForModel(
       modelId,
       recordedAt,
       inputTokens: input,
@@ -706,7 +732,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     );
     // A sentinel/NaN price must never reach the permanent aggregates
     // (#2422/#2424); registration already rejects these, this is the guard.
-    final cost = rawCost.isFinite && rawCost >= 0 ? rawCost : 0.0;
+    final billed = rawCost.isFinite && rawCost >= 0 ? rawCost : 0.0;
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
@@ -714,7 +740,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       inputTokens: input,
       outputTokens: output,
       cachedInputTokens: cached,
-      cost: cost,
+      cost: billed,
       timestamp: recordedAt,
       success: success,
       taskType: taskType,

@@ -6,8 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:uuid/uuid.dart';
 import 'transcription_extractor.dart';
 
 abstract class AsrEngine {
@@ -38,6 +40,7 @@ class WhisperApiAsrEngine implements AsrEngine {
   /// Whether [_httpClient] was created internally (and must be closed by
   /// [dispose]) rather than injected by the caller.
   final bool _ownsClient;
+  final LlmUsageMeter? _usageMeter;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
 
   /// Sends may wait on server-side transcription of long audio; the body
@@ -51,7 +54,9 @@ class WhisperApiAsrEngine implements AsrEngine {
     http.Client? httpClient,
     Duration? requestTimeout,
     bool allowLocalHttp = true,
-  })  : _apiKey = apiKey,
+    LlmUsageMeter? usageMeter,
+  })  : _usageMeter = usageMeter,
+        _apiKey = apiKey,
         _allowLocalHttp = allowLocalHttp,
         _apiUrl = _resolveApiUrl(baseUrl),
         _model = (model == null || model.trim().isEmpty)
@@ -165,7 +170,9 @@ class WhisperApiAsrEngine implements AsrEngine {
         );
       }
 
-      return _parseWhisperResponse(responseBody);
+      final result = _parseWhisperResponse(responseBody);
+      _recordUsage(responseBody);
+      return result;
     } on TimeoutException catch (e) {
       _logger.w(
         'Whisper API request timed out after ${_requestTimeout.inSeconds}s',
@@ -198,6 +205,41 @@ class WhisperApiAsrEngine implements AsrEngine {
         TranscriptionErrorCode.asrException,
         technicalDetail: detail,
       ),
+    );
+  }
+
+  /// Hosted transcription is billed by the minute of audio, not by tokens
+  /// (https://platform.openai.com/docs/pricing). A server of one's own costs
+  /// nothing.
+  static const double _dollarsPerMinute = 0.006;
+
+  /// Enters a paid transcription into the shared usage history (#3974). Its
+  /// tokens stay at zero, so token limits do not count seconds of audio.
+  void _recordUsage(String body) {
+    final meter = _usageMeter;
+    if (meter == null) return;
+    Object? duration;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) duration = decoded['duration'];
+    } on FormatException catch (e) {
+      _logger.w('Transcription response without readable usage', e);
+    }
+    // Some servers send the seconds as text.
+    final seconds = duration is num ? duration : num.tryParse('$duration');
+    if (seconds == null || !seconds.isFinite || seconds < 0) {
+      _logger.w('Transcription without a duration; its cost is not recorded');
+      return;
+    }
+    final hosted = _apiUrl.host == 'api.openai.com';
+    meter.recordUsage(
+      id: 'asr_${const Uuid().v4()}',
+      feature: 'transcription_asr',
+      modelId: _model,
+      inputTokens: 0,
+      outputTokens: 0,
+      taskType: 'transcription',
+      cost: hosted ? seconds / 60 * _dollarsPerMinute : 0,
     );
   }
 

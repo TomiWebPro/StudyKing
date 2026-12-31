@@ -295,7 +295,9 @@ final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
       key.isEmpty || url != 'https://api.openai.com/v1') {
     return null;
   }
-  return () => OpenAiLiveVoice(key);
+  final meter = ref.watch(llmUsageMeterProvider);
+  final tasks = ref.watch(llmTaskManagerProvider);
+  return () => OpenAiLiveVoice(key, usageMeter: meter, taskManager: tasks);
 });
 
 
@@ -321,6 +323,7 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     baseUrl: baseUrl,
     model: ApiConfig.whisperModel,
     allowLocalHttp: provider == LlmProvider.custom,
+    usageMeter: ref.watch(llmUsageMeterProvider),
   );
   // The engine is shared by the pipeline, the standalone extractor and the
   // document extractor; this provider is its single owner.

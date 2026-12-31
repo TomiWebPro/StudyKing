@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_usage.dart';
 import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
@@ -2966,11 +2967,11 @@ class LlmService {
     List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
-        _tokenCount(usage?['prompt_tokens']) ??
+        tokenCount(usage?['prompt_tokens']) ??
         promptEvalCount ??
         _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
-        _tokenCount(usage?['completion_tokens']) ??
+        tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         TokenEstimator.estimateText(partialContent);
     _recordCompletion(
@@ -2979,7 +2980,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
-      cachedInputTokens: _cachedTokens(usage),
+      cachedInputTokens: cachedPromptTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
       success: false,
@@ -3002,10 +3003,10 @@ class LlmService {
     String? sessionId,
   }) {
     final inputTokens =
-        _tokenCount(usage?['prompt_tokens']) ??
+        tokenCount(usage?['prompt_tokens']) ??
         _estimateInputTokens(message, systemPrompt);
     final outputTokens =
-        _tokenCount(usage?['completion_tokens']) ?? TokenEstimator.estimateText(partialContent);
+        tokenCount(usage?['completion_tokens']) ?? TokenEstimator.estimateText(partialContent);
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
@@ -3014,7 +3015,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
-      cachedInputTokens: _cachedTokens(usage),
+      cachedInputTokens: cachedPromptTokens(usage),
       provider: config.provider.name,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
@@ -3424,7 +3425,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
-        cachedInputTokens: _cachedTokens(lastUsage),
+        cachedInputTokens: cachedPromptTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3601,10 +3602,10 @@ class LlmService {
         final content = rawContent is String ? rawContent : null;
         final toolCalls = _parseToolCalls(responseMessage);
         final inputTokens =
-            _tokenCount(data['prompt_eval_count']) ??
+            tokenCount(data['prompt_eval_count']) ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            _tokenCount(data['eval_count']) ?? TokenEstimator.estimateText(content ?? '');
+            tokenCount(data['eval_count']) ?? TokenEstimator.estimateText(content ?? '');
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -3777,8 +3778,8 @@ class LlmService {
             if (doneReason != null) finishReason = doneReason;
             if (done) {
               sawTerminator = true;
-              promptEvalCount = _tokenCount(data['prompt_eval_count']);
-              evalCount = _tokenCount(data['eval_count']);
+              promptEvalCount = tokenCount(data['prompt_eval_count']);
+              evalCount = tokenCount(data['eval_count']);
             }
             final message = data['message'] as Map<String, dynamic>?;
             content = message?['content'] as String?;
@@ -3823,7 +3824,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
-        cachedInputTokens: _cachedTokens(lastUsage),
+        cachedInputTokens: cachedPromptTokens(lastUsage),
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3956,17 +3957,6 @@ class LlmService {
   /// provider-specific count or the local estimate, the same way the failure
   /// path in [_recordStreamFailure] already does. A `null` map behaves like
   /// an absent one.
-  /// A provider-reported token count, or null when it is not a usable one:
-  /// some send decimals, and a negative count would raise the remaining
-  /// preparation budget (#3865).
-  static int? _tokenCount(Object? raw) =>
-      raw is num && raw.isFinite && raw >= 0 ? raw.toInt() : null;
-
-  /// Cached prompt tokens reported in a provider usage block (a subset of
-  /// the prompt tokens, billed at the cached-input rate, #1674).
-  static int _cachedTokens(Map<String, dynamic>? usage) =>
-      _tokenCount(usage?['cached_tokens']) ?? 0;
-
   /// The transport cache for a call, or null. Agent turns may execute tools
   /// (#2749), and the cache cannot tell a usable grade from a review-only
   /// reply, so evaluations always ask again (#3937).
@@ -3983,8 +3973,8 @@ class LlmService {
     int? evalCount,
   }) {
     final inputTokens =
-        _tokenCount(usage?['prompt_tokens']) ?? promptEvalCount ?? estimatedInput;
-    final outputTokens = _tokenCount(usage?['completion_tokens']) ??
+        tokenCount(usage?['prompt_tokens']) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         estimatedOutput;
     return (inputTokens, outputTokens);
@@ -4020,7 +4010,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
-      cachedInputTokens: _cachedTokens(usage),
+      cachedInputTokens: cachedPromptTokens(usage),
       taskType: taskType,
       sessionId: sessionId,
     );
