@@ -1657,6 +1657,7 @@
   "examSessionTitle": "{mode} – {subject}",
   "signOutComplete": "Abmelden – Fertig",
   "importFailedWithError": "Import fehlgeschlagen: {error}",
+  "scheduleTimeInPast": "Wähle eine Uhrzeit in der Zukunft.",
   "scheduleTimeLabel": "Zeit: {time}",
   "scheduleDurationLabel": "Dauer: {duration}",
   "recordCount": "{count,plural,=1{1 Eintrag} other{{count} Einträge}}",

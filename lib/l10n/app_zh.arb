@@ -1657,6 +1657,7 @@
   "examSessionTitle": "{mode} – {subject}",
   "signOutComplete": "退出登录 – 完成",
   "importFailedWithError": "导入失败：{error}",
+  "scheduleTimeInPast": "请选择将来的时间。",
   "scheduleTimeLabel": "时间：{time}",
   "scheduleDurationLabel": "时长：{duration}",
   "recordCount": "{count,plural,other{{count} 条记录}}",

@@ -6739,6 +6739,9 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get scheduleTimeInPast => 'Wähle eine Uhrzeit in der Zukunft.';
+
+  @override
   String scheduleTimeLabel(String time) {
     return 'Zeit: $time';
   }

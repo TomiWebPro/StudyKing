@@ -8603,6 +8603,10 @@
       "error": { "type": "String" }
     }
   },
+  "scheduleTimeInPast": "Pick a time in the future.",
+  "@scheduleTimeInPast": {
+    "description": "Shown when the chosen lesson time has already passed"
+  },
   "scheduleTimeLabel": "Time: {time}",
   "@scheduleTimeLabel": {
     "description": "Label for scheduled time",

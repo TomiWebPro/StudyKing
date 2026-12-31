@@ -6780,6 +6780,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get scheduleTimeInPast => 'Elija una hora futura.';
+
+  @override
   String scheduleTimeLabel(String time) {
     return 'Hora: $time';
   }

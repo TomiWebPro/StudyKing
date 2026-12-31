@@ -10867,6 +10867,12 @@ abstract class AppLocalizations {
   /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
   String legacyApiKeysNotPreserved(String error);
 
+  /// Shown when the chosen lesson time has already passed
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a time in the future.'**
+  String get scheduleTimeInPast;
+
   /// Label for scheduled time
   ///
   /// In en, this message translates to:

@@ -87,6 +87,32 @@ void main() {
       LlmMentorPlanningIntentResolver(llmService: llm, modelId: 'test-model');
 
   group('LlmMentorPlanningIntentResolver', () {
+    test('carries a future start time and drops past or bare dates (#663)',
+        () async {
+      Future<DateTime?> timeFor(String startTime) async {
+        final llm = ScriptedLlmService([
+          Result.success('{"intent":"schedule","topicId":"topic-calculus",'
+              '"startTime":"$startTime"}'),
+        ]);
+        final resolver = LlmMentorPlanningIntentResolver(
+          llmService: llm,
+          modelId: 'test-model',
+          now: () => DateTime(2026, 12, 16, 9),
+        );
+        final result = await resolver.resolve(
+          message: 'calculus tomorrow at 5pm',
+          candidates: candidates,
+          topicCandidates: topicCandidates,
+        );
+        expect(llm.capturedMessage, contains('2026-12-16T09:00'));
+        return result.data!.requestedTime;
+      }
+
+      expect(await timeFor('2026-12-17T17:00'), DateTime(2026, 12, 17, 17));
+      expect(await timeFor('2026-12-15T17:00'), isNull);
+      expect(await timeFor('2026-12-17'), isNull);
+    });
+
     test('explicit schedule JSON yields schedule decision with args', () async {
       final llm = ScriptedLlmService([
         Result.success(

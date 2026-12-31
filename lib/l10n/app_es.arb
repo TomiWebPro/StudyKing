@@ -8451,6 +8451,7 @@
       "error": { "type": "String" }
     }
   },
+  "scheduleTimeInPast": "Elija una hora futura.",
   "scheduleTimeLabel": "Hora: {time}",
   "@scheduleTimeLabel": {
     "description": "Label for scheduled time",

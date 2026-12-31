@@ -6408,6 +6408,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get scheduleTimeInPast => '请选择将来的时间。';
+
+  @override
   String scheduleTimeLabel(String time) {
     return '时间：$time';
   }
