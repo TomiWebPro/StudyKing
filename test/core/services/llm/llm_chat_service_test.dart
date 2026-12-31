@@ -387,15 +387,16 @@ void main() {
     test('steady data lines may run well past the request timeout', () async {
       final client = _TickingStreamClient(
         delta('a'),
-        frames: 50,
+        interval: const Duration(milliseconds: 100),
+        frames: 45,
         last: 'data: [DONE]\n\n',
       );
-      // 2.5 s of answer against a 500 ms request timeout and 2 s stall bound.
+      // 4.5 s of answer against a 1 s request timeout and 4 s stall bound.
       final service = LlmService(
         config: const LlmConfiguration(
           provider: LlmProvider.openRouter,
           apiKey: 'key',
-          requestTimeout: Duration(milliseconds: 500),
+          requestTimeout: Duration(seconds: 1),
         ),
         httpClient: client,
       );
@@ -403,7 +404,7 @@ void main() {
       final text =
           await service.chatStream(message: 'Hi', modelId: 'm').join();
 
-      expect(text, 'a' * 50);
+      expect(text, 'a' * 45);
     });
 
     // The wording is the same in every case: only the code may decide.
