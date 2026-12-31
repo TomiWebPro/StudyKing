@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 
 import 'settings_screen_test_helpers.dart';
 
@@ -48,6 +50,26 @@ void main() {
       reason: 'Daily Study Cap tile should show "$text"',
     );
   }
+
+  testWidgets('a second option tap never closes the settings (#4094)', (tester) async {
+    await pumpWithSettings(tester);
+    await scrollToWidget(tester, find.text('Daily Study Cap'));
+    await tester.tap(find.text('Daily Study Cap'));
+    await tester.pumpAndSettle();
+    final gate = Completer<void>();
+    fakeRepo.writeGate = gate;
+    addTearDown(() => fakeRepo.writeGate = null);
+
+    await tester.tap(find.text('30 minutes').last);
+    await tester.pump();
+    await tester.tap(find.text('60 minutes').last);
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(SettingsScreen), findsOneWidget);
+  });
 
   testWidgets('double stored cap is shown, not "No limit"', (tester) async {
     await tester.runAsync(() => box.put('dailyCapMinutes', 60.0));

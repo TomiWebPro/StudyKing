@@ -133,6 +133,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// True once the student explicitly chose to practice the whole subject.
   bool _practiceWholeSubject = false;
   int _currentIndex = 0;
+  final ScrollController _questionScroll = ScrollController();
   int _previousIndex = 0;
   String? _currentAnswer;
   bool _isSubmitted = false;
@@ -1180,9 +1181,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         _currentIndex++;
         _restoreQuestionState();
       });
+      _scrollToTop();
     } else {
       _completeSession();
     }
+  }
+
+  /// A new question starts at the top, whatever the last one was scrolled to
+  /// (#4139).
+  void _scrollToTop() {
+    if (_questionScroll.hasClients) _questionScroll.jumpTo(0);
   }
 
   void _previousQuestion() {
@@ -1195,6 +1203,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         _currentIndex--;
         _restoreQuestionState();
       });
+      _scrollToTop();
     }
   }
 
@@ -1746,6 +1755,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _voiceSubscription?.cancel();
     _voiceTimeout?.cancel();
     _nextActionFocusNode.dispose();
+    _questionScroll.dispose();
     // Leaving the screen must never leave the microphone open: mirror
     // _cancelVoiceCapture through the service captured in initState,
     // since ref is not usable during dispose (#2107).
@@ -1980,6 +1990,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                   padding: ResponsiveUtils.screenPadding(context)
                       .add(const EdgeInsets.only(bottom: 80)),
                   child: ListView(
+                    controller: _questionScroll,
                     children: [
                       Consumer(
                         builder: (context, ref, _) {

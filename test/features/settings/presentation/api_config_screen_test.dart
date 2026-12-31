@@ -144,6 +144,8 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
   @override
+  Result<({DateTime? date, String? path})> lastAutoBackup() => Result.success((date: null, path: null));
+  @override
   Future<Result<void>> updateStats({int? sessionCount, int? studyTimeMs, int? questions}) async => Result.success(null);
   @override
   Future<Result<void>> saveApiKey({required String service, required String key}) async => Result.success(null);
