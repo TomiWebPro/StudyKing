@@ -383,7 +383,14 @@ Widget buildTutorGolden(
   );
 }
 
-class TutorContrastGuideline extends MinimumTextContrastGuideline {
+class TutorContrastGuideline extends PaintedTextContrastGuideline {
+  // The chart's data button can be scrolled half out of view.
+  TutorContrastGuideline()
+    : super({
+        for (final locale in visualLocales)
+          lookupAppLocalizations(locale).chartData,
+      });
+
   static final _teachingLabels = {
     for (final locale in visualLocales)
       lookupAppLocalizations(locale).phaseTeaching,
