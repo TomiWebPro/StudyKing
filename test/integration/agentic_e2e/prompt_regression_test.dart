@@ -243,20 +243,21 @@ void main() {
 
   group('Prompt regression harness', () {
     group('teaching system prompt (tutorMessage)', () {
-      // Reviewer note for v2: the tutor now receives the supported math,
+      // Reviewer note for v3: the chart syntax gained an axis line (#4302). Since
+      // v2 the tutor receives the supported math,
       // chart and table syntax. The lesson plan template stays at v1.
-      test('matches golden transcript v2', () async {
+      test('matches golden transcript v3', () async {
         final rendered = renderTeachingTutorPrompt();
         expect(rendered, isNotEmpty);
         await assertMatchesGolden(
           rendered,
-          '${goldensDir.path}/teaching_tutor_prompt_v2.txt',
+          '${goldensDir.path}/teaching_tutor_prompt_v3.txt',
         );
       });
 
       test('version is tracked on ConversationPromptSet', () {
         const set = ConversationPromptSet(localeName: 'en');
-        expect(set.version, 2);
+        expect(set.version, 3);
       });
 
       test('rendering is deterministic across calls', () {
