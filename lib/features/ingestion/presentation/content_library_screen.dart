@@ -992,7 +992,11 @@ class _SourceListTile extends StatelessWidget {
                 if (subjectName != null)
                   Text(subjectName!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
                 const SizedBox(height: 2),
-                Row(
+                // #4202: at large text sizes the label wraps.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -1005,10 +1009,8 @@ class _SourceListTile extends StatelessWidget {
                         style: theme.textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                       ),
                     ),
-                    if (source.statusEnum == ProcessingStatus.failed) ...[
-                      const SizedBox(width: 8),
+                    if (source.statusEnum == ProcessingStatus.failed)
                       Icon(Icons.error_outline, size: 14, color: theme.colorScheme.error),
-                    ],
                   ],
                 ),
                 if (source.createdAt != null) ...[
