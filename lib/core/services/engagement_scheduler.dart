@@ -430,7 +430,9 @@ class EngagementScheduler {
     Clock? clock,
     int Function()? dailyCapMinutes,
     List<Map<String, dynamic>> Function()? wellbeingReminders,
+    bool Function(DateTime now)? isQuietHours,
   })  :         _tracker = tracker,
+        _isQuietHours = isQuietHours,
         _masteryService = masteryService,
         _notificationService = notificationService ?? NotificationService(),
         _nudgeRepository = nudgeRepository ?? EngagementNudgeRepository(),
@@ -449,6 +451,115 @@ class EngagementScheduler {
         _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes,
         _wellbeingReminders =
             wellbeingReminders ?? SettingsService.getWellbeingReminders;
+
+  /// The student's quiet-hours window. Lesson reminders and reminders the
+  /// student set themselves are explicit commitments and ignore it.
+  final bool Function(DateTime now)? _isQuietHours;
+  Future<void>? _redeliveryInFlight;
+
+  bool get _inQuietHours => _isQuietHours?.call(_clock.now()) ?? false;
+
+  Future<void> _setDeliveryPending(String nudgeId, bool pending) async {
+    final result =
+        await _nudgeRepository.setDeliveryPending(nudgeId, pending);
+    if (result.isFailure) {
+      _logger.w('Failed to record delivery of nudge $nudgeId', result.error);
+    }
+  }
+
+  /// The one delivery path for a persisted nudge: quiet hours hold it and a
+  /// failed post keeps it owed, so a later check delivers it (#2880, #2881).
+  Future<void> _deliverNudge(
+    String nudgeId,
+    Future<Result<void>> Function() show, {
+    bool wasPending = false,
+  }) async {
+    if (_inQuietHours) {
+      if (!wasPending) await _setDeliveryPending(nudgeId, true);
+      return;
+    }
+    final result = await show();
+    if (result.isFailure) {
+      _logger.w('Failed to show nudge notification: ${result.error}');
+      if (!wasPending) await _setDeliveryPending(nudgeId, true);
+    } else if (wasPending) {
+      await _setDeliveryPending(nudgeId, false);
+    }
+  }
+
+  Future<Result<void>> _showNudge(EngagementNudgeModel nudge) async {
+    final cause = nudge.id.split('_').first;
+    final topicId = nudge.topicId;
+    final hours = nudge.hoursStudied;
+    if (cause == 'proactive') return _notifyProactiveNudge(nudge, const {});
+    if (cause == 'overwork' && hours != null) {
+      return _notificationService.showOverworkWarning(
+        id: await _nextNotificationId(),
+        hoursStudied: hours,
+      );
+    }
+    if (cause == 'revision' && topicId != null) {
+      // The body shows the topic title, but the payload keeps the id for
+      // tap routing (#2067).
+      final topicName = await _topicDisplayName(topicId);
+      return _notificationService.showRevisionNudge(
+        id: await _nextNotificationId(),
+        topicName: topicName,
+        daysSinceLastPractice: nudge.dayCount ?? 3,
+        topicId: topicId,
+      );
+    }
+    if (cause == 'plan') {
+      return _notificationService.showPlanAdjustmentSuggestion(
+        id: await _nextNotificationId(),
+        consecutiveLowDays: nudge.dayCount ?? 3,
+      );
+    }
+    if (cause == 'weak' && topicId != null) {
+      final names = <String>[];
+      for (final id in topicId.split(',')) {
+        names.add(await _topicDisplayName(id));
+      }
+      return _notificationService.showLowMasteryWarning(
+        id: await _nextNotificationId(),
+        weakTopics: names,
+      );
+    }
+    return _notificationService.showMentorMessage(
+      id: await _nextNotificationId(),
+      title: _l10n.mentorCheckIn,
+      body: nudge.message.truncateGraphemes(120),
+    );
+  }
+
+  /// Posts the notifications still owed from the last 24 hours.
+  Future<void> _redeliverPendingNudges() {
+    return _redeliveryInFlight ??= _redeliverPendingNudgesInner()
+        .whenComplete(() => _redeliveryInFlight = null);
+  }
+
+  Future<void> _redeliverPendingNudgesInner() async {
+    if (_disposed || _inQuietHours) return;
+    try {
+      final result = await _nudgeRepository.getByStudent(_config.studentId);
+      if (result.isFailure) {
+        _logger.w('Failed to load undelivered nudges', result.error);
+        return;
+      }
+      final cutoff = _clock.now().subtract(const Duration(hours: 24));
+      for (final nudge in result.data ?? <EngagementNudgeModel>[]) {
+        if (!nudge.deliveryPending || nudge.sentAt.isBefore(cutoff)) continue;
+        if (!(_settingsBox?.allowsNudge(nudge.nudgeType, nudgeId: nudge.id) ??
+            true)) {
+          continue;
+        }
+        await _deliverNudge(nudge.id, () => _showNudge(nudge),
+            wasPending: true);
+      }
+    } catch (e) {
+      _logger.w('Failed to deliver pending nudges', e);
+    }
+  }
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
@@ -1292,16 +1403,14 @@ class EngagementScheduler {
       // producer's range.
       for (var index = 0; index < nudges.length; index++) {
         final message = nudges[index].message;
-        final notifResult = await _notificationService.showMentorMessage(
-          id: await _nextNotificationId(),
-          title: _l10n.mentorCheckIn,
-          body: message.truncateGraphemes(120),
+        await _deliverNudge(
+          nudges[index].id,
+          () async => _notificationService.showMentorMessage(
+            id: await _nextNotificationId(),
+            title: _l10n.mentorCheckIn,
+            body: message.truncateGraphemes(120),
+          ),
         );
-        if (notifResult.isFailure) {
-          _logger.w(
-            'Failed to show mentor nudge notification: ${notifResult.error}',
-          );
-        }
       }
     } catch (e) {
       _logger.w('Failed to send mentor nudges: $e');
@@ -1365,6 +1474,7 @@ class EngagementScheduler {
     }
     try {
       await _persistSchedulerLastRun();
+      await _redeliverPendingNudges();
       await _sendRevisionNudges(_config.studentId);
       await _sendPlanAdjustmentNudges(_config.studentId);
       await _sendWeakTopicNudges(_config.studentId);
@@ -1407,6 +1517,7 @@ class EngagementScheduler {
     }
     try {
       await _persistSchedulerLastRun();
+      await _redeliverPendingNudges();
       await _sendOverworkNudges(_config.studentId);
       return Result.success(null);
     } catch (e) {
@@ -1624,13 +1735,7 @@ class EngagementScheduler {
           _logger.w('Failed to persist overwork nudge', createResult.error);
           continue;
         }
-        final notifResult = await _notificationService.showOverworkWarning(
-          id: await _nextNotificationId(),
-          hoursStudied: nudge.hoursStudied ?? 0.0,
-        );
-        if (notifResult.isFailure) {
-          _logger.w('Failed to show overwork warning notification: ${notifResult.error}');
-        }
+        await _deliverNudge(nudge.id, () => _showNudge(nudge));
       }
     } catch (e) {
       _logger.w('Failed to send overwork nudge: $e');
@@ -1671,19 +1776,7 @@ class EngagementScheduler {
           continue;
         }
         if (nudge.topicId != null) {
-          final days = nudge.dayCount ?? 3;
-          final topicId = nudge.topicId!;
-          // The body shows the topic title, but the payload keeps the id
-          // for tap routing (#2067).
-          final notifResult = await _notificationService.showRevisionNudge(
-            id: await _nextNotificationId(),
-            topicName: await _topicDisplayName(topicId),
-            daysSinceLastPractice: days,
-            topicId: topicId,
-          );
-          if (notifResult.isFailure) {
-            _logger.w('Failed to show revision nudge notification: ${notifResult.error}');
-          }
+          await _deliverNudge(nudge.id, () => _showNudge(nudge));
         }
       }
     } catch (e) {
@@ -1714,14 +1807,7 @@ class EngagementScheduler {
           _logger.w('Failed to persist plan adjustment nudge', createResult.error);
           continue;
         }
-        final days = nudge.dayCount ?? 3;
-        final notifResult = await _notificationService.showPlanAdjustmentSuggestion(
-          id: await _nextNotificationId(),
-          consecutiveLowDays: days,
-        );
-        if (notifResult.isFailure) {
-          _logger.w('Failed to show plan adjustment notification: ${notifResult.error}');
-        }
+        await _deliverNudge(nudge.id, () => _showNudge(nudge));
       }
     } catch (e) {
       _logger.w('Failed to send plan adjustment nudge: $e');
@@ -1756,7 +1842,7 @@ class EngagementScheduler {
       // that is still weak, and its daily cap bounds the whole batch (#475).
       // A failed create means "already recorded today / budget spent", so
       // the notification is skipped exactly like the other nudge paths.
-      final createResult = await _nudgeRepository.create(EngagementNudgeModel(
+      final nudge = EngagementNudgeModel(
         id: 'weak_${now.millisecondsSinceEpoch}_$studentId',
         studentId: studentId,
         nudgeType: NudgeType.weakTopics.name,
@@ -1765,28 +1851,25 @@ class EngagementScheduler {
         // Persisted targeting stays ids; only the message is a display name.
         topicId: topicIds.join(','),
         sentAt: now,
-      ));
+      );
+      final createResult = await _nudgeRepository.create(nudge);
       if (createResult.isFailure) {
         _logger.w('Skipping weak-topic notification: ${createResult.error}');
         return;
       }
-      final notifResult = await _notificationService.showLowMasteryWarning(
-        id: await _nextNotificationId(),
-        weakTopics: topicNames,
-      );
-      if (notifResult.isFailure) {
-        _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
-      }
+      await _deliverNudge(nudge.id, () => _showNudge(nudge));
     } catch (e) {
       _logger.w('Failed to check weak topics for nudge: $e');
     }
   }
 
+  /// Absence or repeated low adherence is one plan-adjustment signal: it
+  /// speaks only when no plan-adjustment nudge went out today (#2805).
   Future<void> _sendAdherenceNudges(String studentId) async {
     final orchestrator = _planOrchestrator;
     if (orchestrator == null) return;
     if (!_isNotificationEnabled('planAdjustment')) {
-      _logger.d('Auto-regeneration nudges disabled by user preferences');
+      _logger.d('Plan adherence nudges disabled by user preferences');
       return;
     }
     try {
@@ -1795,24 +1878,26 @@ class EngagementScheduler {
         _logger.w('Failed to check plan adherence: ${deviation.error}');
         return;
       }
-      if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
-        if (await _hasTodayNudge(studentId, NudgeType.autoRegeneration.name)) {
-          _logger.d(
-              'Auto-regeneration nudge already sent today, skipping duplicate');
+      if (deviation.data!.requiresRegeneration) {
+        if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
           return;
         }
-        final createResult = await _nudgeRepository.create(EngagementNudgeModel(
+        final nudge = EngagementNudgeModel(
           id: 'adp_reg_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
-          nudgeType: NudgeType.autoRegeneration.name,
+          nudgeType: NudgeType.planAdjustment.name,
           message: deviation.data!.message,
           severity: deviation.data!.requiresEscalation
               ? NudgeSeverity.high.name
               : NudgeSeverity.medium.name,
-        ));
+          sentAt: _clock.now(),
+        );
+        final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
-          _logger.w('Failed to persist auto-regeneration nudge', createResult.error);
+          _logger.w('Failed to persist plan adherence nudge', createResult.error);
+          return;
         }
+        await _deliverNudge(nudge.id, () => _showNudge(nudge));
       }
     } catch (e) {
       _logger.w('Failed to check plan adherence: $e');
@@ -2086,7 +2171,13 @@ class EngagementScheduler {
           badgesResult.error ?? 'Failed to load badges for weekly digest',
         );
       }
-      final badges = badgesResult.data!;
+      // Only this digest's Monday-to-Monday week, like the activity count.
+      final from = weekStart ?? startOfWeek(_clock.now());
+      final until = addCalendarDays(from, 7);
+      final weeklyBadges = badgesResult.data!.where((badge) {
+        final at = DateTime.tryParse(badge['unlockedAt'] as String? ?? '');
+        return at != null && !at.isBefore(from) && at.isBefore(until);
+      }).length;
       final weakResult = await _masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure || weakResult.data == null) {
         _logger.w(
@@ -2102,7 +2193,7 @@ class EngagementScheduler {
         accuracy,
         totalHours,
         weakCount,
-        badges.length,
+        weeklyBadges,
       ));
     } catch (e) {
       _logger.w('getWeeklyDigest failed: $e');
@@ -2149,6 +2240,9 @@ class EngagementScheduler {
       // week, so the first check in a later week delivers it - regardless of
       // which weekday the baseline was written on.
       if (!startOfWeek(now).isAfter(startOfWeek(lastSent))) return;
+
+      // Held, not dropped: the baseline stays, so a later check delivers it.
+      if (_inQuietHours) return;
 
       final completedWeekStart = addCalendarDays(startOfWeek(now), -7);
       final digestResult =
@@ -2513,13 +2607,21 @@ class EngagementScheduler {
           continue;
         }
 
-        final notifResult = await _notifyProactiveNudge(nudge, lessonsById);
-        if (notifResult.isFailure) {
-          _logger.w(
-            'Failed to show proactive ${nudge.nudgeType} notification',
-            notifResult.error,
+        if (nudge.nudgeType == NudgeType.lessonReminder.name) {
+          final notifResult =
+              await _notifyProactiveNudge(nudge, lessonsById);
+          if (notifResult.isFailure) {
+            _logger.w(
+              'Failed to show proactive ${nudge.nudgeType} notification',
+              notifResult.error,
+            );
+            continue;
+          }
+        } else {
+          await _deliverNudge(
+            nudge.id,
+            () => _notifyProactiveNudge(nudge, lessonsById),
           );
-          continue;
         }
         _sentProactiveKeys.add(dedupeKey);
       }
@@ -2626,6 +2728,7 @@ class EngagementScheduler {
       _proactiveTimer = Timer.periodic(interval, (_) async {
         // Arm before send so a lesson that just got its OS alarm is skipped
         // by the foreground nudge pass in the same tick (#3709).
+        await _redeliverPendingNudges();
         await armProactiveLessonReminders();
         await sendProactiveTriggerNudges();
       });

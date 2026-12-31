@@ -5,6 +5,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -172,6 +173,9 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // disabled.
     settingsBox: ref.read(settingsProvider),
     l10n: l10n ?? defaultL10n,
+    isQuietHours: (now) => ref
+        .read(prepBudgetSettingsProvider)
+        .shouldDeferForQuietHours(now),
   );
   if (l10n != null) scheduler.updateLocalization(l10n);
   ref.listen(l10nProvider, (_, next) {
