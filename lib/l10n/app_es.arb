@@ -828,6 +828,8 @@
   "@practiceAgain": {
     "description": "Button label to restart practice"
   },
+  "nextUpLessonsUnavailable": "No se pudieron cargar sus próximas lecciones.",
+  "nextUpWeakTopicsUnavailable": "No se pudieron cargar sus temas débiles.",
   "allCaughtUp": "¡Todo al día!",
   "@allCaughtUp": {
     "description": "Message when no questions are due for review"

@@ -834,6 +834,14 @@
   "@practiceAgain": {
     "description": "Button label to restart practice"
   },
+  "nextUpLessonsUnavailable": "Couldn't load your upcoming lessons.",
+  "@nextUpLessonsUnavailable": {
+    "description": "Next Up card: the read of lessons failed"
+  },
+  "nextUpWeakTopicsUnavailable": "Couldn't load your weak topics.",
+  "@nextUpWeakTopicsUnavailable": {
+    "description": "Next Up card: the read of weak topics failed"
+  },
   "allCaughtUp": "All caught up!",
   "@allCaughtUp": {
     "description": "Message when no questions are due for review"

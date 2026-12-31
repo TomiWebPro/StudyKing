@@ -712,6 +712,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get practiceAgain => '再练一次';
 
   @override
+  String get nextUpLessonsUnavailable => '无法加载即将开始的课程。';
+
+  @override
+  String get nextUpWeakTopicsUnavailable => '无法加载薄弱主题。';
+
+  @override
   String get allCaughtUp => '全部完成！';
 
   @override

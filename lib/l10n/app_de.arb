@@ -160,6 +160,8 @@
   "valueMustBePositive": "Der Wert muss größer als null sein",
   "correctExceedsQuestions": "Es kann nicht mehr richtige Antworten als Fragen geben",
   "practiceAgain": "Noch einmal üben",
+  "nextUpLessonsUnavailable": "Deine anstehenden Lektionen konnten nicht geladen werden.",
+  "nextUpWeakTopicsUnavailable": "Deine schwachen Themen konnten nicht geladen werden.",
   "allCaughtUp": "Alles erledigt!",
   "noReviewsScheduled": "Keine Wiederholungen geplant.",
   "noDueQuestionsForTopic": "Keine fälligen Fragen zu {topic}.",

@@ -160,6 +160,8 @@
   "valueMustBePositive": "数值必须大于零",
   "correctExceedsQuestions": "答对题数不能超过题目总数",
   "practiceAgain": "再练一次",
+  "nextUpLessonsUnavailable": "无法加载即将开始的课程。",
+  "nextUpWeakTopicsUnavailable": "无法加载薄弱主题。",
   "allCaughtUp": "全部完成！",
   "noReviewsScheduled": "没有安排复习。",
   "noDueQuestionsForTopic": "{topic} 没有到期的题目。",

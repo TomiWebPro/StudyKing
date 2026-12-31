@@ -1245,6 +1245,18 @@ abstract class AppLocalizations {
   /// **'Practice Again'**
   String get practiceAgain;
 
+  /// Next Up card: the read of lessons failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your upcoming lessons.'**
+  String get nextUpLessonsUnavailable;
+
+  /// Next Up card: the read of weak topics failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your weak topics.'**
+  String get nextUpWeakTopicsUnavailable;
+
   /// Message when no questions are due for review
   ///
   /// In en, this message translates to:

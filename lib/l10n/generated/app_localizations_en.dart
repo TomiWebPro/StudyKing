@@ -736,6 +736,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get practiceAgain => 'Practice Again';
 
   @override
+  String get nextUpLessonsUnavailable =>
+      'Couldn\'t load your upcoming lessons.';
+
+  @override
+  String get nextUpWeakTopicsUnavailable => 'Couldn\'t load your weak topics.';
+
+  @override
   String get allCaughtUp => 'All caught up!';
 
   @override

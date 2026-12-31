@@ -745,6 +745,14 @@ class AppLocalizationsDe extends AppLocalizations {
   String get practiceAgain => 'Noch einmal üben';
 
   @override
+  String get nextUpLessonsUnavailable =>
+      'Deine anstehenden Lektionen konnten nicht geladen werden.';
+
+  @override
+  String get nextUpWeakTopicsUnavailable =>
+      'Deine schwachen Themen konnten nicht geladen werden.';
+
+  @override
   String get allCaughtUp => 'Alles erledigt!';
 
   @override

@@ -5,6 +5,8 @@ import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -26,7 +28,11 @@ final dashboardUpcomingLessonsProvider =
       final plannerService = ref.watch(plannerServiceProvider);
       final result = await plannerService.getScheduledLessons();
       // Both repositories can contain several students after a restore (#535).
-      return (result.data ?? <Session>[])
+      return result
+          .requireData(
+            logger: NextUpCard._logger,
+            context: 'Failed to load scheduled lessons',
+          )
           .where((s) => s.studentId == studentId)
           .toList();
     });
@@ -37,15 +43,19 @@ final dashboardWeakTopicsProvider =
       // the mastery box again; the shared predicate matches
       // `MasteryGraphService.getWeakTopics` (weak = attempted and below the
       // accuracy threshold), sorted weakest-first as before.
-      final allMastery =
-          await ref.watch(dashboardAllMasteryProvider(studentId).future);
-      final weak =
-          allMastery.where(MasteryStateRepository.isWeakTopic).toList();
+      final allMastery = await ref.watch(
+        dashboardAllMasteryProvider(studentId).future,
+      );
+      final weak = allMastery
+          .where(MasteryStateRepository.isWeakTopic)
+          .toList();
       weak.sort((a, b) => a.accuracy.compareTo(b.accuracy));
       return weak;
     });
 
 class NextUpCard extends ConsumerStatefulWidget {
+  static final Logger _logger = const Logger('NextUpCard');
+
   final String studentId;
 
   const NextUpCard({super.key, required this.studentId});
@@ -81,17 +91,18 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
     if (dueReviewsAsync.hasError && !dueReviewsAsync.hasValue) {
       return const SizedBox.shrink();
     }
-    if (dueReviewsAsync.isLoading && !dueReviewsAsync.hasValue) {
-      return Card(
-        child: Padding(
-          padding: ResponsiveUtils.cardPadding(context),
-          // The dashboard loading skeleton already announces once (#260);
-          // the card placeholder must not queue a second announcement.
-          child: const Center(
-            child: LoadingIndicator(strokeWidth: 2, announce: false),
-          ),
+    final placeholder = Card(
+      child: Padding(
+        padding: ResponsiveUtils.cardPadding(context),
+        // The dashboard loading skeleton already announces once (#260);
+        // the card placeholder must not queue a second announcement.
+        child: const Center(
+          child: LoadingIndicator(strokeWidth: 2, announce: false),
         ),
-      );
+      ),
+    );
+    if (dueReviewsAsync.isLoading && !dueReviewsAsync.hasValue) {
+      return placeholder;
     }
     final dueReviews = dueReviewsAsync.valueOrNull;
     final dueCount = dueReviews?.totalDue ?? 0;
@@ -106,8 +117,21 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
       for (final subject in subjects) subject.id: subject.name,
     };
     final nextLesson = upcomingLessons.isEmpty ? null : upcomingLessons[0];
+    // A failed read is not an empty one: say which part is missing.
+    final lessonsFailed =
+        upcomingLessonsAsync.hasError && !upcomingLessonsAsync.isLoading;
+    final weakFailed = weakTopicsAsync.hasError && !weakTopicsAsync.isLoading;
+    final nothingFound =
+        dueCount == 0 && upcomingLessons.isEmpty && weakCount == 0;
+    final failed = lessonsFailed || weakFailed;
 
-    if (dueCount == 0 && upcomingLessons.isEmpty && weakCount == 0) {
+    if (nothingFound &&
+        !failed &&
+        (!upcomingLessonsAsync.hasValue || !weakTopicsAsync.hasValue)) {
+      return placeholder;
+    }
+
+    if (nothingFound && !failed) {
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
@@ -153,6 +177,12 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
                   await Navigator.pushNamed(context, AppRoutes.planner);
                 },
               ),
+            if (lessonsFailed)
+              _buildRetryRow(
+                l10n.nextUpLessonsUnavailable,
+                () =>
+                    ref.invalidate(dashboardUpcomingLessonsProvider(studentId)),
+              ),
             if (dueCount > 0)
               _buildActionTile(
                 context: context,
@@ -178,6 +208,33 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
                   topicTitles,
                 ),
               ),
+            if (weakFailed)
+              _buildRetryRow(l10n.nextUpWeakTopicsUnavailable, () {
+                ref.invalidate(dashboardAllMasteryProvider(studentId));
+                ref.invalidate(dashboardWeakTopicsProvider(studentId));
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRetryRow(String message, VoidCallback onRetry) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(message, style: Theme.of(context).textTheme.bodySmall),
+            TextButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+              label: Text(AppLocalizations.of(context)!.retry),
+            ),
           ],
         ),
       ),
@@ -269,30 +326,30 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
       context,
       title: l10n.practiceWeakAreas,
       entries: [
-          for (final subjectId in subjectIds) ...[
-            _PracticePickerEntry.header(
-              _subjectLabel(subjectNames, subjectId, l10n),
-            ),
-            for (final state in grouped[subjectId]!)
-              _PracticePickerEntry.action(
-                icon: Icons.psychology,
-                title: topicTitles[state.topicId] ?? state.topicId,
-                subtitle: formatPercent(
-                  state.accuracy * 100,
-                  l10n.localeName,
-                  minFractionDigits: 0,
-                  maxFractionDigits: 0,
-                ),
-                onTap: subjectId.isEmpty
-                    ? null
-                    : () => _openPracticeSession(
-                        context,
-                        subjectId: subjectId,
-                        topicId: state.topicId,
-                      ),
+        for (final subjectId in subjectIds) ...[
+          _PracticePickerEntry.header(
+            _subjectLabel(subjectNames, subjectId, l10n),
+          ),
+          for (final state in grouped[subjectId]!)
+            _PracticePickerEntry.action(
+              icon: Icons.psychology,
+              title: topicTitles[state.topicId] ?? state.topicId,
+              subtitle: formatPercent(
+                state.accuracy * 100,
+                l10n.localeName,
+                minFractionDigits: 0,
+                maxFractionDigits: 0,
               ),
-          ],
+              onTap: subjectId.isEmpty
+                  ? null
+                  : () => _openPracticeSession(
+                      context,
+                      subjectId: subjectId,
+                      topicId: state.topicId,
+                    ),
+            ),
         ],
+      ],
     );
   }
 
