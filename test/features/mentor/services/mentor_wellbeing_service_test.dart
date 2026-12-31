@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
@@ -62,7 +63,8 @@ class _FakeSessionRepo extends SessionRepository {
           : Result.success(_todayDurationMs);
 
   @override
-  Future<Result<int>> getConsecutiveStudyDays({
+  Future<Result<int>> getStudentStudyStreak(
+    String studentId, {
     Set<DateTime> restDays = const {},
   }) async {
     lastRestDays = restDays;
@@ -71,7 +73,7 @@ class _FakeSessionRepo extends SessionRepository {
 
     }
     if (_consecutiveDays != null) return Result.success(_consecutiveDays!);
-    return super.getConsecutiveStudyDays(restDays: restDays);
+    return super.getStudentStudyStreak(studentId, restDays: restDays);
   }
 }
 
@@ -90,6 +92,49 @@ class _DateAwareSessionRepo extends _FakeSessionRepo {
       return Result.success(yesterdaySessions);
     }
     return Result.success([]);
+  }
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
+}
+
+/// Leaves streak and student scope to the real repository, on a fixed clock.
+class _ClockedSessionRepo extends SessionRepository {
+  _ClockedSessionRepo(this._sessions, Clock clock) : super(clock: clock);
+  final List<Session> _sessions;
+
+  @override
+  Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
+      Result.success(0);
+}
+
+/// Files each session under its own calendar day and records which days the
+/// check asked for.
+class _CalendarSessionRepo extends _FakeSessionRepo {
+  _CalendarSessionRepo(List<Session> sessions) {
+    setAllSessions(sessions);
+  }
+
+  final List<DateTime> askedDays = [];
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+    askedDays.add(date.dateOnly);
+    return Result.success(_allSessions
+        .where((s) => s.studentId == studentId && s.startTime.isSameDay(date))
+        .toList());
   }
 }
 
@@ -173,6 +218,7 @@ MentorWellbeingService _createService({
   String localeName = 'en',
   String studentId = 'test-student',
   Future<Result<Set<DateTime>>> Function()? restDaysLoader,
+  Clock? clock,
 }) {
   return MentorWellbeingService(
     sessionRepository: sessionRepository ?? _FakeSessionRepo(),
@@ -181,6 +227,7 @@ MentorWellbeingService _createService({
     localeName: localeName,
     studentId: studentId,
     restDaysLoader: restDaysLoader,
+    clock: clock,
   );
 }
 
@@ -338,6 +385,63 @@ void main() {
           nudgeRepo.createdNudges.first.message,
           contains('1 late-night study session'),
         );
+      });
+
+      group('late-night window (#1596, #1588)', () {
+        Future<List<WellbeingNudgeMessage>> check(
+          DateTime now,
+          List<DateTime> starts, {
+          _CalendarSessionRepo? repo,
+        }) async {
+          final service = _createService(
+            sessionRepository: repo ??
+                _CalendarSessionRepo([
+                  for (final (i, start) in starts.indexed)
+                    completedLateSession('s$i', start),
+                ]),
+            clock: _FixedClock(now),
+          );
+          return (await service.checkWellbeingAndGenerateNudges()).data!;
+        }
+
+        bool lateNight(List<WellbeingNudgeMessage> nudges) =>
+            nudges.any((n) => n.id.startsWith('wellbeing_'));
+
+        test('a start after midnight counts, 21:30 and 06:00 do not', () async {
+          final now = DateTime(2026, 3, 10, 9);
+          expect(lateNight(await check(now, [DateTime(2026, 3, 10, 0, 30)])),
+              isTrue);
+          expect(lateNight(await check(now, [DateTime(2026, 3, 9, 21, 30)])),
+              isFalse);
+          expect(lateNight(await check(now, [DateTime(2026, 3, 10, 6)])),
+              isFalse);
+        });
+
+        test('the small hours of yesterday do not warn a second time',
+            () async {
+          final nudges = await check(
+              DateTime(2026, 3, 11, 9), [DateTime(2026, 3, 10, 0, 30)]);
+          expect(lateNight(nudges), isFalse);
+        });
+
+        test('asks for the calendar day before on both clock changes',
+            () async {
+          // Europe: 23-hour day on 29 March, 25-hour day on 25 October 2026.
+          for (final (now, yesterday) in [
+            (DateTime(2026, 3, 30, 0, 30), DateTime(2026, 3, 29)),
+            (DateTime(2026, 10, 25, 23, 30), DateTime(2026, 10, 24)),
+          ]) {
+            final repo = _CalendarSessionRepo([
+              completedLateSession(
+                'late',
+                DateTime(yesterday.year, yesterday.month, yesterday.day, 23),
+              ),
+            ]);
+            final nudges = await check(now, const [], repo: repo);
+            expect(repo.askedDays, [now.dateOnly, yesterday]);
+            expect(lateNight(nudges), isTrue);
+          }
+        });
       });
 
       test('does not warn for a planned lesson booked later tonight', () async {
@@ -511,6 +615,7 @@ void main() {
             studentId: 'test-student',
             startTime: startTime,
             completed: true,
+            actualDurationMs: 1800000,
           );
         }
 
@@ -578,12 +683,90 @@ void main() {
         });
       });
 
+      group('whose study and what counts (#1245, #4222)', () {
+        final now = DateTime(2026, 3, 20, 12);
+
+        Session studied(
+          String student,
+          DateTime start, {
+          bool completed = false,
+          int minutes = 30,
+        }) =>
+            Session(
+              id: '$student-$start',
+              studentId: student,
+              startTime: start,
+              completed: completed,
+              actualDurationMs: minutes * 60000,
+            );
+
+        Future<List<String>> nudgeIds(List<Session> sessions) async {
+          final service = _createService(
+            sessionRepository: _ClockedSessionRepo(sessions, _FixedClock(now)),
+            studentId: 'b',
+            clock: _FixedClock(now),
+          );
+          return [
+            for (final nudge
+                in (await service.checkWellbeingAndGenerateNudges()).data!)
+              nudge.id.split('_').first,
+          ];
+        }
+
+        List<Session> sevenDays(String student) => [
+              for (var i = 0; i < 7; i++)
+                studied(student, DateTime(2026, 3, 20 - i, 10)),
+            ];
+
+        test('another student\'s streak earns no milestone', () async {
+          expect(await nudgeIds(sevenDays('a')), isEmpty);
+          expect(await nudgeIds(sevenDays('b')), ['streak']);
+        });
+
+        test('another student\'s study does not hide inactivity', () async {
+          final own = studied('b', now.subtract(const Duration(hours: 72)));
+          expect(await nudgeIds([own, studied('a', DateTime(2026, 3, 20, 9))]),
+              ['inactive']);
+        });
+
+        test('practice without the completed flag is study', () async {
+          final old = studied('b', DateTime(2026, 2, 1), completed: true);
+          expect(await nudgeIds([old]), ['inactive']);
+          expect(await nudgeIds([old, studied('b', DateTime(2026, 3, 19, 9))]),
+              isEmpty);
+          // Not part of a streak any more, but the latest study all the same.
+          final nudges = await _createService(
+            sessionRepository: _ClockedSessionRepo(
+              [old, studied('b', DateTime(2026, 3, 17, 9))],
+              _FixedClock(now),
+            ),
+            studentId: 'b',
+            clock: _FixedClock(now),
+          ).checkWellbeingAndGenerateNudges();
+          expect(nudges.data!.single.message, contains('48 hours'));
+        });
+
+        test('a dismissed or future lesson does not hide inactivity',
+            () async {
+          final old = studied('b', DateTime(2026, 2, 1));
+          expect(
+            await nudgeIds([
+              old,
+              studied('b', DateTime(2026, 3, 19), completed: true, minutes: 0),
+              studied('b', DateTime(2026, 3, 25), completed: true),
+            ]),
+            ['inactive'],
+          );
+        });
+      });
+
       group('inactivity nudge types (#1799)', () {
         Session completedAt(String id, DateTime startTime) => Session(
               id: id,
               studentId: 'test-student',
               startTime: startTime,
               completed: true,
+              actualDurationMs: 1800000,
             );
 
         // Every inactivity branch (48h / 7d / 14d / 30d) must persist
