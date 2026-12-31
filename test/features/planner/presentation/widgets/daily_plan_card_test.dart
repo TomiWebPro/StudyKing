@@ -58,6 +58,55 @@ void main() {
   }
 
   group('DailyPlanCard', () {
+    testWidgets('a single topic with the day totals shows them once', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        DailyPlanCard(
+          day: plan(topics: [topic()], targetQuestions: 5, targetMinutes: 15),
+          onStartTutoring: (_, __, ___) {},
+        ),
+      ));
+
+      expect(find.textContaining('15'), findsOneWidget);
+    });
+
+    testWidgets('topic numbers stay when they differ from the day', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        DailyPlanCard(
+          day: plan(topics: [topic()]),
+          onStartTutoring: (_, __, ___) {},
+        ),
+      ));
+
+      expect(find.textContaining('15'), findsOneWidget);
+      expect(find.textContaining('30'), findsOneWidget);
+    });
+
+    testWidgets('at large text the title keeps a line of its own', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildApp(
+        DailyPlanCard(
+          day: plan(),
+          onStartTutoring: (_, __, ___) {},
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getTopLeft(find.textContaining('30')).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text('Study Day')).dy),
+      );
+    });
+
     testWidgets('renders day number', (tester) async {
       await tester.pumpWidget(buildApp(
         DailyPlanCard(

@@ -402,11 +402,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
       ResponsiveUtils.formMaxWidth,
     );
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
-      // Beside the figure every page begins at the same height.
+      // The form starts under its tabs at any window height (#4272).
       return Align(
-        alignment: hasRoomBehind(context)
-            ? Alignment.topCenter
-            : Alignment.center,
+        alignment: Alignment.topCenter,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
