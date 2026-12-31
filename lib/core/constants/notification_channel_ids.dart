@@ -10,4 +10,17 @@ class NotificationChannelIds {
   static const String mastery = 'studyking_mastery';
   static const String badges = 'studyking_badges';
   static const String mentor = 'studyking_mentor';
+
+  /// Every channel id above; a new channel must be listed here (#2804).
+  static const List<String> allIds = [
+    general,
+    dailyReminder,
+    revision,
+    wellbeing,
+    planning,
+    lessons,
+    mastery,
+    badges,
+    mentor,
+  ];
 }
