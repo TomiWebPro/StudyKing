@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/sheet_header.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -130,8 +131,8 @@ class WeakAreasSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.weakAreas, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 12),
+            SheetHeader(title: l10n.weakAreas),
+            const SizedBox(height: 4),
             Row(
               children: [
                 Icon(

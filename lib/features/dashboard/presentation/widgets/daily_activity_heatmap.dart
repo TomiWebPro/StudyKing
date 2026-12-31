@@ -489,6 +489,10 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
                     liveRegion: true,
                     child: Text.rich(
                       _readout(selected, l10n),
+                      // A date keeps its order in a mirrored layout (#4314).
+                      textDirection: WidgetsLocalizations.of(
+                        context,
+                      ).textDirection,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurface,
                       ),

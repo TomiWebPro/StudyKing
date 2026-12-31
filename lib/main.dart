@@ -4,7 +4,7 @@ import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -2645,10 +2645,13 @@ class StudyKingShell extends StatelessWidget {
     final l10n =
         AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('en'));
-    final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     final archive = R99Style.maybeOf(context);
     final city = N77Style.maybeOf(context);
+    final plain = archive == null && city == null;
+    final isWideScreen =
+        ResponsiveUtils.breakpointOf(context).isTablet ||
+        plain && ResponsiveUtils.isShortLandscape(context);
     final roomy = hasRoomBehind(context);
     final destinations = _buildDestinations(l10n);
     // Only home is a cover. The other tabs are read, beside their figure, and
@@ -2763,7 +2766,17 @@ class StudyKingShell extends StatelessWidget {
                           Expanded(
                             child: LayoutBuilder(
                               builder: (context, constraints) {
-                                final media = MediaQuery.of(context);
+                                var media = MediaQuery.of(context);
+                                // The rail already keeps clear of the notch.
+                                if (plain) {
+                                  final rtl =
+                                      Directionality.of(context) ==
+                                      TextDirection.rtl;
+                                  media = media.removePadding(
+                                    removeLeft: !rtl,
+                                    removeRight: rtl,
+                                  );
+                                }
                                 return MediaQuery(
                                   data: media.copyWith(
                                     size: Size(

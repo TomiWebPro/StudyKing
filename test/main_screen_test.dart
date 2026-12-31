@@ -768,6 +768,68 @@ void main() {
     },
   );
 
+  testWidgets('a short, wide window has its navigation at the side (#4331)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const contentKey = ValueKey('landscape-content');
+    Future<void> pump(Size size, Locale locale, double scale, int selected,
+        ValueChanged<int> onSelected) async {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              padding: const EdgeInsets.only(left: 40),
+            ),
+            child: child!,
+          ),
+          home: StudyKingShell(
+            selectedIndex: selected,
+            onSelected: onSelected,
+            bodyContent: const SafeArea(
+              child: SizedBox.expand(key: contentKey),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      for (final scale in [1.0, 2.0]) {
+        int? opened;
+        await pump(const Size(800, 375), locale, scale, 0, (i) => opened = i);
+        expect(find.byType(NavigationBar), findsNothing);
+        final rail = find.byType(NavigationRail);
+        // The page has the full height, and the notch is left out once.
+        final content = tester.getRect(find.byKey(contentKey));
+        expect(content.bottom, 375);
+        expect(content.left, closeTo(tester.getRect(rail).right, 2));
+        expect(content.width, greaterThan(500));
+
+        final last = find.text(lookupAppLocalizations(locale).focusTab);
+        await tester.ensureVisible(last);
+        await tester.pumpAndSettle();
+        await tester.tap(last);
+        expect(opened, 4);
+        expect(tester.takeException(), isNull);
+      }
+    }
+
+    // A higher window has room for the bar below the page.
+    for (final size in const [Size(375, 800), Size(768, 1024), Size(800, 600)]) {
+      await pump(size, const Locale('en'), 1, 0, (_) {});
+      expect(find.byType(NavigationRail), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
+    }
+  });
+
   testWidgets('large rail labels stay visible with full tap targets', (
     tester,
   ) async {

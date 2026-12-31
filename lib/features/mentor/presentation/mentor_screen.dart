@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/core/theme/room_behind.dart';
@@ -2324,8 +2325,15 @@ class MentorCapabilities extends StatelessWidget {
   ) {
     return ActionChip(
       materialTapTargetSize: MaterialTapTargetSize.padded,
-      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-      avatar: Icon(icon, size: AppIconSize.small),
+      // The height of a chip counts on text of the normal size (#4339).
+      labelPadding: EdgeInsets.symmetric(
+        horizontal: 4,
+        vertical: math.max(0, MediaQuery.textScalerOf(context).scale(6) - 6),
+      ),
+      avatar: Icon(
+        icon,
+        size: ResponsiveUtils.iconSize(context, AppIconSize.small),
+      ),
       label: SizedBox(
         width: double.infinity,
         child: Text(

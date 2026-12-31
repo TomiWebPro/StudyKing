@@ -234,13 +234,15 @@ class ChartLegendRamp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labelStyle = _labelStyle(context);
+    // Figures read in the order of the language, also in a mirrored layout.
+    final reading = WidgetsLocalizations.of(context).textDirection;
     return Wrap(
       spacing: _labelGap,
       runSpacing: _labelGap,
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(lowLabel, style: labelStyle),
+        Text(lowLabel, style: labelStyle, textDirection: reading),
         Wrap(
           spacing: _swatchGap,
           runSpacing: _swatchGap,
@@ -249,7 +251,7 @@ class ChartLegendRamp extends StatelessWidget {
               ChartRampSwatch(color: color, size: cellSize, level: level),
           ],
         ),
-        Text(highLabel, style: labelStyle),
+        Text(highLabel, style: labelStyle, textDirection: reading),
       ],
     );
   }
