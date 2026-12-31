@@ -158,14 +158,14 @@ void validateHiveTypeIds() {
 void checkHiveTypeIds(Iterable<TypeAdapter<dynamic>> adapters) {
   final seen = <int>{};
   for (final adapter in adapters) {
-    if (adapter.typeId < 0) {
+    final problem = adapter.typeId < 0
+        ? 'Negative'
+        : seen.add(adapter.typeId)
+        ? null
+        : 'Duplicate';
+    if (problem != null) {
       throw StateError(
-        'Negative Hive ID ${adapter.typeId} on ${adapter.runtimeType}',
-      );
-    }
-    if (!seen.add(adapter.typeId)) {
-      throw StateError(
-        'Duplicate Hive ID ${adapter.typeId} on ${adapter.runtimeType}',
+        '$problem Hive ID ${adapter.typeId} on ${adapter.runtimeType}',
       );
     }
   }
