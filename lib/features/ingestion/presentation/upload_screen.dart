@@ -1248,6 +1248,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         padding: ResponsiveUtils.screenPadding(context),
         physics: const AlwaysScrollableScrollPhysics(),
         child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

@@ -747,6 +747,41 @@ void main() {
     expect(mistakes.data!.first.explanation, 'Exp');
   });
 });
+
+  test('reviews the newest wrong answer across subjects of the session '
+      '(#1725, #4232)', () async {
+    final attempts = _FakeAttemptRepository();
+    final questions = _FakeQuestionRepository()
+      ..addQuestion(_createQuestion(id: 'math'))
+      ..addQuestion(_createQuestion(id: 'physics', subjectId: 'B'));
+    for (final (id, question, subject, day) in [
+      ('a1', 'math', 'sub1', 1),
+      ('a2', 'math', 'sub1', 3),
+      ('a3', 'physics', 'B', 2),
+    ]) {
+      attempts.addAttempt(StudentAttempt(
+        id: id,
+        studentId: 's1',
+        questionId: question,
+        subjectId: subject,
+        isCorrect: false,
+        timestamp: DateTime(2026, 1, day),
+        userAnswer: id,
+      ));
+    }
+    final service = MistakeReviewService(
+      attemptRepo: attempts,
+      questionRepo: questions,
+    );
+
+    final result = await service.getMistakesFromSession(
+      studentId: 's1',
+      subjectId: 'sub1',
+      questionIds: {'math', 'physics'},
+    );
+
+    expect(result.data!.map((m) => m.attempt!.id), ['a2', 'a3']);
+  });
 }
 
 class _FailingAttemptRepository extends AttemptRepository {

@@ -484,16 +484,20 @@ class ExamSessionService {
         completed: true,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
       );
-      final saveResult = await _sessionRepo.save(session.id, session);
-      if (saveResult.isFailure) {
-        _logger.w('Failed to save exam session', saveResult.error);
-        return Result.failure(saveResult.error ?? 'Failed to save exam session');
-      }
-
+      // The report first: the session row is what marks the exam finished (the
+      // resume check then drops the draft), so it must never exist without
+      // the report (#4153). Both keys are derived from the start time, so a
+      // retry overwrites.
       final examSaveResult = await _saveExamResult(result, studentId);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
+      }
+
+      final saveResult = await _sessionRepo.save(session.id, session);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save exam session', saveResult.error);
+        return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
       // Feed the exam into plan adherence once both writes succeeded, so an

@@ -932,7 +932,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _logger.w('Failed to finish exam', finishResult.error);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+            // An expired exam has no Next button left to press, so the
+            // failed auto-submit offers its own retry (#4240).
+            action: autoSubmitted
+                ? SnackBarAction(
+                    label: AppLocalizations.of(context)!.retry,
+                    onPressed: () => unawaited(_autoSubmitExam()),
+                  )
+                : null,
+          ),
         );
       }
       return;
@@ -985,6 +995,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
               question: r.question,
               correctAnswer: r.question.markscheme?.correctAnswer ?? '',
               explanation: r.question.explanation,
+              userAnswer: r.userAnswer,
             ))
         .toList();
     if (mistakes.isEmpty) {
@@ -1117,6 +1128,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
             ),
             Expanded(
               child: ListView(
+                // A new question starts at the top (#4139).
+                key: ValueKey(_currentIndex),
                 padding: ResponsiveUtils.screenPadding(context),
                 children: [
                   PracticeSessionQuestionCard(

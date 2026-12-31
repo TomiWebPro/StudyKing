@@ -644,6 +644,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
             // Form fields
             FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

@@ -183,9 +183,10 @@ class _MistakeCard extends StatelessWidget {
     final correctAnswer = isMultiChoice
         ? MultiAnswerCodec.display(mistake.correctAnswer)
         : mistake.correctAnswer;
-    final userAnswer = isMultiChoice && mistake.attempt != null
-        ? MultiAnswerCodec.display(mistake.attempt!.userAnswer)
-        : mistake.attempt?.userAnswer;
+    final rawAnswer = mistake.userAnswer ?? mistake.attempt?.userAnswer;
+    final userAnswer = isMultiChoice && rawAnswer != null
+        ? MultiAnswerCodec.display(rawAnswer)
+        : rawAnswer;
     final userAnswerIsBinary =
         !isMultiChoice && userAnswer != null && isBinaryAnswer(userAnswer);
     return Card(

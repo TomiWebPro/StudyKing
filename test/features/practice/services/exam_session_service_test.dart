@@ -113,6 +113,28 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   }
 }
 
+/// A result whose serialization fails, standing in for a failed report write.
+class _UnwritableResult extends ExamQuestionResult {
+  _UnwritableResult()
+      : super(
+          question: Question(
+            id: 'q',
+            text: 'q',
+            type: QuestionType.typedAnswer,
+            subjectId: 'sub1',
+            topicId: 't',
+            createdAt: DateTime(2024),
+            updatedAt: DateTime(2024),
+          ),
+          userAnswer: 'a',
+          isCorrect: true,
+          timeSpentMs: 1,
+        );
+
+  @override
+  Map<String, dynamic> toJson() => throw StateError('write failed');
+}
+
 void main() {
   late String hivePath;
 
@@ -1656,6 +1678,28 @@ void main() {
       expect(service.examStartTime, startedAt);
       service.dispose();
     });
+  });
+
+  test('a failed report write leaves no finished session row (#4153)',
+      () async {
+    final repo = _FakeSessionRepo();
+    final service = ExamSessionService(
+      sessionRepo: repo,
+      studentIdService: FakeStudentIdService(),
+    );
+    addTearDown(service.dispose);
+    const config =
+        ExamConfig(durationMinutes: 5, questionCount: 1, subjectId: 'sub1');
+    service.startExam(config);
+
+    final result = await service.finishExam(
+      config: config,
+      questionResults: [_UnwritableResult()],
+    );
+
+    expect(result.isFailure, isTrue);
+    expect((await repo.getAll()).data, isEmpty);
+    service.cancelExam();
   });
 }
 
