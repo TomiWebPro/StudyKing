@@ -3075,7 +3075,7 @@ class ContentPipeline {
           'Topic repository unavailable for syllabus dedupe: ${existingResult.error}',
         );
       }
-      final existingTopics = existingResult.data ?? <Topic>[];
+      final existingTopics = existingResult.data!;
       final subjectInitResult = await _subjectRepository.init();
       if (subjectInitResult.isFailure) {
         _logger.w(

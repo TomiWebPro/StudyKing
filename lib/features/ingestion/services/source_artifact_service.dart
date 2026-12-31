@@ -133,11 +133,14 @@ class SourceArtifactService {
   /// failure is returned after the rest were processed.
   Future<Result<void>> restore(GeneratedArtifacts artifacts) async {
     String? firstFailure;
-    for (final lesson in artifacts.lessons) {
-      final result = await _lessonRepo!.create(lesson);
-      if (result.isFailure) {
-        firstFailure ??= result.error;
-        _logger.w('Failed to restore lesson ${lesson.id}', result.error);
+    final lessonRepo = _lessonRepo;
+    if (lessonRepo != null) {
+      for (final lesson in artifacts.lessons) {
+        final result = await lessonRepo.create(lesson);
+        if (result.isFailure) {
+          firstFailure ??= result.error;
+          _logger.w('Failed to restore lesson ${lesson.id}', result.error);
+        }
       }
     }
     for (final card in artifacts.flashcards) {
