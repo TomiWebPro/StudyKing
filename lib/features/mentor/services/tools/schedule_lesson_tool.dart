@@ -106,7 +106,8 @@ class ScheduleLessonTool extends AgentTool {
       // book a midnight lesson; require an explicit time of day.
       hasTimeOfDay = scheduledTimeRaw.contains(':');
       try {
-        scheduledTime = DateTime.parse(scheduledTimeRaw);
+        // A `Z` or offset time belongs to the student's local day (#1586).
+        scheduledTime = DateTime.parse(scheduledTimeRaw).toLocal();
       } catch (e) {
         _logger.w(
           'schedule_lesson received unparseable scheduledTime: '

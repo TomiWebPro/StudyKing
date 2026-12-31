@@ -513,6 +513,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardLoadFailed => 'Could not load the dashboard.';
 
   @override
+  String get planSwitchFailed => 'Could not switch the study plan.';
+
+  @override
   String get plannerLoadFailed => 'Could not load the planner.';
 
   @override
@@ -4570,6 +4573,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get milestoneUpdated => 'Milestone updated';
 
   @override
+  String get roadmapDaysRange => 'Enter a number of days from 1 to 365.';
+
+  @override
   String get enterValidNumber => 'Enter a valid number';
 
   @override
@@ -6843,6 +6849,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String legacyApiKeysNotPreserved(String error) {
     return 'The backup was restored, but its legacy API keys could not be saved: $error';
   }
+
+  @override
+  String get scheduleTimeInPast => 'Pick a time in the future.';
 
   @override
   String scheduleTimeLabel(String time) {

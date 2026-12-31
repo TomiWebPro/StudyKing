@@ -108,8 +108,15 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// it to `executing` before any side effect runs. Fails (and writes
   /// nothing) when the action is missing or no longer pending, so a
   /// double tap / second accept can never execute it twice.
-  Future<Result<void>> markExecuting(String id) =>
-      _transitionStatus(id, toStatus: 'executing');
+  Future<Result<void>> markExecuting(String id) async {
+    // Reserve before writing: Hive shows `executing` while the write is still
+    // in flight, and a concurrent init() must not reset it (#4238). Only the
+    // caller that made the reservation may take it back.
+    final reserved = _claimsInProcess.add(id);
+    final result = await _transitionStatus(id, toStatus: 'executing');
+    if (result.isFailure && reserved) _claimsInProcess.remove(id);
+    return result;
+  }
 
   /// Reverts a claimed `executing` action back to `pending` after a
   /// failed (not-yet-executed) attempt so the user can retry it.
@@ -173,19 +180,23 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// `success(false)` when the action is missing or already handled, so a
   /// second accept of the same action can never re-execute it.
   Future<Result<bool>> claimPendingAction(String id) async {
+    var reserved = false;
     try {
       final action = box.get(id);
       if (action == null || action.status != 'pending') {
         return Result.success(false);
       }
+      reserved = _claimsInProcess.add(id);
       final result =
           await super.save(id, action.copyWith(status: 'executing'));
       if (result.isFailure) {
+        if (reserved) _claimsInProcess.remove(id);
         _logger.w('Failed to claim pending action $id', result.error);
         return Result.failure(result.error);
       }
       return Result.success(true);
     } catch (e) {
+      if (reserved) _claimsInProcess.remove(id);
       _logger.w('Failed to claim pending action $id', e);
       return Result.failure(e.toString());
     }

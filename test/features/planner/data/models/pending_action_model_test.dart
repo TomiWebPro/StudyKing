@@ -80,6 +80,7 @@ void main() {
           PendingActionType.reschedule,
           PendingActionType.planAdjustment,
           PendingActionType.createPlan,
+          PendingActionType.toolChange,
         ]);
       });
     });

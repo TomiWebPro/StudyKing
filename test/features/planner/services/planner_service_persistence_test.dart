@@ -156,6 +156,57 @@ void main() {
     });
   });
 
+  group('one generation, one plan record (#660)', () {
+    test('the builder writes nothing and one row is stored', () async {
+      final repo = FakePlanRepository();
+      final service = createPlannerService(
+        planRepo: repo,
+        planContextRepo: contextRepo,
+        planService: PersonalLearningPlanService(
+          masteryService: MasteryGraphService(),
+          repository: FakeMasteryGraphRepository(),
+          topicRepository: FakeTopicRepository(),
+          planRepository: repo,
+          planContextRepository: contextRepo,
+          adherenceRepository: FakeAdherenceRepo(),
+          roadmapRepository: FakeRoadmapRepository(),
+        ),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
+
+      final result = await service.generatePlan(
+          course: 'Math', daysValue: 7, hoursValue: 1);
+
+      expect(result.isSuccess, isTrue, reason: '${result.error}');
+      final plans = (await service.getPlans()).data!;
+      expect(plans.single.planId, result.data!.planId);
+      expect(plans.single.planId, isNot('test-student'));
+    });
+
+    test('a legacy twin is dropped, a lone legacy plan is kept', () async {
+      final repo = FakePlanRepository();
+      final service = createPlannerService(
+        planRepo: repo,
+        planContextRepo: contextRepo,
+        planService: _StubGenerationPlanService(),
+        roadmapRepo: FakeRoadmapRepository(),
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: FakePendingActionRepository(),
+        adherenceRepo: FakeAdherenceRepo(),
+        planOrchestrator: FakePlanAdherenceOrchestrator(),
+      );
+      await repo.savePlan(_planWithDay());
+      expect((await service.getPlans()).data!.single.planId, 'test-student');
+
+      await repo.savePlan(_planWithDay(planId: 'uuid-copy'));
+      expect((await service.getPlans()).data!.single.planId, 'uuid-copy');
+    });
+  });
+
   group('generatePlanFromSyllabus result propagation', () {
     test('returns failure and keeps the existing plan when the save fails',
         () async {

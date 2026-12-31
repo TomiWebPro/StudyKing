@@ -1514,6 +1514,7 @@ void main() {
     test('planStreakLow', () => expect(l10n.planStreakLow, 'Streak is low — consistency needed'));
     test('planSubjectHint', () => expect(l10n.planSubjectHint, 'Enter an existing subject name to base the plan on its syllabus'));
     test('planSummary', () => expect(l10n.planSummary, 'Plan Summary'));
+    test('planSwitchFailed', () => expect(l10n.planSwitchFailed, 'Could not switch the study plan.'));
     test('planTab', () => expect(l10n.planTab, 'Plan'));
     test('planWeakPerformance', () => expect(l10n.planWeakPerformance, 'Weak performance'));
     test('planned', () => expect(l10n.planned, 'Planned'));
@@ -1777,6 +1778,7 @@ void main() {
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
     test('revisionReminders', () => expect(l10n.revisionReminders, 'Revision Reminders'));
     test('roadmapCreated', () => expect(l10n.roadmapCreated('test_goal'), isNotEmpty));
+    test('roadmapDaysRange', () => expect(l10n.roadmapDaysRange, 'Enter a number of days from 1 to 365.'));
     test('roadmapDeleteConfirm', () => expect(l10n.roadmapDeleteConfirm, 'Delete this roadmap?'));
     test('roadmapDeleted', () => expect(l10n.roadmapDeleted, 'Roadmap deleted'));
     test('roadmapGoal', () => expect(l10n.roadmapGoal, 'Learning Goal'));
@@ -1799,6 +1801,7 @@ void main() {
     test('scheduleAiTutorDesc', () => expect(l10n.scheduleAiTutorDesc, 'Get personalized one-on-one tutoring with AI'));
     test('scheduleDurationLabel', () => expect(l10n.scheduleDurationLabel('test_duration'), isNotEmpty));
     test('scheduleLesson', () => expect(l10n.scheduleLesson, 'Schedule Lesson'));
+    test('scheduleTimeInPast', () => expect(l10n.scheduleTimeInPast, 'Pick a time in the future.'));
     test('scheduleTimeLabel', () => expect(l10n.scheduleTimeLabel('test_time'), isNotEmpty));
     test('scheduledLesson', () => expect(l10n.scheduledLesson, 'Scheduled lesson'));
     test('scheduledLessonGreeting', () => expect(l10n.scheduledLessonGreeting('test_topic'), isNotEmpty));
@@ -3826,6 +3829,7 @@ void main() {
     test('planStreakLow', () => expect(l10n.planStreakLow, 'La racha es baja — se necesita constancia'));
     test('planSubjectHint', () => expect(l10n.planSubjectHint, 'Ingrese el nombre de una materia existente para basar el plan en su programa de estudios'));
     test('planSummary', () => expect(l10n.planSummary, 'Resumen del plan'));
+    test('planSwitchFailed', () => expect(l10n.planSwitchFailed, 'No se pudo cambiar de plan de estudio.'));
     test('planTab', () => expect(l10n.planTab, 'Plan'));
     test('planWeakPerformance', () => expect(l10n.planWeakPerformance, 'Rendimiento débil'));
     test('planned', () => expect(l10n.planned, 'Planificado'));
@@ -4089,6 +4093,7 @@ void main() {
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
     test('revisionReminders', () => expect(l10n.revisionReminders, 'Recordatorios de revisión'));
     test('roadmapCreated', () => expect(l10n.roadmapCreated('test_goal'), isNotEmpty));
+    test('roadmapDaysRange', () => expect(l10n.roadmapDaysRange, 'Introduzca un número de días entre 1 y 365.'));
     test('roadmapDeleteConfirm', () => expect(l10n.roadmapDeleteConfirm, '¿Eliminar esta ruta de aprendizaje?'));
     test('roadmapDeleted', () => expect(l10n.roadmapDeleted, 'Ruta de aprendizaje eliminada'));
     test('roadmapGoal', () => expect(l10n.roadmapGoal, 'Meta de aprendizaje'));
@@ -4111,6 +4116,7 @@ void main() {
     test('scheduleAiTutorDesc', () => expect(l10n.scheduleAiTutorDesc, 'Reciba tutoría personalizada uno a uno con IA'));
     test('scheduleDurationLabel', () => expect(l10n.scheduleDurationLabel('test_duration'), isNotEmpty));
     test('scheduleLesson', () => expect(l10n.scheduleLesson, 'Programar lección'));
+    test('scheduleTimeInPast', () => expect(l10n.scheduleTimeInPast, 'Elija una hora futura.'));
     test('scheduleTimeLabel', () => expect(l10n.scheduleTimeLabel('test_time'), isNotEmpty));
     test('scheduledLesson', () => expect(l10n.scheduledLesson, 'Lección programada'));
     test('scheduledLessonGreeting', () => expect(l10n.scheduledLessonGreeting('test_topic'), isNotEmpty));

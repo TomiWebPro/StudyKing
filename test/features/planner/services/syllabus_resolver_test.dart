@@ -98,6 +98,19 @@ class _FailingMasteryRepository extends _FakeMasteryRepository {
       Result.failure('Failed to get dependencies');
 }
 
+class _FailingStatesRepository extends _FakeMasteryRepository {
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+          String studentId) async =>
+      Result.failure('states unreadable');
+}
+
+class _FailingQuestionRepository extends _FakeQuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('questions unreadable');
+}
+
 SyllabusTopicNode _weightedNode({
   required String id,
   List<String> prerequisiteTopicIds = const [],
@@ -134,6 +147,18 @@ TopicDependency _dependency(
 }
 
 void main() {
+  group('read failures are not empty data (#1742)', () {
+    test('questions', () async {
+      final resolver = SyllabusResolver(
+        topicRepository: _FakeTopicRepository(),
+        masteryRepository: _FakeMasteryRepository(),
+        questionRepository: _FailingQuestionRepository(),
+      );
+      expect((await resolver.getQuestionsForTopic('t')).isFailure, isTrue);
+      expect((await resolver.getQuestionsForTopics(['t'])).isFailure, isTrue);
+    });
+  });
+
   group('SyllabusResolver', () {
     late _FakeTopicRepository topicRepo;
     late _FakeMasteryRepository masteryRepo;

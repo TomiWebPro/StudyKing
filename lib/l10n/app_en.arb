@@ -552,6 +552,8 @@
   },
   "dashboardLoadFailed": "Could not load the dashboard.",
   "@dashboardLoadFailed": {"description": "Localized load error for dashboardLoadFailed"},
+  "planSwitchFailed": "Could not switch the study plan.",
+  "@planSwitchFailed": {"description": "Shown when switching the active study plan fails"},
   "plannerLoadFailed": "Could not load the planner.",
   "@plannerLoadFailed": {"description": "Localized load error for plannerLoadFailed"},
   "practiceLoadFailed": "Could not load practice.",
@@ -5793,6 +5795,8 @@
   "@milestoneUpdated": {
     "description": "Success message when milestone is toggled"
   },
+  "roadmapDaysRange": "Enter a number of days from 1 to 365.",
+  "@roadmapDaysRange": {"description": "Error for a roadmap length outside the allowed range"},
   "enterValidNumber": "Enter a valid number",
   "@enterValidNumber": {
     "description": "Validation error for numeric input"
@@ -8724,6 +8728,10 @@
     "placeholders": {
       "error": { "type": "String" }
     }
+  },
+  "scheduleTimeInPast": "Pick a time in the future.",
+  "@scheduleTimeInPast": {
+    "description": "Shown when the chosen lesson time has already passed"
   },
   "scheduleTimeLabel": "Time: {time}",
   "@scheduleTimeLabel": {

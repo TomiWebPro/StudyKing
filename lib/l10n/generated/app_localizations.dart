@@ -831,6 +831,12 @@ abstract class AppLocalizations {
   /// **'Could not load the dashboard.'**
   String get dashboardLoadFailed;
 
+  /// Shown when switching the active study plan fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not switch the study plan.'**
+  String get planSwitchFailed;
+
   /// Localized load error for plannerLoadFailed
   ///
   /// In en, this message translates to:
@@ -7486,6 +7492,12 @@ abstract class AppLocalizations {
   /// **'Milestone updated'**
   String get milestoneUpdated;
 
+  /// Error for a roadmap length outside the allowed range
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number of days from 1 to 365.'**
+  String get roadmapDaysRange;
+
   /// Validation error for numeric input
   ///
   /// In en, this message translates to:
@@ -10992,6 +11004,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
   String legacyApiKeysNotPreserved(String error);
+
+  /// Shown when the chosen lesson time has already passed
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a time in the future.'**
+  String get scheduleTimeInPast;
 
   /// Label for scheduled time
   ///

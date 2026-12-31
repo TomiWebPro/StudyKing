@@ -57,6 +57,10 @@ class _FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<List<PendingActionModel>>> loadActionsNeedingReview() async =>
+      Result.success(const []);
+
+  @override
   Future<Result<List<PendingActionModel>>> loadPendingActions() async {
     return Result.success([]);
   }
