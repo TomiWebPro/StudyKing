@@ -609,6 +609,23 @@ void main() {
       expect(props.containsKey('includeProgress'), isTrue);
     });
 
+    test('pre_generate_lesson follows the app language (#4214)', () {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
+      String lessonLocale() {
+        final tool = container
+            .read(llmAgentToolsProvider)
+            .singleWhere((t) => t.name == 'pre_generate_lesson');
+        final properties = tool.parameters['properties'] as Map;
+        return (properties['localeName'] as Map)['default'] as String;
+      }
+
+      container.read(localeProvider.notifier).state = const Locale('en');
+      expect(lessonLocale(), 'en');
+      container.read(localeProvider.notifier).state = const Locale('es');
+      expect(lessonLocale(), 'es');
+    });
+
     test('registers the off-period prep tools wired to prep categories', () {
       final container = _createContainer();
       addTearDown(() => container.dispose());

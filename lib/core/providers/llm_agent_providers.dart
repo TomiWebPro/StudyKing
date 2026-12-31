@@ -744,6 +744,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     PreGenerateLessonTool(
       lessonAgentService: lessonAgentService,
+      localeName: localeName,
       taskManager: taskManager,
       usageMeter: usageMeter,
       budgetService: budgetService,
