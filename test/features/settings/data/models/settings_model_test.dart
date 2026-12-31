@@ -171,6 +171,34 @@ void main() {
         expect(cost, const TokenPricingConfig().calculateTotalCost(10, 5, 0));
       });
 
+      test('fromResponse bills nested cached tokens at the cached rate (#2695)', () {
+        TokenPricingConfig.registerModelPricing(
+          'vendor/m',
+          (_) => const TokenPricingConfig(
+            inputCostPerToken: 10,
+            outputCostPerToken: 0,
+            cachedInputCostPerToken: 1,
+          ),
+        );
+        double cost(int cached, {bool separate = false}) =>
+            UsageRecord.fromResponse(
+              id: 'r', timestamp: DateTime.utc(2026, 12, 21),
+              provider: 'openrouter', modelId: 'vendor/m',
+              usage: {
+                'prompt_tokens': 10,
+                'completion_tokens': 5,
+                if (!separate) 'prompt_tokens_details': {'cached_tokens': cached},
+              },
+              promptTokensDetails: separate ? {'cached_tokens': cached} : null,
+            ).totalCost;
+        expect(cost(0), closeTo(100, 1e-9));
+        expect(cost(4), closeTo(64, 1e-9));
+        expect(cost(10), closeTo(10, 1e-9));
+        // More cached than sent is a provider error, not a discount.
+        expect(cost(99), closeTo(10, 1e-9));
+        expect(cost(4, separate: true), closeTo(64, 1e-9));
+      });
+
       test('fromResponse prices the record by its model id', () {
         TokenPricingConfig.registerModelPricing(
           'vendor/m',

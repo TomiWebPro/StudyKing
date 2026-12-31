@@ -223,6 +223,44 @@ void main() {
       await Hive.box(HiveBoxNames.llmUsageRecords).close();
     });
 
+    test('a history that cannot be read is never overwritten (#4162)', () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final seeded = LlmUsageMeter();
+      await seeded.init();
+      seeded.recordUsage(id: 'old', feature: 'chat', modelId: 'm', inputTokens: 7, outputTokens: 1);
+      await seeded.persistenceComplete;
+      await box.put(LlmUsageMeter.lifetimeAggregatesKey, {
+        'tokens': {'chat': 'unreadable'},
+      });
+      final before = Map<dynamic, dynamic>.of(box.toMap());
+
+      final damaged = LlmUsageMeter();
+      await damaged.init();
+      damaged.recordUsage(id: 'new', feature: 'chat', modelId: 'm', inputTokens: 2, outputTokens: 1);
+      await damaged.persistenceComplete;
+
+      expect(box.toMap(), before);
+      expect(damaged.getRecords().map((r) => r.id), contains('new'));
+
+      // Once the box is readable again, saving resumes.
+      await box.delete(LlmUsageMeter.lifetimeAggregatesKey);
+      await damaged.reloadFromBox();
+      damaged.recordUsage(id: 'later', feature: 'chat', modelId: 'm', inputTokens: 2, outputTokens: 1);
+      await damaged.persistenceComplete;
+      expect(box.keys, containsAll(['old', 'new', 'later']));
+    });
+
+    test('an explicit cost replaces the token price (#3974)', () {
+      LlmUsageRecord record(double cost) => meter.recordUsage(
+        id: 'c$cost', feature: 'asr', modelId: 'm',
+        inputTokens: 0, outputTokens: 0, cost: cost,
+      );
+      expect(record(0.25).cost, 0.25);
+      expect(record(double.nan).cost, 0);
+      expect(record(-1).cost, 0);
+      expect(meter.getTotalCost(), 0.25);
+    });
+
     test('starts empty', () {
       expect(meter.getTotalCost(), equals(0.0));
       expect(meter.getTotalTokens(), equals(0));

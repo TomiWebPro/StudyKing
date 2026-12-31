@@ -2252,7 +2252,12 @@ void main() {
               'choices': [
                 {'message': {'content': 'OK'}}
               ],
-              'usage': {'prompt_tokens': 10, 'completion_tokens': 20},
+              'usage': {
+                'prompt_tokens': 10,
+                'completion_tokens': 20,
+                // The form OpenAI and OpenRouter send (#2695).
+                'prompt_tokens_details': {'cached_tokens': 4},
+              },
             }),
             200,
             headers: {'Content-Type': 'application/json'},
@@ -2280,6 +2285,7 @@ void main() {
         expect(usageMeter.getRecords().single.taskType, 'classification');
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
+        expect(usageMeter.getRecords().first.cachedInputTokens, 4);
       });
 
       test('200 with null content meters the call and returns a failure (#1834)',

@@ -16,6 +16,17 @@ import 'settings_screen_test_helpers.dart';
 /// Locale-formatted hour label, exactly as the screen renders it.
 String _hour(int h) => DateFormat.jm('en').format(DateTime(2000, 1, 1, h));
 
+class _LiveMeter extends FakeLlmUsageMeter {
+  _LiveMeter(this.spent) : super(perTaskTypeTokens: spent);
+
+  final Map<String, int> spent;
+
+  @override
+  int getTotalTokens() => spent.values.fold(0, (sum, n) => sum + n);
+
+  void usageRecorded() => notifyListeners();
+}
+
 void main() {
   group('SettingsScreen - Preparation Budget', () {
     setUp(() {
@@ -350,6 +361,24 @@ void main() {
 
     // Issue #2387: each category row must show its own remaining tokens and
     // its own cost label - never the app-wide "Total Cost" string.
+    testWidgets('category counters follow usage while the screen is open (#4079)', (
+      tester,
+    ) async {
+      final spent = {'pdf_ingestion': 1000};
+      final meter = _LiveMeter(spent);
+      await pumpWithSettings(tester, usageMeter: meter);
+      await scrollToWidget(tester, find.text('PDF → Knowledge base'));
+      final before = '${formatCompactNumber(1000, 'en')} tokens / ';
+      final after = '${formatCompactNumber(70000, 'en')} tokens / ';
+      expect(find.textContaining(before), findsOneWidget);
+
+      spent['pdf_ingestion'] = 70000;
+      meter.usageRecorded();
+      await tester.pumpAndSettle();
+      expect(find.textContaining(after), findsOneWidget);
+      expect(find.textContaining(before), findsNothing);
+    });
+
     testWidgets(
       'category row shows remaining tokens and a category cost label',
       (tester) async {

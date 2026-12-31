@@ -140,8 +140,9 @@ AI configuration flows through Riverpod providers (`lib/core/providers/llm_provi
 - `apiKeyProvider` — Primary API key
 - `apiBaseUrlProvider` — Custom base URL
 - `selectedModelProvider` — Active model ID
+- `taskModelConfigProvider` — Models for single kinds of work (Settings > Models per task); ids of another provider are left out
 - `llmProviderProvider` — Active provider enum
 - `backupLlmProviderProvider` — Backup provider enum
 - `backupApiKeyProvider` / `backupBaseUrlProvider` / `backupModelProvider` — Backup config
 
-These are populated from saved settings during app initialization and writable through the Settings > API Config screen.
+These are populated from saved settings during app initialization and writable through Settings.

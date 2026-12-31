@@ -471,6 +471,8 @@ void main() {
     // Answer q2 as well so the Previous button is available, then go back.
     await tester.tap(find.text('a').last);
     await tester.pump();
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(_l10n.submitAnswer));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 5));
@@ -3492,6 +3494,8 @@ void main() {
 
         // Submit q2, then walk back to the variant: it must show its own
         // pristine state, never q2's answer under the variant's id.
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));

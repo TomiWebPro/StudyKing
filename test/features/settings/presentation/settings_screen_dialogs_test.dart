@@ -131,10 +131,8 @@ void main() {
     });
 
     testWidgets('tapping analytics shows analytics sheet', (tester) async {
-      await pumpWithSettings(tester, initialSettings: SettingsBox(
-        totalSessionCount: 5,
-        totalQuestions: 100,
-      ));
+      await pumpWithSettings(tester, readStudyTotals: () async =>
+          (sessions: 5, questions: 100, time: Duration.zero));
 
       await scrollToWidget(tester, find.text('Total Study Sessions'));
       await tester.tap(find.text('Total Study Sessions'));

@@ -6,6 +6,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart' hide MessageType;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 
@@ -105,6 +107,8 @@ void main() {
   late _Peer peer;
   late http.Request request;
   late OpenAiLiveVoice session;
+  late LlmUsageMeter meter;
+  late LlmTaskManager tasks;
   int status = 201;
   final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
   final lesson = LiveLesson(
@@ -120,8 +124,13 @@ void main() {
     status = 201;
     mic = _Mic();
     peer = _Peer();
+    clock.fixed = DateTime.utc(2026, 1, 1, 12);
+    meter = LlmUsageMeter();
+    tasks = LlmTaskManager();
     session = OpenAiLiveVoice(
       const ApiCredential('fake'),
+      usageMeter: meter,
+      taskManager: tasks,
       microphone: () async => mic,
       createPeer: (_) async => peer,
       client: MockClient((req) async {
@@ -171,6 +180,75 @@ void main() {
       expect(mic.track.stopped, true);
     },
   );
+
+  group('usage (#3884)', () {
+    Future<void> connect() async {
+      final starting = session.start(lesson);
+      await peer.answer.future;
+      peer.channel.emit('session.started');
+      expect((await starting).isSuccess, true);
+    }
+
+    void report(String type, Object? seconds) => peer.channel.onMessage!(
+      RTCDataChannelMessage(
+        jsonEncode({
+          'type': type,
+          'usage': {'seconds': seconds},
+        }),
+      ),
+    );
+
+    test('the last cumulative report is entered once', () async {
+      await connect();
+      expect(tasks.tasks.single.status, LlmTaskStatus.running);
+      report('session.usage.updated', 12);
+      report('session.usage.updated', 60);
+      report('session.usage.updated', 'broken');
+      report('session.closed', 120);
+      await Future.wait([session.stop(), session.stop()]);
+      final record = meter.getRecords().single;
+      expect(record.feature, 'live_voice');
+      expect(record.modelId, 'gpt-live-1.1');
+      expect(record.cost, closeTo(0.10, 1e-9));
+      expect(record.success, true);
+      final task = tasks.tasks.single;
+      expect(task.id, record.id);
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.estimatedCost, closeTo(0.10, 1e-9));
+    });
+
+    test('without a report the clock decides, with the minimum', () async {
+      await connect();
+      await session.stop();
+      expect(meter.getRecords().single.cost, closeTo(0.0125, 1e-9));
+    });
+
+    test('without a report a long session costs its length', () async {
+      await connect();
+      clock.fixed = clock.fixed.add(const Duration(minutes: 3));
+      await session.stop();
+      expect(meter.getRecords().single.cost, closeTo(0.15, 1e-9));
+    });
+
+    test('a refused session costs nothing and fails its task', () async {
+      status = 403;
+      await session.start(lesson);
+      await session.stop();
+      expect(meter.getRecords(), isEmpty);
+      expect(tasks.tasks.single.status, LlmTaskStatus.failed);
+    });
+
+    test('cancelling the task hangs up', () async {
+      await connect();
+      tasks.cancelTask(tasks.tasks.single.id);
+      await pumpEventQueue();
+      expect(session.phase, LivePhase.ended);
+      await session.stop();
+      expect(peer.disposed, true);
+      expect(tasks.tasks.single.status, LlmTaskStatus.cancelled);
+      expect(meter.getRecords(), hasLength(1));
+    });
+  });
 
   test('denied access tears down media and does not retry', () async {
     status = 403;

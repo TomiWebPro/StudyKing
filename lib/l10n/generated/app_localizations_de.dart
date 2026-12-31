@@ -8941,6 +8941,66 @@ class AppLocalizationsDe extends AppLocalizations {
       'Diese Sicherung wurde mit einer neueren App-Version erstellt. Aktualisiere StudyKing und versuche es erneut.';
 
   @override
+  String get taskModels => 'Modelle je Aufgabe';
+
+  @override
+  String get taskModelsHint =>
+      'Jede Aufgabe nutzt eine sinnvolle Vorgabe. Wähle hier nur dann ein Modell, wenn du für diese Arbeit ein günstigeres oder stärkeres willst.';
+
+  @override
+  String get taskModelsDefault => 'Alle auf Vorgabe';
+
+  @override
+  String taskModelsChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufgaben mit eigenem Modell',
+      one: '1 Aufgabe mit eigenem Modell',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String taskModelDefault(String model) {
+    return 'Vorgabe: $model';
+  }
+
+  @override
+  String taskModelReplaced(String chosen, String used) {
+    return '$chosen kann das nicht. Stattdessen läuft $used.';
+  }
+
+  @override
+  String taskModelReset(String task) {
+    return 'Vorgabe nutzen für: $task';
+  }
+
+  @override
+  String get taskModelTutor => 'Lektionen mit dem Tutor';
+
+  @override
+  String get taskModelMentor => 'Mentor und Lernplan';
+
+  @override
+  String get taskModelClassification => 'Anfragen verstehen';
+
+  @override
+  String get taskModelGeneration => 'Fragen und Lektionen erstellen';
+
+  @override
+  String get taskModelSummarization => 'Zusammenfassungen';
+
+  @override
+  String get taskModelEvaluation => 'Antworten bewerten';
+
+  @override
+  String get taskModelTranscription => 'Bilder und Scans lesen';
+
+  @override
+  String get taskModelBackground => 'Vorbereiten im Hintergrund';
+
+  @override
   String studyWeekDays(String days) {
     return 'Lerntage in dieser Woche: $days';
   }

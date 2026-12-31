@@ -144,6 +144,8 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
   @override
+  Result<({DateTime? date, String? path})> lastAutoBackup() => Result.success((date: null, path: null));
+  @override
   Future<Result<void>> updateStats({int? sessionCount, int? studyTimeMs, int? questions}) async => Result.success(null);
   @override
   Future<Result<void>> saveApiKey({required String service, required String key}) async => Result.success(null);
@@ -261,6 +263,7 @@ class FakeRecordingUsageMeter extends LlmUsageMeter {
     String? sessionId,
     String? provider,
     DateTime? timestamp,
+    double? cost,
   }) {
     final record = LlmUsageRecord(
       id: id,
@@ -269,7 +272,7 @@ class FakeRecordingUsageMeter extends LlmUsageMeter {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: cachedInputTokens,
-      cost: 0,
+      cost: cost ?? 0,
       timestamp: timestamp ?? DateTime.now(),
       success: success,
       taskType: taskType,

@@ -16,6 +16,7 @@ import '../../../../core/constants/spaced_repetition_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
 import '../models/user_profile_model.dart';
+import '../../services/auto_backup_settings.dart';
 
 /// Real implementation of settings repository using Hive storage
 class SettingsRepository {
@@ -868,6 +869,18 @@ class SettingsRepository {
       _logger.w('Failed to roll back the settings box', e);
     }
     return applied;
+  }
+
+  /// Date and stored path of the last automatic backup; either is null when
+  /// missing or malformed (#1143).
+  Result<({DateTime? date, String? path})> lastAutoBackup() {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    final box = boxResult.data!;
+    return Result.success((
+      date: AutoBackupSettings.lastBackupDate(box),
+      path: AutoBackupSettings.lastBackupPath(box),
+    ));
   }
 
   Future<Result<void>> updateStats({
