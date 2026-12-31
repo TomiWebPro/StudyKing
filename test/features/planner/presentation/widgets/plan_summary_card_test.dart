@@ -51,7 +51,7 @@ void main() {
         ),
       ));
 
-      expect(find.textContaining('100Q'), findsOneWidget);
+      expect(find.text('100'), findsOneWidget);
       expect(find.textContaining('600 min'), findsOneWidget);
     });
 
@@ -69,8 +69,10 @@ void main() {
         ),
       ));
 
-      expect(find.text('8 new · Topics'), findsOneWidget);
-      expect(find.text('4 review · Topics'), findsOneWidget);
+      expect(find.text('8'), findsOneWidget);
+      expect(find.text('New topics'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('Review topics'), findsOneWidget);
     });
 
     testWidgets('localizes the subject count for the es locale',
@@ -94,8 +96,10 @@ void main() {
       ));
 
       expect(find.textContaining('2 materias'), findsOneWidget);
-      expect(find.text('5 nuevos · Temas'), findsOneWidget);
-      expect(find.text('3 revisión · Temas'), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      expect(find.text('Temas nuevos'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('Temas de repaso'), findsOneWidget);
     });
 
     testWidgets('shows estimated coverage percentage', (tester) async {
@@ -199,10 +203,12 @@ void main() {
         ),
       ));
 
-      expect(find.textContaining('100Q'), findsOneWidget);
+      expect(find.text('100'), findsOneWidget);
       expect(find.textContaining('600 min'), findsOneWidget);
-      expect(find.text('8 new · Topics'), findsOneWidget);
-      expect(find.text('4 review · Topics'), findsOneWidget);
+      expect(find.text('8'), findsOneWidget);
+      expect(find.text('New topics'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('Review topics'), findsOneWidget);
       expect(find.textContaining('85%'), findsOneWidget);
     });
 
@@ -234,7 +240,8 @@ void main() {
         ),
       ));
 
-      expect(find.textContaining('100P'), findsOneWidget);
+      expect(find.text('100'), findsOneWidget);
+      expect(find.text('Total de preguntas'), findsOneWidget);
       expect(find.textContaining('85'), findsOneWidget);
     });
 
@@ -252,8 +259,10 @@ void main() {
         ),
       ));
 
-      expect(find.textContaining('3 nuevos'), findsOneWidget);
-      expect(find.textContaining('2 revisión'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('Temas nuevos'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('Temas de repaso'), findsOneWidget);
     });
   });
 

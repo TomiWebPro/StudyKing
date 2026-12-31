@@ -366,6 +366,23 @@ void main() {
     });
   }
 
+  testWidgets('the empty planner form starts under its tabs on desktop', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      buildApp(const StudyPlanTab(), subjects: () async => [_algebra]),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.text('Create Study Plan')).dy,
+      lessThan(48),
+    );
+  });
+
   group('StudyPlanTab', () {
     testWidgets('shows create study plan title', (tester) async {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));

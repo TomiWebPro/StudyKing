@@ -2260,6 +2260,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get coverage => 'Coverage';
 
   @override
+  String get summaryReviewTopics => 'Review topics';
+
+  @override
+  String get summaryNewTopics => 'New topics';
+
+  @override
   String focusLabel(String areas) {
     return 'Focus: $areas';
   }
@@ -2647,11 +2653,6 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 question',
     );
     return '$_temp0';
-  }
-
-  @override
-  String questionsAbbreviation(int count) {
-    return '${count}Q';
   }
 
   @override
@@ -3362,9 +3363,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get generateRoadmap => 'Generate Roadmap';
-
-  @override
-  String get myRoadmaps => 'My Roadmaps';
 
   @override
   String get milestones => 'Milestones';
@@ -4387,6 +4385,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get timeConflict => 'Time conflict with existing scheduled lesson';
 
   @override
+  String get lessonTimeInPast =>
+      'That time has already passed. Choose a later time.';
+
+  @override
   String get planGeneratedSuccessfully => 'Plan generated successfully';
 
   @override
@@ -4886,6 +4888,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catchUpTitle => 'How would you like to catch up?';
 
   @override
+  String get catchUpApply => 'Apply';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4900,6 +4905,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catchUpRedistribute => 'Redistribute across remaining days';
 
   @override
+  String get catchUpRedistributeHint =>
+      'Spreads the missed work over the remaining days. Your end date stays the same.';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4908,6 +4917,21 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 day',
     );
     return 'Extend plan by $_temp0';
+  }
+
+  @override
+  String get catchUpRegenerateHint =>
+      'Builds a new plan from today and replaces your current schedule.';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Adds $days days',
+      one: 'Adds 1 day',
+    );
+    return '$_temp0 to the end of your plan for the missed work.';
   }
 
   @override

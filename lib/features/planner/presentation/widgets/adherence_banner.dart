@@ -5,7 +5,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
-import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/features/planner/presentation/widgets/planner_commands.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -77,12 +77,9 @@ class AdherenceBanner extends ConsumerWidget {
                           // Same confirmation gate as the planner app-bar
                           // commands: redistribute overwrites the schedule.
                           onPressed: () async {
-                            final confirmed = await showConfirmationDialog(
+                            final confirmed = await confirmPlannerCommand(
                               context,
-                              title: l10n.redistribute,
-                              message: l10n.redistributeConfirm,
-                              confirmLabel: l10n.redistribute,
-                              destructive: false,
+                              PlannerCommand.redistribute,
                             );
                             if (confirmed && context.mounted) {
                               await ref
@@ -99,12 +96,9 @@ class AdherenceBanner extends ConsumerWidget {
                         if (deviation.requiresRegeneration)
                           TextButton.icon(
                             onPressed: () async {
-                              final confirmed = await showConfirmationDialog(
+                              final confirmed = await confirmPlannerCommand(
                                 context,
-                                title: l10n.regeneratePlan,
-                                message: l10n.regeneratePlanConfirm,
-                                confirmLabel: l10n.regeneratePlan,
-                                destructive: true,
+                                PlannerCommand.regenerate,
                               );
                               if (confirmed && context.mounted) {
                                 await ref

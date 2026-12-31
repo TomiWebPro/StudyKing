@@ -68,6 +68,21 @@ Widget buildApp(Widget widget) {
 
 void main() {
   group('RoadmapsTab', () {
+    testWidgets('no heading repeats the tab name above the groups', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapsTab(
+          onCreateRoadmap: ({RoadmapModel? existing}) async {},
+          onEdit: (_) {},
+          onDelete: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('My Roadmaps'), findsNothing);
+    });
+
     testWidgets('shows create roadmap button', (tester) async {
       await tester.pumpWidget(buildApp(
         RoadmapsTab(
