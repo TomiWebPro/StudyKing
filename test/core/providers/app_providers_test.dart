@@ -665,6 +665,10 @@ class _FakeSettingsRepository implements SettingsRepository {
   bool shouldThrow = false;
 
   @override
+  Result<({DateTime? date, String? path})> lastAutoBackup() =>
+      Result.success((date: null, path: null));
+
+  @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
   @override
   Future<Result<void>> saveApiKeyBannerDismissal(

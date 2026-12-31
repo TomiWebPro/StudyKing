@@ -161,7 +161,7 @@ void main() {
     });
 
     testWidgets('shows total study sessions tile', (tester) async {
-      await pumpWithSettings(tester, initialSettings: SettingsBox(totalSessionCount: 10));
+      await pumpWithSettings(tester, readStudyTotals: () async => (sessions: 10, questions: 4, time: Duration.zero));
 
       await scrollToWidget(tester, find.text('Total Study Sessions'));
       expect(find.text('Total Study Sessions'), findsOneWidget);
@@ -169,11 +169,26 @@ void main() {
     });
 
     testWidgets('shows total study time tile', (tester) async {
-      await pumpWithSettings(tester, initialSettings: SettingsBox(totalStudyTimeMs: 7200000));
+      await pumpWithSettings(tester, readStudyTotals: () async => (sessions: 1, questions: 4, time: const Duration(hours: 2)));
 
       await scrollToWidget(tester, find.text('Total Study Time'));
       expect(find.text('Total Study Time'), findsOneWidget);
       expect(find.text('2h 0m 0s'), findsOneWidget);
+    });
+
+    testWidgets('unreadable totals are an error with a retry, not 0 (#4088)', (tester) async {
+      var reads = 0;
+      await pumpWithSettings(tester, readStudyTotals: () async =>
+          reads++ == 0 ? null : (sessions: 7, questions: 4, time: const Duration(hours: 1)));
+
+      expect(find.text('0 sessions'), findsNothing);
+      expect(find.text('Something went wrong'), findsNWidgets(2));
+
+      await scrollToWidget(tester, find.text('Total Study Sessions'));
+      await tester.tap(find.text('Total Study Sessions'));
+      await tester.pumpAndSettle();
+      expect(find.text('7 sessions'), findsOneWidget);
+      expect(find.text('1h 0m 0s'), findsOneWidget);
     });
 
     testWidgets('shows About StudyKing tile', (tester) async {
