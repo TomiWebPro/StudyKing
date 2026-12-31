@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -422,5 +423,30 @@ void main() {
 
       expect(find.text('Upload Materials'), findsOneWidget);
     });
+  });
+
+  testWidgets('the last card of a short row keeps the column width (#4299)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_buildTestApp(
+      PracticeModeGrid(
+        isLoadingDueCounts: false,
+        dueCounts: const {},
+        hasSubjects: true,
+        onQuickPractice: () {},
+        onSpacedRepetition: () {},
+        onTopicFocus: () {},
+        onWeakAreas: () {},
+        onMyQuestions: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final cards = find.byType(PracticeModeCard);
+    expect(cards, findsNWidgets(5));
+    expect(tester.getSize(cards.at(4)).width, tester.getSize(cards.at(0)).width);
   });
 }

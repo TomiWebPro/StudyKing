@@ -26,6 +26,7 @@ class _FailingRecommendationsTracker extends FakeProgressTracker {
 }
 
 void main() {
+  settingsCtaAndShortcutTests();
   group('MentorScreen - Basic', () {
     testWidgets('renders app bar with mentor greeting', (tester) async {
       await tester.pumpWidget(buildMentorTestApp());
@@ -591,5 +592,36 @@ void main() {
         },
       );
     }
+  });
+}
+
+void settingsCtaAndShortcutTests() {
+  testWidgets('a new talk offers the three starting actions (#238)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildMentorTestApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ActionChip), findsNWidgets(3));
+  });
+
+  testWidgets('the settings button survives a language switch (#4204)', (
+    tester,
+  ) async {
+    final service = FakeLlmService(hasApiKey: false);
+    await tester.pumpWidget(buildMentorTestApp(llmService: service));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Go to Settings'), findsOneWidget);
+
+    await tester.pumpWidget(
+      buildMentorTestApp(llmService: service, locale: const Locale('es')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.settings), findsOneWidget);
   });
 }
