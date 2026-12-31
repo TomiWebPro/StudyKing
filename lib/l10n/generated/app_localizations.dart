@@ -1251,6 +1251,18 @@ abstract class AppLocalizations {
   /// **'Practice Again'**
   String get practiceAgain;
 
+  /// Next Up card: the read of lessons failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your upcoming lessons.'**
+  String get nextUpLessonsUnavailable;
+
+  /// Next Up card: the read of weak topics failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your weak topics.'**
+  String get nextUpWeakTopicsUnavailable;
+
   /// Message when no questions are due for review
   ///
   /// In en, this message translates to:
@@ -4157,12 +4169,6 @@ abstract class AppLocalizations {
   /// **'AI Mentor'**
   String get mentorGreeting;
 
-  /// Subtitle for mentor screen
-  ///
-  /// In en, this message translates to:
-  /// **'Your personal AI academic assistant'**
-  String get mentorSubtitle;
-
   /// Heading for an empty tutor conversation
   ///
   /// In en, this message translates to:
@@ -5854,10 +5860,34 @@ abstract class AppLocalizations {
   /// **'Shared, but this device cannot confirm the result'**
   String get shareResultUnavailable;
 
+  /// Dashboard export section: explanation of a group of exports
+  ///
+  /// In en, this message translates to:
+  /// **'Every attempt, topic mastery, weekly trend and badges, as PDF, CSV or JSON.'**
+  String get exportFullReportHint;
+
+  /// Dashboard export section: group heading
+  ///
+  /// In en, this message translates to:
+  /// **'Progress summary only'**
+  String get exportProgressOnlyTitle;
+
+  /// Dashboard export section: explanation of a group of exports
+  ///
+  /// In en, this message translates to:
+  /// **'Summary statistics without individual attempts, as CSV.'**
+  String get exportProgressOnlyHint;
+
+  /// Dashboard export section: group heading
+  ///
+  /// In en, this message translates to:
+  /// **'History, analytics and backup'**
+  String get exportOtherTitle;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:
-  /// **'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.'**
+  /// **'For a full data backup (subjects, questions, settings), go to Settings > Backup & Restore.'**
   String get backupRestoreHint;
 
   /// Label for active roadmaps count
@@ -11436,6 +11466,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not tested'**
   String get notTested;
+
+  /// Mentor banner after a message could not be sent; a Retry button stands beside it
+  ///
+  /// In en, this message translates to:
+  /// **'Your message could not be sent.'**
+  String get mentorMessageFailed;
 
   /// Label on retry banner for failed chat messages
   ///

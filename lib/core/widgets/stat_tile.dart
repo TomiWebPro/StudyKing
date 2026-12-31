@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' as intl;
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
@@ -72,12 +73,24 @@ class StatTile extends StatelessWidget {
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text.rich(_valueSpan(context), maxLines: 1, softWrap: false),
+            child: Text.rich(
+              _valueSpan(context),
+              maxLines: 1,
+              softWrap: false,
+              textDirection: _valueDirection,
+            ),
           ),
         ),
       ],
     );
   }
+
+  /// A figure reads in the direction of its own writing: in a right-to-left
+  /// layout "12,5 h" must not turn into "h 12,5".
+  TextDirection get _valueDirection =>
+      intl.Bidi.detectRtlDirectionality('$value${unit ?? ''}')
+      ? TextDirection.rtl
+      : TextDirection.ltr;
 
   /// [value] in the KPI style plus the optional [unit] span. One rich span
   /// keeps both on a single baseline inside the shared `FittedBox`.
@@ -152,6 +165,7 @@ class StatTile extends StatelessWidget {
             maxLines: 1,
             softWrap: false,
             textAlign: alignment,
+            textDirection: _valueDirection,
           ),
         ),
         ConstrainedBox(

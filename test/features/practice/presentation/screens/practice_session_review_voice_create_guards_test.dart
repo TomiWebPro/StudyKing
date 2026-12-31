@@ -43,6 +43,7 @@ class _MistakeReviewServiceWithMistakes extends FakeMistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async => Result.success([_mistake]);
 }
 
@@ -120,6 +121,7 @@ class _FailingMistakeReviewService extends FakeMistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async {
     calls++;
     return Result.failure('attempt box read failed');
@@ -137,6 +139,7 @@ class _FlakyMistakeReviewService extends FakeMistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async {
     calls++;
     if (calls == 1) return Result.failure('attempt box read failed');

@@ -190,9 +190,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// Completes once the start-of-session cap gate closed, so the resume
   /// prompt never stacks on top of the cap dialog.
   final Completer<void> _startCapGate = Completer<void>();
-  /// Downtime included in [PracticeSessionService] elapsed when a recent
-  /// draft is resumed; subtracted before feeding the elapsed to the cap.
-  Duration _capElapsedDowntime = Duration.zero;
 
   @override
   void initState() {
@@ -224,7 +221,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       if (mounted) await _maybeOfferResume();
     }));
     _loadTopicsAndSources();
-    _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
     // The overwork guard covers practice too (#3945): check after the first
     // frame so a dialog can be shown before any answer is written.
@@ -263,11 +259,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// Checks the cap at most once a minute while the practice session runs.
   void _maybeCheckMidSessionCap() {
     if (_capDialogOpen || _isSessionComplete) return;
-    final rawElapsed = _sessionService.elapsedNotifier.value;
-    // A resumed draft carries its downtime in elapsed; the cap counts study
-    // time, so remove that gap (clamped at zero).
-    final activeElapsed = rawElapsed - _capElapsedDowntime;
-    final elapsed = activeElapsed.isNegative ? Duration.zero : activeElapsed;
+    final elapsed = _sessionService.elapsedNotifier.value;
     final seconds = elapsed.inSeconds;
     // A restarted/redone session resets elapsed: re-arm the throttle so the
     // previous period's checkpoint cannot suppress this one.
@@ -367,6 +359,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       kind: SessionDraftKind.practice,
       startedAt: _sessionService.sessionStartTime,
       updatedAt: _clock.now(),
+      activeMs: _sessionService.elapsed.inMilliseconds,
       currentIndex: _currentIndex,
       questionIds: [for (final q in _questions) q.id],
       answers: answers,
@@ -531,12 +524,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // cannot record a day-long session.
     final isRecent = _clock.now().difference(draft.updatedAt) <=
         Timeouts.recentSessionWindow;
-    // The resumed elapsed counts wall-clock since the original start; the
-    // cap counts study time only, so remember the downtime to subtract.
-    final downtime = _clock.now().difference(draft.updatedAt);
-    _capElapsedDowntime =
-        isRecent && !downtime.isNegative ? downtime : Duration.zero;
-    _sessionService.startTimer(startedAt: isRecent ? draft.startedAt : null);
+    // Only the study time already spent carries over, not the time since the
+    // draft was written (#4223).
+    final activeMs = draft.activeMs ??
+        draft.updatedAt.difference(draft.startedAt).inMilliseconds;
+    _sessionService.startTimer(
+      startedAt: isRecent ? draft.startedAt : null,
+      activeSoFar: Duration(milliseconds: activeMs < 0 ? 0 : activeMs),
+    );
   }
 
   Future<void> _loadQuestions() async {
@@ -817,6 +812,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _hasRecordedAdherence = false;
     _submittedByQuestionId.clear();
     _draftAnswerByQuestionId.clear();
+    // Study time starts with the first question on screen, never during
+    // loading or an empty state (#4100).
+    _sessionService.startTimer();
     if (mounted) setState(() {});
   }
 
@@ -1305,6 +1303,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       studentId: studentIdResult.data!,
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
+      questionIds: {for (final r in _answerRecords) r.questionId},
     );
     if (mistakesResult.isFailure) {
       // A failed lookup is not "no mistakes": surface it and stay on
@@ -1506,6 +1505,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         'Cannot record adherence: student identity unavailable',
         studentIdResult.error,
       );
+      _hasRecordedAdherence = false;
       return false;
     }
     final elapsedMinutes = _sessionService.elapsed.inMinutes;
@@ -1519,6 +1519,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     );
     if (result.isFailure) {
       _logger.w('Failed to record plan adherence', result.error);
+      // The next completion attempt retries (#2779).
+      _hasRecordedAdherence = false;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1970,6 +1972,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             ),
             Expanded(
               child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
                 child: Padding(
                   // Keep the last row (Submit/Skip or Next) inside a
                   // viewport that ends above the create-question FAB, as the

@@ -11,7 +11,12 @@ class MistakeEntry {
   final String correctAnswer;
   final String? explanation;
 
+  /// The student's answer when there is no stored [attempt] to read it from
+  /// (exam review).
+  final String? userAnswer;
+
   MistakeEntry({
+    this.userAnswer,
     required this.question,
     this.attempt,
     required this.correctAnswer,
@@ -52,23 +57,33 @@ class MistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async {
     try {
-      final allAttemptsResult = await _attemptRepo.getByStudentAndSubject(
-        studentId,
-        subjectId,
-      );
+      // A session can mix subjects, so its own question ids decide what to
+      // look up, not its first subject (#4232).
+      final allAttemptsResult = questionIds == null
+          ? await _attemptRepo.getByStudentAndSubject(studentId, subjectId)
+          : await _attemptRepo.getByStudent(studentId);
       if (allAttemptsResult.isFailure) {
         _logger.w('Error getting mistakes from session', allAttemptsResult.error);
         return Result.failure(allAttemptsResult.error);
       }
       final allAttempts = allAttemptsResult.data ?? [];
 
-      var incorrectAttempts = allAttempts.where((a) => !a.isCorrect).toList();
+      var incorrectAttempts = allAttempts
+          .where((a) =>
+              !a.isCorrect &&
+              (questionIds == null || questionIds.contains(a.questionId)))
+          .toList();
 
       if (after != null) {
         incorrectAttempts = incorrectAttempts.where((a) => a.timestamp.isAfter(after)).toList();
       }
+
+      // Newest first, so the latest wrong answer of each question is the one
+      // reviewed and a limit keeps the newest mistakes (#1725).
+      incorrectAttempts.sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
       final mistakes = <MistakeEntry>[];
       final processedQuestions = <String>{};

@@ -37,6 +37,32 @@ class _RouteRecorder extends NavigatorObserver {
 }
 
 void main() {
+  testWidgets("large text keeps the first action wide at 375 (#4310)", (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 900);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _buildTestApp(
+        const SingleChildScrollView(
+          child: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: EmptyDashboardChecklist(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final l10n = lookupAppLocalizations(const Locale("en"));
+    expect(
+      tester.getSize(find.text(l10n.addSubjectDesc)).width,
+      greaterThan(230),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'next step shares the desktop title row without offsetting details',
     (tester) async {

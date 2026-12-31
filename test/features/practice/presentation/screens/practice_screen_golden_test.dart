@@ -626,7 +626,7 @@ void main() {
     }
   });
 
-  testWidgets('practice action clears the scrolling viewport', (tester) async {
+  testWidgets('nothing floats over the list once there are questions', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final size in [phone, const Size(768, 1024), desktop]) {
@@ -640,20 +640,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final scroll = find
-            .descendant(
-              of: find.byType(RefreshIndicator),
-              matching: find.byType(SingleChildScrollView),
-            )
-            .first;
-        await tester.drag(scroll, const Offset(0, -6000));
-        await tester.pumpAndSettle();
-        expect(
-          tester.getBottomLeft(scroll).dy,
-          lessThanOrEqualTo(
-            tester.getTopLeft(find.byType(FloatingActionButton)).dy,
-          ),
-        );
+        expect(find.byType(FloatingActionButton), findsNothing);
       }
     }
   });

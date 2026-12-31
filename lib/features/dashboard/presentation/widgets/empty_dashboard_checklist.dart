@@ -155,6 +155,8 @@ class _EmptyDashboardChecklistState
     ];
 
     final twoColumns = ResponsiveUtils.breakpointOf(context).isLg;
+    // At large text the words need the row more than the icon and chevron do.
+    final compact = MediaQuery.textScalerOf(context).scale(14) >= 14 * 1.5;
     final nextStep = Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -225,8 +227,8 @@ class _EmptyDashboardChecklistState
                       child: Row(
                         children: [
                           Container(
-                            width: 48,
-                            height: 48,
+                            width: compact ? 32 : 48,
+                            height: compact ? 32 : 48,
                             decoration: BoxDecoration(
                               color: item.completed
                                   ? theme.colorScheme.primaryContainer
@@ -239,6 +241,7 @@ class _EmptyDashboardChecklistState
                             ),
                             child: Icon(
                               item.completed ? Icons.check_circle : item.icon,
+                              size: compact ? AppIconSize.inline : null,
                               color: item.completed
                                   ? theme.colorScheme.primary
                                   : isFirstIncomplete
@@ -246,7 +249,7 @@ class _EmptyDashboardChecklistState
                                   : theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          const SizedBox(width: 16),
+                          SizedBox(width: compact ? 8 : 16),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -359,7 +362,7 @@ class _EmptyDashboardChecklistState
                               ],
                             ),
                           ),
-                          if (!item.completed)
+                          if (!item.completed && !compact)
                             DirectionalChevron(
                               color: isFirstIncomplete
                                   ? theme.colorScheme.primary

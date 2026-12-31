@@ -421,6 +421,30 @@ void main() {
       service.dispose();
     });
   });
+  test('a resumed session does not count the time the app was closed (#4223)',
+      () async {
+    final start = DateTime(2024, 1, 1, 10);
+    final clock = _FakeClock(start.add(const Duration(minutes: 33)));
+    final repo = _FakeSessionRepository();
+    final service = PracticeSessionService(
+      sessionRepo: repo,
+      studentIdService: FakeStudentIdService(),
+      clock: clock,
+      subjectId: 'subj-1',
+    );
+    addTearDown(service.dispose);
+
+    service.startTimer(
+      startedAt: start,
+      activeSoFar: const Duration(minutes: 8),
+    );
+    clock.advance(const Duration(minutes: 1));
+    await service.autoSaveSession(questionsAnswered: 1, correctAnswers: 1);
+
+    expect(repo.sessions.single.startTime, start);
+    expect(repo.sessions.single.actualDurationMs,
+        const Duration(minutes: 9).inMilliseconds);
+  });
 }
 
 class _FakeSessionRepo extends SessionRepository {

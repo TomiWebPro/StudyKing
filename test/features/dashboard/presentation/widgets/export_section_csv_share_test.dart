@@ -135,6 +135,8 @@ void main() {
     // FilledButton labelled "Export").
     await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     await tester.pumpAndSettle();
+    // iPad refuses to open the sheet without somewhere to anchor it (#4235).
+    expect(sharePlatform.calls.single.sharePositionOrigin!.isEmpty, isFalse);
     return sharePlatform.calls.single.files!.single.readAsBytes();
   }
 

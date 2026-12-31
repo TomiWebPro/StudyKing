@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
@@ -2021,8 +2022,10 @@ class TutorEmptyConversation extends StatelessWidget {
       icon: Icons.chat_bubble_outline,
       title: l10n.tutorEmptyTitle,
       subtitle: l10n.tutorEmptyHint,
-      actionLabel: l10n.tutorEmptyAction,
-      onAction: onAsk,
+      // The field to type in is in sight, so a second way to it is left to
+      // the 1999 and 2077 pages (#4270).
+      actionLabel: hasRoomBehind(context) ? l10n.tutorEmptyAction : null,
+      onAction: hasRoomBehind(context) ? onAsk : null,
     );
   }
 }

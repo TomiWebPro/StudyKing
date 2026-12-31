@@ -751,6 +751,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get practiceAgain => 'Practicar de nuevo';
 
   @override
+  String get nextUpLessonsUnavailable =>
+      'No se pudieron cargar sus próximas lecciones.';
+
+  @override
+  String get nextUpWeakTopicsUnavailable =>
+      'No se pudieron cargar sus temas débiles.';
+
+  @override
   String get allCaughtUp => '¡Todo al día!';
 
   @override
@@ -2504,9 +2512,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mentorGreeting => 'Mentor IA';
 
   @override
-  String get mentorSubtitle => 'Su asistente académico personal IA';
-
-  @override
   String get tutorEmptyTitle => '¿Qué le gustaría aprender?';
 
   @override
@@ -3567,8 +3572,22 @@ class AppLocalizationsEs extends AppLocalizations {
       'Se compartió, pero este dispositivo no puede confirmar el resultado';
 
   @override
+  String get exportFullReportHint =>
+      'Todos los intentos, dominio de temas, tendencia semanal e insignias, en PDF, CSV o JSON.';
+
+  @override
+  String get exportProgressOnlyTitle => 'Solo resumen del progreso';
+
+  @override
+  String get exportProgressOnlyHint =>
+      'Estadísticas resumidas sin los intentos individuales, en CSV.';
+
+  @override
+  String get exportOtherTitle => 'Historial, estadísticas y copia de seguridad';
+
+  @override
   String get backupRestoreHint =>
-      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.';
+      'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes > Copia de seguridad y Restauración.';
 
   @override
   String get activeRoadmaps => 'Rutas de aprendizaje activas';
@@ -7253,6 +7272,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notTested => 'No probado';
+
+  @override
+  String get mentorMessageFailed => 'No se pudo enviar su mensaje.';
 
   @override
   String get messageFailedRetry => 'Mensaje fallido. Toque para reintentar.';

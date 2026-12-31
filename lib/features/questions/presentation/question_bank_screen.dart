@@ -22,6 +22,14 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show
+        questionEvaluationRepositoryProvider,
+        questionMasteryStateRepositoryProvider;
+import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -64,6 +72,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   late final SubjectRepository _subjectRepo;
   late final TopicRepository _topicRepo;
   late final SourceRepository _sourceRepo;
+  late final QuestionMasteryStateRepository _masteryStateRepo;
+  late final QuestionEvaluationRepository _evaluationRepo;
 
   List<Question> _allQuestions = [];
   List<Subject> _subjects = [];
@@ -100,6 +110,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     _subjectRepo = ref.read(subjectRepositoryProvider);
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
+    _masteryStateRepo = ref.read(questionMasteryStateRepositoryProvider);
+    _evaluationRepo = ref.read(questionEvaluationRepositoryProvider);
     _load();
     _searchController.addListener(() {
       _debounceTimer?.cancel();
@@ -255,11 +267,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
 
   /// Resolves a stored multi-choice key to option indices (#2442).
   ///
-  /// Producers disagree on shape: variant generation and CSV import store
-  /// `correctAnswer` comma-joined (`'Beta,Delta'`, the separator
-  /// `validateMCQAnswer` splits on), other paths may use `'||'`, and this
-  /// dialog stores the first correct option in `correctAnswer` with the
-  /// rest in `acceptableAnswers`. Matching the whole stored text first
+  /// The canonical key is every correct option encoded into `correctAnswer`
+  /// by [MultiAnswerCodec]. Older records may use `'||'`, or the first
+  /// correct option in `correctAnswer` with the rest in
+  /// `acceptableAnswers` (#2765); saving the dialog migrates them. Matching the whole stored text first
   /// keeps an option whose own text contains a comma intact; only a key
   /// that matches no option whole falls back to [MultiAnswerCodec.decode]
   /// (legacy `','`/`'||'` separators and the JSON array form), unioned with
@@ -393,6 +404,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     }
   }
 
+  /// Removes the mastery and evaluation rows of a deleted question so it
+  /// stops counting as due or at risk (#4239). Best effort: the repositories
+  /// log failures. Returns what was removed, for Undo.
+  Future<({List<QuestionMasteryState> states, QuestionEvaluation? evaluation})>
+  _purgeDerivedRows(String questionId) async {
+    final states = await _masteryStateRepo.deleteByQuestionId(questionId);
+    final evaluation = await _evaluationRepo.deleteByQuestionId(questionId);
+    return (
+      // A failed delete left its rows in place: nothing to restore.
+      states: states.fold((rows) => rows, (_) => const <QuestionMasteryState>[]),
+      evaluation: evaluation.data,
+    );
+  }
+
+  Future<void> _restoreDerivedRows(
+    ({List<QuestionMasteryState> states, QuestionEvaluation? evaluation}) rows,
+  ) async {
+    for (final state in rows.states) {
+      final result = await _masteryStateRepo.updateQuestionMasteryState(state);
+      if (result.isFailure) {
+        _logger.w('Failed to restore mastery state', result.error);
+      }
+    }
+    final evaluation = rows.evaluation;
+    if (evaluation == null) return;
+    final result = await _evaluationRepo.saveEvaluation(evaluation);
+    if (result.isFailure) {
+      _logger.w('Failed to restore evaluation', result.error);
+    }
+  }
+
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showConfirmationDialog(
@@ -417,6 +459,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       }
       return;
     }
+    final purged = _purgeDerivedRows(question.id);
     await _syncSourceQuestionIndex(question, linked: false);
     if (mounted) {
       setState(() {
@@ -441,6 +484,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 }
                 return;
               }
+              // Not awaited: the derived rows must never hold up the question.
+              unawaited(purged.then(_restoreDerivedRows));
               await _syncSourceQuestionIndex(question, linked: true);
               if (mounted) setState(() => _allQuestions.add(question));
             },
@@ -546,6 +591,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         _logger.w('Failed to delete question $id', deleteResult.error);
       } else {
         deletedIds.add(id);
+        unawaited(_purgeDerivedRows(id));
       }
     }
     // Prune every source index that advertised a deleted question. Bulk
@@ -1482,8 +1528,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       validation.blankOptionIndices.isNotEmpty &&
                       !clearingAllOptions &&
                       blankHoldsKey;
+                  // Unselecting every correct option must not wipe the key
+                  // (#2766).
+                  final choiceKeyMissing =
+                      !clearingAllOptions &&
+                      ((isSingle && selectedCorrectOption == null) ||
+                          (isMulti && selectedCorrectOptions.isEmpty));
                   if (validation.textMissing ||
                       blockBlankOptions ||
+                      choiceKeyMissing ||
                       validation.answerKeyMissing) {
                     setInnerState(() {
                       textError = validation.textMissing;
@@ -1494,7 +1547,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                               ? validation.blankOptionIndices
                               : const <int>{},
                         );
-                      answerKeyError = validation.answerKeyMissing;
+                      answerKeyError =
+                          validation.answerKeyMissing || choiceKeyMissing;
                     });
                     return;
                   }
@@ -1600,8 +1654,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = storedMarkscheme.copyWith(
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
+            correctAnswer: MultiAnswerCodec.encode(correctTexts),
+            acceptableAnswers: const [],
           );
         }
       } else {
@@ -1760,8 +1814,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
             questionId: questionId,
-            correctAnswer: correctTexts.first,
-            acceptableAnswers: correctTexts.skip(1).toList(),
+            correctAnswer: MultiAnswerCodec.encode(correctTexts),
           );
         }
       } else if (!_isChoiceType(selectedType)) {

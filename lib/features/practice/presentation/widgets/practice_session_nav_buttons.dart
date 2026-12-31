@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -29,13 +30,27 @@ class PracticeSessionNavButtons extends StatelessWidget {
 
     final previous = FocusTraversalOrder(
       order: const NumericFocusOrder(5),
-      child: ElevatedButton.icon(
-        onPressed: onPrevious,
-        focusNode: previousFocusNode,
-        style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-        icon: const Icon(Icons.arrow_back),
-        label: Text(l10n.previous),
-      ),
+      // Next is the way on, so it alone is filled. The 1999 and 2077 keys
+      // have their own look.
+      child: hasRoomBehind(context)
+          ? ElevatedButton.icon(
+              onPressed: onPrevious,
+              focusNode: previousFocusNode,
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              icon: const Icon(Icons.arrow_back),
+              label: Text(l10n.previous),
+            )
+          : OutlinedButton.icon(
+              onPressed: onPrevious,
+              focusNode: previousFocusNode,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              icon: const Icon(Icons.arrow_back),
+              label: Text(l10n.previous),
+            ),
     );
     final next = FocusTraversalOrder(
       order: const NumericFocusOrder(6),

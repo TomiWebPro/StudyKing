@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -749,14 +750,14 @@ void main() {
             expect(
               find.descendant(
                 of: cards.at(index),
-                matching: find.byType(ShimmerWidget),
+                matching: find.byType(index == 0 ? SkeletonCard : ShimmerWidget),
               ),
               findsNWidgets(index == 0 ? 5 : 1),
             );
           }
           final summaryTiles = find.descendant(
             of: cards.first,
-            matching: find.byType(ShimmerWidget),
+            matching: find.byType(SkeletonCard),
           );
           final tileTops = [
             for (var index = 0; index < 5; index++)

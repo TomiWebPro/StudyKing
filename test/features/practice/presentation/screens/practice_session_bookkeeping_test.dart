@@ -88,6 +88,7 @@ class _OneMistakeReviewService extends FakeMistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async =>
       Result.success([mistake]);
 }

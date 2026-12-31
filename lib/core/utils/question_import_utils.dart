@@ -139,7 +139,7 @@ class QuestionImportUtils {
       final colCount = values.length;
 
       if (colCount >= 18) {
-        return _parseCsvRowV18(values);
+        return _parseCsvRowV18(values.map(csvUncell).toList());
       }
       if (colCount >= 13) {
         return _parseCsvRowV13(values);
@@ -154,7 +154,7 @@ class QuestionImportUtils {
   }
 
   static Question _parseCsvRowV18(List<String> values) {
-    final options = values[8].split('|').where((s) => s.isNotEmpty).toList();
+    final options = splitCsvList(values[8], '|');
     final correctAnswer = values[10].trim();
     final markscheme = correctAnswer.isNotEmpty
         ? Markscheme(correctAnswer: correctAnswer)
@@ -216,13 +216,13 @@ class QuestionImportUtils {
       difficulty: int.tryParse(values[3]) ?? 1,
       subjectId: values[4],
       topicId: values[5],
-      variantIds: values[6].split('|').where((s) => s.isNotEmpty).toList(),
-      sourceIds: values[7].split('|').where((s) => s.isNotEmpty).toList(),
+      variantIds: splitCsvList(values[6], '|'),
+      sourceIds: splitCsvList(values[7], '|'),
       options: options,
       allowedAnswerTypes: values[9],
       markscheme: markscheme,
       explanation: values[11].isNotEmpty ? values[11] : null,
-      tags: values[12].split(';').where((s) => s.isNotEmpty).toList(),
+      tags: splitCsvList(values[12], ';'),
       model: values[13].isNotEmpty ? values[13] : null,
       difficultyText: values[14].isNotEmpty ? values[14] : null,
       nextReview: nextReview,
