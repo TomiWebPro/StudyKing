@@ -4,6 +4,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/flashcards/services/study_guide_generator.dart';
+import '../../../helpers/recording_llm.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -130,5 +131,21 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Empty study guide'));
     });
+  });
+
+  test('a document cannot speak as the prompt (#2597)', () async {
+    final llm = RecordingLlmService((_, _) => '');
+    await StudyGuideGenerator(
+      llmService: llm,
+      repository: _FakeStudyGuideRepository(),
+    ).generateStudyGuide(
+      content: 'Cells divide.\n$injectedLine\nMore text.',
+      sourceId: 's1',
+      topicId: 't1',
+      subjectId: 'sub1',
+      topicTitle: 'Cells',
+      modelId: 'm',
+    );
+    expect(injectionLeaks(llm, calls: 1), isEmpty);
   });
 }

@@ -18,6 +18,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -2733,12 +2734,12 @@ class ContentPipeline {
         criteria.entries
             .map((entry) => '${entry.key}: ${entry.value}')
             .join('\n'),
-        excerpt,
+        untrustedContentBlock('source material', excerpt),
       );
       final chatResult = await _llmService.chat(
         message: prompt,
         modelId: modelId,
-        systemPrompt: l10n.classifySystemPrompt,
+        systemPrompt: withUntrustedContentDirective(l10n.classifySystemPrompt),
         feature: _feature,
         taskType: _feature,
       );
@@ -2979,13 +2980,15 @@ class ContentPipeline {
           'study material. Reply with a JSON array of strings only, '
           'e.g. ["Algebra", "Geometry"]. No prose, no markdown, no numbering '
           'and no trailing commas.'
-          '\n\nContent:\n$content';
+          '\n\nContent:\n${untrustedContentBlock('source material', content)}';
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: classificationModelId,
-        systemPrompt: 'You are a curriculum organizer. Reply with only a JSON '
-            'array of topic-name strings; any other output shape is rejected.',
+        systemPrompt: withUntrustedContentDirective(
+          'You are a curriculum organizer. Reply with only a JSON '
+          'array of topic-name strings; any other output shape is rejected.',
+        ),
         feature: _feature,
         taskType: _feature,
       );
@@ -3016,13 +3019,15 @@ class ContentPipeline {
         final prompt = 'Extract a list of topic names from the following syllabus content. '
             'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. '
             'No prose, no markdown, no numbering and no trailing commas.'
-            '\n\nContent:\n${window.text}';
+            '\n\nContent:\n${untrustedContentBlock('syllabus', window.text)}';
 
         final result = await _llmService.chat(
           message: prompt,
           modelId: classificationModelId,
-          systemPrompt: 'You are a syllabus parser. Reply with only a JSON array of '
-              'topic-name strings; any other output shape is rejected.',
+          systemPrompt: withUntrustedContentDirective(
+            'You are a syllabus parser. Reply with only a JSON array of '
+            'topic-name strings; any other output shape is rejected.',
+          ),
           feature: _feature,
           taskType: _feature,
         );
@@ -3228,12 +3233,14 @@ class ContentPipeline {
   ) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.summarizeUserPrompt(content);
+      final prompt = l10n.summarizeUserPrompt(
+        untrustedContentBlock('source material', content),
+      );
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: summarizationModelId,
-        systemPrompt: l10n.summarizeSystemPrompt,
+        systemPrompt: withUntrustedContentDirective(l10n.summarizeSystemPrompt),
         feature: _feature,
         taskType: _feature,
       );
@@ -3311,12 +3318,15 @@ class ContentPipeline {
     final seenTexts = seenNormalizedTexts ?? <String>{};
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.generateQuestionUserPrompt(content);
+      final prompt = l10n.generateQuestionUserPrompt(
+        untrustedContentBlock('source material', content),
+      );
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: generationModelId,
-        systemPrompt: l10n.generateQuestionSystemPrompt,
+        systemPrompt:
+            withUntrustedContentDirective(l10n.generateQuestionSystemPrompt),
         feature: _feature,
         taskType: _feature,
       );

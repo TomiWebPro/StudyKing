@@ -24,9 +24,10 @@ import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider, ingestionClockProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show whisperAsrEngineProvider, bulkIngestionServiceProvider, ingestionClockProvider, ingestionTopicRepositoryProvider;
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
 import 'package:studyking/core/providers/service_providers.dart'
@@ -95,6 +96,31 @@ class _FakeSourceRepo extends SourceRepository {
 class _FakeTopicRepo extends TopicRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
+}
+
+/// Topic store whose reads can fail at either step (#1788).
+class _ScriptedTopicRepo extends TopicRepository {
+  _ScriptedTopicRepo({this.failInit = false, this.failRead = false});
+
+  bool failInit;
+  bool failRead;
+
+  @override
+  Future<Result<void>> init() async =>
+      failInit ? Result.failure('box locked') : Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async => failRead
+      ? Result.failure('read failed')
+      : Result.success([
+          Topic(
+            id: 't1',
+            subjectId: subjectId,
+            title: 'Algebra',
+            description: '',
+            syllabusText: '',
+          ),
+        ]);
 }
 
 class _FakeQuestionRepo extends QuestionRepository {
@@ -700,12 +726,17 @@ Widget _buildWidgetWithBulkService({
   required BulkIngestionService bulkService,
   ContentPipeline? pipeline,
   TestNavigatorObserver? navigatorObserver,
+  String modelId = 'test-model',
+  OcrMode ocrMode = OcrMode.hybrid,
+  String? preselectedSubjectId,
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
-      ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+      ocrModeProvider.overrideWith((ref) => ocrMode),
       bulkIngestionServiceProvider.overrideWith((ref) => bulkService),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -715,7 +746,8 @@ Widget _buildWidgetWithBulkService({
       home: UploadScreen(
         pipeline: pipeline,
         bulkIngestionService: bulkService,
-        fixedModelId: 'test-model',
+        preselectedSubjectId: preselectedSubjectId,
+        fixedModelId: modelId,
         fixedStudentId: 'test-student',
       ),
     ),
@@ -2923,6 +2955,10 @@ void main() {
         await tester.ensureVisible(uploadButton);
         await tester.pump();
         await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        // One warning for the whole batch: the test has no speech engine.
+        await tester.tap(find.text('Proceed Anyway'));
         await tester.pumpAndSettle();
 
         expect(bulkService.jobs, hasLength(2));
@@ -2937,6 +2973,188 @@ void main() {
       } finally {
         FilePickerPlatform.instance = previousPlatform;
       }
+    });
+
+    group('checks before a bulk upload (#4217, #1788)', () {
+      late BulkIngestionService bulkService;
+
+      setUp(() {
+        bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+      });
+
+      Future<void> pickFiles(WidgetTester tester, List<String> names) async {
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker.named(names);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).first, 'Notes');
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> press(WidgetTester tester, String label) async {
+        final button = find.text(label);
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        // Not pumpAndSettle: the button spins while the warning is open.
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+          // Queueing reads each file's size from the real disk.
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+      }
+
+      testWidgets('without a model nothing is queued and the error shows',
+          (tester) async {
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+          modelId: '',
+        ));
+        await pickFiles(tester, ['notes.pdf']);
+        await press(tester, 'Upload & Analyze');
+
+        expect(find.textContaining('No AI model is configured'), findsOneWidget);
+        expect(bulkService.jobs, isEmpty);
+        final button = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'Upload & Analyze'),
+        );
+        expect(button.onPressed, isNotNull);
+
+        // Keeping the material needs no model.
+        await press(tester, 'Save Only');
+        expect(bulkService.jobs, hasLength(1));
+        expect(bulkService.jobs.single.fullPipeline, isFalse);
+      });
+
+      testWidgets('a later audio file warns once for the whole batch',
+          (tester) async {
+        await tester.pumpWidget(
+          _buildWidgetWithBulkService(bulkService: bulkService),
+        );
+        await pickFiles(tester, ['notes.txt', 'lecture.mp3', 'more.mp3']);
+
+        await press(tester, 'Upload & Analyze');
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await press(tester, 'Cancel');
+        expect(bulkService.jobs, isEmpty);
+
+        await press(tester, 'Upload & Analyze');
+        await press(tester, 'Proceed Anyway');
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(bulkService.jobs, hasLength(3));
+      });
+
+      testWidgets('images warn only when the AI has to read them',
+          (tester) async {
+        await tester.pumpWidget(
+          _buildWidgetWithBulkService(bulkService: bulkService),
+        );
+        await pickFiles(tester, ['photo.jpg']);
+        await press(tester, 'Upload & Analyze');
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(bulkService.jobs, hasLength(1));
+      });
+
+      testWidgets('AI-only image reading warns', (tester) async {
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+          ocrMode: OcrMode.accurate,
+        ));
+        await pickFiles(tester, ['photo.jpg']);
+        await press(tester, 'Upload & Analyze');
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(bulkService.jobs, isEmpty);
+      });
+
+      for (final step in ['open', 'read']) {
+        testWidgets('topics that fail to $step stop the upload until a retry',
+            (tester) async {
+          final topics = _ScriptedTopicRepo(
+            failInit: step == 'open',
+            failRead: step == 'read',
+          );
+          final subjects = _Subjects()
+            ..response.complete(
+              Result.success([Subject(id: 's1', name: 'Math')]),
+            );
+          await tester.pumpWidget(_buildWidgetWithBulkService(
+            bulkService: bulkService,
+            preselectedSubjectId: 's1',
+            overrides: [
+              subjectRepositoryProvider.overrideWithValue(subjects),
+              ingestionTopicRepositoryProvider.overrideWithValue(topics),
+            ],
+          ));
+          await tester.pumpAndSettle();
+          await pickFiles(tester, ['notes.pdf']);
+          await press(tester, 'Upload & Analyze');
+
+          expect(
+            find.textContaining('topics of this subject could not be read'),
+            findsOneWidget,
+          );
+          expect(bulkService.jobs, isEmpty);
+
+          topics
+            ..failInit = false
+            ..failRead = false;
+          await press(tester, 'Upload & Analyze');
+          expect(bulkService.jobs.single.possibleTopics, ['Algebra']);
+        });
+      }
+    });
+
+    testWidgets('pasted text stops as well when the topics are unreadable '
+        '(#1788)', (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final subjects = _Subjects()
+        ..response.complete(Result.success([Subject(id: 's1', name: 'Math')]));
+      await tester.pumpWidget(_buildWidget(
+        pipeline: pipeline,
+        subjects: subjects,
+        preselectedSubjectId: 's1',
+        overrides: [
+          ingestionTopicRepositoryProvider
+              .overrideWithValue(_ScriptedTopicRepo(failRead: true)),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Title');
+      await tester.enterText(find.byType(TextField).last, 'Content');
+      await tester.pump();
+      final button = find.widgetWithText(FilledButton, 'Upload & Analyze');
+      await tester.ensureVisible(button);
+      await tester.pump();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('topics of this subject could not be read'),
+        findsOneWidget,
+      );
+      expect(pipeline.processFullPipelineCalled, isFalse);
+    });
+
+    testWidgets('without a subject the form says that the AI looks for one '
+        '(#3956)', (tester) async {
+      final subjects = _Subjects()
+        ..response.complete(Result.success([Subject(id: 's1', name: 'Math')]));
+      await tester.pumpWidget(_buildWidget(subjects: subjects));
+      await tester.pumpAndSettle();
+      const hint = 'Without a subject, the AI looks for the one that fits.';
+      expect(find.text(hint), findsOneWidget);
+
+      await tester.tap(find.byType(DropdownButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Math').last);
+      await tester.pumpAndSettle();
+      expect(find.text(hint), findsNothing);
     });
 
     testWidgets('single-file audio keeps its extraction type and syllabus flag',

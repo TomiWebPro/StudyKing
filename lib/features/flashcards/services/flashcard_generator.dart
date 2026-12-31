@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
@@ -207,7 +208,7 @@ class FlashcardGenerator {
 
     return 'Generate flashcard pairs from the following educational content.\n'
         '$partLabel\n'
-        'Content:\n$content\n\n'
+        'Content:\n${untrustedContentBlock('source material', content)}\n\n'
         'Create up to $maxCards flashcards as a JSON array. Each flashcard must have:\n'
         '- "front": a concise term, question, or concept to recall\n'
         '- "back": a clear, complete definition or answer\n'
@@ -222,8 +223,9 @@ class FlashcardGenerator {
   }
 
   String _buildSystemPrompt(String localeName) {
-    return 'You are an expert educator creating flashcards for active recall study. '
+    return withUntrustedContentDirective(
+        'You are an expert educator creating flashcards for active recall study. '
         'Generate clear, accurate, and pedagogically effective flashcard pairs. '
-        'Return valid JSON only. Respond in $localeName when possible.';
+        'Return valid JSON only. Respond in $localeName when possible.');
   }
 }

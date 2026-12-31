@@ -20,6 +20,8 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 
+import '../../../helpers/compound_file_builder.dart';
+
 /// Read-only [List] of identical bytes that counts element reads, so a test
 /// can prove an archive entry was never inflated (#4026).
 class _CountingImageBytes extends ListBase<int> {
@@ -1435,6 +1437,133 @@ void main() {
       }
     });
 
+    group('charts and SmartArt (#2330)', () {
+      const relationships =
+          'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const chart = '<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>'
+          '<c:title><c:tx><c:rich><a:p><a:r><a:t>Energy </a:t></a:r>'
+          '<a:r><a:t>by source</a:t></a:r></a:p></c:rich></c:tx></c:title>'
+          '<c:plotArea><c:ser>'
+          '<c:tx><c:strRef><c:f>Sheet1!B1</c:f><c:strCache>'
+          '<c:pt idx="0"><c:v>Year 2025</c:v></c:pt></c:strCache></c:strRef></c:tx>'
+          '<c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Solar</c:v></c:pt>'
+          '<c:pt idx="1"><c:v>Wind</c:v></c:pt></c:strCache></c:strRef></c:cat>'
+          '<c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>41.7</c:v></c:pt>'
+          '</c:numCache></c:numRef></c:val>'
+          '</c:ser></c:plotArea></c:chart></c:chartSpace>';
+      const diagram = '<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><dgm:ptLst>'
+          '<dgm:pt><dgm:t><a:p><a:r><a:t>Evaporation</a:t></a:r></a:p></dgm:t>'
+          '</dgm:pt><dgm:pt><dgm:t><a:p><a:r><a:t>Condensation</a:t></a:r>'
+          '</a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>';
+
+      void add(Archive archive, String name, String xml) {
+        final bytes = utf8.encode(xml);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      String rels(Map<String, (String, String)> entries) => '<Relationships>'
+          '${entries.entries.map((e) => '<Relationship Id="${e.key}" '
+              'Type="$relationships/${e.value.$1}" '
+              'Target="${e.value.$2}"/>').join()}'
+          '</Relationships>';
+
+      test('PPTX keeps their text with the slide that shows them', () async {
+        final archive = Archive();
+        const chartFrame = '<c:chart xmlns:c="c" r:id="rId2"/>';
+        add(
+          archive,
+          'ppt/slides/slide1.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r">'
+              '<a:t>FIRST</a:t>$chartFrame'
+              '<dgm:relIds xmlns:dgm="d" r:dm="rId3" r:lo="rId4"/></p:sld>',
+        );
+        add(
+          archive,
+          'ppt/slides/slide2.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r">'
+              '<a:t>SECOND</a:t>$chartFrame</p:sld>',
+        );
+        for (final slide in [1, 2]) {
+          add(
+            archive,
+            'ppt/slides/_rels/slide$slide.xml.rels',
+            rels({
+              'rId2': ('chart', '../charts/chart1.xml'),
+              'rId3': ('diagramData', '../diagrams/data1.xml'),
+              'rId4': ('diagramLayout', '../diagrams/layout1.xml'),
+            }),
+          );
+        }
+        add(archive, 'ppt/charts/chart1.xml', chart);
+        add(archive, 'ppt/diagrams/data1.xml', diagram);
+
+        final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+        final lines = text.split('\n').map((l) => l.trim()).toList();
+        expect(lines, [
+          'FIRST',
+          'Energy by source',
+          'Year 2025',
+          'Solar',
+          'Wind',
+          'Evaporation',
+          'Condensation',
+          '---',
+          'SECOND',
+          '---',
+        ]);
+      });
+
+      test('a damaged chart part loses only its own text', () async {
+        final archive = Archive();
+        add(
+          archive,
+          'ppt/slides/slide1.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><a:t>FIRST</a:t>'
+              '<c:chart xmlns:c="c" r:id="rId2"/>'
+              '<dgm:relIds xmlns:dgm="d" r:dm="rId3"/></p:sld>',
+        );
+        add(
+          archive,
+          'ppt/slides/_rels/slide1.xml.rels',
+          rels({
+            'rId2': ('chart', '/ppt/charts/chart1.xml'),
+            'rId3': ('diagramData', '/ppt/diagrams/data1.xml'),
+          }),
+        );
+        add(archive, 'ppt/charts/chart1.xml', '<c:chartSpace');
+        add(archive, 'ppt/diagrams/data1.xml', diagram);
+
+        final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+        expect(text, contains('FIRST'));
+        expect(text, contains('Evaporation'));
+      });
+
+      test('DOCX appends their text after the body', () async {
+        final archive = Archive();
+        add(
+          archive,
+          'word/document.xml',
+          '<w:document xmlns:w="w" xmlns:r="r"><w:body>'
+              '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+              '<w:p><w:r><w:drawing><c:chart xmlns:c="c" r:id="rId7"/>'
+              '</w:drawing></w:r></w:p></w:body></w:document>',
+        );
+        add(
+          archive,
+          'word/_rels/document.xml.rels',
+          rels({'rId7': ('chart', 'charts/chart1.xml')}),
+        );
+        add(archive, 'word/charts/chart1.xml', chart);
+
+        final text = await extractZipFromTemp(archive, 'report.docx');
+
+        expect(text, startsWith('Body text'));
+        expect(text, endsWith('Energy by source\nYear 2025\nSolar\nWind'));
+      });
+    });
+
     test('extracts pptx slides in presentation order, not part order', () async {
       // #4119: PowerPoint keeps part names stable when slides are moved, so
       // slide1/2/3 is creation order; sldIdLst is what the student sees.
@@ -1587,6 +1716,45 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'web_no_content');
       expect(result.errorMessage, isNotNull);
+    });
+
+    test('notes that open with a link are material, not a URL (#4241)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+      const link = 'https://en.wikipedia.org/wiki/Photosynthesis';
+      for (final type in [
+        SourceType.externalResource,
+        SourceType.lectureNotes,
+        SourceType.webPage,
+        SourceType.document,
+      ]) {
+        for (final notes in [
+          '$link\n\nPhotosynthesis converts light energy.',
+          '$link explains how plants convert light energy.',
+        ]) {
+          final result = (await extractor.extractText(
+            rawContent: notes,
+            sourceType: type,
+          )).data!;
+          expect(result.isError, isFalse, reason: '$type: $notes');
+          expect(result.text, notes, reason: '$type');
+        }
+
+        final bare = (await extractor.extractText(
+          rawContent: '  $link\n',
+          sourceType: type,
+        )).data!;
+        expect(bare.isError, isTrue, reason: '$type');
+        expect(bare.text, isEmpty);
+        expect(
+          bare.extractionMethod,
+          type == SourceType.document
+              ? 'pdf_url_unsupported'
+              : 'web_no_content',
+        );
+      }
     });
 
     test('returns error for web page with bare URL', () async {
@@ -5949,6 +6117,44 @@ void main() {
           pdfExtractor: pdfExtractor,
           transcriptionExtractor: FakeTranscriptionExtractor(),
         );
+
+    test('password-protected Office file says so, without scan advice (#4206)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+      final dir = await Directory.systemTemp.createTemp('sk_office_encrypted');
+      try {
+        for (final extension in ['docx', 'xlsx', 'pptx']) {
+          final path = '${dir.path}/secret.$extension';
+          await File(path).writeAsBytes(buildEncryptedOfficeFile());
+          final result = (await extractor.extractText(
+            rawContent: 'file://$path',
+            pickedFilePath: path,
+            sourceType: SourceType.document,
+          )).data!;
+          expect(result.text, isEmpty);
+          expect(result.errorKind, ResultErrorKind.encryptedFile);
+          expect(result.errorMessage, contains('password'));
+          expect(result.errorMessage, isNot(contains('scan')));
+        }
+
+        // An old binary document is a compound file as well, but not locked.
+        final path = '${dir.path}/old.doc';
+        await File(path).writeAsBytes(
+          buildCompoundFile(rootStreams: const ['WordDocument', '1Table']),
+        );
+        final old = (await extractor.extractText(
+          rawContent: 'file://$path',
+          pickedFilePath: path,
+          sourceType: SourceType.document,
+        )).data!;
+        expect(old.isError, isTrue);
+        expect(old.errorKind, isNot(ResultErrorKind.encryptedFile));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
 
     test('encrypted PDF surfaces typed error, never raw ciphertext (#1087)',
         () async {

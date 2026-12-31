@@ -1595,6 +1595,10 @@
   "@subjectCreatedSuccessfully": {
     "description": "Snackbar message when subject is created"
   },
+  "subjectCreatedApiKeyUnreadable": "Subject created, but your saved API key could not be read. Check it in Settings. You can still upload material.",
+  "@subjectCreatedApiKeyUnreadable": {
+    "description": "Shown after creating a subject when the stored API key exists or may exist but could not be read"
+  },
   "uploadPrompt": "Would you like to upload study material for {subject}?",
   "@uploadPrompt": {
     "description": "Prompt after creating a subject",
@@ -2752,6 +2756,10 @@
   "subjectOptional": "Subject (optional)",
   "@subjectOptional": {
     "description": "Label for subject dropdown"
+  },
+  "subjectAutoDetectHint": "Without a subject, the AI looks for the one that fits.",
+  "@subjectAutoDetectHint": {
+    "description": "Helper text below the subject picker of the upload form while no subject is selected"
   },
   "none": "None",
   "@none": {
@@ -6917,6 +6925,10 @@
   "@modelNotConfigured": {
     "description": "Error shown when user tries to generate questions without configuring a model"
   },
+  "uploadTopicsUnavailable": "The topics of this subject could not be read, so nothing was uploaded. Try again, or save the material without analysis.",
+  "@uploadTopicsUnavailable": {
+    "description": "Upload error: the topics needed to classify the material could not be read"
+  },
   "generateQuestionsFromContent": "Generate questions from this content",
   "@generateQuestionsFromContent": {
     "description": "Checkbox label to enable question generation during upload"
@@ -7750,6 +7762,15 @@
   "allSubjects": "All subjects",
   "@allSubjects": {
     "description": "Filter label showing all subjects"
+  },
+  "unassignedQuestionsFilter": "No subject ({count})",
+  "@unassignedQuestionsFilter": {
+    "description": "Question bank filter: questions that belong to no subject, with their number",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "allTypes": "All types",
   "@allTypes": {
@@ -10219,7 +10240,7 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
-  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read.",
+  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.",
   "@pipelineErrorEncryptedFile": {
     "description": "Content pipeline error: encrypted source file"
   },

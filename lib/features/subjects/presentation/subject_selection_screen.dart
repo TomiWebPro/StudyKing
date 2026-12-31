@@ -263,6 +263,9 @@ class _SubjectSelectionScreenState
       final subjectName = subject.name;
       final key = await ref.read(secureApiKeyServiceProvider).getApiKey();
       if(!mounted) return;
+      // #1113: an unreadable key is not a missing one. The message says so
+      // instead of leaving the student to set up a key they already have.
+      if (key.isFailure) _logger.w('API key read failed: ${key.error}');
       final hasApiKey = key.data?.isNotEmpty ?? false;
 
       // Do not leave the student guessing why the new subject is empty:
@@ -279,7 +282,14 @@ class _SubjectSelectionScreenState
         navigator.pop(true);
         messenger.showSnackBar(
           SnackBar(
-            content: Text(emptyNote ?? l10nCtx.subjectCreatedSuccessfully),
+            content: Text(
+              key.isFailure
+                  ? [
+                      l10nCtx.subjectCreatedApiKeyUnreadable,
+                      if (emptyNote != null) emptyNote,
+                    ].join('\n')
+                  : emptyNote ?? l10nCtx.subjectCreatedSuccessfully,
+            ),
             action: SnackBarAction(
               label: l10nCtx.uploadMaterials,
               onPressed: () => navigator.pushNamed(

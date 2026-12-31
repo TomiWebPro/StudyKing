@@ -3,6 +3,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Agent tool that reconstructs a textual description of a chart / diagram
@@ -165,7 +166,8 @@ class ReconstructChartTool extends AgentTool {
 
     if (sourceContent.isNotEmpty) {
       prompt.writeln('Context from the source material:');
-      prompt.writeln(sourceContent);
+      prompt.writeln(untrustedContentBlock('source material', sourceContent));
+      prompt.writeln(untrustedContentDirective);
       prompt.writeln();
     }
 

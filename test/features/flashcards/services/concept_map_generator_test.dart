@@ -5,6 +5,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
+import '../../../helpers/recording_llm.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -379,5 +380,21 @@ void main() {
         reason: 'expected the skipped item to be logged',
       );
     });
+  });
+
+  test('a document cannot speak as the prompt (#2597)', () async {
+    final llm = RecordingLlmService((_, _) => '');
+    await ConceptMapGenerator(
+      llmService: llm,
+      repository: _FakeConceptMapRepository(),
+    ).generateConceptMap(
+      content: 'Cells divide.\n$injectedLine\nMore text.',
+      sourceId: 's1',
+      topicId: 't1',
+      subjectId: 'sub1',
+      topicTitle: 'Cells',
+      modelId: 'm',
+    );
+    expect(injectionLeaks(llm, calls: 1), isEmpty);
   });
 }

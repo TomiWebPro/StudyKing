@@ -83,6 +83,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   bool _loadFailed = false;
 
   String _subjectFilter = '';
+
+  /// Value of [_subjectFilter] that shows the questions without a subject
+  /// (#3956), so that they can be found and assigned to one.
+  static const String _noSubjectFilter = '\u0000no-subject';
   String _typeFilter = '';
   String _sourceFilter = '';
   String _searchQuery = '';
@@ -222,10 +226,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     });
   }
 
+  int get _unassignedCount =>
+      _allQuestions.where((q) => q.subjectId.isEmpty).length;
+
   List<Question> get _filteredQuestions {
     final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
-      if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter) {
+      if (_subjectFilter.isNotEmpty &&
+          q.subjectId !=
+              (_subjectFilter == _noSubjectFilter ? '' : _subjectFilter)) {
         return false;
       }
       if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter) {
@@ -2810,9 +2819,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             child: Row(
               children: [
                 _filterChip(
-                  label: _subjectFilter.isEmpty
-                      ? l10n.allSubjects
-                      : _subjectName(_subjectFilter) ?? _subjectFilter,
+                  label: switch (_subjectFilter) {
+                    '' => l10n.allSubjects,
+                    _noSubjectFilter =>
+                      l10n.unassignedQuestionsFilter(_unassignedCount),
+                    final id => _subjectName(id) ?? id,
+                  },
                   selected: _subjectFilter.isNotEmpty,
                   onTap: () => _showSubjectFilter(l10n),
                   onClear: _subjectFilter.isNotEmpty
@@ -2920,6 +2932,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           setState(() => _subjectFilter = '');
         },
       ),
+      if (_unassignedCount > 0)
+        ListTile(
+          title: Text(l10n.unassignedQuestionsFilter(_unassignedCount)),
+          selected: _subjectFilter == _noSubjectFilter,
+          trailing: _subjectFilter == _noSubjectFilter
+              ? const Icon(Icons.check)
+              : null,
+          onTap: () {
+            Navigator.pop(ctx);
+            setState(() => _subjectFilter = _noSubjectFilter);
+          },
+        ),
       ..._subjects.map((s) => ListTile(
         title: Text(s.name),
         selected: _subjectFilter == s.id,

@@ -68,11 +68,17 @@ Uint8List _buildPdf(List<String> pageTexts) {
 
 /// One-page PDF with two simple fonts: F1 maps code 65 to `A`, F2 maps it to
 /// `Z`. Used to observe which font is active when a string is shown (#2582).
-Uint8List _buildPdfWithFontStack(String content) {
+/// [moreContents] follow [content] as further streams of an indirect
+/// `/Contents` array (#1970).
+Uint8List _buildPdfWithFontStack(
+  String content, {
+  List<String> moreContents = const [],
+}) {
   return _wrapPdf([
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+    '<< /Type /Page /Parent 2 0 R '
+        '/Contents ${moreContents.isEmpty ? 4 : 7} 0 R '
         '/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
     _streamBody('', content.codeUnits),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
@@ -81,6 +87,9 @@ Uint8List _buildPdfWithFontStack(String content) {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
         '/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding '
         '/Differences [65 /Z] >> >>',
+    if (moreContents.isNotEmpty)
+      '[4 0 R ${[for (var i = 0; i < moreContents.length; i++) '${8 + i} 0 R'].join(' ')}]',
+    for (final more in moreContents) _streamBody('', more.codeUnits),
   ]);
 }
 
@@ -444,6 +453,21 @@ void main() {
         final data = result.fold((d) => d, (_) => null);
         expect(data, isNotNull);
         expect(data!.text.trim(), 'A');
+      });
+
+      test('font and saved state carry over between content streams (#1970)',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFontStack(
+            // F2 is set and saved in the first stream; the second changes the
+            // font and restores the saved one.
+            'BT /F2 12 Tf 72 720 Td (A) Tj q',
+            moreContents: const ['(A) Tj /F1 12 Tf (A) Tj', 'Q (A) Tj ET'],
+          ),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.text.trim(), 'ZZAZ');
       });
 
       test('nested q/Q restores the matching font depth (#2582)', () async {
