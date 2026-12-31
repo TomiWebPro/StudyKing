@@ -7491,6 +7491,10 @@
   "@deleteSourceTitle": {
     "description": "Title for delete source confirmation dialog"
   },
+  "deleteSourceLessonsNotice": "This also removes the lessons generated from this source.",
+  "@deleteSourceLessonsNotice": {
+    "description": "Shown in the delete source dialog when lessons were generated from it"
+  },
   "deleteSourceBody": "Are you sure you want to delete this source?",
   "@deleteSourceBody": {
     "description": "Body for delete source confirmation dialog"
@@ -10109,6 +10113,10 @@
   "pipelineErrorTopicSuggestionFailed": "No topics exist for this subject and none could be proposed from the content; questions may be unlinked.",
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
+  "pipelineErrorNoQuestionsGenerated": "No usable questions were generated from this material. Please try again, or choose a different generation model.",
+  "@pipelineErrorNoQuestionsGenerated": {
+    "description": "Error when question generation produced no usable question"
   },
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generated question was saved without a topic} other{{count} generated questions were saved without a topic}}; they will not update topic mastery.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {

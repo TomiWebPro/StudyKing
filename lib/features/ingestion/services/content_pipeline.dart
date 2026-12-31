@@ -702,6 +702,8 @@ class ContentPipeline {
     _runSourceIds[runToken] = sourceId;
     _failedSingleCallCount = 0;
     Source source;
+    // #4146: the stored failed/pending row a retry writes over.
+    Source? retriedSource;
     try {
       final contentHash = await _computeContentHash(
         content,
@@ -752,6 +754,12 @@ class ContentPipeline {
             'instead of creating a duplicate record',
           );
           sourceId = retryable.id;
+          retriedSource = retryable;
+          if (oldQuestionIds.isEmpty) {
+            // The replacement supersedes this bank only once it is saved
+            // (#338); without the snapshot it would be orphaned (#4146).
+            oldQuestionIds = List<String>.from(retryable.generatedQuestionIds);
+          }
           // The run now owns the reused source id, not the generated one.
           _runSourceIds[runToken] = sourceId;
         }
@@ -760,7 +768,8 @@ class ContentPipeline {
       // syllabus links, createdAt and already-generated artefacts survive
       // unless this run regenerates them. Building a fresh Source here
       // wiped all of those when save() replaced the stored row.
-      Source? existingSource;
+      // A retry (#4146) starts from the matched row the same way.
+      Source? existingSource = retriedSource;
       if (existingSourceId != null) {
         final existingResult = await _sourceRepository.get(existingSourceId);
         if (existingResult.isFailure) {
@@ -824,7 +833,7 @@ class ContentPipeline {
             .withPageMetadata(pageMetadata)
             .encode(),
             );
-      final persistResult = existingSourceId != null
+      final persistResult = existingSourceId != null || retriedSource != null
           ? await _sourceRepository.save(sourceId, source)
           : await _sourceRepository.create(source);
       if (persistResult.isFailure) {
@@ -1573,7 +1582,32 @@ class ContentPipeline {
               return Result.failure(deleteResult.error);
             }
           }
-        } else if (oldQuestionIds.isNotEmpty) {
+        } else if (oldQuestionIds.isEmpty) {
+          // #4199/#1989: a first run that was asked for questions and got
+          // none is a failed, retryable run - never a silent completion.
+          final failedChunks =
+              _chunkedProcessor.failedChunkCount + _failedSingleCallCount;
+          final failureMessage = failedChunks > 0
+              ? '$failedChunks chunk(s) failed during LLM processing after '
+                  'retries; no questions were generated.'
+              : _l10n.pipelineErrorNoQuestionsGenerated;
+          var failed = updated.copyWith(
+            errorMessage: failureMessage,
+            processingStatus: ProcessingStatus.failed.name,
+          );
+          if (failedChunks > 0) {
+            failed = _withExtractionMeta(
+                failed, 'failedChunkCount', failedChunks);
+          }
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          _logger.w(
+            'No usable questions were generated for source ${updated.id}',
+          );
+          return Result.failure(failureMessage);
+        } else {
           // Regeneration produced nothing: keep the existing bank linked,
           // record the failure, and do not mark the source completed (#338).
           final bankKeptMessage = 'Question regeneration produced no '
@@ -1727,10 +1761,13 @@ class ContentPipeline {
             updated = recorded.data!;
           } else {
             // #3479: link the created lesson back to its source so it can
-            // be traced, refreshed and cleaned up. The list is replaced,
-            // never appended - a reprocess must not accumulate stale ids.
+            // be traced, refreshed and cleaned up. Earlier links are kept
+            // while their rows exist, or deletion would miss them (#4110).
             updated = updated.copyWith(
-              generatedLessonIds: <String>[lessonResult.data!.id],
+              generatedLessonIds: <String>{
+                ...updated.generatedLessonIds,
+                lessonResult.data!.id,
+              }.toList(),
             );
             final lessonSave = await _saveSource(updated);
             if (lessonSave.isFailure) {
@@ -1777,6 +1814,17 @@ class ContentPipeline {
             localeName: _localeName,
           );
           if (slideDeckResult.isSuccess) {
+            // #4110: chapters and contents page are linked like the lesson.
+            updated = updated.copyWith(
+              generatedLessonIds: <String>{
+                ...updated.generatedLessonIds,
+                for (final lesson in slideDeckResult.data!) lesson.id,
+              }.toList(),
+            );
+            final deckSave = await _saveSource(updated);
+            if (deckSave.isFailure) {
+              return Result.failure(deckSave.error);
+            }
             _logger.d('Stage 6 complete: slide deck generated from source');
           } else {
             // #1901: a failed slide deck must leave a partial-failure
@@ -2958,30 +3006,37 @@ class ContentPipeline {
     String classificationModelId,
   ) async {
     try {
-      final prompt = 'Extract a list of topic names from the following syllabus content. '
-          'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. '
-          'No prose, no markdown, no numbering and no trailing commas.'
-          '\n\nContent:\n$content';
+      // #4231: one bounded prompt per window, so a long syllabus fits small
+      // models. Every reply is parsed before anything is written.
+      final topicNames = <String>[];
+      for (final window in _chunkedProcessor.splitIntoChunks(content)) {
+        if (_activeRunToken?.isCancelled ?? false) {
+          return Result.failure('Topic extraction cancelled');
+        }
+        final prompt = 'Extract a list of topic names from the following syllabus content. '
+            'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. '
+            'No prose, no markdown, no numbering and no trailing commas.'
+            '\n\nContent:\n${window.text}';
 
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: classificationModelId,
-        systemPrompt: 'You are a syllabus parser. Reply with only a JSON array of '
-            'topic-name strings; any other output shape is rejected.',
-        feature: _feature,
-        taskType: _feature,
-      );
-      if (result.isFailure) {
-        _logger.w('Syllabus topic extraction LLM call failed', result.error);
-        return Result.failure(result.error ?? 'Topic extraction failed');
-      }
+        final result = await _llmService.chat(
+          message: prompt,
+          modelId: classificationModelId,
+          systemPrompt: 'You are a syllabus parser. Reply with only a JSON array of '
+              'topic-name strings; any other output shape is rejected.',
+          feature: _feature,
+          taskType: _feature,
+        );
+        if (result.isFailure) {
+          _logger.w('Syllabus topic extraction LLM call failed', result.error);
+          return Result.failure(result.error ?? 'Topic extraction failed');
+        }
 
-      final response = result.data!.trim();
-      final parsed = _parseTopicList(response);
-      if (parsed.isFailure) {
-        return Result.failure(parsed.error ?? 'Topic extraction failed');
+        final parsed = _parseTopicList(result.data!.trim());
+        if (parsed.isFailure) {
+          return Result.failure(parsed.error ?? 'Topic extraction failed');
+        }
+        topicNames.addAll(parsed.data!);
       }
-      final topicNames = parsed.data!;
 
       if (topicNames.isEmpty) {
         return Result.success(const <({String id, String title})>[]);
@@ -3015,8 +3070,12 @@ class ContentPipeline {
           'Failed to load existing topics for syllabus dedupe',
           existingResult.error,
         );
+        // #1639: without the existing list every topic would be re-created.
+        return Result.failure(
+          'Topic repository unavailable for syllabus dedupe: ${existingResult.error}',
+        );
       }
-      final existingTopics = existingResult.data ?? <Topic>[];
+      final existingTopics = existingResult.data!;
       final subjectInitResult = await _subjectRepository.init();
       if (subjectInitResult.isFailure) {
         _logger.w(

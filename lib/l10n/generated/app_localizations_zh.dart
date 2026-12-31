@@ -5626,6 +5626,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteSourceTitle => '删除资料';
 
   @override
+  String get deleteSourceLessonsNotice => '同时会删除由该资料生成的课程。';
+
+  @override
   String get deleteSourceBody => '确定要删除这份资料吗？';
 
   @override
@@ -7605,6 +7608,10 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       '这个科目没有主题，也无法根据内容建议主题；题目可能没有关联主题。';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      '未能从该资料生成可用的问题。请重试，或选择其他生成模型。';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

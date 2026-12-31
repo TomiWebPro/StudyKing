@@ -5881,6 +5881,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteSourceTitle => 'Delete Source';
 
   @override
+  String get deleteSourceLessonsNotice =>
+      'This also removes the lessons generated from this source.';
+
+  @override
   String get deleteSourceBody => 'Are you sure you want to delete this source?';
 
   @override
@@ -7963,6 +7967,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'No usable questions were generated from this material. Please try again, or choose a different generation model.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

@@ -5955,6 +5955,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deleteSourceTitle => 'Eliminar fuente';
 
   @override
+  String get deleteSourceLessonsNotice =>
+      'También se eliminarán las lecciones generadas a partir de esta fuente.';
+
+  @override
   String get deleteSourceBody =>
       '¿Está seguro de que desea eliminar esta fuente?';
 
@@ -8060,6 +8064,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorTopicSuggestionFailed =>
       'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String get pipelineErrorNoQuestionsGenerated =>
+      'No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

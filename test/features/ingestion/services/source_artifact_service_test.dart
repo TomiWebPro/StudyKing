@@ -6,6 +6,8 @@ import 'package:studyking/features/flashcards/data/models/study_guide_model.dart
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 
 final _now = DateTime(2026, 12, 17);
@@ -44,6 +46,28 @@ ConceptMap _map(String id, {String sourceId = 's1', String topicId = 't1'}) =>
       edges: [],
       createdAt: _now,
     );
+
+class _FakeLessonRepo extends LessonRepository {
+  final Map<String, Lesson> rows = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Lesson?>> get(String key) async => Result.success(rows[key]);
+
+  @override
+  Future<Result<void>> create(Lesson lesson) async {
+    rows[lesson.id] = lesson;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    rows.remove(key);
+    return Result.success(null);
+  }
+}
 
 class _FakeFlashcardRepo extends FlashcardRepository {
   final Map<String, Flashcard> cards = {};
@@ -314,5 +338,34 @@ void main() {
           reason: 'a card failure must not stop the guide restore');
       expect(mapRepo.maps.containsKey('cm1'), isTrue);
     });
+  });
+
+  test('removes only the linked lessons and restores them (#4110)', () async {
+    final lessons = _FakeLessonRepo();
+    for (final id in ['linked', 'other']) {
+      await lessons.create(Lesson(
+        id: id,
+        subjectId: 's',
+        topicId: 't',
+        title: id,
+        createdAt: DateTime(2026),
+      ));
+    }
+    final service = SourceArtifactService(
+      flashcardRepo: _FakeFlashcardRepo(),
+      studyGuideRepo: _FakeStudyGuideRepo(),
+      conceptMapRepo: _FakeConceptMapRepo(),
+      lessonRepo: lessons,
+    );
+
+    final snapshot =
+        await service.snapshotForSource('src', lessonIds: ['linked']);
+    final deleted =
+        await service.deleteForSource('src', lessonIds: ['linked']);
+    expect(deleted.isSuccess, isTrue);
+    expect(lessons.rows.keys, ['other']);
+
+    await service.restore(snapshot.data!);
+    expect(lessons.rows.keys, containsAll(['other', 'linked']));
   });
 }
