@@ -172,10 +172,16 @@ void main() {
         ),
       ));
 
-      final first = tester.getTopLeft(find.text('Total Time'));
-      final below = tester.getTopLeft(find.text('Review topics'));
-      expect(below.dx, first.dx);
-      expect(below.dy, greaterThan(first.dy));
+      // Three columns: the second row stands under the first.
+      for (final (above, below) in [
+        ('Total Questions', 'Review topics'),
+        ('Total Time', 'Coverage'),
+      ]) {
+        final top = tester.getTopLeft(find.text(above));
+        final under = tester.getTopLeft(find.text(below));
+        expect(under.dx, top.dx);
+        expect(under.dy, greaterThan(top.dy));
+      }
     });
 
     testWidgets('renders divider', (tester) async {
