@@ -29,6 +29,7 @@ class _FakePlannerService extends PlannerService {
   int generatePlanCalls = 0;
   int generatePlanCallCount = 0;
   int? lastDaysValue;
+  String? lastSubjectId;
 
   @override
   Future<Result<PersonalLearningPlan?>> generatePlan({
@@ -36,11 +37,13 @@ class _FakePlannerService extends PlannerService {
     required int daysValue,
     required int hoursValue,
     String? name,
+    String? subjectId,
   }) async {
     generateCalls++;
     generatePlanCalls++;
     generatePlanCallCount++;
     lastDaysValue = daysValue;
+    lastSubjectId = subjectId;
     return Result.success(null);
   }
 
@@ -497,6 +500,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(planner.generatePlanCalls, 1);
+      // The picked subject itself, not only its name (#4225).
+      expect(planner.lastSubjectId, _algebra.id);
       expect(planner.lastDaysValue, 365);
     });
 

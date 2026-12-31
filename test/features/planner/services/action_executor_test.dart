@@ -220,6 +220,7 @@ class FakePlannerService extends PlannerService {
     required int daysValue,
     required int hoursValue,
     String? name,
+    String? subjectId,
   }) async {
     generatePlanCallCount++;
     lastGenerateCourse = course;

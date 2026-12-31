@@ -166,7 +166,7 @@ class PlannerService {
         ),
         sessionRepo = sessionRepo ?? SessionRepository(),
         pendingActionRepo = pendingActionRepo ?? PendingActionRepository(),
-        planOrchestrator = planOrchestrator ?? PlanAdherenceOrchestrator(),
+        planOrchestrator = planOrchestrator ?? PlanAdherenceOrchestrator(clock: clock),
         syllabusResolver = syllabusResolver ?? SyllabusResolver(),
         adherenceRepo = adherenceRepo ?? PlanAdherenceRepository(),
         planContextRepo = planContextRepo ?? PlanContextRepository(),
@@ -586,6 +586,7 @@ class PlannerService {
     required int daysValue,
     required int hoursValue,
     String? name,
+    String? subjectId,
   }) async {
     try {
       final capRefusal = _dailyCapRefusal(hoursValue * 60, 'generatePlan');
@@ -603,6 +604,7 @@ class PlannerService {
       final result = await planService.generatePlan(
         studentId,
         courseName: course,
+        subjectId: subjectId,
       );
       if (result.isFailure) {
         return Result.failure(result.error, errorKind: result.errorKind);

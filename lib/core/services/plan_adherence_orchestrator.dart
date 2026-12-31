@@ -3,6 +3,7 @@ import '../utils/logger.dart';
 import '../utils/secret_redaction.dart';
 import '../utils/serialized_write_queue.dart';
 import '../utils/study_utils.dart';
+import '../utils/clock.dart';
 
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -84,8 +85,10 @@ class PlanAdherenceOrchestrator {
   final PersonalLearningPlanService _planService;
   final StudentIdService? _studentIdService;
   AppLocalizations? _l10n;
+  final Clock _clock;
 
   PlanAdherenceOrchestrator({
+    Clock? clock,
     PlanAdherenceRepository? adherenceRepository,
     PlanRepository? planRepository,
     PlanContextRepository? planContextRepository,
@@ -93,7 +96,9 @@ class PlanAdherenceOrchestrator {
     MasteryGraphService? masteryService,
     AppLocalizations? l10n,
     StudentIdService? studentIdService,
-  }) : _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
+  }) : _clock = clock ?? SystemClock(),
+       _adherenceRepository =
+           adherenceRepository ?? PlanAdherenceRepository(clock: clock),
        _planRepository = planRepository ?? PlanRepository(),
        _planContextRepository =
            planContextRepository ?? PlanContextRepository(),
@@ -352,7 +357,7 @@ class PlanAdherenceOrchestrator {
       // per-day mean, so no raw-row re-aggregation.
       final streakDays = lowAdherenceStreakDays(
         inputs.dayScores,
-        DateTime.now(),
+        _clock.now(),
         restDays: restDays,
       ).take(lowDays);
 
@@ -511,7 +516,7 @@ class PlanAdherenceOrchestrator {
       final date = day.date.dateOnly;
       if (date.isAfter(endDate)) endDate = date;
     }
-    final today = DateTime.now().dateOnly;
+    final today = _clock.now().dateOnly;
     final remaining = _calendarDaysBetween(today, endDate) + 1;
     if (remaining < 1) return plan.planDurationDays;
     return remaining;
@@ -659,7 +664,7 @@ class PlanAdherenceOrchestrator {
       if (plan == null) return Result.success(null);
 
       await _adherenceRepository.init();
-      final today = DateTime.now();
+      final today = _clock.now();
       final todayStart = today.dateOnly;
 
       int plannedMinutes = 0;

@@ -1,3 +1,4 @@
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'dart:convert';
 
@@ -61,10 +62,14 @@ class _FakeSessionRepo extends SessionRepository {
       : Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
-      _failTodaySessions
-          ? Result.failure('simulated getByDate failure')
-          : Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+    lastDate = date;
+    return _failTodaySessions
+        ? Result.failure('simulated getByDate failure')
+        : Result.success(_todaySessions);
+  }
+
+  DateTime? lastDate;
 
   @override
   Future<Result<int>> getTodayDurationMs(String studentId) async => _failTodayDuration
@@ -189,6 +194,7 @@ class _FakePlannerService extends PlannerService {
       Result.success(adherenceRecords);
 
   _FakePlannerService({
+    super.clock,
     PlanAdherenceOrchestrator? planOrchestrator,
   }) : super(
          fixedStudentId: 'test-student',
@@ -386,6 +392,14 @@ MentorContextBuilder _createBuilder({
     learningAnalyticsService: learningAnalyticsService,
     studentIdService: studentIdService,
   );
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
 }
 
 void main() {
@@ -917,6 +931,39 @@ void main() {
         expect(result.data, contains('Tomorrow topic'));
         expect(result.data, contains('Day after topic'));
         expect(result.data, isNot(contains('Beyond horizon topic')));
+      });
+
+      test('the plan schedule follows the planner clock across midnight '
+          '(#1736)', () async {
+        for (final (now, shown, hidden) in [
+          (DateTime(2026, 3, 27, 23, 59), 'Friday topic', 'Monday topic'),
+          (DateTime(2026, 3, 28, 0, 1), 'Monday topic', 'Friday topic'),
+        ]) {
+          final planner = _FakePlannerService(clock: _FixedClock(now))
+            ..setPlan(detailedPlan([
+              planDay(DateTime(2026, 3, 27), 1,
+                  topics: [planTopic('t1', 'Friday topic')]),
+              planDay(DateTime(2026, 3, 28), 2,
+                  topics: [planTopic('t2', 'Saturday topic')]),
+              planDay(DateTime(2026, 3, 30), 4,
+                  topics: [planTopic('t4', 'Monday topic')]),
+            ]));
+          final sessions = _FakeSessionRepo();
+
+          final result = await _createBuilder(
+            plannerService: planner,
+            sessionRepository: sessions,
+          ).buildContextPrompt();
+
+          final schedule = result.data!
+              .split('\n')
+              .skipWhile((l) => !l.contains('Plan schedule'))
+              .join('\n');
+          expect(schedule, contains('Saturday topic'), reason: '$now');
+          expect(schedule, contains(shown), reason: '$now');
+          expect(schedule, isNot(contains(hidden)), reason: '$now');
+          expect(sessions.lastDate, now);
+        }
       });
 
       test('caps priority topics per plan day (#1480)', () async {

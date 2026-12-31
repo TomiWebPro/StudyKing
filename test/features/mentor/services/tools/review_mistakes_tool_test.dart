@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -105,6 +106,14 @@ MistakeEntry _buildMistake({
     correctAnswer: correctAnswer,
     explanation: explanation,
   );
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
 }
 
 void main() {
@@ -346,6 +355,23 @@ void main() {
       expect(result['message'], contains('3 of 5'));
     });
 
+    test('the lookback window opens at a calendar midnight (#1736)', () async {
+      // Either side of midnight, and across the late-March DST change.
+      for (final (now, after) in [
+        (DateTime(2026, 3, 31, 23, 59), DateTime(2026, 3, 24)),
+        (DateTime(2026, 4, 1, 0, 1), DateTime(2026, 3, 25)),
+      ]) {
+        await ReviewMistakesTool(
+          mistakeReviewService: mistakeService,
+          studentIdService: studentIdService,
+          focusService: focusService,
+          clock: _FixedClock(now),
+        ).execute({'subjectId': 'math', 'daysBack': 7});
+
+        expect(mistakeService.lastAfter, after, reason: '$now');
+      }
+    });
+
     test('omits daysBack when 0 means all-time lookback', () async {
       mistakeService.mistakes = [
         _buildMistake(questionId: 'q1', topicId: 'fractions'),
@@ -506,10 +532,11 @@ void main() {
       expect(mistakeService.lastAfter, isNotNull,
           reason: 'negative daysBack must not become all-time (after=null)');
       final cutoff = mistakeService.lastAfter!;
-      final earliest = before.subtract(const Duration(days: 7));
-      final latest = afterCall.subtract(const Duration(days: 7));
-      expect(cutoff.isBefore(earliest), isFalse);
-      expect(cutoff.isAfter(latest), isFalse);
+      // Calendar days (#1736); two values in case midnight passes meanwhile.
+      expect(cutoff, isIn([
+        for (final t in [before, afterCall])
+          DateTime(t.year, t.month, t.day - 7),
+      ]));
     });
 
     test('huge daysBack clamps to 365 days', () async {
@@ -527,10 +554,11 @@ void main() {
       expect(result['success'], isTrue);
       expect(mistakeService.lastAfter, isNotNull);
       final cutoff = mistakeService.lastAfter!;
-      final earliest = before.subtract(const Duration(days: 365));
-      final latest = afterCall.subtract(const Duration(days: 365));
-      expect(cutoff.isBefore(earliest), isFalse);
-      expect(cutoff.isAfter(latest), isFalse);
+      // Calendar days (#1736); two values in case midnight passes meanwhile.
+      expect(cutoff, isIn([
+        for (final t in [before, afterCall])
+          DateTime(t.year, t.month, t.day - 365),
+      ]));
     });
 
     test('explicit daysBack 0 still means all-time (after is null)',

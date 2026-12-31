@@ -70,6 +70,7 @@ class _StubGenerationPlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     return Result.success(_planWithDay(planId: 'generated'));
   }

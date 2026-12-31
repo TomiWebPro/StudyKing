@@ -49,6 +49,7 @@ class FakeGenerationPlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     generatePlanCalls++;
     return Result.success(_samplePlan(

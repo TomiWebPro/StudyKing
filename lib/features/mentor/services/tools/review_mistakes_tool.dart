@@ -3,6 +3,8 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 
@@ -32,11 +34,15 @@ class ReviewMistakesTool extends AgentTool {
   /// LLM having to restate it.
   final SyllabusFocusService? _focusService;
 
+  final Clock _clock;
+
   ReviewMistakesTool({
     required MistakeReviewService mistakeReviewService,
     required StudentIdService studentIdService,
     SyllabusFocusService? focusService,
-  })  : _mistakeReviewService = mistakeReviewService,
+    Clock? clock,
+  })  : _clock = clock ?? SystemClock(),
+        _mistakeReviewService = mistakeReviewService,
         _studentIdService = studentIdService,
         _focusService = focusService;
 
@@ -124,8 +130,10 @@ class ReviewMistakesTool extends AgentTool {
       min: 1,
       max: 50,
     );
-    final after =
-        daysBack > 0 ? DateTime.now().subtract(Duration(days: daysBack)) : null;
+    // Calendar days: the window opens at midnight, not 24 h x n ago (#1736).
+    final after = daysBack > 0
+        ? addCalendarDays(_clock.now().dateOnly, -daysBack)
+        : null;
 
     final result = await _mistakeReviewService.getMistakesFromSession(
       studentId: studentId!,

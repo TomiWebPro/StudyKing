@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -114,6 +115,8 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     );
   }
 
+  DateTime Function() now = DateTime.now;
+
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDaysForPlan(
     String studentId,
@@ -137,7 +140,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     return Result.success(
       lowAdherenceStreakDays(
         dayScores,
-        DateTime.now(),
+        now(),
         threshold: threshold,
         restDays: rest,
       ).length,
@@ -176,7 +179,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     return Result.success(
       currentStreakLength(
         lowDays,
-        DateTime.now(),
+        now(),
         evaluatedDays: dayScores.keys.toSet(),
         restDays: rest,
       ),
@@ -256,6 +259,14 @@ class _FakePlanService extends PersonalLearningPlanService {
     await adherenceRepo.create(model);
     return Result.success(null);
   }
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
 }
 
 void main() {
@@ -478,6 +489,38 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 20);
+      });
+
+      test('missedMinutes follows the injected clock (#1736)',
+          () async {
+        // Pinned far from the wall clock, on both sides of midnight and
+        // across the late-March DST change.
+        for (final (id, day) in [('a', 28), ('b', 29)]) {
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: id,
+              studentId: 'student-1',
+              date: DateTime(2020, 3, day),
+              plannedMinutes: 60,
+              actualMinutes: 50,
+              adherenceScore: 0.3,
+            ),
+          );
+        }
+        for (final (now, missed) in [
+          (DateTime(2020, 3, 29, 23, 59), 10),
+          (DateTime(2020, 3, 30, 0, 1), 20),
+        ]) {
+          adherenceRepo.now = () => now;
+          final pinned = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: adherenceRepo),
+            clock: _FixedClock(now),
+          );
+          final result = await pinned.checkAdherence('student-1');
+          expect(result.data!.missedMinutes, missed, reason: '$now');
+        }
       });
 
       test('missedMinutes uses each affected day\'s own target, including '
@@ -2237,6 +2280,7 @@ class _RecordingPlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     generateCallCount++;
     minutesAtGenerate = config.targetMinutesPerDay;
@@ -2272,6 +2316,7 @@ class _GatedPlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     final gate = Completer<void>();
     gates.add(gate);
@@ -2357,6 +2402,7 @@ class _RegenerationPlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     generateCallCount++;
     configAtGenerate = config;
