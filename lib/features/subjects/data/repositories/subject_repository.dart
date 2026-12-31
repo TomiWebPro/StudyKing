@@ -350,10 +350,24 @@ class SubjectRepository extends Repository<Subject> {
   /// every store's failure is logged and listed in the report, never
   /// swallowed. Under [SubjectDeletePolicy.block] nothing is deleted and the
   /// failure carries the dependent counts.
+  ///
+  /// Runs in the same per-subject queue as the topic links (#4201): a link
+  /// that had already read the subject would otherwise write it back after
+  /// the delete.
   Future<Result<SubjectDeletionReport>> deleteSubject(
     String subjectId, {
     SubjectDeletePolicy policy = SubjectDeletePolicy.cascadeContent,
-  }) async {
+  }) {
+    return _topicMutationQueue.run(
+      subjectId,
+      () => _deleteSubject(subjectId, policy),
+    );
+  }
+
+  Future<Result<SubjectDeletionReport>> _deleteSubject(
+    String subjectId,
+    SubjectDeletePolicy policy,
+  ) async {
     try {
       final dependentsResult = await getDependents(subjectId);
       if (dependentsResult.isFailure) {

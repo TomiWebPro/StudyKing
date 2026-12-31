@@ -25,7 +25,14 @@ import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import 'visual_goldens.dart'
-    show desktop, expectAccessible, expectVisualGolden, narrow, phone;
+    show
+        contrastSupersampling,
+        desktop,
+        expectAccessible,
+        expectVisualGolden,
+        narrow,
+        phone,
+        pumpForContrast;
 
 /// Builds the complete screen tree (including any `ProviderScope` or
 /// `Scaffold` ancestors) for one matrix cell.
@@ -424,7 +431,19 @@ Future<bool> runEntryAccessibility(
         overflowed: overflowedCells,
         cell: '${_cell(const Locale('en'), phone, ThemeMode.light)}@${scale}x',
       );
-      await expectAccessible(tester);
+      // Same split as visualMatrix: where the rasteriser blurs small text,
+      // contrast is measured on a larger painting of the same layout.
+      final supersample = contrastSupersampling > 1;
+      await expectAccessible(tester, checkContrast: !supersample);
+      if (supersample) {
+        await pumpForContrast(
+          tester,
+          _accessibilityApp(entry, scale),
+          phone,
+          factor: contrastSupersampling,
+        );
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+      }
     }
   } finally {
     tester.view.reset();

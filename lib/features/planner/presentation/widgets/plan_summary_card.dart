@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
@@ -81,28 +83,29 @@ class PlanSummaryCard extends StatelessWidget {
     final theme = Theme.of(context);
     // The figure leads and its name stays quiet, so the numbers can be
     // scanned (#4262).
+    final figure = switch (R99Style.maybeOf(context)) {
+      final archive? => R99Figure.valueStyle(
+        context,
+        archive,
+      ).apply(fontSizeFactor: 0.76),
+      null => theme.textTheme.titleLarge?.copyWith(
+        fontWeight: AppWeight.title,
+      ),
+    };
     Widget metric(String value, String label) {
       return MergeSemantics(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 96),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: AppWeight.title,
-                ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(value, style: figure),
+            Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
-              Text(
-                label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
@@ -120,10 +123,11 @@ class PlanSummaryCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             const Divider(),
-            Wrap(
-              spacing: 24,
-              runSpacing: 16,
-              children: [
+            // Equal columns, so the figures of one row stand under those of
+            // the row above.
+            LayoutBuilder(
+              builder: (context, constraints) => ResponsiveUtils.cardRows(
+                [
                 metric(
                   formatDecimal(
                     summary.totalQuestions.toDouble(),
@@ -155,7 +159,15 @@ class PlanSummaryCard extends StatelessWidget {
                   ),
                   l10n.coverage,
                 ),
-              ],
+                ],
+                columns:
+                    (constraints.maxWidth /
+                            MediaQuery.textScalerOf(context).scale(110))
+                        .floor()
+                        .clamp(1, 5),
+                gap: 16,
+                keepColumnWidth: true,
+              ),
             ),
             if (summary.focusAreas.isNotEmpty) ...[
               const SizedBox(height: 16),

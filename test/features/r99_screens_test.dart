@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
@@ -32,7 +34,7 @@ final RoomLook _look = (
 final Map<String, ScreenBuild> _screens = roomScreens(_look);
 
 void main() {
-  setUpAll(loadAppFonts);
+  setUpAll(() => loadAppFonts(device: true));
   setUp(() {
     goldenTheme = _archive;
     AppRadius.squareCorners = true;
@@ -77,6 +79,8 @@ void main() {
       });
     }
   }
+
+  sweepRoomScreens('r99', _screens);
 
   testWidgets('a confirmation and a message are paper too', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -151,5 +155,59 @@ void main() {
       expect(page.left, aside ? greaterThan(400) : 0);
       expect(page.right, size.width);
     }
+  });
+
+  testWidgets('the caption of the figure follows the text size (#4218)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    var last = 0.0;
+    for (final scale in [1.0, 1.5, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(
+        _screens['subject_list_screen']!(
+          const Locale('en'),
+          ThemeMode.dark,
+          scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final height = tester
+          .getSize(find.text(R99Plate.subjects.caption))
+          .height;
+      expect(height, greaterThan(last * 1.2));
+      last = height;
+    }
+  });
+
+  testWidgets('practice leads with what is due and covers nothing', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 2300);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      _screens['practice']!(const Locale('en'), ThemeMode.light, 1),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(R99Floating), findsNothing);
+    final rows = tester
+        .widgetList<R99LedgerRow>(find.byType(R99LedgerRow))
+        .where((row) => row.order != null);
+    expect(rows.map((row) => row.order), [for (var i = 1; i <= 11; i++) i]);
+    expect(rows.first.title, 'Spaced Repetition');
+    expect(
+      tester.getTopLeft(find.text('Start Practice')).dy,
+      lessThan(tester.getTopLeft(find.text('Quick Practice')).dy),
+    );
   });
 }

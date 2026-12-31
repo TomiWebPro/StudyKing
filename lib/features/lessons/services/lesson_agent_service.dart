@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/lesson_block_decoder.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -395,12 +396,15 @@ class LessonAgentService {
       }
       final prompt = lookupAppLocalizations(Locale(localeName))
           .lessonBuildPromptFromSource(
-              boundedSourceContent, topicTitle, localeName);
+              untrustedContentBlock('source material', boundedSourceContent),
+              topicTitle,
+              localeName);
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: _modelId,
-        systemPrompt: _lessonSystemPrompt(localeName),
+        systemPrompt:
+            withUntrustedContentDirective(_lessonSystemPrompt(localeName)),
         feature: feature,
         taskType: taskType,
       );

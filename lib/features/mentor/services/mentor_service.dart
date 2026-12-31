@@ -10,6 +10,7 @@ import 'package:studyking/features/mentor/services/mentor_planning_intent_resolv
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
@@ -113,6 +114,10 @@ class MentorService {
   ScheduleProposal? _pendingSchedule;
   PlanProposal? _pendingPlan;
   String? _pendingRescheduleSessionId;
+
+  /// The turn whose reply broke off or was stopped. Its partial reply is stored
+  /// behind it, so a retry finds the question here instead of storing it twice.
+  ConversationMessage? _interruptedTurn;
 
   MentorService({
     required DatabaseService database,
@@ -335,6 +340,18 @@ class MentorService {
   }
 
 
+  /// Stores what the student already saw of a reply that broke off or was
+  /// stopped. Nothing said, nothing stored.
+  Future<void> _keepPartialReply(
+    ConversationMessage? turn,
+    StringBuffer reply,
+  ) async {
+    _interruptedTurn = turn;
+    if (reply.isEmpty) return;
+    await _memory.addAssistantMessage(reply.toString()).logFailure(
+        _logger, 'Failed to persist partial mentor reply');
+  }
+
   Future<List<String>> _expandSearch(String message) async {
     final result = await _llmService.chat(
       modelId: _modelId,
@@ -370,11 +387,18 @@ class MentorService {
     // second copy. Otherwise persist the (redacted) turn exactly once.
     final historyBeforeTurn = _memory.getHistory();
     final turns = historyBeforeTurn.where((m) => m.role != MessageRole.system);
-    final unansweredTurn = turns.isNotEmpty &&
-            turns.last.role == MessageRole.student &&
-            turns.last.content == safeMessage
-        ? turns.last
-        : null;
+    final interruptedTurn = _interruptedTurn;
+    _interruptedTurn = null;
+    ConversationMessage? unansweredTurn;
+    if (turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage) {
+      unansweredTurn = turns.last;
+    } else if (interruptedTurn != null &&
+        interruptedTurn.content == safeMessage &&
+        turns.any((m) => m.id == interruptedTurn.id)) {
+      unansweredTurn = interruptedTurn;
+    }
     ConversationMessage? userTurn = unansweredTurn;
     if (userTurn == null) {
       final userTurnResult = await _memory.addUserTurn(safeMessage);
@@ -426,23 +450,31 @@ class MentorService {
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
-      await for (final chunk in _agent.chatStream(
-        message: safeMessage,
-        systemPrompt: systemPrompt,
-        feature: 'mentor',
-        history: requestHistory,
-        onToolCall: (call) async {
-          // Tool results are persisted to conversation memory: redact any key
-          // material so secrets never reach long-term storage outside the
-          // secure credential store (defense in depth behind #2500).
-          final toolMsg = '[${call.toolName}] '
-              '${redactApiKeyValues(call.result ?? 'executed')}';
-          await _memory.addSystemMessage(toolMsg).logFailure(
-              _logger, 'Failed to persist mentor tool result');
-        },
-      )) {
-        buffer.write(chunk);
-        yield chunk;
+      var finished = false;
+      try {
+        await for (final chunk in _agent.chatStream(
+          message: safeMessage,
+          systemPrompt: systemPrompt,
+          feature: 'mentor',
+          history: requestHistory,
+          onToolCall: (call) async {
+            // Tool results are persisted to conversation memory: redact any key
+            // material so secrets never reach long-term storage outside the
+            // secure credential store (defense in depth behind #2500).
+            final toolMsg = '[${call.toolName}] '
+                '${redactApiKeyValues(call.result ?? 'executed')}';
+            await _memory.addSystemMessage(toolMsg).logFailure(
+                _logger, 'Failed to persist mentor tool result');
+          },
+        )) {
+          buffer.write(chunk);
+          yield chunk;
+        }
+        finished = true;
+      } finally {
+        // Reached on an error and when the student stops the reply:
+        // cancelling ends the generator at its yield, past any catch (#4154).
+        if (!finished) await _keepPartialReply(userTurn, buffer);
       }
 
       final content = buffer.toString();
@@ -487,6 +519,7 @@ class MentorService {
     final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $safeMessage';
 
     final buffer = StringBuffer();
+    var finished = false;
     try {
       await for (final chunk in _llmService.chatStream(
         message: fullPrompt,
@@ -500,14 +533,12 @@ class MentorService {
         buffer.write(chunk);
         yield chunk;
       }
+      finished = true;
     } catch (e) {
       _logger.w('Mentor chat stream failed', e);
-      final partialContent = buffer.toString();
-      if (partialContent.isNotEmpty) {
-        await _memory.addAssistantMessage(partialContent).logFailure(
-            _logger, 'Failed to persist partial mentor reply');
-      }
       rethrow;
+    } finally {
+      if (!finished) await _keepPartialReply(userTurn, buffer);
     }
 
     await _memory.addAssistantMessage(buffer.toString()).logFailure(
@@ -559,7 +590,8 @@ class MentorService {
   /// [_agentSchedulingRule]/[_agentPlanMutationRule] instead (#2559).
   String _mentorSystemPrompt({bool includeSchedulingConfirmation = true}) {
     final l10n = lookupAppLocalizations(Locale(_localeName));
-    final base = l10n.mentorSystemPrompt;
+    // Both chat paths carry source excerpts, so both get the rule (#4228).
+    final base = withUntrustedContentDirective(l10n.mentorSystemPrompt);
     if (!includeSchedulingConfirmation) return base;
     return '$base\n\n${l10n.mentorSystemPromptScheduling}';
   }
@@ -935,10 +967,15 @@ class MentorService {
     }
     final recommendations = recommendationsResult.data ?? [];
     if (recommendations.isNotEmpty) {
-      return Result.success(MentorAction(
-        message: recommendations.first['message'] as String,
-        type: recommendations.first['type'] as String,
-      ));
+      final message = recommendations.first['message'];
+      final type = recommendations.first['type'];
+      if (message is! String || type is! String) {
+        _logger.w('Recommendation without a readable message or type');
+        return Result.failure(
+          'MentorService.suggestNextAction: malformed recommendation',
+        );
+      }
+      return Result.success(MentorAction(message: message, type: type));
     }
 
     final l10n = lookupAppLocalizations(Locale(_localeName));

@@ -1362,6 +1362,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get subjectCreatedSuccessfully => 'Materia creada exitosamente';
 
   @override
+  String get subjectCreatedApiKeyUnreadable =>
+      'La materia se creó, pero no se pudo leer su clave de API guardada. Revísela en Configuración. Aún puede subir material.';
+
+  @override
   String uploadPrompt(String subject) {
     return '¿Desea subir material de estudio para $subject?';
   }
@@ -2234,6 +2238,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get subjectOptional => 'Materia (opcional)';
+
+  @override
+  String get subjectAutoDetectHint =>
+      'Si no elige una materia, la IA busca la que corresponde.';
 
   @override
   String get none => 'Ninguno';
@@ -5576,6 +5584,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay un modelo de IA configurado. Vaya a Ajustes y seleccione un proveedor de modelo antes de generar preguntas.';
 
   @override
+  String get uploadTopicsUnavailable =>
+      'No se pudieron leer los temas de esta materia, así que no se subió nada. Inténtelo de nuevo o guarde el material sin analizarlo.';
+
+  @override
   String get generateQuestionsFromContent =>
       'Generar preguntas desde este contenido';
 
@@ -6227,6 +6239,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get allSubjects => 'Todas las materias';
+
+  @override
+  String unassignedQuestionsFilter(int count) {
+    return 'Sin materia ($count)';
+  }
 
   @override
   String get allTypes => 'Todos los tipos';
@@ -8203,7 +8220,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.';
+      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.';
 
   @override
   String get pipelineErrorNoTextFound =>
@@ -8962,4 +8979,12 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get backupFromNewerSchema =>
       'Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo.';
+
+  @override
+  String studyWeekDays(String days) {
+    return 'Días de estudio de esta semana: $days';
+  }
+
+  @override
+  String get studyWeekEmpty => 'Esta semana aún no hay días de estudio';
 }

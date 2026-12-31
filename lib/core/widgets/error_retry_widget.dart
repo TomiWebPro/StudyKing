@@ -43,8 +43,10 @@ class ErrorRetryWidget extends StatelessWidget {
                 color: theme.colorScheme.error,
               ),
               const SizedBox(height: 16),
+              // Takes the place of an announced "Loading": say so (#4165).
               Semantics(
                 headingLevel: 1,
+                liveRegion: true,
                 child: Text(
                   heading,
                   style: theme.textTheme.titleMedium,

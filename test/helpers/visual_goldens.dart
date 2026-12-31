@@ -350,7 +350,7 @@ Future<void> expectAccessible(
 /// covered pixels on small text that an edge blend can outnumber the real text
 /// colour, failing text that passes comfortably. Painting larger makes the
 /// solid colour dominate again.
-final double _contrastSupersampling = Platform.isWindows ? 3 : 1;
+final double contrastSupersampling = Platform.isWindows ? 3 : 1;
 
 /// Lays [app] out at [size] but paints it [factor] times
 /// larger. Font sizes, and so the guideline's thresholds, stay the same.
@@ -399,13 +399,13 @@ void _accessibilityMatrix(
           // Tap targets and labels are measured on the unscaled tree.
           await expectAccessible(tester, checkContrast: false);
           if (!checkContrast) return;
-          if (_contrastSupersampling > 1) {
+          if (contrastSupersampling > 1) {
             // Only for contrast: tap targets must be measured unscaled.
             await pumpForContrast(
               tester,
               build(locale, mode, scale),
               size,
-              factor: _contrastSupersampling,
+              factor: contrastSupersampling,
             );
           }
           await expectLater(tester, meetsGuideline(contrastGuideline));

@@ -9,6 +9,7 @@ import 'package:studyking/core/widgets/r99/r99_minutes.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/study_week.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Opening screen of the dashboard in the 1999 interface, set over the room
@@ -191,7 +192,9 @@ class ArchiveCover extends StatelessWidget {
       child: ConstrainedBox(
         // Two or three short lines beside the lamplight, not one long line
         // through it.
-        constraints: BoxConstraints(maxWidth: size * 6.2),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.textScalerOf(context).scale(size) * 6.2,
+        ),
         child: R99PosterTitle(
           style: style,
           text: AppLocalizations.of(context)!.archiveCoverTitle,
@@ -331,28 +334,18 @@ class ArchiveCover extends StatelessWidget {
   }
 
   Widget _ruler(BuildContext context) {
-    final locale = AppLocalizations.of(context)!.localeName;
     final now = clock();
-    final today = DateUtils.dateOnly(now);
-    final first = MaterialLocalizations.of(context).firstDayOfWeekIndex;
-    final since = (today.weekday % 7 - first) % 7;
-    final weekday = DateFormat.E(locale);
-    final active = {for (final day in activeDays) DateUtils.dateOnly(day)};
+    final week = studyWeek(context, now: now, activeDays: activeDays);
     return R99Enter(
       order: 6,
-      child: R99WeekRuler(
-        style: style,
-        today: since,
-        passed: R99WeekRuler.passedAt(now),
-        days: [
-          for (var i = 0; i < 7; i++)
-            if (DateUtils.addDaysToDate(today, i - since) case final day)
-              R99RulerDay(
-                label: weekday.format(day),
-                number: '${day.day}',
-                active: active.contains(day),
-              ),
-        ],
+      child: Semantics(
+        label: week.summary,
+        child: R99WeekRuler(
+          style: style,
+          today: week.today,
+          passed: R99WeekRuler.passedAt(now),
+          days: week.days,
+        ),
       ),
     );
   }

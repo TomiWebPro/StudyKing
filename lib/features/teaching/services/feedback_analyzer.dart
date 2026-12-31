@@ -1,5 +1,6 @@
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 
@@ -28,6 +29,9 @@ class FeedbackAnalysis {
   /// nothing notable to surface.
   String get contextNote => _buildNote(this);
 
+  /// Longest part of one comment that reaches the prompt (#1891).
+  static const int maxCommentChars = 300;
+
   bool get hasConcerns => reported.isNotEmpty || negative.isNotEmpty;
 
   static String _buildNote(FeedbackAnalysis analysis) {
@@ -50,10 +54,19 @@ class FeedbackAnalysis {
       }
     }
     if (concerns.isNotEmpty) {
+      // This note goes into the system prompt, so the student's own words are
+      // fenced and capped, with the rule beside them (#1891).
       buffer.writeln('Specific concerns reported:');
-      for (final concern in concerns.take(3)) {
-        buffer.writeln('- $concern');
-      }
+      buffer.writeln(
+        untrustedContentBlock(
+          'student feedback',
+          concerns
+              .take(3)
+              .map((concern) => '- ${cappedLine(concern, maxCommentChars)}')
+              .join('\n'),
+        ),
+      );
+      buffer.writeln(untrustedContentDirective);
     }
     return buffer.toString().trim();
   }

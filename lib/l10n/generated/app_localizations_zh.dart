@@ -1297,6 +1297,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get subjectCreatedSuccessfully => '科目已创建';
 
   @override
+  String get subjectCreatedApiKeyUnreadable =>
+      '科目已创建，但无法读取已保存的 API 密钥。请在设置中检查。你仍可上传资料。';
+
+  @override
   String uploadPrompt(String subject) {
     return '要为 $subject 上传学习资料吗？';
   }
@@ -2138,6 +2142,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get subjectOptional => '科目（可选）';
+
+  @override
+  String get subjectAutoDetectHint => '如果不选科目，AI 会查找合适的科目。';
 
   @override
   String get none => '无';
@@ -5266,6 +5273,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get modelNotConfigured => '尚未配置 AI 模型。生成题目之前，请前往“设置”选择模型服务商。';
 
   @override
+  String get uploadTopicsUnavailable =>
+      '无法读取此科目的主题，因此未上传任何内容。请重试，或仅保存资料而不进行分析。';
+
+  @override
   String get generateQuestionsFromContent => '根据此内容生成题目';
 
   @override
@@ -5875,6 +5886,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get allSubjects => '所有科目';
+
+  @override
+  String unassignedQuestionsFilter(int count) {
+    return '无科目（$count）';
+  }
 
   @override
   String get allTypes => '所有类型';
@@ -7738,7 +7754,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pipelineErrorUnreadableFile => '无法读取此文件。请确认它是有效的 PDF 或文档。';
 
   @override
-  String get pipelineErrorEncryptedFile => '此文档受密码保护或已加密，无法读取内容。';
+  String get pipelineErrorEncryptedFile =>
+      '此文档受密码保护或已加密，无法读取内容。请移除密码，或上传未加密的副本。';
 
   @override
   String get pipelineErrorNoTextFound => '此文件中没有可读取的文本，可能是扫描件或纯图片文档。';
@@ -8416,4 +8433,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupFromNewerSchema => '此备份由较新版本的 App 创建。请更新 StudyKing 后重试。';
+
+  @override
+  String studyWeekDays(String days) {
+    return '本周学习日：$days';
+  }
+
+  @override
+  String get studyWeekEmpty => '本周还没有学习记录';
 }

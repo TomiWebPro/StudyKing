@@ -734,17 +734,22 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    switch (state.error) {
-                      'failedToLoadPlan' ||
-                      'failedToLoadRoadmaps' ||
-                      'failedToLoadPendingActions' ||
-                      'failedToCheckAdherence' => l10n.plannerLoadFailed,
-                      'failedToSwitchPlan' => l10n.planSwitchFailed,
-                      _ => state.error!,
-                    },
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onErrorContainer,
+                  // Only an error from before the screen opened stands here;
+                  // a new one is told by the message at the foot.
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      switch (state.error) {
+                        'failedToLoadPlan' ||
+                        'failedToLoadRoadmaps' ||
+                        'failedToLoadPendingActions' ||
+                        'failedToCheckAdherence' => l10n.plannerLoadFailed,
+                        'failedToSwitchPlan' => l10n.planSwitchFailed,
+                        _ => state.error!,
+                      },
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                      ),
                     ),
                   ),
                 ),

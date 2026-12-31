@@ -9,6 +9,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/services/topic_deletion_service.dart';
 import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
 import 'package:studyking/features/subjects/services/topic_ordering.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
@@ -423,115 +424,16 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     if (confirmed != true || !mounted) return;
 
     try {
-      final topicRepo = ref.read(topicRepositoryProvider);
-      final deleteResult = await topicRepo.deleteWithHierarchy(topic);
+      // Read before the first await: the generated materials have to go even
+      // when the student leaves the tab meanwhile.
+      final artifacts = ref.read(sourceArtifactServiceProvider);
+      final deleteResult = await TopicDeletionService(
+        topics: ref.read(topicRepositoryProvider),
+        dependencies: ref.read(topicDependencyRepositoryProvider),
+        subjects: await ref.read(subjectsRepositoryProvider.future),
+      ).deleteTopic(topic, subjectId: widget.subjectId);
       if (deleteResult.isFailure) {
         _logger.w('Topic delete failed: ${deleteResult.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
-        }
-        return;
-      }
-
-      // The topic is gone even if the dependency cleanup below fails and
-      // early-returns, so drop its cached title first.
-      ref.invalidate(topicTitlesProvider);
-
-      // #1201: the learning materials generated for this topic must not
-      // outlive it. The topic record is already gone, so a cascade failure
-      // is logged and surfaced but does not abort the rest of the cleanup.
-      final artifactsDeleted = await ref
-          .read(sourceArtifactServiceProvider)
-          .deleteForTopic(topic.id);
-      if (artifactsDeleted.isFailure) {
-        _logger.w(
-            'Failed to delete generated artifacts for topic ${topic.id}: ${artifactsDeleted.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
-        }
-      }
-
-      final depRepo = ref.read(topicDependencyRepositoryProvider);
-
-      // Remove the deleted topic's own dependency record; previously
-      // it was orphaned forever because the repository had no delete.
-      final depDeleteResult = await depRepo.delete(topic.id);
-      if (depDeleteResult.isFailure) {
-        _logger.w(
-            'Failed to delete dependency for topic ${topic.id}: ${depDeleteResult.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
-        }
-        return;
-      }
-
-      final depsResult = await depRepo.getAllDependencies();
-      if (depsResult.isFailure) {
-        // Skip downstream cleanup rather than treating the failure as
-        // "no rows" (#1775); the topic itself is already deleted.
-        _logger.w(
-            'Failed to load dependencies for delete cleanup: ${depsResult.error}');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
-            ),
-          );
-        }
-        return;
-      }
-      final existingDeps = depsResult.data ?? [];
-
-      var cleanupFailed = false;
-
-      for (final other in _topics) {
-        if (other.id == topic.id) continue;
-        final existingDep =
-            existingDeps.where((d) => d.topicId == other.id).firstOrNull;
-        if (existingDep != null) {
-          final scrubbedPrereqs =
-              existingDep.prerequisites.where((id) => id != topic.id).toList();
-          final scrubbedDownstream = existingDep.downstreamTopics
-              .where((id) => id != topic.id)
-              .toList();
-          final parentIsDeleted = existingDep.parentTopicId == topic.id;
-          final depChanged = scrubbedPrereqs.length !=
-                  existingDep.prerequisites.length ||
-              scrubbedDownstream.length != existingDep.downstreamTopics.length ||
-              parentIsDeleted;
-          if (depChanged) {
-            final updated = existingDep.copyWith(
-              prerequisites: scrubbedPrereqs,
-              downstreamTopics: scrubbedDownstream,
-              parentTopicId:
-                  parentIsDeleted ? topic.parentId : existingDep.parentTopicId,
-              clearParentTopicId: parentIsDeleted && topic.parentId == null,
-            );
-            final depUpdateResult =
-                await depRepo.updateTopicDependency(updated);
-            if (depUpdateResult.isFailure) {
-              cleanupFailed = true;
-              _logger.w(
-                  'Failed to scrub dependency for ${other.id} during topic delete: ${depUpdateResult.error}');
-            }
-          }
-        }
-
-      }
-
-      if (cleanupFailed) {
         await _loadTopics();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -542,13 +444,15 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         }
         return;
       }
+      if (mounted) ref.invalidate(topicTitlesProvider);
 
-      final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
-      final unlinkResult = await subjectRepoResult.removeTopicFromSubject(
-          widget.subjectId, topic.id);
-      if (unlinkResult.isFailure) {
+      // #1201: the learning materials generated for this topic must not
+      // outlive it. The topic is already gone, so a failure here is reported
+      // but does not bring it back.
+      final artifactsDeleted = await artifacts.deleteForTopic(topic.id);
+      if (artifactsDeleted.isFailure) {
         _logger.w(
-            'Failed to remove topic ${topic.id} from subject: ${unlinkResult.error}');
+            'Failed to delete generated artifacts for topic ${topic.id}: ${artifactsDeleted.error}');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -556,7 +460,6 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
             ),
           );
         }
-        return;
       }
 
       await _loadTopics();

@@ -12,6 +12,8 @@ import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show modelRouterProvider;
@@ -25,7 +27,6 @@ import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dar
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
@@ -38,6 +39,12 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// caller set both, and one forgotten cross-assignment submitted a hidden
 /// field (#2341-#2344).
 enum _InputSource { paste, url, file, photo }
+
+typedef _UploadModels = ({
+  String classification,
+  String summarization,
+  String generation,
+});
 
 class UploadScreen extends ConsumerStatefulWidget {
   /// Extensions the ingestion picker offers. Must stay in sync with the
@@ -351,6 +358,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         return l10n.fillRequiredFields;
       case _UploadError.modelNotConfigured:
         return l10n.modelNotConfigured;
+      case _UploadError.topicsUnavailable:
+        return l10n.uploadTopicsUnavailable;
       case _UploadError.uploadFailed:
         return l10n.uploadFailed(
           _errorDetail.isEmpty ? l10n.pipelineErrorUnexpected : _errorDetail,
@@ -509,6 +518,103 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     );
   }
 
+  /// Per-task model routing: classification, summarization and generation
+  /// each resolve through the model router (honoring any per-task
+  /// configuration) instead of always using the globally selected model.
+  /// `fixedModelId` (test hook) pins all three to a single model.
+  _UploadModels _resolveModels() {
+    String resolve(LlmTaskType task) =>
+        widget.fixedModelId ?? ref.read(modelRouterProvider).resolve(task);
+    return (
+      classification: resolve(LlmTaskType.classification),
+      summarization: resolve(LlmTaskType.summarization),
+      generation: resolve(LlmTaskType.generation),
+    );
+  }
+
+  /// Whether material of these [types] can be analyzed with [models]. Every
+  /// upload path asks this before anything is queued or processed (#4217).
+  ///
+  /// Shows the configuration error when a needed model is missing, and one
+  /// warning when any of the materials depends on image or speech recognition
+  /// that is not available. False also when the student cancels it.
+  Future<bool> _confirmAnalysis(
+    _UploadModels models,
+    Iterable<SourceType> types,
+  ) async {
+    if ((_generateQuestions ||
+            _generateLessons ||
+            _generateSlideDecks ||
+            _generateFlashcards) &&
+        (models.classification.isEmpty ||
+            models.summarization.isEmpty ||
+            models.generation.isEmpty)) {
+      setState(() => _error = _UploadError.modelNotConfigured);
+      return false;
+    }
+
+    // Images are processed by the on-device OCR engine unless the user
+    // explicitly chose the AI-only (accurate) mode, so only warn about
+    // image OCR when it actually depends on a vision-capable model.
+    final ocrDependsOnAi = ref.read(ocrModeProvider) == OcrMode.accurate;
+    final hasAsrEngine = ref.read(whisperAsrEngineProvider).isAvailable;
+    final shouldWarn = types.any((type) => switch (type) {
+          SourceType.image => ocrDependsOnAi,
+          SourceType.audio || SourceType.video => !hasAsrEngine,
+          _ => false,
+        });
+    if (!shouldWarn || models.classification.isEmpty) return true;
+
+    final l10n = AppLocalizations.of(context)!;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.modelCapabilityWarningTitle),
+        content: Text(l10n.modelCapabilityWarningBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.cancel),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.proceedAnyway),
+          ),
+        ],
+      ),
+    );
+    return proceed == true && mounted;
+  }
+
+  /// Titles of the selected subject's topics, for the classifier to choose
+  /// from. Null when they could not be read: the error is shown then, because
+  /// an empty list would silently skip the classification (#1788).
+  Future<List<String>?> _loadPossibleTopics() async {
+    final subjectId = _selectedSubjectId ?? '';
+    // Syllabus uploads extract their own topics in the pipeline (#935);
+    // passing the subject's existing topics would classify the whole
+    // document into a single existing topic instead.
+    if (_isSyllabus || subjectId.isEmpty) return const [];
+    final topicRepo = ref.read(ingestionTopicRepositoryProvider);
+    final opened = await topicRepo.init();
+    final Result<List<Topic>> topics = opened.isFailure
+        ? Result.propagate(opened)
+        : await topicRepo.getBySubject(subjectId);
+    return topics.when(
+      success: (data) => [
+        for (final topic in data)
+          if (topic.title.isNotEmpty) topic.title,
+      ],
+      failure: (error) {
+        _logger.w('Upload stopped: topics of $subjectId unreadable: $error');
+        if (mounted) {
+          setState(() => _error = _UploadError.topicsUnavailable);
+        }
+        return null;
+      },
+    );
+  }
+
   /// Enqueues selected files into the background queue via
   /// [BulkIngestionService]. Shows a snackbar with the count and allows
   /// the student to navigate away — processing continues in the background.
@@ -525,32 +631,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
 
     final l10n = AppLocalizations.of(context)!;
-    final router = ref.read(modelRouterProvider);
-    final fixedModelId = widget.fixedModelId;
-    final classificationModelId =
-        fixedModelId ?? router.resolve(LlmTaskType.classification);
-    final summarizationModelId =
-        fixedModelId ?? router.resolve(LlmTaskType.summarization);
-    final generationModelId =
-        fixedModelId ?? router.resolve(LlmTaskType.generation);
-
-    List<String> possibleTopics = [];
-    if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
-      try {
-        final topicRepo = TopicRepository();
-        await topicRepo.init();
-        if (!mounted) return;
-        final topicsResult = await topicRepo.getBySubject(_selectedSubjectId!);
-        possibleTopics = (topicsResult.data ?? [])
-            .map((t) => t.title)
-            .where((t) => t.isNotEmpty)
-            .toList();
-      } catch (e) {
-        _logger.w('Failed to load topics: $e', e);
-      }
-    }
-
-    if (!mounted) return;
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
       return BulkUploadFile(
@@ -573,12 +653,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       return;
     }
 
+    // Save Only runs no model, so it needs neither the checks nor the topics.
+    final models = _resolveModels();
+    List<String>? possibleTopics = const [];
+    if (fullPipeline) {
+      if (!await _confirmAnalysis(models, files.map((f) => f.sourceType))) {
+        return;
+      }
+      possibleTopics = await _loadPossibleTopics();
+      if (possibleTopics == null || !mounted) return;
+    }
+
     final jobs = await service.enqueueBulk(
       files: files,
       studentId: studentId,
-      classificationModelId: classificationModelId,
-      summarizationModelId: summarizationModelId,
-      generationModelId: generationModelId,
+      classificationModelId: models.classification,
+      summarizationModelId: models.summarization,
+      generationModelId: models.generation,
       possibleTopics: possibleTopics,
     );
 
@@ -882,90 +973,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       // even when generation toggles are on (several default to on). The
       // toggles only shape the full-pipeline path.
       if (fullPipeline) {
-        // Per-task model routing: classification, summarization and
-        // generation each resolve through the model router (honoring
-        // any per-task configuration) instead of always using the
-        // globally selected model. `fixedModelId` (test hook) pins
-        // all three to a single model when provided.
-        final router = ref.read(modelRouterProvider);
-        final fixedModelId = widget.fixedModelId;
-        final classificationModelId =
-            fixedModelId ?? router.resolve(LlmTaskType.classification);
-        final summarizationModelId =
-            fixedModelId ?? router.resolve(LlmTaskType.summarization);
-        final generationModelId =
-            fixedModelId ?? router.resolve(LlmTaskType.generation);
-        if ((_generateQuestions ||
-                _generateLessons ||
-                _generateSlideDecks ||
-                _generateFlashcards) &&
-            (classificationModelId.isEmpty ||
-                summarizationModelId.isEmpty ||
-                generationModelId.isEmpty)) {
-          setState(() {
-            _error = _UploadError.modelNotConfigured;
-            _isUploading = false;
-          });
+        final models = _resolveModels();
+        if (!await _confirmAnalysis(models, [sourceType])) {
           _stopProcessingElapsed();
           return;
         }
-
-        final isImage = sourceType == SourceType.image;
-        final isAudioOrVideo = sourceType == SourceType.audio ||
-            sourceType == SourceType.video;
-        final asrEngine = ref.read(whisperAsrEngineProvider);
-        final hasAsrEngine = asrEngine.isAvailable;
-        // Images are processed by the on-device OCR engine unless the user
-        // explicitly chose the AI-only (accurate) mode, so only warn about
-        // image OCR when it actually depends on a vision-capable model.
-        final ocrDependsOnAi = ref.read(ocrModeProvider) == OcrMode.accurate;
-        final shouldWarn =
-            (isImage && ocrDependsOnAi) || (isAudioOrVideo && !hasAsrEngine);
-        if (shouldWarn && classificationModelId.isNotEmpty && mounted) {
-          final proceed = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: Text(l10n.modelCapabilityWarningTitle),
-              content: Text(l10n.modelCapabilityWarningBody),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(l10n.cancel),
-                ),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(l10n.proceedAnyway),
-                ),
-              ],
-            ),
-          );
-          if (!mounted) return;
-          if (proceed != true) {
-            setState(() {
-              _error = null;
-              _isUploading = false;
-            });
-            _stopProcessingElapsed();
-            return;
-          }
-        }
-
-        List<String> possibleTopics = [];
-        // Syllabus uploads extract their own topics in the pipeline (#935);
-        // passing the subject's existing topics would classify the whole
-        // document into a single existing topic instead.
-        if (!_isSyllabus && _selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
-          try {
-            final topicRepo = TopicRepository();
-            await topicRepo.init();
-            final topicsResult = await topicRepo.getBySubject(_selectedSubjectId!);
-            possibleTopics = (topicsResult.data ?? [])
-                .map((t) => t.title)
-                .where((t) => t.isNotEmpty)
-                .toList();
-          } catch (e) {
-            _logger.w('Failed to load topics: $e');
-          }
+        final possibleTopics = await _loadPossibleTopics();
+        if (possibleTopics == null || !mounted) {
+          _stopProcessingElapsed();
+          return;
         }
 
         final actualContent = (_useFilePicker && _selectedFiles.isNotEmpty)
@@ -986,9 +1002,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           content: actualContent,
           type: sourceType,
           studentId: uploadStudentId,
-          classificationModelId: classificationModelId,
-          summarizationModelId: summarizationModelId,
-          generationModelId: generationModelId,
+          classificationModelId: models.classification,
+          summarizationModelId: models.summarization,
+          generationModelId: models.generation,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: sourceUrl,
           pageMetadata: pageMetadata,
@@ -1280,6 +1296,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   initialValue: subjectDropdown.value,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
+                    // Set off from the outline, which otherwise crowds the
+                    // small text.
+                    helper: _subjects.isNotEmpty &&
+                            (_selectedSubjectId ?? '').isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              l10n.subjectAutoDetectHint,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                            ),
+                          )
+                        : null,
                     border: const OutlineInputBorder(),
                   ),
                   items: subjectDropdown.items,
@@ -1880,6 +1915,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 enum _UploadError {
   fillRequiredFields,
   modelNotConfigured,
+  topicsUnavailable,
   uploadFailed,
   studentIdUnavailable,
 }
