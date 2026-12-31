@@ -475,6 +475,7 @@ void main() {
       );
 
       final focusTool = SwitchSyllabusFocusTool(
+        proposals: tool_fakes.fakeProposals(),
         onFocusChanged: ({
           required String subjectId,
           String? subjectTitle,

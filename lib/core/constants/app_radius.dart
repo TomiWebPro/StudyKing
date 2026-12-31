@@ -4,12 +4,12 @@ class AppRadius {
   AppRadius._();
 
   /// Chart marks and heatmap cells.
-  static const double mark = 2;
-  static const double xs = 4;
-  static const double sm = 8;
-  static const double md = 12;
-  static const double lg = 16;
-  static const double xl = 24;
+  static const double mark = 3;
+  static const double xs = 6;
+  static const double sm = 12;
+  static const double md = 16;
+  static const double lg = 20;
+  static const double xl = 28;
 
   /// Draws every token radius as a square corner.
   ///

@@ -1,5 +1,6 @@
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/n77/n77_carry.dart';
@@ -7,7 +8,6 @@ import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'gradient_container.dart';
 
 class MetricCard extends StatelessWidget {
   final IconData icon;
@@ -78,9 +78,11 @@ class MetricCard extends StatelessWidget {
                 padding: padding,
               ),
             )
-          : GradientContainer(
-              accent: accent,
-              borderRadius: borderRadius,
+          : Container(
+              decoration: AppTheme.cardDecoration(
+                context,
+                radius: borderRadius,
+              ),
               padding: padding ?? ResponsiveUtils.cardPadding(context),
               child: StatTile(
                 icon: icon,
@@ -89,9 +91,11 @@ class MetricCard extends StatelessWidget {
                 value: value,
                 unit: unitText,
                 accent: accent,
-                valueColor: valueColor ?? accent,
+                valueColor:
+                    valueColor ?? Theme.of(context).colorScheme.onSurface,
                 valueScale: valueScale,
                 startAligned: startAligned,
+                iconBadge: true,
               ),
             ),
     );

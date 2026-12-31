@@ -119,11 +119,8 @@ class CreatePracticeSessionTool extends AgentTool {
 
     // Normalize once: empty/whitespace-only ids mean "no filter" (or
     // "missing" for modes that require one), never a literal '' subject.
-    final normalizedSubjectId = (args['subjectId'] as String?)?.normalized;
-    final subjectId =
-        (normalizedSubjectId == null || normalizedSubjectId.isEmpty)
-            ? null
-            : normalizedSubjectId;
+    final subjectIdArg = AgentTool.subjectIdArg(args);
+    final subjectId = subjectIdArg.isEmpty ? null : subjectIdArg;
     final normalizedTopicId = (args['topicId'] as String?)?.normalized;
     final topicId = (normalizedTopicId == null || normalizedTopicId.isEmpty)
         ? null

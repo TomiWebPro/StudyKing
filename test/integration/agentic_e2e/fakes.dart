@@ -200,6 +200,8 @@ const Set<String> expectedToolNames = {
   'explain_differently',
   'suggest_practice',
   'schedule_lesson',
+  'reschedule_lesson',
+  'cancel_lesson',
   'schedule_rest_day',
   'wellbeing_adjust_schedule',
   'remember_student_fact',

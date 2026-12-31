@@ -305,6 +305,15 @@ class FakeSubjectRepository extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
 }
 
+class _BrokenSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('subjects box unavailable');
+}
+
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool throwOnLoad = false;
@@ -1639,6 +1648,90 @@ void main() {
         expect(dayOf('lin2'), lessThan(dayOf('lin3')));
       });
 
+      group('course scope (#4225)', () {
+        final chemistry = Subject(
+            id: 'chem-1', name: 'IB Chemistry HL', topicIds: const []);
+
+        PersonalLearningPlanService scoped(SubjectRepository subjects) =>
+            PersonalLearningPlanService(
+              masteryService: FakeMasteryGraphService(mockRepo),
+              repository: mockRepo,
+              planRepository: genPlanRepo,
+              topicRepository: mockTopicRepo,
+              subjectRepository: subjects,
+              config: PlanGenerationConfig(planDurationDays: 3),
+              l10n: AppLocalizationsEn(),
+            );
+
+        setUp(() {
+          mockRepo.injectedMasteryStates = [
+            for (final id in ['chem-topic-1', 'physics-topic-1'])
+              MasteryState.initial(studentId: 'student1', topicId: id),
+          ];
+          for (final (id, subject) in [
+            ('chem-topic-1', 'chem-1'),
+            ('physics-topic-1', 'phys-1'),
+          ]) {
+            mockTopicRepo.addTopic(Topic(
+              id: id,
+              subjectId: subject,
+              title: id,
+              description: '',
+              syllabusText: '',
+            ));
+          }
+        });
+
+        test('a name matching no subject, or several, is refused', () async {
+          for (final (subjects, name) in [
+            ([chemistry], 'Chemistry'),
+            (
+              [
+                chemistry,
+                Subject(
+                    id: 'chem-2', name: 'IB Chemistry HL', topicIds: const []),
+              ],
+              'IB Chemistry HL',
+            ),
+          ]) {
+            final writes = genPlanRepo.saveCallCount;
+            final result = await scoped(FakeSubjectRepository(subjects))
+                .generatePlan('student1', courseName: name);
+
+            expect(result.isFailure, isTrue, reason: name);
+            expect(genPlanRepo.saveCallCount, writes);
+          }
+        });
+
+        test('a failed subject or topic read fails the generation', () async {
+          final writes = genPlanRepo.saveCallCount;
+          final subjectsDown = await scoped(_BrokenSubjectRepository())
+              .generatePlan('student1', courseName: 'IB Chemistry HL');
+          expect(subjectsDown.isFailure, isTrue);
+
+          mockTopicRepo.failOnGetBySubject = true;
+          final topicsDown = await scoped(FakeSubjectRepository([chemistry]))
+              .generatePlan('student1', courseName: 'IB Chemistry HL');
+          expect(topicsDown.isFailure, isTrue);
+          expect(genPlanRepo.saveCallCount, writes);
+        });
+
+        test('a subject id picks one of two equally named subjects', () async {
+          final result = await scoped(FakeSubjectRepository([
+            Subject(id: 'phys-1', name: 'IB Chemistry HL', topicIds: const []),
+            chemistry,
+          ])).generatePlan('student1',
+              courseName: 'IB Chemistry HL', subjectId: 'chem-1');
+
+          final topicIds = {
+            for (final day in result.data!.dailyPlans)
+              for (final topic in day.priorityTopics) topic.topicId,
+            for (final r in result.data!.recommendations) r.topicId,
+          };
+          expect(topicIds, {'chem-topic-1'});
+        });
+      });
+
       test('a course-filtered plan never schedules another subject\'s mastery topics', () async {
         // Issue #519: with mastery only in Physics and a Chemistry course
         // filter, the empty filtered list used to keep the Physics mastery,
@@ -2256,6 +2349,57 @@ void main() {
             actualMinutes: 30,
           );
           expect(result.isSuccess, isTrue);
+        });
+
+        test('each plan keeps its own row after a mid-day switch (#4200)',
+            () async {
+          final now = DateTime.now();
+          PersonalLearningPlan plan(String id) => PersonalLearningPlan(
+                planId: id,
+                studentId: 'student1',
+                generatedAt: now,
+                dailyPlans: [
+                  DailyPlan(
+                    date: now,
+                    dayNumber: 1,
+                    priorityTopics: [],
+                    reviewQuestionIds: [],
+                    stretchGoalQuestionIds: [],
+                    targetQuestions: 15,
+                    targetMinutes: 30,
+                  ),
+                ],
+                summary: PlanSummary(
+                  totalQuestions: 15, totalMinutes: 30,
+                  newTopics: 1, reviewTopics: 0,
+                  estimatedCoverage: 0.5, focusAreas: [],
+                ),
+                recommendations: [],
+              );
+          Future<Map<String?, PlanAdherenceModel>> study(
+              String id, int minutes) async {
+            await planRepo.savePlan(plan(id));
+            await svc.recordDailyAdherence(
+                studentId: 'student1',
+                actualQuestions: 0,
+                actualMinutes: minutes);
+            final rows = (await adherenceRepo.getByStudent('student1')).data!;
+            final byPlan = {for (final r in rows) r.planId: r};
+            expect(byPlan, hasLength(rows.length));
+            return byPlan;
+          }
+
+          final first = (await study('a', 20))['a']!;
+          final switched = await study('b', 10);
+          expect(switched['a']!.id, first.id);
+          expect(switched['a']!.actualMinutes, 20);
+          expect(switched['a']!.adherenceScore, first.adherenceScore);
+          expect(switched['b']!.actualMinutes, 10);
+
+          final back = await study('a', 5);
+          expect(back['a']!.id, first.id);
+          expect(back['a']!.actualMinutes, 25);
+          expect(back['b']!.actualMinutes, 10);
         });
 
         test('records adherence with good score', () async {

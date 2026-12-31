@@ -1,8 +1,10 @@
+import 'dart:ui' show Locale;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -273,6 +275,7 @@ class _FakePlanService extends PersonalLearningPlanService {
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
+    String? subjectId,
   }) async {
     generateCalls++;
     if (generateGate != null) await generateGate!.future;
@@ -373,6 +376,15 @@ class _FakePendingActionRepo extends PendingActionRepository {
   }
 
   @override
+  Future<Result<List<PendingActionModel>>> getNeedsReview(
+    String studentId,
+  ) async =>
+      Result.success(_actions.values
+          .where((a) =>
+              a.studentId == studentId && a.status == 'executed-unconfirmed')
+          .toList());
+
+  @override
   Future<Result<PendingActionModel?>> get(String id) async => Result.success(_actions[id]);
 
   @override
@@ -418,7 +430,8 @@ class _FakePendingActionRepo extends PendingActionRepository {
     if (action == null) {
       return Result.failure('Pending action $id not found');
     }
-    if (action.status != 'pending') {
+    // The repository lets both be dismissed (_legalTransitions).
+    if (action.status != 'pending' && action.status != 'executed-unconfirmed') {
       return Result.failure(
           'Pending action $id is not pending (status: ${action.status})');
     }
@@ -1733,6 +1746,25 @@ void main() {
         expect(notifier.currentState.pendingActions, isEmpty);
       });
 
+      test('an unconfirmed action is listed apart until dismissed (#4096)',
+          () async {
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'unsure',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'executed-unconfirmed',
+        ));
+
+        await notifier.loadPendingActions();
+        expect(notifier.currentState.pendingActions, isEmpty);
+        expect(notifier.currentState.actionsNeedingReview.single.id, 'unsure');
+
+        await notifier.dismissPendingAction('unsure', l10n);
+        expect(notifier.currentState.actionsNeedingReview, isEmpty);
+        expect((await pendingActionRepo.get('unsure')).data!.status,
+            'rejected');
+      });
+
       test('acceptPendingAction sets success message', () async {
         // Accepting re-validates the topic before booking.
         topicRepo.addTopic(Topic(
@@ -2031,6 +2063,47 @@ void main() {
 
         expect(notifier.currentState.plan, isNotNull);
       });
+    });
+
+    group('regenerated plan becomes the active one (#2289)', () {
+      PersonalLearningPlan plan(String id) => PersonalLearningPlan(
+            planId: id,
+            studentId: 'test-student',
+            generatedAt: DateTime(2026),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+
+      for (final catchUp in [false, true]) {
+        test(catchUp ? 'through catch-up' : 'directly', () async {
+          // Like PlanAdherenceOrchestrator, the plan is already saved.
+          final regenerated = plan('regenerated');
+          planOrchestrator.setRegeneratedPlan(regenerated);
+          planRepo.setPlan(regenerated);
+          final container = _createContainer(service: service);
+          container.read(activePlanIdProvider.notifier).state = 'old';
+          var listReads = 0;
+          container.listen(plansProvider, (_, __) => listReads++);
+          final planner = container.read(plannerProvider.notifier);
+
+          await (catchUp
+              ? planner.catchUpWithStrategy('regenerate', 2, l10n)
+              : planner.regenerateFromAdherence(l10n));
+
+          expect(container.read(activePlanIdProvider), 'regenerated');
+          expect(container.read(plannerProvider).plan!.planId, 'regenerated');
+          await container.read(plansProvider.future);
+          expect(listReads, greaterThan(0));
+        });
+      }
     });
 
     group('regenerateFromAdherence', () {
@@ -3792,6 +3865,33 @@ void main() {
   });
 
   group('plannerProvider', () {
+    test('a rebuilt service keeps the notifier and its state (#1735)',
+        () async {
+      final built = <_FakePlanAdherenceOrchestrator>[];
+      final container = ProviderContainer(overrides: [
+        plannerServiceProvider.overrideWith((ref) {
+          ref.watch(localeProvider);
+          built.add(_FakePlanAdherenceOrchestrator());
+          return _createService(planOrchestrator: built.last);
+        }),
+      ]);
+      addTearDown(container.dispose);
+      container.read(localeProvider.notifier).state = const Locale('en');
+      final notifier = container.read(plannerProvider.notifier)
+        ..setActiveTab(1);
+
+      container.read(localeProvider.notifier).state = const Locale('es');
+      await container.pump();
+
+      expect(container.read(plannerProvider.notifier), same(notifier));
+      expect(container.read(plannerProvider).activeTab, 1);
+      // Later calls go to the new service, not the one it replaced.
+      expect(built, hasLength(greaterThan(1)));
+      built.last.setFailOnCheckAdherence();
+      await notifier.checkAdherence();
+      expect(container.read(plannerProvider).error, 'failedToCheckAdherence');
+    });
+
     test('creates PlannerNotifier with PlannerService', () {
       final container = _createContainer();
 

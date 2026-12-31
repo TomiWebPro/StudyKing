@@ -109,7 +109,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         if (data == null) {
           return _buildEmpty(context);
         }
-        return _buildContent(context, data.masteryStates, data.totalTopics);
+        return _buildContent(context, data.masteryStates, data.totalTopics,
+            data.firstTopicId);
       },
     );
   }
@@ -172,7 +173,12 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         .where((m) => topicIds.contains(m.topicId))
         .toList();
 
-    return _ProgressData(masteryStates: states, totalTopics: totalTopics);
+    return _ProgressData(
+      masteryStates: states,
+      totalTopics: totalTopics,
+      firstTopicId:
+          allTopics.map((t) => t.id).where((id) => id.isNotEmpty).firstOrNull,
+    );
   }
 
   /// Wraps [child] in the card surface unless this instance is [embedded], in
@@ -255,8 +261,9 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
   Widget _buildContent(
     BuildContext context,
     List<MasteryState> masteryStates,
-    int totalTopics,
-  ) {
+    int totalTopics, [
+    String? firstTopicId,
+  ]) {
     final l10n = AppLocalizations.of(context)!;
     final subjectMasteryStates = masteryStates
         .where((s) => s.topicId.isNotEmpty)
@@ -382,16 +389,16 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
                 // first known topic for this subject; when none is
                 // known yet the chip stays disabled instead of
                 // pretending to act.
-                onPressed: _firstTopicId(masteryStates) == null
+                onPressed: _firstTopicId(masteryStates, firstTopicId) == null
                     ? null
                     : () => Navigator.pushNamed(
                         context,
                         AppRoutes.tutor,
                         arguments: TutorArgs(
-                          topicId: _firstTopicId(masteryStates)!,
+                          topicId: _firstTopicId(masteryStates, firstTopicId)!,
                           topicTitle: widget.goal.subjectTitle.isNotEmpty
                               ? widget.goal.subjectTitle
-                              : _firstTopicId(masteryStates)!,
+                              : _firstTopicId(masteryStates, firstTopicId)!,
                           subjectId: widget.goal.subjectId,
                         ),
                       ),
@@ -404,17 +411,24 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
     return _chrome(context, content);
   }
 
-  String? _firstTopicId(List<MasteryState> masteryStates) {
+  /// The topic "Start lesson" opens: one with mastery evidence, else the
+  /// subject's first topic, so a fresh subject can start too (#4188).
+  String? _firstTopicId(List<MasteryState> masteryStates, String? fallback) {
     for (final state in masteryStates) {
       if (state.topicId.isNotEmpty) return state.topicId;
     }
-    return null;
+    return fallback;
   }
 }
 
 class _ProgressData {
   final List<MasteryState> masteryStates;
   final int totalTopics;
+  final String? firstTopicId;
 
-  const _ProgressData({required this.masteryStates, required this.totalTopics});
+  const _ProgressData({
+    required this.masteryStates,
+    required this.totalTopics,
+    this.firstTopicId,
+  });
 }

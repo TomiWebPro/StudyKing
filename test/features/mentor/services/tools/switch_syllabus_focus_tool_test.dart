@@ -30,6 +30,9 @@ void main() {
   group('SwitchSyllabusFocusTool', () {
     List<Map<String, dynamic>> receivedCalls = [];
     int clearCallCount = 0;
+    late FakePendingActionRepository pendingActions;
+
+    setUp(() => pendingActions = FakePendingActionRepository());
 
     const defaultGoals = [
       SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
@@ -45,6 +48,7 @@ void main() {
       receivedCalls = [];
       clearCallCount = 0;
       return SwitchSyllabusFocusTool(
+        proposals: fakeProposals(repository: pendingActions),
         onFocusChanged: ({
           required String subjectId,
           String? subjectTitle,
@@ -99,10 +103,35 @@ void main() {
       expect(params['required'], isNot(contains('days')));
     });
 
+    test('only proposes a change of focus, however often it is called (#166)',
+        () async {
+      final tool = buildTool();
+
+      final first = await tool.execute({'subjectId': 'math-hl', 'days': 14});
+      final again = await tool.execute({
+        'subjectId': 'MATH-HL',
+        'days': '14',
+        'confirmed': true,
+      });
+      final clear = await tool.execute({'action': 'clear'});
+
+      expect(first['success'], isFalse);
+      expect(first['requiresConfirmation'], isTrue);
+      expect(again['pendingActionId'], first['pendingActionId']);
+      expect(clear['requiresConfirmation'], isTrue);
+      expect(pendingActions.actions, hasLength(2));
+      expect(
+        pendingActions.actions[first['pendingActionId']]!.topicTitle,
+        'Math AA HL',
+      );
+      expect(receivedCalls, isEmpty);
+      expect(clearCallCount, 0);
+    });
+
     test('calls onFocusChanged with subjectId and title on valid input', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
         'subjectTitle': 'Math AA HL',
         'days': 14,
@@ -122,7 +151,7 @@ void main() {
     test('accepts integer days value', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'science',
         'subjectTitle': 'Science',
         'days': 21,
@@ -136,7 +165,7 @@ void main() {
     test('tolerates string-encoded integer days from the LLM', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
         'subjectTitle': 'Math AA HL',
         'days': '30',
@@ -150,7 +179,7 @@ void main() {
     test('omits days when not provided (indefinite focus)', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'science',
       });
 
@@ -163,7 +192,7 @@ void main() {
     test('tolerates whitespace and case in subjectId via .normalized', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': '  MATH-HL  ',
         'subjectTitle': 'Math AA HL',
       });
@@ -179,7 +208,7 @@ void main() {
         goals: const [SyllabusGoal(subjectId: 'Math-HL', subjectTitle: 'Math')],
       );
 
-      final result = await tool.execute({'subjectId': 'math-hl'});
+      final result = await proposeAndAccept(tool, {'subjectId': 'math-hl'});
 
       expect(result['success'], isTrue);
       expect(receivedCalls.first['subjectId'], 'Math-HL');
@@ -189,7 +218,7 @@ void main() {
     test('rejects an unknown subjectId and lists the valid ids', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'astrology-hl',
         'subjectTitle': 'Astrology',
       });
@@ -208,7 +237,7 @@ void main() {
         () async {
       final tool = buildTool(goals: const []);
 
-      final result = await tool.execute({'subjectId': 'math-hl'});
+      final result = await proposeAndAccept(tool, {'subjectId': 'math-hl'});
 
       expect(result['success'], isFalse);
       expect(result['code'], 'unknown_subject_id');
@@ -221,7 +250,7 @@ void main() {
         () async {
       final tool = buildTool(goalsShouldFail: true);
 
-      final result = await tool.execute({'subjectId': 'math-hl'});
+      final result = await proposeAndAccept(tool, {'subjectId': 'math-hl'});
 
       expect(result['success'], isFalse);
       expect(result['error'], contains('plan store unavailable'));
@@ -234,7 +263,7 @@ void main() {
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({'action': 'clear'});
+      final result = await proposeAndAccept(tool, {'action': 'clear'});
 
       expect(result['success'], isTrue);
       expect(result['action'], 'clear');
@@ -246,7 +275,7 @@ void main() {
     test('clear action reports a failure from onClearFocus', () async {
       final tool = buildTool(clearShouldSucceed: false);
 
-      final result = await tool.execute({'action': 'clear'});
+      final result = await proposeAndAccept(tool, {'action': 'clear'});
 
       expect(result['success'], isFalse);
       expect(result['action'], 'clear');
@@ -256,7 +285,7 @@ void main() {
     test('rejects an unknown action', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'action': 'toggle',
         'subjectId': 'math-hl',
       });
@@ -271,7 +300,7 @@ void main() {
     test('returns failure when subjectId is empty', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': '',
       });
 
@@ -283,7 +312,7 @@ void main() {
     test('returns failure when subjectId is missing', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectTitle': 'Math',
       });
 
@@ -295,7 +324,7 @@ void main() {
     test('returns failure when days is non-positive', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
         'days': 0,
       });
@@ -308,7 +337,7 @@ void main() {
     test('returns failure when days is negative', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
         'days': -5,
       });
@@ -323,7 +352,7 @@ void main() {
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
         'subjectTitle': 'Math AA HL',
         'days': 100000,
@@ -340,7 +369,7 @@ void main() {
     test('reports failure when onFocusChanged callback fails', () async {
       final tool = buildTool(shouldSucceed: false);
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'subjectId': 'math-hl',
       });
 
@@ -379,6 +408,7 @@ void main() {
 
     SwitchSyllabusFocusTool buildWiredTool() {
       return SwitchSyllabusFocusTool(
+        proposals: fakeProposals(),
         onFocusChanged: ({
           required String subjectId,
           String? subjectTitle,
@@ -398,7 +428,7 @@ void main() {
     test('sets active syllabus via tool callback', () async {
       final tool = buildWiredTool();
 
-      final result = await tool.execute({'subjectId': 'subj2'});
+      final result = await proposeAndAccept(tool, {'subjectId': 'subj2'});
 
       expect(result['success'], isTrue);
       // The named behavior: the tool delegates to the focus-service callback.
@@ -412,7 +442,7 @@ void main() {
       focusService.setFocus('subj2', subjectTitle: 'Science');
       expect(focusService.hasFocus, isTrue);
 
-      final result = await tool.execute({'action': 'clear'});
+      final result = await proposeAndAccept(tool, {'action': 'clear'});
 
       expect(result['success'], isTrue);
       expect(focusService.hasFocus, isFalse);

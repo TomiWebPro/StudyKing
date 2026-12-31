@@ -1,4 +1,5 @@
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Preparation spend categories that divide the student's preparation token
 /// budget (docs/vision_next_term.md §4.2).
@@ -246,7 +247,10 @@ class PrepBudget {
   /// subjects are enabled (default behaviour).
   bool isPrepEnabledForSubject(String subjectId) {
     if (disabledSubjects.isEmpty) return true;
-    return !disabledSubjects.contains(subjectId);
+    // Compared normalized (#2041): the id may come from a model, and " Math "
+    // must not prepare what the student paused as "math".
+    final wanted = subjectId.normalized;
+    return !disabledSubjects.any((id) => id.normalized == wanted);
   }
 
   /// Reference total budget used to map absolute caps to percentages in the

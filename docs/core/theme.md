@@ -2,7 +2,15 @@
 
 ## Theme System
 
-StudyKing uses Material 3 components with a custom palette in `lib/core/theme/app_theme.dart`. Teal marks primary actions, with blue and terracotta for secondary emphasis and chart series. Light mode uses warm off-white surfaces and dark mode uses ink tones. Use the paired foreground and background colors in `Theme.of(context).colorScheme` so controls, text and diagrams follow the selected contrast mode.
+StudyKing uses Material 3 components with a custom palette in `lib/core/theme/app_theme.dart`. Teal marks primary actions, with blue and terracotta for secondary emphasis and chart series. Light mode sets white cards on a cool, pale page and dark mode uses ink tones. Use the paired foreground and background colors in `Theme.of(context).colorScheme` so controls, text and diagrams follow the selected contrast mode.
+
+### Look of the Standard Interface
+
+- **Colour marks, it does not fill.** Cards and stat tiles share one surface (`AppTheme.cardDecoration`), a hairline and a soft shade; the accent sits on the icon badge and the figure stays in the text colour.
+- **One family of corners.** `AppRadius`: 12 for controls, 16 for cards, 20 for floating actions, 28 for dialogs and sheets. Use the tokens, not numbers.
+- **Fields read as paper.** `AppTheme.fieldFill` is white in light mode; the outline keeps 3:1 against it.
+- **Type closes up as it grows.** `createTextTheme` closes up the headings; running text and labels keep Material's spacing.
+- The 1999 and 2077 styles pass `standard: false` to the shared base theme and take none of this.
 
 ### Theme Modes
 

@@ -73,8 +73,7 @@ class SuggestPracticeTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectIdRaw = args['subjectId']?.toString() ?? '';
-    final subjectId = subjectIdRaw.normalized;
+    final subjectId = AgentTool.subjectIdArg(args);
 
     if (subjectId.isEmpty) {
       _logger.w('suggest_practice received empty subjectId');

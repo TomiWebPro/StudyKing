@@ -1,6 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -11,8 +13,8 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// `DateTime.parse('2026-07-05T02:00:00Z')` is a UTC instant whose
 /// year/month/day fields are UTC components; reducing those with
 /// `dateOnly` would name the wrong local day (e.g. Jul 4 21:00 at UTC-5).
-/// Normalizing with `toLocal()` first keeps the proposal, the confirmation
-/// fingerprint, the `markRestDay` argument and the user-facing message all
+/// Normalizing with `toLocal()` first keeps the proposal, the
+/// `markRestDay` argument and the user-facing message all
 /// bound to the same local day. Delegates to the app-wide
 /// [DateTimeX.localCalendarDay] so every day boundary shares one definition.
 DateTime localCalendarDay(DateTime date) => date.localCalendarDay;
@@ -25,32 +27,20 @@ DateTime localCalendarDay(DateTime date) => date.localCalendarDay;
 /// > explicit user confirmation when important changes are involved."
 ///
 /// `PlannerService.markRestDay` rewrites the day's targets and focus, so it is
-/// an alteration of the student's commitments. The tool therefore never mutates
-/// the plan on its first invocation:
-///
-/// 1. First call validates the request and returns `requiresConfirmation: true`
-///    plus a one-time `confirmationToken` from [ConfirmationGate]. Nothing is
-///    persisted.
-/// 2. The model must present the proposal and ask the student to confirm.
-/// 3. Only after the student explicitly agrees does the model call the tool
-///    again with the same date plus that token; only then is
-///    [PlannerService.markRestDay] invoked.
-///
-/// The token is single-use and bound to the exact rest-day date, so a stale or
-/// edited proposal can never be applied with an earlier token.
-class ScheduleRestDayTool extends AgentTool {
+/// an alteration of the student's commitments. The tool therefore only proposes
+/// the rest day, together with the lessons it would cancel; see
+/// [StudentConfirmedTool].
+class ScheduleRestDayTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('ScheduleRestDayTool');
   final PlannerService _plannerService;
   final String _localeName;
-  final ConfirmationGate _gate;
 
   ScheduleRestDayTool({
+    required super.proposals,
     required PlannerService plannerService,
     required String localeName,
-    ConfirmationGate? confirmationGate,
   })  : _plannerService = plannerService,
-        _localeName = localeName,
-        _gate = confirmationGate ?? ConfirmationGate();
+        _localeName = localeName;
 
   @override
   String get name => 'schedule_rest_day';
@@ -61,13 +51,7 @@ class ScheduleRestDayTool extends AgentTool {
       'the student from overwork. Call this only when the student explicitly '
       'asks for a rest day or a lighter day. Do NOT call it for mere mentions '
       'of rest, questions about rest days, negations, or hypotheticals. '
-      'IMPORTANT: the first call only creates a '
-      'proposal and returns requiresConfirmation=true plus a confirmationToken; '
-      'it does NOT change the study plan. Present the proposed rest day to the '
-      'student and ask them to explicitly confirm. Only after the student '
-      'agrees, call this tool again with the SAME date plus the returned '
-      'confirmationToken. Never claim a rest day is scheduled before the '
-      'confirmation call succeeds.';
+      'Past dates are refused. ${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -77,13 +61,6 @@ class ScheduleRestDayTool extends AgentTool {
             'type': 'string',
             'description': 'ISO 8601 date or datetime to mark as a rest day '
                 '(e.g. 2025-01-31T14:00:00Z)',
-          },
-          'confirmationToken': {
-            'type': 'string',
-            'description':
-                'The confirmationToken returned by the first (proposal) call. '
-                'Provide it only after the student has explicitly confirmed the '
-                'exact proposal. Omit it to create a proposal.',
           },
         },
         'required': ['date'],
@@ -118,18 +95,28 @@ class ScheduleRestDayTool extends AgentTool {
       };
     }
 
-    // Bind the confirmation token to the student's local calendar day
-    // rather than the raw instant: `markRestDay` itself operates on a
-    // day-only date, so any ISO spelling of the same local day must confirm
-    // the same proposal. A UTC instant near midnight (`...Z`) must first be
-    // converted to local time, or its UTC fields name the wrong local day.
+    // Propose the student's local calendar day rather than the raw instant:
+    // `markRestDay` itself operates on a day-only date, so any ISO spelling
+    // of the same local day is the same proposal. A UTC instant near midnight
+    // (`...Z`) must first be converted to local time, or its UTC fields name
+    // the wrong local day.
     final restDay = localCalendarDay(date);
+    final today = localCalendarDay(_plannerService.now);
+    if (restDay.isBefore(today)) {
+      // An elapsed day is history (#2290): a rest day there would only hide
+      // that it was missed.
+      _logger.w('schedule_rest_day refused the past day $restDay');
+      return {
+        'success': false,
+        'error': 'The date ${restDay.toIso8601String()} is in the past. A rest '
+            'day can only be set for today (${today.toIso8601String()}) or '
+            'later. Nothing was proposed.',
+      };
+    }
 
     // Booked lessons are part of the proposal: marking the day a rest day
     // cancels them, so the student must see exactly which commitments they
-    // are confirming. Re-read on every call: a lesson added, removed or moved
-    // between proposal and confirmation changes the fingerprint and the old
-    // token can no longer confirm it.
+    // are confirming.
     final bookedResult = await _plannerService.bookedLessonsOn(restDay);
     if (bookedResult.isFailure || bookedResult.data == null) {
       // An unreadable schedule is not an empty day: never propose or apply a
@@ -141,78 +128,83 @@ class ScheduleRestDayTool extends AgentTool {
     }
     final booked = bookedResult.data!;
 
+    final activePlan = await _plannerService.getActivePlanId();
+    if (activePlan.isFailure) {
+      _logger.w(
+        'schedule_rest_day could not read the active plan: ${activePlan.error}',
+      );
+      return {'success': false, 'message': l10n.toolScheduleRestDayFail};
+    }
+
     final proposal = <String, dynamic>{
       'date': restDay.toIso8601String(),
-      if (booked.isNotEmpty)
-        'lessons': [
-          for (final lesson in booked)
-            {
-              'id': lesson.id,
-              // Restored sessions can be UTC; the student and the token are
-              // bound to the local time they were shown.
-              'startTime': lesson.startTime.toLocal().toIso8601String(),
-            },
-        ],
+      if (booked.isNotEmpty) 'lessons': _describe(booked),
     };
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-
-    if (token.isEmpty) {
-      final newToken = _gate.propose(proposal);
-      final lessonNote = booked.isEmpty
+    return propose(
+      proposal,
+      title: '',
+      boundTo: {'expectedActivePlanId': activePlan.data?.trim() ?? ''},
+      note: booked.isEmpty
           ? ''
-          : ' The day also has ${booked.length} booked lesson(s): '
+          : 'The day also has ${booked.length} booked lesson(s): '
               '${booked.map((l) => '${l.id} at ${l.startTime.toLocal()}').join(', ')}. '
               'Marking it a rest day will CANCEL them and their reminders - '
-              'tell the student this explicitly.';
+              'tell the student this explicitly.',
+    );
+  }
+
+  /// The lessons as the student is shown them.
+  static List<Map<String, dynamic>> _describe(List<Session> lessons) => [
+        for (final lesson in lessons)
+          {
+            'id': lesson.id,
+            // Restored sessions can be UTC; the student is shown local time.
+            'startTime': lesson.startTime.toLocal().toIso8601String(),
+          },
+      ];
+
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final restDay = DateTime.parse(args['date'] as String);
+    final bookedResult = await _plannerService.bookedLessonsOn(restDay);
+    if (bookedResult.isFailure || bookedResult.data == null) {
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'proposal': proposal,
-        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-        // stay in `en`); the model paraphrases this for the student.
-        'message':
-            'No rest day has been scheduled. Present this proposal to the '
-            'student ("rest day on ${proposal['date']}") and ask them to '
-            'explicitly confirm.$lessonNote Only after they agree, call '
-            'schedule_rest_day again with the same date plus '
-            'confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
+        'error': bookedResult.error,
+        'message': l10n.toolScheduleRestDayLessonsUnreadable,
       };
     }
-
-    if (!_gate.consume(token, proposal)) {
+    final booked = bookedResult.data!;
+    // A lesson added, removed or moved since the proposal is not what the
+    // student agreed to cancel.
+    if (jsonEncode(_describe(booked)) !=
+        jsonEncode(args['lessons'] ?? const [])) {
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'Student confirmation is required and the token could not be '
-            'used: it is unknown, expired, already used, does not match this '
-            'date and booked lessons, or it was minted in this same turn. Nothing was changed. '
-            'Present the proposal to the student and wait for their reply '
-            'confirming it before calling schedule_rest_day again.',
+        'error': 'the booked lessons of that day changed since the proposal',
+        'message': l10n.toolScheduleRestDayFail,
       };
     }
+    final lessonIds = [for (final lesson in booked) lesson.id];
 
-    // The confirmed set is exactly what the token was proposed for; the
-    // service re-reads the day and cancels only an unchanged set.
+    // The service reads the day again and cancels only this set.
     final result = await _plannerService.markRestDay(
       restDay,
       l10n: l10n,
-      confirmedLessonIds:
-          booked.isEmpty ? null : [for (final lesson in booked) lesson.id],
+      confirmedLessonIds: lessonIds.isEmpty ? null : lessonIds,
     );
     final applied = result.isSuccess && result.data == true;
     return {
       'success': applied,
       'date': restDay.toIso8601String(),
+      if (!applied) 'error': result.error ?? 'the day is not part of the plan',
       'message': applied
-          ? (booked.isEmpty
+          ? (lessonIds.isEmpty
               ? l10n.toolScheduleRestDayResult(formatDate(restDay, l10n: l10n))
               : l10n.toolScheduleRestDayResultWithLessons(
                   formatDate(restDay, l10n: l10n),
-                  booked.length,
+                  lessonIds.length,
                 ))
           : l10n.toolScheduleRestDayFail,
     };

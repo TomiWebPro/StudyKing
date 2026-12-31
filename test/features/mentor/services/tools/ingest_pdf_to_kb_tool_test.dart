@@ -488,6 +488,30 @@ void main() {
         expect(meter.getTotalTokens(), equals(0));
       });
 
+      test('a padded spelling of a paused subject is still paused (#2041)',
+          () async {
+        final llm = FakeLlmService(
+          Result.success('[{"heading":"A","content":"B"}]'),
+        );
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          budgetService: PrepBudgetService(
+            meter: LlmUsageMeter(),
+            budget: PrepBudget.defaults.copyWith(disabledSubjects: {'math'}),
+          ),
+        );
+
+        final result = await tool.execute({
+          'textContent': 'some maths textbook content',
+          'subjectId': ' Math ',
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['deferralReason'], 'subjectDisabled');
+        expect(llm.lastFeature, isNull, reason: 'LLM must not be called');
+      });
+
       test('proceeds for an enabled subject within budget', () async {
         final llm = FakeLlmService(
           Result.success('[{"heading":"A","content":"B"}]'),
@@ -618,6 +642,25 @@ void main() {
         expect(result['error'], contains('no usable chunks'));
         expect(repo.saved, isEmpty,
             reason: 'nothing may be persisted for an empty chunk set');
+      });
+
+      test('stores the source under the normalized subject id (#2041)',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': ' Chem ',
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['subjectId'], 'chem');
+        expect(repo.saved.single.subjectId, 'chem');
       });
 
       test('persists chunks with subject/topic links and student ownership',

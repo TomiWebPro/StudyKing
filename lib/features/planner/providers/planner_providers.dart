@@ -10,6 +10,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart'
     show localeProvider, l10nProvider, settingsProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
+import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentToolsProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
@@ -21,6 +22,7 @@ import '../services/llm_planner_advisor_strategy.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
+import '../services/pending_proposal_box.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider, planRevisionProvider;
 import 'adherence_providers.dart' show adherenceSummaryProvider, todayAdherenceProvider;
@@ -53,7 +55,8 @@ final studentAvailabilityRepositoryProvider =
   return StudentAvailabilityRepository();
 });
 
-final plannerServiceProvider = Provider<PlannerService>((ref) {
+final Provider<PlannerService> plannerServiceProvider =
+    Provider<PlannerService>((ref) {
   final locale = ref.watch(localeProvider);
   final l10n = ref.watch(l10nProvider);
   return PlannerService(
@@ -65,6 +68,12 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
     notificationService: ref.watch(notificationServiceProvider),
     dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
     advisor: ref.watch(plannerAdvisorProvider),
+    // Read when the student accepts, and from the container: the tools watch
+    // this very service, and applying switch_provider rebuilds it (#166).
+    applyToolChange: (action) => PendingProposalBox.applyAccepted(
+      ref.container.read(llmAgentToolsProvider),
+      action,
+    ),
   );
 });
 
@@ -107,6 +116,9 @@ class PlannerState {
   final String? error;
   final String? successMessage;
   final List<PendingActionModel> pendingActions;
+
+  /// Accepted actions whose result could not be confirmed (#4096).
+  final List<PendingActionModel> actionsNeedingReview;
   final List<Session> scheduledLessons;
   final List<Session> missedLessons;
   final bool missedLessonsFailed;
@@ -127,6 +139,7 @@ class PlannerState {
     this.error,
     this.successMessage,
     this.pendingActions = const [],
+    this.actionsNeedingReview = const [],
     this.scheduledLessons = const [],
     this.missedLessons = const [],
     this.missedLessonsFailed = false,
@@ -148,6 +161,7 @@ class PlannerState {
     String? error,
     String? successMessage,
     List<PendingActionModel>? pendingActions,
+    List<PendingActionModel>? actionsNeedingReview,
     List<Session>? scheduledLessons,
     List<Session>? missedLessons,
     bool? missedLessonsFailed,
@@ -166,6 +180,7 @@ class PlannerState {
       error: error ?? this.error,
       successMessage: successMessage ?? this.successMessage,
       pendingActions: pendingActions ?? this.pendingActions,
+      actionsNeedingReview: actionsNeedingReview ?? this.actionsNeedingReview,
       scheduledLessons: scheduledLessons ?? this.scheduledLessons,
       missedLessons: missedLessons ?? this.missedLessons,
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
@@ -195,6 +210,7 @@ class PlannerState {
           ? this.successMessage
           : successMessage as String?,
       pendingActions: pendingActions,
+      actionsNeedingReview: actionsNeedingReview,
       scheduledLessons: scheduledLessons,
       missedLessons: missedLessons,
       missedLessonsFailed: missedLessonsFailed,
@@ -221,7 +237,11 @@ class PlannerState {
 
 class PlannerNotifier extends StateNotifier<PlannerState> {
   static final Logger _logger = const Logger('PlannerNotifier');
-  final PlannerService _service;
+  PlannerService _service;
+
+  /// Takes over a rebuilt service (a language switch rebuilds it) without
+  /// recreating this notifier, so the planner state survives (#1735).
+  set service(PlannerService value) => _service = value;
   final Ref? _ref;
   final Clock _clock;
 
@@ -293,6 +313,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // the old deviation cannot be acted on while they run.
       state = state.clearDeviation().copyWith(
             pendingActions: const [],
+            actionsNeedingReview: const [],
             scheduledLessons: const [],
             missedLessons: const [],
             missedLessonsFailed: false,
@@ -433,6 +454,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         error:
             actionsResult.isFailure ? 'failedToLoadPendingActions' : null,
       );
+      final reviewResult = await _service.loadActionsNeedingReview();
+      if (reviewResult.isFailure) {
+        _logger.w('Failed to load actions to review', reviewResult.error);
+        return;
+      }
+      state = state.copyWith(actionsNeedingReview: reviewResult.data);
     } catch (e) {
       _logger.w('Failed to load pending actions', e);
       state = state.copyWith(error: 'failedToLoadPendingActions');
@@ -528,6 +555,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     required int hoursValue,
     required AppLocalizations l10n,
     String? name,
+    String? subjectId,
   }) async {
     // #3454: a second call while one generation is in flight would persist a
     // second plan and race the active-plan pointer; keep the first run.
@@ -540,6 +568,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         daysValue: daysValue,
         hoursValue: hoursValue,
         name: name ?? course,
+        subjectId: subjectId,
       );
       final plan = planResult.data;
       if (plan != null) {
@@ -765,6 +794,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     await loadScheduledLessons();
     await loadMissedLessons();
     await loadExistingPlan();
+    await loadRoadmaps();
     _ref?.invalidate(planProgressProvider);
     _ref?.invalidate(adherenceSummaryProvider);
     _ref?.invalidate(todayAdherenceProvider);
@@ -779,6 +809,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
+      // Switching the AI provider rebuilds the planner's providers: this
+      // notifier is gone, and the screen loads its successor.
+      if (!mounted) return;
       await _reloadAfterPendingActionChange();
       if (successResult.isFailure) {
         // Surface why the confirmation was refused (e.g. the active plan
@@ -792,19 +825,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
+      if (!mounted) return;
       await _reloadAfterPendingActionChange();
       state = state.copyWith(error: l10n.failedToAcceptAction);
     } finally {
       // copyWith clears messages when they are not passed; preserve them.
-      final error = state.error;
-      final successMessage = state.successMessage;
-      state = state.copyWith(
-        error: error,
-        successMessage: successMessage,
-        acceptingActionIds: state.acceptingActionIds
-            .where((id) => id != actionId)
-            .toSet(),
-      );
+      if (mounted) {
+        final error = state.error;
+        final successMessage = state.successMessage;
+        state = state.copyWith(
+          error: error,
+          successMessage: successMessage,
+          acceptingActionIds: state.acceptingActionIds
+              .where((id) => id != actionId)
+              .toSet(),
+        );
+      }
     }
   }
 
@@ -880,6 +916,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
         );
+        // Otherwise the next reload resolves the previously active plan
+        // again (#2289).
+        await _afterPlanCreated(plan);
         _markPlanChanged();
       } else {
         state = state.copyWith(isGenerating: false, error: l10n.failedToRegeneratePlan);
@@ -1186,14 +1225,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       );
       if (result.isSuccess && result.data != null) {
         final updatedPlan = result.data!;
-        final notifier = _ref?.read(activePlanIdProvider.notifier);
-        notifier?.state = updatedPlan.planId;
         state = state.copyWith(
           plan: updatedPlan,
           isGenerating: false,
           successMessage: l10n.subjectAddedToPlan,
         );
-        _ref?.invalidate(plansProvider);
+        await _afterPlanCreated(updatedPlan);
         _markPlanChanged();
       } else {
         state = state.copyWith(
@@ -1211,6 +1248,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
 final plannerProvider =
     StateNotifierProvider<PlannerNotifier, PlannerState>((ref) {
-  final service = ref.watch(plannerServiceProvider);
-  return PlannerNotifier(service, ref, ref.read(clockProvider));
+  final notifier = PlannerNotifier(
+      ref.read(plannerServiceProvider), ref, ref.read(clockProvider));
+  ref.listen<PlannerService>(
+      plannerServiceProvider, (_, next) => notifier.service = next);
+  return notifier;
 });

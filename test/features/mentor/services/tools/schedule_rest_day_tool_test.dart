@@ -2,8 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
-import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -11,26 +9,10 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'test_helpers.dart';
 
-class _AdvancingClock implements Clock {
-  DateTime _now;
-
-  _AdvancingClock(this._now);
-
-  void advance(Duration duration) {
-    _now = _now.add(duration);
-  }
-
-  @override
-  DateTime now() => _now;
-}
-
-/// The gate every tool under test uses; [main]'s setUp starts a fresh one per
-/// test and each confirmation below models the student's reply (#3708).
-late ConfirmationGate gate;
-
 void main() {
   group('ScheduleRestDayTool', () {
     late FakePlannerService planner;
+    late FakePendingActionRepository pendingActions;
 
     setUpAll(() async {
       // DateFormat needs locale date symbols outside a MaterialApp.
@@ -40,8 +22,9 @@ void main() {
     });
 
     setUp(() {
-      planner = FakePlannerService();
-      gate = ConfirmationGate();
+      // The dates below lie in 2026; past days are refused (#2290).
+      planner = FakePlannerService()..clockNow = DateTime(2026, 1, 20, 9);
+      pendingActions = FakePendingActionRepository();
     });
 
     test('first call only proposes a rest day and never mutates the plan',
@@ -50,7 +33,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 1, 31);
@@ -59,10 +42,11 @@ void main() {
       });
 
       // Vision §Mentor: a schedule change must not commit before the student
-      // explicitly confirms. The first call is a proposal with a one-time token.
+      // explicitly confirms. The call only files a proposal.
       expect(result['success'], isFalse);
       expect(result['requiresConfirmation'], isTrue);
-      expect(result['confirmationToken'], isA<String>());
+      expect(result.containsKey('confirmationToken'), isFalse);
+      expect(pendingActions.actions.keys, [result['pendingActionId']]);
       expect(result['proposal'], isA<Map<String, dynamic>>());
       expect(
         (result['proposal'] as Map<String, dynamic>)['date'],
@@ -72,122 +56,90 @@ void main() {
       expect(planner.lastMarkRestDayDate, isNull);
     });
 
-    test('confirmation token marks the rest day exactly once (single-use)',
-        () async {
-      planner.markRestDayResult = true;
+    test('accepting the proposal marks the rest day', () async {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 2, 14);
-      final proposal = await tool.execute({
+      final accepted = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
       });
-      final token = proposal['confirmationToken'] as String;
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': token,
-      });
-
-      expect(confirmed['success'], isTrue);
-      expect(confirmed['date'], date.toIso8601String());
+      expect(accepted['success'], isTrue);
+      expect(accepted['date'], date.toIso8601String());
       expect(planner.markRestDayCallCount, 1);
       expect(planner.lastMarkRestDayDate, date);
-
-      // Replaying the consumed token must not mutate the plan again.
-      final replay = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': token,
-      });
-
-      expect(replay['success'], isFalse);
-      expect(replay['requiresConfirmation'], isTrue);
-      expect(planner.markRestDayCallCount, 1);
     });
 
-    test('unknown token never marks the rest day', () async {
-      planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-        confirmationGate: gate,
-      );
-
-      final result = await tool.execute({
-        'date': DateTime(2026, 3, 3).toIso8601String(),
-        'confirmationToken': 'not-a-real-token',
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['requiresConfirmation'], isTrue);
-      expect(planner.markRestDayCallCount, 0);
-    });
-
-    test('a proposal for a different date cannot be confirmed with an old token',
+    test('repeating the call with an invented token marks nothing (#166)',
         () async {
-      planner.markRestDayResult = true;
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
-      final proposal = await tool.execute({
-        'date': DateTime(2026, 4, 1).toIso8601String(),
+      final proposal = await tool.execute({'date': '2026-04-01'});
+      final repeated = await tool.execute({
+        'date': '2026-04-01',
+        'confirmationToken': proposal['pendingActionId'],
       });
-      final token = proposal['confirmationToken'] as String;
-
-      gate.beginStudentTurn();
       final edited = await tool.execute({
-        'date': DateTime(2026, 4, 2).toIso8601String(),
-        'confirmationToken': token,
+        'date': '2026-04-02',
+        'confirmationToken': proposal['pendingActionId'],
       });
 
-      expect(edited['success'], isFalse);
-      expect(edited['requiresConfirmation'], isTrue);
+      expect(repeated['pendingActionId'], proposal['pendingActionId']);
+      expect(edited['pendingActionId'], isNot(proposal['pendingActionId']));
       expect(planner.markRestDayCallCount, 0);
     });
 
-    test('an expired proposal cannot be confirmed', () async {
-      planner.markRestDayResult = true;
-      final clock = _AdvancingClock(DateTime(2026, 5, 5, 9));
-      gate = ConfirmationGate(clock: clock);
+    test('a proposal is bound to the active plan', () async {
+      planner.activePlanId = 'plan-a';
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
-      final date = DateTime(2026, 5, 5);
-      final proposal = await tool.execute({
-        'date': date.toIso8601String(),
-      });
-      final token = proposal['confirmationToken'] as String;
+      await tool.execute({'date': '2026-04-01'});
 
-      // Move past the gate's 15-minute TTL before the confirmation call.
-      clock.advance(const Duration(minutes: 16));
-
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': token,
-      });
-
-      expect(confirmed['success'], isFalse);
-      expect(planner.markRestDayCallCount, 0);
+      expect(
+        pendingActions.actions.values.single.payload['expectedActivePlanId'],
+        'plan-a',
+      );
     });
 
-    test('equivalent ISO spellings of the same calendar day confirm the proposal',
+    test('refuses a past day, takes today and later ones (#2290)', () async {
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+        proposals: fakeProposals(repository: pendingActions),
+      );
+
+      final past = await tool.execute({'date': '2026-01-19T23:59:00'});
+      expect(past['success'], isFalse);
+      expect(past['requiresConfirmation'], isNull);
+      expect(past['error'], contains('in the past'));
+      expect(pendingActions.actions, isEmpty);
+
+      for (final day in ['2026-01-20', '2026-01-21']) {
+        final result = await tool.execute({'date': day});
+        expect(result['requiresConfirmation'], isTrue, reason: day);
+      }
+      expect(pendingActions.actions, hasLength(2));
+    });
+
+    test('equivalent ISO spellings of the same calendar day are one proposal',
         () async {
       planner.markRestDayResult = true;
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       // The local calendar day of this UTC instant depends on the test
@@ -200,16 +152,17 @@ void main() {
       final proposal = await tool.execute({
         'date': '2026-07-04T23:30:00Z',
       });
-      final token = proposal['confirmationToken'] as String;
+      final again = await tool.execute({
+        'date': expectedDay.toIso8601String(),
+      });
       expect(
         (proposal['proposal'] as Map<String, dynamic>)['date'],
         expectedDay.toIso8601String(),
       );
+      expect(again['pendingActionId'], proposal['pendingActionId']);
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': expectedDay.toIso8601String(),
-        'confirmationToken': token,
+      final confirmed = await proposeAndAccept(tool, {
+        'date': '2026-07-04T23:30:00Z',
       });
 
       expect(confirmed['success'], isTrue);
@@ -223,7 +176,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       // 23:30Z is already the next day in UTC+ timezones (and 02:00Z on
@@ -234,7 +187,6 @@ void main() {
       final expectedDay = DateTime(local.year, local.month, local.day);
 
       final proposal = await tool.execute({'date': raw});
-      final token = proposal['confirmationToken'] as String;
       expect(
         (proposal['proposal'] as Map<String, dynamic>)['date'],
         expectedDay.toIso8601String(),
@@ -242,16 +194,12 @@ void main() {
       );
       expect(planner.markRestDayCallCount, 0);
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': raw,
-        'confirmationToken': token,
-      });
+      final confirmed = await proposeAndAccept(tool, {'date': raw});
 
       expect(confirmed['success'], isTrue);
       expect(planner.markRestDayCallCount, 1);
-      // The confirmation token is bound to the same local day that is
-      // marked and reported back to the student.
+      // The proposal names the same local day that is marked and reported
+      // back to the student.
       expect(planner.lastMarkRestDayDate, expectedDay);
       expect(confirmed['date'], expectedDay.toIso8601String());
       final message = confirmed['message'] as String;
@@ -268,15 +216,12 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'es',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 2, 3);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
+      final confirmed = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
       });
 
       expect(confirmed['success'], isTrue);
@@ -307,17 +252,12 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 6, 20);
-      final proposal = await tool.execute({
+      final confirmed = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
-      });
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
       });
 
       expect(confirmed['success'], isFalse);
@@ -331,17 +271,12 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 6, 15);
-      final proposal = await tool.execute({
+      final confirmed = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
-      });
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
       });
 
       expect(confirmed['success'], isFalse);
@@ -353,7 +288,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final result = await tool.execute({
@@ -373,7 +308,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final result = await tool.execute({});
@@ -388,7 +323,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       await tool.execute({});
@@ -397,9 +332,8 @@ void main() {
       expect(planner.lastMarkRestDayDate, isNull);
     });
 
-    // #4080: booked lessons are part of the rest-day proposal. The token
-    // must bind them so a changed day can never be confirmed with an old
-    // token, and a confirmed set is what markRestDay cancels.
+    // #4080: booked lessons are part of the rest-day proposal: a day that
+    // changed since is refused, and the shown set is what markRestDay cancels.
     Session booked({
       String id = 'lesson-1',
       DateTime? start,
@@ -420,7 +354,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
@@ -445,7 +379,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final proposal = await tool.execute({
@@ -463,15 +397,12 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
+      final confirmed = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
       });
 
       expect(confirmed['success'], isTrue);
@@ -479,35 +410,34 @@ void main() {
       expect(planner.lastConfirmedLessonIds, ['lesson-1']);
     });
 
-    test('a lesson added between proposal and confirmation invalidates '
-        'the token', () async {
+    test('a lesson added after the proposal keeps '
+        'the day as it is', () async {
       planner.markRestDayResult = true;
       planner.bookedLessons = [booked()];
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
+      await tool.execute({'date': date.toIso8601String()});
       planner.bookedLessons = [
         booked(),
         booked(id: 'lesson-2', start: DateTime(2026, 8, 4, 14)),
       ];
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
-      });
+      final confirmed = await tool.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
 
       expect(confirmed['success'], isFalse);
       expect(planner.markRestDayCallCount, 0);
     });
 
-    test('a lesson removed between proposal and confirmation invalidates '
-        'the token', () async {
+    test('a lesson removed after the proposal keeps '
+        'the day as it is', () async {
       planner.markRestDayResult = true;
       planner.bookedLessons = [
         booked(),
@@ -516,42 +446,40 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
+      await tool.execute({'date': date.toIso8601String()});
       planner.bookedLessons = [booked()];
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
-      });
+      final confirmed = await tool.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
 
       expect(confirmed['success'], isFalse);
       expect(planner.markRestDayCallCount, 0);
     });
 
-    test('a lesson moved between proposal and confirmation invalidates '
-        'the token', () async {
+    test('a lesson moved after the proposal keeps '
+        'the day as it is', () async {
       planner.markRestDayResult = true;
       planner.bookedLessons = [booked()];
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
+      await tool.execute({'date': date.toIso8601String()});
       planner.bookedLessons = [booked(start: DateTime(2026, 8, 4, 10))];
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
-      });
+      final confirmed = await tool.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
 
       expect(confirmed['success'], isFalse);
       expect(planner.markRestDayCallCount, 0);
@@ -564,18 +492,17 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
+      await tool.execute({'date': date.toIso8601String()});
       planner.bookedLessonsFailure = true;
 
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
-      });
+      final confirmed = await tool.applyConfirmed(
+        pendingActions.actions.values.single.payload['args']
+            as Map<String, dynamic>,
+      );
 
       expect(confirmed['success'], isFalse);
       expect(
@@ -591,7 +518,7 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'en',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final result = await tool.execute({
@@ -613,15 +540,12 @@ void main() {
       final tool = ScheduleRestDayTool(
         plannerService: planner,
         localeName: 'es',
-        confirmationGate: gate,
+        proposals: fakeProposals(repository: pendingActions),
       );
 
       final date = DateTime(2026, 8, 4);
-      final proposal = await tool.execute({'date': date.toIso8601String()});
-      gate.beginStudentTurn();
-      final confirmed = await tool.execute({
+      final confirmed = await proposeAndAccept(tool, {
         'date': date.toIso8601String(),
-        'confirmationToken': proposal['confirmationToken'] as String,
       });
 
       expect(confirmed['success'], isTrue);

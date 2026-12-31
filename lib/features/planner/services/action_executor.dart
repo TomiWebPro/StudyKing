@@ -42,6 +42,13 @@ class ActionExecutor {
           return await _executePlanAdjustment(action);
         case 'createPlan':
           return await _executeCreatePlan(action);
+        case 'toolChange':
+          final apply = _plannerService.applyToolChange;
+          if (apply == null) {
+            _logger.w('No tools to apply action ${action.id} with');
+            return Result.failure(null);
+          }
+          return await apply(action);
         default:
           _logger.w('Unknown action type: ${action.actionType}');
           return Result.failure('Unknown action type: ${action.actionType}');

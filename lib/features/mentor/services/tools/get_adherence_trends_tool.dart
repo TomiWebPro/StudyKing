@@ -1,10 +1,10 @@
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
 /// Per-day adherence aggregate. Adherence records are created per finished
@@ -39,7 +39,6 @@ class _AdherenceSnapshot {
   final int actualQuestions;
   final int plannedMinutes;
   final int actualMinutes;
-  final Set<AdherenceDimension> reportedDimensions;
 
   const _AdherenceSnapshot({
     required this.date,
@@ -47,7 +46,6 @@ class _AdherenceSnapshot {
     required this.actualQuestions,
     required this.plannedMinutes,
     required this.actualMinutes,
-    required this.reportedDimensions,
   });
 }
 
@@ -165,9 +163,9 @@ class GetAdherenceTrendsTool extends AgentTool {
           plannedMinutes: record.plannedMinutes,
           actualQuestions: record.actualQuestions,
           actualMinutes: record.actualMinutes,
-          reportedDimensions: record.effectiveReportedDimensions,
         ),
       ).toList(),
+      PlanAdherenceRepository.meanAdherenceByDay(records),
     );
 
     // Every record was off-plan or had no planned workload (#2629): no day
@@ -256,10 +254,14 @@ class GetAdherenceTrendsTool extends AgentTool {
     };
   }
 
-  /// Collapses the raw records into one entry per calendar day. Same-day
-  /// sessions are summed so a day's adherence reflects the day's total
-  /// effort against that day's plan targets (each day counts once).
-  static List<_DayAdherence> _aggregateByDay(List<_AdherenceSnapshot> records) {
+  /// Collapses the raw records into one entry per calendar day. A day's
+  /// adherence is its entry in [dayScores], the canonical day mean the
+  /// dashboard and planner show (#4187); the summed actuals and the latest
+  /// target are for display.
+  static List<_DayAdherence> _aggregateByDay(
+    List<_AdherenceSnapshot> records,
+    Map<DateTime, double> dayScores,
+  ) {
     final byDay = <DateTime, List<_AdherenceSnapshot>>{};
     for (final record in records) {
       final day = record.date.dateOnly;
@@ -284,24 +286,11 @@ class GetAdherenceTrendsTool extends AgentTool {
         0,
         (sum, m) => sum + m.actualMinutes,
       );
-      // A day reports a dimension when any of its sessions observed it;
-      // never infer missingness from the summed values (#1938).
-      final reportedDimensions = <AdherenceDimension>{
-        for (final record in dayRecords) ...record.reportedDimensions,
-      };
-      final adherence = calculateAdherenceScore(
-        plannedQuestions: plannedQuestions,
-        actualQuestions: actualQuestions,
-        plannedMinutes: plannedMinutes,
-        actualMinutes: actualMinutes,
-        questionsReported:
-            reportedDimensions.contains(AdherenceDimension.questions),
-        minutesReported:
-            reportedDimensions.contains(AdherenceDimension.minutes),
-      );
       // No planned workload: no adherence to report (#2629). Excluded from
       // the per-day summary and every aggregate derived from it.
-      if (adherence == null) return const <_DayAdherence>[];
+      if (plannedQuestions == 0 && plannedMinutes == 0) {
+        return const <_DayAdherence>[];
+      }
       return [
         _DayAdherence(
           date: entry.key,
@@ -309,7 +298,7 @@ class GetAdherenceTrendsTool extends AgentTool {
           actualQuestions: actualQuestions,
           plannedMinutes: plannedMinutes,
           actualMinutes: actualMinutes,
-          adherence: adherence,
+          adherence: dayScores[entry.key] ?? 0.0,
         ),
       ];
     }).toList();

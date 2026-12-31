@@ -41,6 +41,7 @@ class _RecordingPlannerService extends PlannerService {
     required int daysValue,
     required int hoursValue,
     String? name,
+    String? subjectId,
   }) async {
     generatePlanCallCount++;
     lastCourse = course;
@@ -1475,6 +1476,37 @@ void main() {
       expect(loaded.data!.targetMinutesPerDay, 60);
     });
 
+    test('every study day and the totals follow, rest days and minutes stay '
+        '(#4109)', () async {
+      await seedPlan();
+      final seeded = (await planRepo.loadPlan('test-student')).data!;
+      DailyPlan day(int number, int questions, {bool rest = false}) =>
+          DailyPlan(
+            date: DateTime(2026, 1, number),
+            dayNumber: number,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: questions,
+            targetMinutes: rest ? 0 : 60,
+            isRestDay: rest,
+          );
+      await planRepo.savePlan(seeded.copyWith(
+        dailyPlans: [day(1, 8), day(2, 12), day(3, 0, rest: true)],
+      ));
+
+      final result = await service.updateTargetQuestionsPerDay(30);
+      expect(result.isSuccess, isTrue);
+
+      final plan = (await service.loadExistingPlan()).data!;
+      expect(plan.targetQuestionsPerDay, 30);
+      expect(plan.dailyPlans.map((d) => d.targetQuestions), [30, 30, 0]);
+      expect(plan.dailyPlans.map((d) => d.targetMinutes), [60, 60, 0]);
+      expect(plan.dailyPlans.last.isRestDay, isTrue);
+      expect(plan.summary.totalQuestions, 60);
+      expect(plan.summary.totalMinutes, 120);
+    });
+
     test('returns failure when no plan exists', () async {
       final result = await service.updateTargetQuestionsPerDay(8);
       expect(result.isFailure, isTrue);
@@ -1945,6 +1977,23 @@ void main() {
   });
 
   group('markRestDay', () {
+    // The plans below start on 2026-01-10; only today and later days can
+    // become rest days (#2290).
+    final clock = _FixedClock(DateTime(2026, 1, 10, 9));
+
+    setUp(() {
+      service = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        clock: clock,
+      );
+    });
+
     PersonalLearningPlan planWithDays(DateTime start) => PersonalLearningPlan(
           studentId: 'test-student',
           generatedAt: start,
@@ -1983,6 +2032,25 @@ void main() {
       expect(day.targetMinutes, 0);
       expect(day.targetQuestions, 0);
       expect(PlanText.resolve(day.focus, l10n), l10n.planFocusRestAndReview);
+    });
+
+    test('refuses an elapsed day and leaves the plan alone; today still works '
+        '(#2290)', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 8)));
+
+      final past = await service.markRestDay(DateTime(2026, 1, 9, 23, 59));
+      expect(past.isFailure, isTrue);
+      var days = (await service.loadExistingPlan()).data!.dailyPlans;
+      expect(days.where((d) => d.isRestDay), isEmpty);
+      expect(days[1].targetMinutes, 60);
+
+      final today = await service.markRestDay(DateTime(2026, 1, 10));
+      expect(today.data, isTrue);
+      days = (await service.loadExistingPlan()).data!.dailyPlans;
+      expect(
+        days.where((d) => d.isRestDay).map((d) => d.date),
+        [DateTime(2026, 1, 10)],
+      );
     });
 
     test('matches by calendar day, ignoring time-of-day', () async {
@@ -2119,6 +2187,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         notificationService: notif,
+        clock: clock,
       );
       await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
       await sessionRepo.save('lesson-1', bookedLesson());
@@ -2274,6 +2343,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         notificationService: notif,
+        clock: clock,
       );
       await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
       await sessionRepo.save('lesson-1', bookedLesson());
@@ -2390,6 +2460,59 @@ void main() {
       final stored = await pendingActionRepo.get('create-plan-1');
       expect(stored.data?.status, equals('rejected'),
           reason: 'a stale proposal must not stay pending for replay');
+    });
+
+    group('a tool change of the plan (#166)', () {
+      late List<PendingActionModel> applied;
+
+      PlannerService toolService() => PlannerService(
+            localeName: 'en',
+            fixedStudentId: 'test-student',
+            pendingActionRepo: pendingActionRepo,
+            planContextRepo: planContextRepo,
+            applyToolChange: (action) async {
+              applied.add(action);
+              return Result.success(ActionExecutionOutcome.executed);
+            },
+          );
+
+      setUp(() {
+        applied = [];
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'change-1',
+          studentId: 'test-student',
+          actionType: PendingActionType.toolChange.name,
+          topicTitle: '',
+          payload: const {
+            'tool': 'modify_plan',
+            'args': {'action': 'extend', 'extendDays': 7},
+            'expectedActivePlanId': 'plan-A',
+          },
+        ));
+      });
+
+      test('is applied when the student accepts it', () async {
+        await planContextRepo.setActivePlanId('test-student', 'plan-A');
+
+        final result = await toolService().acceptPendingAction('change-1');
+
+        expect(result.data, isTrue);
+        expect(applied.single.id, 'change-1');
+        expect((await pendingActionRepo.get('change-1')).data!.status,
+            'completed');
+      });
+
+      test('never reaches another plan than the one it was proposed for',
+          () async {
+        await planContextRepo.setActivePlanId('test-student', 'plan-B');
+
+        final result = await toolService().acceptPendingAction('change-1');
+
+        expect(result.error, l10n.planChangedSinceChangeProposal);
+        expect(applied, isEmpty);
+        expect((await pendingActionRepo.get('change-1')).data!.status,
+            'rejected');
+      });
     });
 
     test('a plan appearing after a no-plan proposal is rejected', () async {

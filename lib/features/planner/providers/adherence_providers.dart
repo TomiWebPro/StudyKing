@@ -17,7 +17,7 @@ class AdherenceSummaryData {
   final int lowAdherenceDays;
   final int currentStreak;
   final int bestStreak;
-  final List<double> weeklyTrend;
+  final List<double?> weeklyTrend;
 
   const AdherenceSummaryData({
     this.averageAdherence = 0.0,
@@ -113,7 +113,7 @@ final adherenceSummaryProvider =
         .where(PlanAdherenceRepository.isDayCompleted)
         .length;
     final lowAdherenceDays =
-        dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
+        dayScores.values.where((score) => score < lowAdherenceThreshold).length;
     final averageAdherence = aggregator.averageScore(days);
 
     final now = ref.watch(clockProvider).now().dateOnly;
@@ -128,14 +128,15 @@ final adherenceSummaryProvider =
       threshold: lowAdherenceThreshold,
     );
 
-    final trend = <double>[];
+    // A day without a counted record is null ("no data"), not 0 % (#4056).
+    final trend = <double?>[];
     for (var i = 6; i >= 0; i--) {
       // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
       // span that lands on 23:00/01:00 across a DST transition and
       // can never equal the calendar midnights adherence records are
       // keyed by.
       final day = DateTime(now.year, now.month, now.day - i);
-      trend.add(dayScores[day] ?? 0.0);
+      trend.add(dayScores[day]);
     }
 
     return AdherenceSummaryData(

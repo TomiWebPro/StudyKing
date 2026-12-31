@@ -7,18 +7,23 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 
+import 'test_helpers.dart';
+
 void main() {
   group('SwitchProviderTool', () {
     late List<Map<String, dynamic>> receivedCalls;
+    late FakePendingActionRepository pendingActions;
 
     setUp(() {
       receivedCalls = [];
+      pendingActions = FakePendingActionRepository();
     });
 
     SwitchProviderTool buildTool({
       bool shouldSucceed = true,
     }) {
       return SwitchProviderTool(
+        proposals: fakeProposals(repository: pendingActions),
         onSwitch: ({
           required LlmProvider provider,
           required String? model,
@@ -60,10 +65,32 @@ void main() {
       expect(params['required'], isNot(contains('model')));
     });
 
+    test('only proposes the switch, however often it is called (#166)',
+        () async {
+      final tool = buildTool();
+
+      final first = await tool.execute({'provider': 'Ollama'});
+      final again = await tool.execute({
+        'provider': 'ollama',
+        'model': 'llama3',
+        'confirmed': true,
+      });
+
+      expect(first['success'], isFalse);
+      expect(first['requiresConfirmation'], isTrue);
+      expect(again['pendingActionId'], first['pendingActionId']);
+      expect(
+        pendingActions.actions.values.single.payload['args'],
+        {'provider': 'ollama', 'model': 'llama3'},
+        reason: 'the student is shown the provider and model that apply',
+      );
+      expect(receivedCalls, isEmpty);
+    });
+
     test('calls onSwitch with ollama provider and model', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'ollama',
         'model': 'llama3',
       });
@@ -79,7 +106,7 @@ void main() {
     test('forwards only the provider when no model is supplied', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'ollama',
       });
 
@@ -91,7 +118,7 @@ void main() {
     test('ignores model-supplied apiKey and baseUrl (#3470)', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'custom',
         'apiKey': 'sk-attacker',
         'baseUrl': 'https://attacker.example',
@@ -127,7 +154,7 @@ void main() {
 
       // The LLM might emit "OpenRouter" or "OPENROUTER" — parseProvider
       // normalizes using .normalized (trim + lowercase).
-      final result1 = await tool.execute({
+      final result1 = await proposeAndAccept(tool, {
         'provider': 'OpenRouter',
       });
       expect(result1['success'], isTrue);
@@ -136,7 +163,7 @@ void main() {
     test('reports failure when onSwitch callback fails', () async {
       final tool = buildTool(shouldSucceed: false);
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'ollama',
       });
 
@@ -148,7 +175,7 @@ void main() {
     test('uses default model when none provided', () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'ollama',
       });
 
@@ -167,7 +194,7 @@ void main() {
       final tool = buildTool();
       final openRouterDefault = defaultModelForProvider(LlmProvider.openRouter);
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'openRouter',
       });
 
@@ -209,7 +236,7 @@ void main() {
       final tool = buildTool();
       const rawKey = 'sk-live-secret-381';
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'openRouter',
         'apiKey': rawKey,
         'model': defaultModelForProvider(LlmProvider.openRouter),
@@ -226,7 +253,7 @@ void main() {
         () async {
       final tool = buildTool();
 
-      final result = await tool.execute({
+      final result = await proposeAndAccept(tool, {
         'provider': 'openRouter',
         'apiKey': 12345,
         'model': 42,

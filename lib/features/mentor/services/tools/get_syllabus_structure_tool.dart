@@ -68,6 +68,15 @@ class GetSyllabusStructureTool extends AgentTool {
         'required': [],
       };
 
+  /// Readiness from which a topic counts as complete.
+  static const double _completeReadiness = 0.8;
+
+  /// The one definition of a completed topic in this tool (#2040): the
+  /// progress of the list and of the tree, prerequisite readiness and the
+  /// suggested next topic must never disagree about the same mastery row.
+  static bool _isComplete(MasteryState? mastery) =>
+      mastery != null && mastery.readinessScore >= _completeReadiness;
+
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     // Models often send "" for an argument they do not mean to set (#2140).
@@ -165,8 +174,7 @@ class GetSyllabusStructureTool extends AgentTool {
         final subjectMastery = allMastery
             .where((m) => subject.topicIds.contains(m.topicId))
             .toList();
-        final completedCount =
-            subjectMastery.where((m) => m.readinessScore >= 0.8).length;
+        final completedCount = subjectMastery.where(_isComplete).length;
         entry['completedTopics'] = completedCount;
         entry['overallProgress'] = completedCount / subject.topicIds.length;
       }
@@ -253,18 +261,15 @@ class GetSyllabusStructureTool extends AgentTool {
         includePrerequisites: includePrerequisites,
         includeProgress: includeProgress,
         completedTopicIds: masteryMap.entries
-            .where((e) => e.value.readinessScore >= 0.8)
+            .where((e) => _isComplete(e.value))
             .map((e) => e.key)
             .toList(),
       );
       topicEntries.add(entry);
     }
 
-    final completedCount = topicEntries
-        .where((t) =>
-            (t['mastery'] ?? 'novice') == 'proficient' ||
-            (t['mastery'] ?? 'novice') == 'expert')
-        .length;
+    final completedCount =
+        topics.where((t) => _isComplete(masteryMap[t.id])).length;
 
     final suggestedNext = _suggestNextTopic(
       topicEntries: topicEntries,
@@ -278,9 +283,12 @@ class GetSyllabusStructureTool extends AgentTool {
       'subjectId': subject.id,
       'subjectName': subject.name,
       'topicCount': topics.length,
-      'completedTopics': completedCount,
-      'overallProgress':
-          topics.isNotEmpty ? completedCount / topics.length : 0.0,
+      // Left out rather than reported as 0 when progress was not asked for.
+      if (includeProgress) ...{
+        'completedTopics': completedCount,
+        'overallProgress':
+            topics.isNotEmpty ? completedCount / topics.length : 0.0,
+      },
       'topics': topicEntries,
       'learningOrder': learningOrder,
       if (suggestedNext != null) 'suggestedNextTopic': suggestedNext['topicId'],
@@ -376,7 +384,7 @@ class GetSyllabusStructureTool extends AgentTool {
       final allMastery = allMasteryResult.data ?? [];
       completedTopicIds.addAll(
         allMastery
-            .where((m) => m.readinessScore >= 0.8)
+            .where(_isComplete)
             .map((m) => m.topicId),
       );
     }
@@ -447,9 +455,8 @@ class GetSyllabusStructureTool extends AgentTool {
     for (final entry in topicEntries) {
       final topicId = entry['id'] as String;
       final mastery = masteryMap[topicId];
-      final isMastered = mastery != null && mastery.readinessScore >= 0.8;
 
-      if (isMastered) {
+      if (_isComplete(mastery)) {
         continue;
       }
 

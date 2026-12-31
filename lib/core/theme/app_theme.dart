@@ -115,10 +115,14 @@ class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
   _NavigationLabelTextStyle({
     required this.base,
     required this.colorScheme,
+    this.strongSelection = false,
   });
 
   final TextStyle? base;
   final ColorScheme colorScheme;
+
+  /// Sets the label of the open tab in a heavier weight.
+  final bool strongSelection;
 
   @override
   TextStyle? resolve(Set<WidgetState> states) {
@@ -128,7 +132,10 @@ class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
       );
     }
     if (states.contains(WidgetState.selected)) {
-      return base?.copyWith(color: colorScheme.onSurface);
+      return base?.copyWith(
+        color: colorScheme.onSurface,
+        fontWeight: strongSelection ? AppWeight.emphasis : null,
+      );
     }
     return base?.copyWith(color: colorScheme.onSurfaceVariant);
   }
@@ -138,57 +145,72 @@ class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
       identical(this, other) ||
       other is _NavigationLabelTextStyle &&
           base == other.base &&
+          strongSelection == other.strongSelection &&
           colorScheme == other.colorScheme;
 
   @override
-  int get hashCode => Object.hash(base, colorScheme);
+  int get hashCode => Object.hash(base, colorScheme, strongSelection);
 }
 
 class AppTheme {
-  static TextTheme createTextTheme(double fontSize) {
+  /// [tracked] sets the letter spacing of the standard interface: headings
+  /// close up as they grow, running text keeps Material's own. The experimental
+  /// styles bring their own.
+  static TextTheme createTextTheme(double fontSize, {bool tracked = true}) {
+    double? tracking(double size, double em) =>
+        tracked ? fontSize * size / 16 * em : null;
     return TextTheme(
       displayLarge: TextStyle(
         fontSize: fontSize * 44 / 16,
+        letterSpacing: tracking(44, -0.022),
         height: 1.2,
         fontWeight: AppWeight.emphasis,
       ),
       displayMedium: TextStyle(
         fontSize: fontSize * 36 / 16,
+        letterSpacing: tracking(36, -0.02),
         height: 1.25,
         fontWeight: AppWeight.emphasis,
       ),
       displaySmall: TextStyle(
         fontSize: fontSize * 32 / 16,
+        letterSpacing: tracking(32, -0.018),
         height: 1.3,
         fontWeight: AppWeight.emphasis,
       ),
       headlineLarge: TextStyle(
         fontSize: fontSize * 28 / 16,
+        letterSpacing: tracking(28, -0.016),
         height: 1.3,
         fontWeight: AppWeight.title,
       ),
       headlineMedium: TextStyle(
         fontSize: fontSize * 26 / 16,
+        letterSpacing: tracking(26, -0.015),
         height: 1.35,
         fontWeight: AppWeight.title,
       ),
       headlineSmall: TextStyle(
         fontSize: fontSize * 24 / 16,
+        letterSpacing: tracking(24, -0.014),
         height: 1.4,
         fontWeight: AppWeight.title,
       ),
       titleLarge: TextStyle(
         fontSize: fontSize * 22 / 16,
+        letterSpacing: tracking(22, -0.012),
         height: 1.3,
         fontWeight: AppWeight.title,
       ),
       titleMedium: TextStyle(
         fontSize: fontSize * 18 / 16,
+        letterSpacing: tracking(18, -0.006),
         height: 1.35,
         fontWeight: AppWeight.title,
       ),
       titleSmall: TextStyle(
         fontSize: fontSize * 17 / 16,
+        letterSpacing: tracking(17, -0.004),
         height: 1.35,
         fontWeight: AppWeight.title,
       ),
@@ -262,7 +284,7 @@ class AppTheme {
   }
 
   static const double thinProgressHeight = 4;
-  static const double regularProgressHeight = 6;
+  static const double regularProgressHeight = 8;
   static BorderRadius get progressRadius => AppRadius.circularXs;
 
   /// Sheets, form fields and progress bands sit one tone above cards.
@@ -270,6 +292,45 @@ class AppTheme {
       colors.brightness == Brightness.dark
       ? colors.surfaceContainerHigh
       : colors.surfaceContainerLow;
+
+  /// Form fields read as paper in the light: white, held by their outline.
+  static Color fieldFill(ColorScheme colors) =>
+      colors.brightness == Brightness.dark
+      ? colors.surfaceContainerHigh
+      : colors.surfaceContainerLowest;
+
+  /// The soft shade a raised card casts in the standard interface.
+  static Color cardShadow(ColorScheme colors) =>
+      colors.brightness == Brightness.dark
+      ? const Color(0x66000000)
+      : const Color(0x2E12403A);
+
+  /// The decoration of a [Card] in the current theme, for a card that has to
+  /// paint its own box.
+  static BoxDecoration cardDecoration(
+    BuildContext context, {
+    double radius = AppRadius.md,
+  }) {
+    final theme = Theme.of(context);
+    final shape = theme.cardTheme.shape;
+    return BoxDecoration(
+      color:
+          theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppRadius.resolve(radius)),
+      border: shape is OutlinedBorder && shape.side != BorderSide.none
+          ? Border.fromBorderSide(shape.side)
+          : null,
+      boxShadow: [
+        BoxShadow(
+          color: cardShadow(theme.colorScheme).withValues(
+            alpha: theme.brightness == Brightness.dark ? .2 : .06,
+          ),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    );
+  }
 
   /// Semantic fills need more pigment against dark cards.
   static Color surfaceTint(ColorScheme colors, Color accent) => accent
@@ -293,7 +354,30 @@ class AppTheme {
     bool highContrast = false,
     required double fontSize,
     bool largeTouchTargets = false,
+    bool standard = true,
   }) {
+    // The experimental styles are built on this theme and paint over most of
+    // it, so what is new in the standard interface must not reach them.
+    final text = createTextTheme(fontSize, tracked: standard);
+    // Complete in itself, like the style Material gives a button: the two are
+    // animated into each other when the interface style changes, which needs
+    // the same `inherit` on both sides.
+    final action = standard
+        ? WidgetStatePropertyAll<TextStyle?>(
+            text.labelLarge?.copyWith(
+              inherit: false,
+              fontWeight: AppWeight.title,
+              textBaseline: TextBaseline.alphabetic,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+          )
+        : null;
+    final light = colorScheme.brightness == Brightness.light;
+    final barColor = !standard || highContrast
+        ? colorScheme.surfaceContainerHigh
+        : light
+        ? colorScheme.surfaceContainerLowest
+        : colorScheme.surfaceContainerLow;
     return ThemeData(
       useMaterial3: true,
       materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -315,15 +399,11 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
       ),
-      textTheme: createTextTheme(fontSize).copyWith(
-        bodySmall: createTextTheme(
-          fontSize,
-        ).bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+      textTheme: text.copyWith(
+        bodySmall: text.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
       ),
       listTileTheme: ListTileThemeData(
-        subtitleTextStyle: createTextTheme(
-          fontSize,
-        ).bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+        subtitleTextStyle: text.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
@@ -343,14 +423,14 @@ class AppTheme {
         dividerColor: Colors.transparent,
         labelColor: colorScheme.onPrimary,
         unselectedLabelColor: colorScheme.onSurfaceVariant,
-        labelStyle: createTextTheme(fontSize).labelLarge,
+        labelStyle: standard
+            ? text.labelLarge?.copyWith(fontWeight: AppWeight.title)
+            : text.labelLarge,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
           shape: WidgetStatePropertyAll(AppRadius.roundedSm),
-          textStyle: WidgetStatePropertyAll(
-            createTextTheme(fontSize).labelLarge,
-          ),
+          textStyle: WidgetStatePropertyAll(text.labelLarge),
           side: WidgetStatePropertyAll(
             BorderSide(color: colorScheme.outlineVariant),
           ),
@@ -425,7 +505,11 @@ class AppTheme {
         // Setting labelStyle overrides Material 3 chip defaults, so include
         // a state-aware color rather than leaving color null (which causes
         // Flutter's DefaultTextStyle inside RawChip to paint white text).
-        labelStyle: createTextTheme(fontSize).labelSmall?.copyWith(
+        backgroundColor: standard && !highContrast ? barColor : null,
+        side: standard && !highContrast
+            ? BorderSide(color: colorScheme.outlineVariant)
+            : null,
+        labelStyle: text.labelSmall?.copyWith(
           color: _ChipLabelColor(
             defaultColor: colorScheme.onSurfaceVariant,
             selectedColor: colorScheme.onSecondaryContainer,
@@ -439,11 +523,12 @@ class AppTheme {
         ),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        linearMinHeight: regularProgressHeight,
+        linearMinHeight: standard ? regularProgressHeight : 6,
         borderRadius: progressRadius,
       ),
       cardTheme: CardThemeData(
-        elevation: 0,
+        elevation: standard ? 1 : 0,
+        shadowColor: standard ? cardShadow(colorScheme) : null,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: AppRadius.circularMd,
@@ -462,7 +547,10 @@ class AppTheme {
             largeTouchTargets ? _largeTargetMin : _defaultTargetMin,
           ),
           shape: AppRadius.roundedSm,
-        ).copyWith(side: _focusRingSide(colorScheme.primary)),
+        ).copyWith(
+          side: _focusRingSide(colorScheme.primary),
+          textStyle: action,
+        ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
@@ -482,7 +570,10 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: AppRadius.circularSm,
           ),
-        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
+        ).copyWith(
+          side: _focusRingSide(colorScheme.onPrimary),
+          textStyle: action,
+        ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -500,7 +591,10 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: AppRadius.circularSm,
           ),
-        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
+        ).copyWith(
+          side: _focusRingSide(colorScheme.onPrimary),
+          textStyle: action,
+        ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -516,6 +610,7 @@ class AppTheme {
             borderRadius: AppRadius.circularSm,
           ),
         ).copyWith(
+          textStyle: action,
           side: _focusRingSide(
             colorScheme.primary,
             idle: BorderSide(color: colorScheme.outline),
@@ -526,19 +621,33 @@ class AppTheme {
         shape: bottomSheetShape,
         backgroundColor: nestedSurface(colorScheme),
       ),
+      popupMenuTheme: standard
+          ? PopupMenuThemeData(
+              shape: RoundedRectangleBorder(
+                borderRadius: AppRadius.circularMd,
+                side: BorderSide(color: colorScheme.outlineVariant),
+              ),
+              color: barColor,
+              elevation: 4,
+              shadowColor: cardShadow(colorScheme),
+              surfaceTintColor: Colors.transparent,
+            )
+          : null,
       navigationBarTheme: NavigationBarThemeData(
-        indicatorShape: AppRadius.roundedSm,
+        indicatorShape: standard ? const StadiumBorder() : AppRadius.roundedSm,
         // Navigation destinations are already >= 64dp tall in Material 3
         // (the bar is 80dp), so `largeTouchTargets` - which raises 48dp-default
         // controls to 56dp - deliberately does not grow the bar (#292).
-        elevation: 2,
+        // The bar has a hairline on its edge instead of a shade.
+        elevation: standard ? 0 : 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: _NavigationLabelTextStyle(
-          base: createTextTheme(fontSize).labelSmall,
+          base: text.labelSmall,
           colorScheme: colorScheme,
+          strongSelection: standard,
         ),
-        backgroundColor: colorScheme.surfaceContainerHigh,
+        backgroundColor: barColor,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
             : colorScheme.primary,
@@ -556,8 +665,8 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        indicatorShape: AppRadius.roundedSm,
-        backgroundColor: colorScheme.surfaceContainerHigh,
+        indicatorShape: standard ? const StadiumBorder() : AppRadius.roundedSm,
+        backgroundColor: barColor,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
             : colorScheme.primary,
@@ -573,8 +682,15 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         elevation: 4,
         shape: AppRadius.roundedLg,
-        backgroundColor: colorScheme.primaryContainer,
-        foregroundColor: colorScheme.onPrimaryContainer,
+        backgroundColor: standard
+            ? colorScheme.primary
+            : colorScheme.primaryContainer,
+        foregroundColor: standard
+            ? colorScheme.onPrimary
+            : colorScheme.onPrimaryContainer,
+        extendedTextStyle: standard
+            ? text.labelLarge?.copyWith(fontWeight: AppWeight.title)
+            : null,
       ),
       dividerTheme: DividerThemeData(
         color: colorScheme.outlineVariant,
@@ -588,8 +704,9 @@ class AppTheme {
       ),
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.circularLg,
+          borderRadius: AppRadius.circularXl,
         ),
+        backgroundColor: standard && !highContrast ? barColor : null,
       ),
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: colorScheme.primary,
@@ -626,7 +743,9 @@ class AppTheme {
         hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
         errorStyle: TextStyle(color: colorScheme.error),
         filled: true,
-        fillColor: nestedSurface(colorScheme),
+        fillColor: standard && !highContrast
+            ? fieldFill(colorScheme)
+            : nestedSurface(colorScheme),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 12,
@@ -654,16 +773,16 @@ class AppTheme {
       onTertiary: const Color(0xFFFFFFFF),
       tertiaryContainer: const Color(0xFFFFE2D5),
       onTertiaryContainer: const Color(0xFF5D2818),
-      surface: const Color(0xFFF7F9F6),
+      surface: const Color(0xFFF2F6F5),
       onSurface: const Color(0xFF192D2C),
       onSurfaceVariant: const Color(0xFF425654),
       surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFEEF4F0),
-      surfaceContainer: const Color(0xFFE9F1EC),
-      surfaceContainerHigh: const Color(0xFFE3EDE8),
-      surfaceContainerHighest: const Color(0xFFDBE7E1),
+      surfaceContainerLow: const Color(0xFFF8FAF9),
+      surfaceContainer: const Color(0xFFE9F0EE),
+      surfaceContainerHigh: const Color(0xFFE2EBE8),
+      surfaceContainerHighest: const Color(0xFFD9E5E1),
       outline: const Color(0xFF647B76),
-      outlineVariant: const Color(0xFFC6D7D1),
+      outlineVariant: const Color(0xFFD5E0DD),
       error: const Color(0xFFB02337),
       onError: const Color(0xFFFFFFFF),
     );
@@ -693,7 +812,7 @@ class AppTheme {
       onTertiary: const Color(0xFF552613),
       tertiaryContainer: const Color(0xFF723920),
       onTertiaryContainer: const Color(0xFFFFDFD1),
-      surface: const Color(0xFF101C1E),
+      surface: const Color(0xFF0E181A),
       onSurface: const Color(0xFFEDF6F2),
       onSurfaceVariant: const Color(0xFFB7CAC5),
       surfaceContainerLowest: const Color(0xFF0B1618),
@@ -702,7 +821,7 @@ class AppTheme {
       surfaceContainerHigh: const Color(0xFF213336),
       surfaceContainerHighest: const Color(0xFF2B4041),
       outline: const Color(0xFF8BA59F),
-      outlineVariant: const Color(0xFF405858),
+      outlineVariant: const Color(0xFF33484A),
       error: const Color(0xFFFFABB4),
       onError: const Color(0xFF62001F),
     );
@@ -721,6 +840,7 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) => R99Theme.apply(
     _baseTheme(
+      standard: false,
       colorScheme: R99Theme.scheme(brightness),
       fontSize: fontSize,
       largeTouchTargets: largeTouchTargets,
@@ -735,6 +855,7 @@ class AppTheme {
     bool largeTouchTargets = false,
   }) => N77Theme.apply(
     _baseTheme(
+      standard: false,
       colorScheme: N77Theme.scheme(brightness),
       fontSize: fontSize,
       largeTouchTargets: largeTouchTargets,
@@ -827,7 +948,7 @@ class AppTheme {
 
   static RoundedRectangleBorder get bottomSheetShape => RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(
-      top: Radius.circular(AppRadius.resolve(AppRadius.lg)),
+      top: Radius.circular(AppRadius.resolve(AppRadius.xl)),
     ),
   );
 

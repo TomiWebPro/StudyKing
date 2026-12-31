@@ -95,16 +95,19 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       vsync: this,
       initialIndex: widget.initialTab,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      // Serialized on purpose: running both loads concurrently interleaved
-      // their state updates, so one load's error could be overwritten by the
-      // next load's assignment before it ever rendered (#2052).
-      final notifier = ref.read(plannerProvider.notifier);
-      await notifier.loadInitialData();
-      if (!mounted) return;
-      await notifier.loadAdditionalData();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlanner());
     _loadSubjects();
+  }
+
+  Future<void> _loadPlanner() async {
+    if (!mounted) return;
+    // Serialized on purpose: running both loads concurrently interleaved
+    // their state updates, so one load's error could be overwritten by the
+    // next load's assignment before it ever rendered (#2052).
+    final notifier = ref.read(plannerProvider.notifier);
+    await notifier.loadInitialData();
+    if (!mounted || !notifier.mounted) return;
+    await notifier.loadAdditionalData();
   }
 
   Future<void> _loadSubjects() async {
@@ -421,6 +424,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         R99Style.maybeOf(context) == null;
     final switcherInBar = hasPlanSwitcher && !switcherBelow;
     final titleLines = isXs && !switcherInBar ? 1 : 2;
+
+    // An accepted provider switch rebuilds the planner's providers while this
+    // screen is open (#166): load the new notifier, which starts empty.
+    ref.listen(plannerProvider.notifier, (prev, next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlanner());
+    });
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {

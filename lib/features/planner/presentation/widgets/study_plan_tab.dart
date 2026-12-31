@@ -318,6 +318,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
 
     await plannerNotifier.generatePlan(
       course: selectedSubject.name,
+      subjectId: selectedSubject.id,
       daysValue: daysValue,
       hoursValue: hoursValue,
       name: _planNameController.text.trim(),
@@ -461,7 +462,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
               borderRadius: AppTheme.progressRadius,
             ),
           ),
-        if (state.pendingActions.isNotEmpty) ...[
+        if (state.pendingActions.isNotEmpty ||
+            state.actionsNeedingReview.isNotEmpty) ...[
           const PendingActionsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],

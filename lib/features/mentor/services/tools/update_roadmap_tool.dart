@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
+import 'package:studyking/core/services/llm_agent/student_confirmed_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -14,17 +14,9 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// > explicit user confirmation when important changes are involved."
 ///
 /// Changing a roadmap's goal/duration or toggling a milestone rewrites the
-/// student's learning commitments, so the tool never commits on its first
-/// invocation:
-///
-/// 1. The first call validates the request and returns `requiresConfirmation`
-///    plus a one-time `confirmationToken`. Nothing is persisted.
-/// 2. The model presents the proposed change and asks the student to confirm.
-/// 3. Only a second call with the same arguments plus that token applies it.
-///
-/// The token is single-use and bound to the exact arguments, so a stale or
-/// edited proposal can never be applied with an earlier token.
-class UpdateRoadmapTool extends AgentTool {
+/// student's learning commitments, so the tool only proposes the change; see
+/// [StudentConfirmedTool].
+class UpdateRoadmapTool extends StudentConfirmedTool {
   static final Logger _logger = const Logger('UpdateRoadmapTool');
 
   static const int minDays = 1;
@@ -32,15 +24,13 @@ class UpdateRoadmapTool extends AgentTool {
 
   final PlannerService _plannerService;
   final String _localeName;
-  final ConfirmationGate _gate;
 
   UpdateRoadmapTool({
+    required super.proposals,
     required PlannerService plannerService,
     required String localeName,
-    ConfirmationGate? confirmationGate,
   }) : _plannerService = plannerService,
-       _localeName = localeName,
-       _gate = confirmationGate ?? ConfirmationGate();
+       _localeName = localeName;
 
   @override
   String get name => 'update_roadmap';
@@ -52,12 +42,7 @@ class UpdateRoadmapTool extends AgentTool {
       'Call this only when the student explicitly asks to change a roadmap. '
       'Do NOT call it for mere mentions of a roadmap, questions about it, '
       'negations, or hypotheticals. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT change '
-      'anything. Present the proposed change to the student and ask them to '
-      'explicitly confirm. Only after the student agrees, call this tool again '
-      'with the SAME arguments plus the returned confirmationToken. Never claim '
-      'the roadmap was changed before the confirmation call succeeds.';
+      '${StudentConfirmedTool.proposalRule}';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -98,13 +83,6 @@ class UpdateRoadmapTool extends AgentTool {
         'description':
             'For milestoneId: true marks it completed, false reopens it.',
       },
-      'confirmationToken': {
-        'type': 'string',
-        'description':
-            'The confirmationToken returned by the first (proposal) call. '
-            'Provide it only after the student has explicitly confirmed the '
-            'exact proposal. Omit it to create a proposal.',
-      },
     },
     'required': ['roadmapId'],
   };
@@ -129,40 +107,50 @@ class UpdateRoadmapTool extends AgentTool {
     if (roadmapResult.failure != null) return roadmapResult.failure!;
     final roadmap = roadmapResult.roadmap!;
 
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-    if (token.isEmpty) {
-      final newToken = _gate.propose(args);
+    final goal = args['goal']?.toString().trim() ?? '';
+    final subjectId = args['subjectId']?.toString().trim() ?? '';
+    final milestoneId = args['milestoneId']?.toString().trim() ?? '';
+    final milestone =
+        roadmap.milestones.where((m) => m.id == milestoneId).firstOrNull;
+    if (milestoneId.isNotEmpty && milestone == null) {
+      _logger.w(
+        'update_roadmap found no milestone "$milestoneId" in "$roadmapId"',
+      );
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'roadmapId': roadmap.id,
-        'proposal': Map<String, dynamic>.from(args)
-          ..remove('confirmationToken')
-          ..['roadmapId'] = roadmap.id,
-        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-        // stay in `en`); the model paraphrases this for the student.
-        'message':
-            'No roadmap change has been applied. Present this proposed change '
-            'to the student and ask them to explicitly confirm. Only after '
-            'they agree, call update_roadmap again with the same arguments '
-            'plus confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
+        'message': l10n.toolUpdateRoadmapNoMilestone,
+        'error': l10n.toolUpdateRoadmapNoMilestone,
+        'roadmapId': roadmapId,
+        'milestoneId': milestoneId,
       };
     }
 
-    if (!_gate.consume(token, args)) {
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match these arguments. Nothing was changed. Present the '
-            'proposal again (call update_roadmap without a token) and ask the '
-            'student to confirm.',
-      };
-    }
+    return propose(
+      {
+        'roadmapId': roadmap.id,
+        if (goal.isNotEmpty) ...{
+          'goal': goal,
+          'days': AgentTool.intArg(args, 'days'),
+          if (subjectId.isNotEmpty) 'subjectId': subjectId,
+        },
+        if (milestone != null) ...{
+          'milestoneId': milestone.id,
+          'milestoneTitle': milestone.title,
+          'milestoneCompleted': args['milestoneCompleted'],
+        },
+      },
+      title: roadmap.goal,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyConfirmed(Map<String, dynamic> args) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final roadmapId = args['roadmapId'] as String;
+    // The roadmap may have been deleted since the proposal was made.
+    final roadmapResult = await _loadRoadmap(roadmapId);
+    if (roadmapResult.failure != null) return roadmapResult.failure!;
+    final roadmap = roadmapResult.roadmap!;
 
     try {
       final goal = args['goal']?.toString().trim() ?? '';
@@ -214,6 +202,8 @@ class UpdateRoadmapTool extends AgentTool {
             'success': false,
             'message': l10n.toolUpdateRoadmapError,
             'error': result.error ?? l10n.toolUpdateRoadmapNoMilestone,
+            // The goal half is already saved: do not offer it again.
+            if (updated != null) 'partialSuccess': true,
             'roadmapId': roadmapId,
             'milestoneId': milestoneId,
           };

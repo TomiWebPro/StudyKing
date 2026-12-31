@@ -64,6 +64,7 @@ Widget buildApp(
       syllabusProgressForCardsProvider('student').overrideWith(
         (_) async => {
           'math': SyllabusProgressScope(masteryStates: [], totalTopics: 1),
+          'physics': SyllabusProgressScope(masteryStates: [], totalTopics: 2),
         },
       ),
     ],
@@ -82,6 +83,78 @@ void main() {
       await tester.pumpWidget(buildApp(const SubjectProgressTabs()));
 
       expect(find.byType(SizedBox), findsOneWidget);
+    });
+
+    testWidgets('a shared day counts only the subject\'s own topics (#4081)',
+        (tester) async {
+      Map<String, dynamic> topic(String id, String subject) => {
+            'topicId': id,
+            'topicTitle': id,
+            'reason': 'New',
+            'subjectId': subject,
+          };
+      final day = {
+        'date': '2026-01-01',
+        'dayNumber': 1,
+        'priorityTopics': [
+          topic('m1', 'math'),
+          topic('p1', 'physics'),
+          topic('p2', 'physics'),
+          topic('untagged', ''),
+        ],
+        'targetQuestions': 1,
+        'targetMinutes': 10,
+      };
+      final secondDay = {
+        ...day,
+        'date': '2026-01-02',
+        'dayNumber': 2,
+        'priorityTopics': [topic('m1', 'math')],
+      };
+      final plan = PersonalLearningPlan(
+        studentId: 'student',
+        generatedAt: DateTime(2026),
+        dailyPlans: [],
+        summary: PlanSummary(
+          totalQuestions: 1,
+          totalMinutes: 10,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 1,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        metadata: {
+          'syllabus_goals': [
+            SyllabusGoal(
+                    subjectId: 'math', subjectTitle: 'Math', targetDays: 2)
+                .toJson(),
+            SyllabusGoal(
+                    subjectId: 'physics',
+                    subjectTitle: 'Physics',
+                    targetDays: 1)
+                .toJson(),
+          ],
+          'subject_plans': {
+            'math': [day, secondDay],
+            'physics': [day],
+          },
+        },
+      );
+      await tester.pumpWidget(buildApp(
+        const SingleChildScrollView(
+          child: SubjectProgressTabs(fixedStudentId: 'student'),
+        ),
+        plan: plan,
+      ));
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectProgressTabs)),
+        listen: false,
+      );
+      await scope.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+      expect(find.text('2 days, 1 topic'), findsOneWidget);
+      expect(find.text('1 day, 2 topics'), findsOneWidget);
     });
 
     for (final (language, days, expected) in [

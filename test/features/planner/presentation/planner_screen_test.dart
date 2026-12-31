@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -493,7 +494,7 @@ Widget _buildTestApp({
     questionRepository: _FakeQuestionRepository(),
     subjectRepository: subjectRepo,
   );
-  final svc = PlannerService(
+  PlannerService buildService() => PlannerService(
     planRepo: fakePlanRepo,
     masteryService: _FakeMasteryGraphService(),
     repository: repo,
@@ -510,7 +511,11 @@ Widget _buildTestApp({
 
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWith((ref) => svc),
+      // Rebuilt per language, like the real provider.
+      plannerServiceProvider.overrideWith((ref) {
+        ref.watch(localeProvider);
+        return buildService();
+      }),
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
       subjectListProvider.overrideWith(
         (ref) async => (await subjectRepo.getAll()).data ?? const <Subject>[],
@@ -665,6 +670,45 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(TextField), findsNWidgets(3));
+      });
+
+      testWidgets('a language switch keeps the plan and the unsaved form '
+          '(#1735)', (tester) async {
+        final plans = _FakePlanRepository();
+        await plans.savePlan(PersonalLearningPlan(
+          planId: 'kept',
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+        await tester.pumpWidget(_buildTestApp(planRepository: plans));
+        await tester.pumpAndSettle();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PlannerScreen)),
+          listen: false,
+        );
+        container.read(plannerProvider.notifier).setActiveTab(1);
+        container.read(plannerProvider.notifier).setActiveTab(0);
+        await tester.enterText(find.byType(TextField).first, '42');
+        final before = container.read(plannerProvider);
+        expect(before.plan?.planId, 'kept');
+
+        container.read(localeProvider.notifier).state = const Locale('de');
+        await tester.pumpAndSettle();
+
+        final after = container.read(plannerProvider);
+        expect(after.plan?.planId, 'kept');
+        expect(after.activeTab, before.activeTab);
+        expect(find.text('42'), findsOneWidget);
       });
 
       testWidgets('shows generation icon on generate button', (tester) async {

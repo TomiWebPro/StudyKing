@@ -342,15 +342,22 @@ void main() {
       expect(streaks.current, 0);
     });
 
-    test('a low score today breaks the streak even on today', () {
-      // A record evaluates its day: a half-done day today is a real
-      // low day, not an in-progress day.
-      final streaks = adherenceStreaks({
+    test('a low score today keeps the streak until the day is over (#1589)',
+        () {
+      // Today's record is a running total, so it cannot break a streak yet.
+      final scores = {
         day(3, 10): 0.9,
         day(3, 11): 0.9,
-        day(3, 12): 0.1,
-      }, day(3, 12));
-      expect(streaks.current, 0);
+        day(3, 12): 0.17,
+      };
+      expect(adherenceStreaks(scores, day(3, 12)).current, 2);
+      // The same record is a finished low day once the calendar rolls over.
+      expect(adherenceStreaks(scores, day(3, 13)).current, 0);
+      // Reaching the threshold counts today at once.
+      expect(
+        adherenceStreaks({...scores, day(3, 12): 0.5}, day(3, 12)).current,
+        3,
+      );
     });
 
     test('a rest day without a session does not break the streak', () {
