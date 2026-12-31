@@ -6892,6 +6892,7 @@
       }
     }
   },
+  "backupExportTooLarge": "No se creó la copia de seguridad: sus datos superan el tamaño que la aplicación puede restaurar. Se conservó la copia anterior.",
   "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
   "@backupPartialWarning": {
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
@@ -8312,7 +8313,7 @@
   "@includeSensitiveData": {
     "description": "Explicit opt-in action to keep credentials in the backup export"
   },
-  "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.",
+  "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos: su clave API, perfil, memoria del mentor e historial de chat no se incluyen, por lo que restaurar esta copia no los recuperará.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
   },
