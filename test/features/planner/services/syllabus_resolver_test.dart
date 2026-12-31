@@ -148,6 +148,28 @@ TopicDependency _dependency(
 
 void main() {
   group('read failures are not empty data (#1742)', () {
+    test('mastery states', () async {
+      final topicRepo = _FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'sub_physics',
+          title: 'Forces',
+          description: '',
+          syllabusText: '',
+        ));
+      final resolver = SyllabusResolver(
+        topicRepository: topicRepo,
+        masteryRepository: _FailingStatesRepository(),
+        questionRepository: _FakeQuestionRepository(),
+      );
+      final result = await resolver.resolveSyllabus(
+        subjectId: 'sub_physics',
+        studentId: 'student-1',
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('states unreadable'));
+    });
+
     test('questions', () async {
       final resolver = SyllabusResolver(
         topicRepository: _FakeTopicRepository(),
