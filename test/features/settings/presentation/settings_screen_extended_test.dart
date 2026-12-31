@@ -695,38 +695,6 @@ void main() {
     );
   });
 
-  group('SettingsScreen - Auto Backup Dialog', () {
-    testWidgets('auto backup tile renders and tapping does not crash', (tester) async {
-      await pumpWithSettings(tester);
-
-      await scrollToWidget(tester, find.text('Automatic Backup'));
-      await tester.tap(find.text('Automatic Backup'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Automatic Backup'), findsOneWidget);
-    });
-
-    testWidgets('auto backup dialog shows never selected by default', (tester) async {
-      await pumpWithSettings(tester);
-
-      await scrollToWidget(tester, find.text('Automatic Backup'));
-      await tester.tap(find.text('Automatic Backup'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Automatic Backup'), findsOneWidget);
-    });
-
-    testWidgets('selecting daily interval closes dialog', (tester) async {
-      await pumpWithSettings(tester);
-
-      await scrollToWidget(tester, find.text('Automatic Backup'));
-      await tester.tap(find.text('Automatic Backup'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Automatic Backup'), findsOneWidget);
-    });
-  });
-
   group('SettingsScreen - Sign Out with Clear Data', () {
     testWidgets('sign out dialog shows clear data checkbox', (tester) async {
       final secureService = FakeSecureApiKeyService();

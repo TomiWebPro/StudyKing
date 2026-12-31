@@ -10,7 +10,7 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
-import 'package:studyking/core/services/instrumentation_service.dart';
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -51,20 +51,21 @@ class _FailingAttemptRepo extends AttemptRepository {
 }
 
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
+  final List<String> askedFor = [];
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(
+      String studentId) async {
+    askedFor.add(studentId);
+    return Result.success([]);
+  }
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 }
 
 void main() {
   group('DashboardProviders', () {
-    test('dashboardStudyProgressTrackerProvider creates StudyProgressTracker', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final tracker = container.read(dashboardStudyProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
-    });
-
     test('dashboardStudyProgressTrackerProvider shares the core tracker', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -89,16 +90,6 @@ void main() {
 
       expect(container.read(dashboardExportServiceProvider),
           isNot(same(before)));
-    });
-
-    test('dashboardInstrumentationServiceProvider creates InstrumentationService', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      expect(
-        container.read(dashboardInstrumentationServiceProvider),
-        isA<InstrumentationService>(),
-      );
     });
 
     test('dashboardStudyProgressTrackerProvider uses overridden attemptRepo for stats', () async {
@@ -156,7 +147,7 @@ void main() {
       expect(stats.error, isNotNull);
     });
 
-    test('dashboardInstrumentationServiceProvider uses shared adherence repo', () {
+    test('dashboardInstrumentationServiceProvider uses shared adherence repo', () async {
       final fakeAdherenceRepo = _FakeAdherenceRepo();
       final container = ProviderContainer(
         overrides: [
@@ -166,7 +157,10 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(dashboardInstrumentationServiceProvider);
-      expect(service, isA<InstrumentationService>());
+      final history = await service.getAdherenceHistory('stu1');
+
+      expect(history.isSuccess, isTrue);
+      expect(fakeAdherenceRepo.askedFor, ['stu1']);
     });
 
     test('dashboardExportServiceProvider creates ProgressExportService', () {

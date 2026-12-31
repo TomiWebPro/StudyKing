@@ -1,8 +1,6 @@
 # Known zero-expect test blocks (issue #1462).
 # Format: <test file path>::<test label>. Burn this list down.
 test/core/data/hive_schema_test.dart::validateHiveTypeIds is idempotent
-test/core/data/hive_type_ids_test.dart::all type IDs are non-negative
-test/core/data/hive_type_ids_test.dart::can be called repeatedly without side effects
 test/core/data/repositories/engagement_nudge_repository_test.dart::does nothing for non-existent nudge
 test/core/data/repositories/topic_repository_test.dart::delete from empty storage does not throw
 test/core/data/repositories/topic_repository_test.dart::delete non-existent does not throw
@@ -44,7 +42,6 @@ test/features/subjects/data/repositories/subject_repository_test.dart::delete wi
 test/features/teaching/data/repositories/conversation_repository_test.dart::init can be called multiple times without error
 test/features/teaching/presentation/widgets/voice_bar_test.dart::stream subscription lifecycle - emit after dispose is safe
 test/helpers/visual_goldens_test.dart::a missing baseline is skipped (untracked golden fixtures)
-test/integration/agentic_e2e/prompt_regression_test.dart::matches golden transcript v1
 test/l10n/app_localizations_coverage_test.dart::every app_en.arb key has a corresponding app_es.arb key
 test/l10n/app_localizations_coverage_test.dart::every app_es.arb key has a corresponding app_en.arb key
 test/l10n/app_localizations_final_coverage_widget_test.dart::all supported locales render without error

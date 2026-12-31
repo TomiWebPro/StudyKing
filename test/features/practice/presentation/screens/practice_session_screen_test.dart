@@ -81,6 +81,28 @@ class _RecordingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Keeps every answer the screen hands over for mastery and review dates.
+class _AnswerRecorder extends FakeMasteryRecorder {
+  final List<(String, bool, String)> answers = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+    String? attemptId,
+  }) async {
+    answers.add((questionId, isCorrect, userAnswer));
+    return Result.success(null);
+  }
+}
+
 /// Notes what the resumable draft already held when mastery was written.
 class _DraftProbeRecorder extends FakeMasteryRecorder {
   _DraftProbeRecorder(this.drafts);
@@ -1959,16 +1981,18 @@ void main() {
     });
 
     group('spaced repetition mode', () {
-      testWidgets('SR-mode correct answer shows feedback', (tester) async {
+      testWidgets('SR-mode correct answer is graded and recorded once', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
         final srService = _SrServiceWithData(questions);
+        final recorder = _AnswerRecorder();
 
         await tester.pumpWidget(sessionApp(
           result: Result.success(questions),
           isSpacedRepetition: true,
           srService: srService,
+          masteryRecorder: recorder,
         ));
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
@@ -1981,18 +2005,22 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.correctFeedback), findsWidgets);
+        // The recorder is what advances the next review date.
+        expect(recorder.answers, [('q1', true, 'answer')]);
       });
 
-      testWidgets('SR-mode incorrect answer shows feedback', (tester) async {
+      testWidgets('SR-mode incorrect answer is graded and recorded once', (tester) async {
         final questions = [
           question(id: 'q1', text: 'SR question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
         ];
         final srService = _SrServiceWithData(questions);
+        final recorder = _AnswerRecorder();
 
         await tester.pumpWidget(sessionApp(
           result: Result.success(questions),
           isSpacedRepetition: true,
           srService: srService,
+          masteryRecorder: recorder,
         ));
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
@@ -2005,23 +2033,33 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        // The recorder is what advances the next review date.
+        expect(recorder.answers, [('q1', false, 'wrong')]);
       });
     });
 
     group('loading state', () {
-      testWidgets('shows CircularProgressIndicator while loading', (tester) async {
+      testWidgets('shows a LoadingIndicator until the questions arrive', (tester) async {
         final questions = [
           question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
         ];
+        final repo = _ControllableQuestionRepository();
 
-        await tester.pumpWidget(sessionApp(result: Result.success(questions)));
+        await tester.pumpWidget(
+          sessionApp(result: Result.success(questions), questionRepository: repo),
+        );
         await tester.tap(find.text('Open Session'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
 
-        expect(find.byType(Scaffold), findsWidgets);
+        expect(find.byType(LoadingIndicator), findsOneWidget);
+        expect(find.text('Q1'), findsNothing);
 
+        repo.completeWith(Result.success(questions));
         await tester.pumpAndSettle();
-        expect(find.byType(Scaffold), findsWidgets);
+
+        expect(find.byType(LoadingIndicator), findsNothing);
+        expect(find.text('Q1'), findsOneWidget);
       });
     });
 

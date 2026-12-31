@@ -82,6 +82,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     intentModelId: ref.watch(intentModelIdProvider),
     exerciseEvaluator: ref.watch(exerciseEvaluatorProvider),
     conversationRepository: database.conversationRepository,
+    lessonRepository: database.lessonRepository,
     voiceService: ref.watch(voiceServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     plannerService: ref.watch(plannerServiceProvider),
@@ -99,8 +100,10 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     lessonRecapService: ref.watch(lessonRecapServiceProvider),
     // Read at use time so restored prep tasks (which run without a live
     // lesson) follow the current locale instead of a stale startLesson value
-    // (#2098).
-    localeNameResolver: () => ref.read(localeProvider).languageCode,
+    // (#2098). From the container: a lesson keeps running on this service
+    // while a changed dependency is about to replace it, and `ref` may not be
+    // used in between.
+    localeNameResolver: () => ref.container.read(localeProvider).languageCode,
     // Reads image answers (drawing canvas) so exercises answered with a
     // picture are evaluated and recorded like text answers (#2099).
     visionInterpretationService: ref.watch(visionInterpretationServiceProvider),

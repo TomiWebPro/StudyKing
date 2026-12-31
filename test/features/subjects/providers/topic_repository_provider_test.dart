@@ -349,16 +349,6 @@ void main() {
       expect(identical(repo1, repo3), isFalse);
     });
 
-    test('invalidate without subsequent read does not create new instance', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final repo1 = container.read(topicRepositoryProvider);
-      container.invalidate(topicRepositoryProvider);
-      // Read not called again; repo1 should still be valid
-      expect(repo1, isA<TopicRepository>());
-    });
-
     test('delete works through provider override', () async {
       final fakeRepo = _FakeTopicRepository();
       final topic = _createTopic(id: 't1', subjectId: 's1');
@@ -438,14 +428,6 @@ void main() {
         await Hive.box<Topic>(HiveBoxNames.topics).clear();
       }
       container.dispose();
-    });
-
-    test('real provider creates TopicRepository', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final repo = container.read(topicRepositoryProvider);
-      expect(repo, isA<TopicRepository>());
     });
 
     test('real provider supports singleton behavior', () {

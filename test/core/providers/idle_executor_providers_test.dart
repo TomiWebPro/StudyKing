@@ -241,7 +241,8 @@ void main() {
         estimatedOutputTokens: 100,
       );
 
-      expect(executor.queuedTasks.single.deferredReason, isNotNull);
+      expect(executor.queuedTasks.single.deferredReason,
+          PrepDeferralReason.budgetExhausted);
     });
 
     test('budget edits keep the same executor instance and take effect in place',

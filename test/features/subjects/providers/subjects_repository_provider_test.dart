@@ -145,9 +145,10 @@ void main() {
   });
 
   group('subjectsRepositoryProvider', () {
-    test('resolves SubjectRepository', () async {
-      final c = _makeContainer(TestSubjectsRepositoryNotifier(FakeSubjectRepository()));
-      expect(await c.read(subjectsRepositoryProvider.future), isA<SubjectRepository>());
+    test('resolves the repository of the notifier', () async {
+      final repo = FakeSubjectRepository();
+      final c = _makeContainer(TestSubjectsRepositoryNotifier(repo));
+      expect(await c.read(subjectsRepositoryProvider.future), same(repo));
       c.dispose();
     });
 
@@ -207,13 +208,6 @@ void main() {
       expect(asyncValue.hasError, isTrue);
       expect(asyncValue.error.toString(), contains('Failed to initialize repository'));
       c.dispose();
-    });
-
-    test('notifier disposes without error', () async {
-      final notifier = TestSubjectsRepositoryNotifier(FakeSubjectRepository());
-      final c = _makeContainer(notifier);
-      await c.read(subjectsRepositoryProvider.future);
-      expect(c.dispose, returnsNormally);
     });
 
     test('fake repo methods work through provider', () async {

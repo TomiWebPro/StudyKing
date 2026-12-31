@@ -515,12 +515,12 @@ void main() {
       final notifications = _SchedulerNotifications();
       final container = _makeSchedulerContainer(notifications);
       await container.read(studentIdProvider.future);
-      expect(
-        container.read(engagementSchedulerProvider),
-        isA<EngagementScheduler>(),
-      );
+      final scheduler = container.read(engagementSchedulerProvider);
+      expect(scheduler.isDisposed, isFalse);
 
       container.dispose();
+
+      expect(scheduler.isDisposed, isTrue);
     });
 
     test(

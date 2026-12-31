@@ -151,7 +151,7 @@ void main() {
         expect(repo, isA<QuestionRepository>());
       });
 
-      test('can be overridden with fake repo', () {
+      test('can be overridden with fake repo', () async {
         final testQuestion = Question(
           id: 'test-q',
           text: 'Test question?',
@@ -171,8 +171,8 @@ void main() {
         addTearDown(container.dispose);
 
         final repo = container.read(questionRepositoryProvider);
-        final result = repo.get('test-q');
-        expect(result, isA<Future<Result<Question?>>>());
+        final result = await repo.get('test-q');
+        expect(result.data, same(testQuestion));
       });
 
       test('override returns seeded data through repo', () async {

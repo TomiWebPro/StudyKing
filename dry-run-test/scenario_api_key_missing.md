@@ -11,12 +11,12 @@
 
 | Step | Expectation | Current code | Status |
 |------|------------|-------------|--------|
-| 1. User opens the app without any API key | App should show an empty state with clear guidance: "No API provider configured. Go to Settings → AI Provider to set up your key or use a local Ollama provider." The app should NOT crash or show a blank screen. | `lib/core/providers/llm_agent_providers.dart:92` — `llmAgentProvider` returns `null` when `apiKey` is empty. `lib/core/services/llm/llm_chat_service.dart:337` — `chat()` returns `Result.failure('API key is empty')`. `lib/core/services/llm/llm_chat_service.dart:405` — `chatStream()` yields 'API key not configured.' | PASS |
-| 2. User navigates to Settings → AI Provider | Should see: OpenRouter, OpenAI, Ollama (local), Custom. Each with fields for API key, base URL, model name. Ollama should default to `http://localhost:11434`. | `lib/features/settings/` — settings screen exists. `lib/core/constants/app_api_config.dart:59-64` — Ollama/OpenAI default URLs. | PASS |
-| 3. User selects Ollama (local, no key) | App should work without an API key when using Ollama. No key field should be required. | `lib/core/constants/app_api_config.dart:24` — `ApiSecrets.fromEnvironment` throws only in production if `openRouterApiKey.isEmpty`; Ollama config has no key requirement (`backupApiKey: null` in B4 example, line 25). `lib/core/providers/llm_providers.dart` — provider config stored in settings. | PASS |
-| 4. User is offline / has poor connection | If the API call times out or fails, the app should fall back to the backup provider (B4 failover) and show a retry option. | `lib/core/services/llm/llm_chat_service.dart:180-234` — `_streamWithFallback` and `_callWithFallback` retry with backup on 5xx/timeout/connection failure. `lib/core/constants/timeouts.dart` — timeouts defined per environment. | PASS |
-| 5. User is on a low-end device (low battery, high CPU) | Heavy prep tasks (embeddings, question generation) should defer until conditions improve. | `lib/core/services/system_monitor_service.dart:20-26` — `SystemMonitorService.canRunHeavyPrepNow` checks battery + CPU + saver; `NoopSystemMonitorService` and `PlatformSystemMonitorService` implemented. `lib/core/services/llm_agent/idle_executor.dart:240-255` consults it before heavy tasks. Wired at `lib/core/providers/llm_providers.dart:28`. | PASS |
-| 6. User has no subjects but opens the mentor chat | App should guide the user to create a plan or add a subject, not show a generic error. | `lib/features/mentor/services/mentor_service.dart:163-171` — `hasMeaningfulData()` returns false when no subjects, yields `l10n.mentorNoSubjects`. | PARTIAL |
+| 1. User opens the app without any API key | App should show an empty state with clear guidance: "No API provider configured. Go to Settings → AI Provider to set up your key or use a local Ollama provider." The app should NOT crash or show a blank screen. | `lib/core/providers/llm_agent_providers.dart` — `llmAgentProvider` returns `null` when `apiKey` is empty. `lib/core/services/llm/llm_chat_service.dart` — `chat()` returns `Result.failure('API key is empty')`. `lib/core/services/llm/llm_chat_service.dart` — `chatStream()` yields 'API key not configured.' | PASS |
+| 2. User navigates to Settings → AI Provider | Should see: OpenRouter, OpenAI, Ollama (local), Custom. Each with fields for API key, base URL, model name. Ollama should default to `http://localhost:11434`. | `lib/features/settings/` — settings screen exists. `lib/core/constants/app_api_config.dart` — Ollama/OpenAI default URLs. | PASS |
+| 3. User selects Ollama (local, no key) | App should work without an API key when using Ollama. No key field should be required. | `lib/core/constants/app_api_config.dart` — `ApiSecrets.fromEnvironment` throws only in production if `openRouterApiKey.isEmpty`; Ollama config has no key requirement (`backupApiKey: null` in B4 example, line 25). `lib/core/providers/llm_providers.dart` — provider config stored in settings. | PASS |
+| 4. User is offline / has poor connection | If the API call times out or fails, the app should fall back to the backup provider (B4 failover) and show a retry option. | `lib/core/services/llm/llm_chat_service.dart` — `_streamWithFallback` and `_callWithFallback` retry with backup on 5xx/timeout/connection failure. `lib/core/constants/timeouts.dart` — timeouts defined per environment. | PASS |
+| 5. User is on a low-end device (low battery, high CPU) | Heavy prep tasks (embeddings, question generation) should defer until conditions improve. | `lib/core/services/system_monitor_service.dart` — `SystemMonitorService.canRunHeavyPrepNow` checks battery + CPU + saver; `NoopSystemMonitorService` and `PlatformSystemMonitorService` implemented. `lib/core/services/llm_agent/idle_executor.dart` consults it before heavy tasks. Wired at `lib/core/providers/llm_providers.dart`. | PASS |
+| 6. User has no subjects but opens the mentor chat | App should guide the user to create a plan or add a subject, not show a generic error. | `MentorService._buildEmptyStartGuidedMessage` answers without a provider: `mentorNoSubjects` plus `mentorFirstSteps` (plan, standard curriculum, upload). | PASS |
 
 ## Tool/context audit
 
@@ -35,12 +35,12 @@ No missing-tools issue for this scenario — all needed tools exist.
 
 | Context needed | Injected? | File |
 |---|---|---|
-| Provider / model / failover configuration | YES | `lib/features/mentor/services/mentor_context_builder.dart:358-366` — `_buildProviderStatusLine` injects active provider and backup/failover status when `_llmConfig` is non-null. |
-| Offline / low-battery status | YES | `lib/features/mentor/services/mentor_context_builder.dart:211-234` — `_buildDeviceStatusLine` injects battery, CPU, and network status via `SystemMonitorService`. |
-| Network connectivity type | YES | `lib/core/services/system_monitor_service.dart:41` — `networkType` reports wifi/cellular/null, surfaced in device-status line. |
+| Provider / model / failover configuration | YES | `lib/features/mentor/services/mentor_context_builder.dart` — `_buildProviderStatusLine` injects active provider and backup/failover status when `_llmConfig` is non-null. |
+| Offline / low-battery status | YES | `lib/features/mentor/services/mentor_context_builder.dart` — `_buildDeviceStatusLine` injects battery, CPU, and network status via `SystemMonitorService`. |
+| Network connectivity type | YES | `lib/core/services/system_monitor_service.dart` — `networkType` reports wifi/cellular/null, surfaced in device-status line. |
 
 **Gap:** Provider configuration and device status are now injected into the mentor
-context (`mentor_context_builder.dart:211-234,358-366`), so the agent can proactively
+context (`mentor_context_builder.dart`), so the agent can proactively
 suggest "switch to Ollama" and defer heavy prep under load. No remaining open gap
 for this scenario.
 
@@ -55,21 +55,21 @@ for this scenario.
 ## Validation Results
 
 Traced against code at:
-`lib/core/providers/llm_agent_providers.dart:92`,
-`lib/core/services/llm/llm_chat_service.dart:337-411`,
-`lib/core/services/llm/llm_chat_service.dart:180-234`,
-`lib/core/constants/app_api_config.dart:24-65`,
+`lib/core/providers/llm_agent_providers.dart`,
+`lib/core/services/llm/llm_chat_service.dart`,
+`lib/core/services/llm/llm_chat_service.dart`,
+`lib/core/constants/app_api_config.dart`,
 `lib/core/constants/timeouts.dart`,
-`lib/features/mentor/services/mentor_service.dart:163-171`.
+`lib/features/mentor/services/mentor_service.dart`.
 
 - Step 1: PASS — null agent + empty-key guard prevent crashes.
 - Step 2: PASS — Settings → AI Provider screen exists.
 - Step 3: PASS — Ollama works without API key.
 - Step 4: PASS — B4 failover + timeouts handle network issues.
-- Step 5: PASS — SystemMonitorService implemented at `system_monitor_service.dart:20` with `canRunHeavyPrepNow`, consulted by `IdleExecutor` before heavy tasks.
+- Step 5: PASS — SystemMonitorService implemented at `system_monitor_service.dart` with `canRunHeavyPrepNow`, consulted by `IdleExecutor` before heavy tasks.
 - Step 6: PASS — `MentorService._buildEmptyStartContext()` directs the mentor to offer a plan to new students. When the agent is unavailable, the guided reply offers plan, curriculum, and upload options.
 
 The context includes provider configuration, device state, network type, and material inventory.
-**Last re-traced:** 2026-10-20 against commit `dc19534` (`scenario_validation_test.dart` Steps 1–6, `system_monitor_service.dart:20`, `mentor_context_builder.dart:211-234,358-366`).
+**Last re-traced:** 2026-12-31 against commit `f11219e01`
 Tool audit: no missing tools for this scenario.
 RESULT: all needed tools available (0 missing).

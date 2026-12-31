@@ -9,6 +9,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -31,6 +32,8 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart'
     show slideDeckGeneratorProvider;
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/ocr_provider.dart';
+import 'package:studyking/core/data/extraction/ocr_engine.dart' show OcrMode;
 import 'package:studyking/core/providers/idle_executor_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -45,6 +48,15 @@ import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+
+const _onePixelPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+final _physics = Subject(
+  id: 'physics',
+  name: 'Physics',
+  createdAt: DateTime(2026),
+);
 
 class _FixedClock implements Clock {
   final DateTime _now;
@@ -179,6 +191,24 @@ class _ModelCapturingLlmService extends LlmService {
     capturedFeatures.add(feature);
     // The extractor validates the structured transcription contract (#1102).
     return Result.success('{"transcript": "transcribed"}');
+  }
+
+  @override
+  Future<Result<String>> chatWithImage({
+    required String message,
+    required String modelId,
+    required String imageDataUrl,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    capturedModelIds.add(modelId);
+    capturedFeatures.add(feature);
+    return Result.success('text on the page');
   }
 }
 
@@ -343,41 +373,24 @@ void main() {
     });
 
     group('documentExtractorProvider', () {
-      test('creates a DocumentExtractor', () {
+      test('passes llmService to DocumentExtractor', () async {
+        final fakeLlm = _ModelCapturingLlmService();
         final container = ProviderContainer(
           overrides: [
-            llmServiceProvider.overrideWithValue(
-              LlmService(
-                config: const LlmConfiguration(
-                  provider: LlmProvider.openRouter,
-                  apiKey: 'test-key',
-                ),
-              ),
-            ),
+            llmServiceProvider.overrideWithValue(fakeLlm),
+            ocrModeProvider.overrideWithValue(OcrMode.accurate),
           ],
         );
         addTearDown(container.dispose);
 
-        final extractor = container.read(documentExtractorProvider);
-        expect(extractor, isA<DocumentExtractor>());
-      });
+        final extracted =
+            await container.read(documentExtractorProvider).extractText(
+                  rawContent: 'data:image/png;base64,$_onePixelPng',
+                  sourceType: SourceType.image,
+                );
 
-      test('passes llmService to DocumentExtractor', () {
-        final fakeService = LlmService(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'test-key',
-          ),
-        );
-        final container = ProviderContainer(
-          overrides: [
-            llmServiceProvider.overrideWithValue(fakeService),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        final extractor = container.read(documentExtractorProvider);
-        expect(extractor, isA<DocumentExtractor>());
+        expect(fakeLlm.capturedFeatures, ['ocr_extraction']);
+        expect(extracted.data!.text, contains('text on the page'));
       });
 
       test('can be overridden with custom DocumentExtractor', () {
@@ -817,25 +830,6 @@ void main() {
     });
 
     group('contentPipelineProvider', () {
-      test('creates a ContentPipeline', () {
-        final container = ProviderContainer(
-          overrides: [
-            llmServiceProvider.overrideWithValue(
-              LlmService(
-                config: const LlmConfiguration(
-                  provider: LlmProvider.openRouter,
-                  apiKey: 'test-key',
-                ),
-              ),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        final pipeline = container.read(contentPipelineProvider);
-        expect(pipeline, isA<ContentPipeline>());
-      });
-
       test('can be overridden', () {
         final fakePipeline = ContentPipeline(
           llmService: LlmService(
@@ -861,34 +855,8 @@ void main() {
         expect(result, same(fakePipeline));
       });
 
-      test('is wired to sub-providers', () {
-        final fakeSourceRepo = SourceRepository();
-        final container = ProviderContainer(
-          overrides: [
-            llmServiceProvider.overrideWithValue(
-              LlmService(
-                config: const LlmConfiguration(
-                  provider: LlmProvider.openRouter,
-                  apiKey: 'test-key',
-                ),
-              ),
-            ),
-            ingestionSourceRepositoryProvider.overrideWithValue(fakeSourceRepo),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        final pipeline = container.read(contentPipelineProvider);
-        expect(pipeline, isA<ContentPipeline>());
-      });
-
-      test('contentPipelineProvider uses llmService from overridden provider', () {
-        final fakeLlm = LlmService(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'override-key',
-          ),
-        );
+      test('contentPipelineProvider uses llmService from overridden provider', () async {
+        final fakeLlm = _ModelCapturingLlmService();
         final container = ProviderContainer(
           overrides: [
             llmServiceProvider.overrideWithValue(fakeLlm),
@@ -896,31 +864,13 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        final pipeline = container.read(contentPipelineProvider);
-        expect(pipeline, isA<ContentPipeline>());
-      });
+        await container.read(contentPipelineProvider).detectSubject(
+              text: 'Forces and motion',
+              subjects: [_physics],
+              classificationModelId: 'classifier',
+            );
 
-      test('all providers resolve without throwing with proper overrides', () {
-        final container = ProviderContainer(
-          overrides: [
-            llmServiceProvider.overrideWithValue(
-              LlmService(
-                config: const LlmConfiguration(
-                  provider: LlmProvider.openRouter,
-                  apiKey: 'test-key',
-                ),
-              ),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        expect(container.read(documentExtractorProvider), isA<DocumentExtractor>());
-        expect(container.read(webScraperProvider), isA<WebScraper>());
-        expect(container.read(ingestionSourceRepositoryProvider), isA<SourceRepository>());
-        expect(container.read(ingestionTopicRepositoryProvider), isA<TopicRepository>());
-        expect(container.read(ingestionQuestionRepositoryProvider), isA<QuestionRepository>());
-        expect(container.read(contentPipelineProvider), isA<ContentPipeline>());
+        expect(fakeLlm.capturedModelIds, ['classifier']);
       });
 
       test('behavioral: pipeline.sourceRepository matches overridden SourceRepository', () async {
@@ -977,17 +927,23 @@ void main() {
         expect(pipeline.slideDeckGenerator, same(fakeGenerator));
       });
 
-      test('error-state: pipeline handles LLM service failure gracefully', () async {
-        final failingLlm = _FailingLlmService();
+      test('error-state: a failing LLM service becomes a failed Result', () async {
         final container = ProviderContainer(
           overrides: [
-            llmServiceProvider.overrideWithValue(failingLlm),
+            llmServiceProvider.overrideWithValue(_FailingLlmService()),
           ],
         );
         addTearDown(container.dispose);
 
-        final pipeline = container.read(contentPipelineProvider);
-        expect(pipeline, isA<ContentPipeline>());
+        final detected =
+            await container.read(contentPipelineProvider).detectSubject(
+                  text: 'Forces and motion',
+                  subjects: [_physics],
+                  classificationModelId: 'classifier',
+                );
+
+        expect(detected.isFailure, isTrue);
+        expect(detected.error, 'LLM service failure');
       });
     });
 

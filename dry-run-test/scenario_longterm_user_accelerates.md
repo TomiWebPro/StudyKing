@@ -12,10 +12,10 @@
 
 | Step | Expectation | Current code | Status |
 |------|------------|-------------|--------|
-| 1. User says "I want to accelerate to finish Physics in 30 days instead of 90" | The mentor agent should recognize the pacing intent, propose a new plan with shorter duration, and ask for confirmation before changing the plan. No silent deadline moves. | `lib/features/mentor/services/mentor_service.dart:378` — `_extractPlanProposal` parses days from message; `_pendingPlan` is set but confirmation is required via `planDaysMessage`. `PlannerService.updatePlan` uses `addCalendarDays` (calendar-day, not elapsed). | PASS |
-| 2. User says "Actually, I want to study Biology instead of Physics" | The mentor should propose a new subject, preserving mastered topics and carrying forward relevant plan fragments. | `lib/features/planner/services/planner_service.dart:320` — `addSubjectToPlan` exists and merges syllabus goals. `lib/features/mentor/services/tools/add_subject_to_plan_tool.dart` — `AddSubjectToPlanTool` registered at `lib/core/providers/llm_agent_providers.dart:176`, delegates to `PlannerService.addSubjectToPlan`. Traced through `AgentLoop` in `tool_trace_coverage_test.dart`. | PASS |
-| 3. User says "Switch to Ollama instead of OpenRouter" | Settings screen should allow changing provider, base URL, and model. The agent should gracefully degrade if the new provider is unreachable (B4 failover). | `lib/core/services/llm/llm_chat_service.dart:16-29` — `LlmConfiguration` supports backup providers; `lib/core/constants/app_api_config.dart` — env-var overrides exist. Settings UI: `lib/features/settings/`. | PASS |
-| 4. User says "Reschedule my Atoms lesson to 3pm tomorrow" | The mentor extracts the topic from the message, finds the scheduled session, proposes reschedule, and awaits user confirmation before saving. | `lib/features/mentor/services/mentor_service.dart:359` — `_handleRescheduleIntent` extracts topic; `_pendingRescheduleSessionId` is set. `MentorService.suggestReschedule` (`planner_service.dart:603`) performs the reschedule. | PASS |
+| 1. User says "I want to accelerate to finish Physics in 30 days instead of 90" | The mentor agent should recognize the pacing intent, propose a new plan with shorter duration, and ask for confirmation before changing the plan. No silent deadline moves. | `MentorService._checkAndHandlePlanningIntent` sets `_pendingPlan` from the resolved intent; nothing changes before the student confirms. In agent mode `ModifyPlanTool` records a proposal that is confirmed in the Planner. | PASS |
+| 2. User says "Actually, I want to study Biology instead of Physics" | The mentor should propose a new subject, preserving mastered topics and carrying forward relevant plan fragments. | `lib/features/planner/services/planner_service.dart` — `addSubjectToPlan` exists and merges syllabus goals. `lib/features/mentor/services/tools/add_subject_to_plan_tool.dart` — `AddSubjectToPlanTool` registered at `lib/core/providers/llm_agent_providers.dart`, delegates to `PlannerService.addSubjectToPlan`. Traced through `AgentLoop` in `tool_trace_coverage_test.dart`. | PASS |
+| 3. User says "Switch to Ollama instead of OpenRouter" | Settings screen should allow changing provider, base URL, and model. The agent should gracefully degrade if the new provider is unreachable (B4 failover). | `lib/core/services/llm/llm_chat_service.dart` — `LlmConfiguration` supports backup providers; `lib/core/constants/app_api_config.dart` — env-var overrides exist. Settings UI: `lib/features/settings/`. | PASS |
+| 4. User says "Reschedule my Atoms lesson to 3pm tomorrow" | The mentor extracts the topic from the message, finds the scheduled session, proposes reschedule, and awaits user confirmation before saving. | `MentorService._checkAndHandlePlanningIntent` resolves the booked lesson and sets `_pendingRescheduleSessionId`, or asks which lesson is meant; `suggestReschedule` runs after confirmation. In agent mode `RescheduleLessonTool` records a proposal. | PASS |
 | 5. After reschedule, the updated schedule appears in the dashboard | Calendar view and lesson list should reflect the new time immediately. | `lib/features/dashboard/` — dashboard reads from `LessonRepository` and `SessionRepository`. Sessions are saved via `SessionRepository.save`. | PASS |
 
 ## Tool/context audit
@@ -34,7 +34,6 @@
 **Gap:** — (RESOLVED) The `SwitchProviderTool` is now registered in
 `llmAgentToolsProvider` (`lib/core/providers/llm_agent_providers.dart`). The mentor
 can call `switch_provider` after student confirmation and update the live config.
-Previously filed as `issues/closed/e2e-mentor-missing-provider-switch-tool.md` (resolved).
 
 ### Context the LLM needs vs. what AgentLoop injects
 
@@ -43,10 +42,10 @@ Previously filed as `issues/closed/e2e-mentor-missing-provider-switch-tool.md` (
 | Current plan / roadmap state (subjects, days remaining) | YES | `lib/features/mentor/services/mentor_context_builder.dart` — loads plan context. |
 | Scheduled lessons (for reschedule target) | YES | `mentor_context_builder.dart` — `loadUpcomingLessons`. |
 | Mastery state of topics (which can be carried forward) | YES | `mentor_context_builder.dart` — `_masteryService.getWeakTopics`. |
-| Configured provider / model / failover status | YES | `lib/features/mentor/services/mentor_context_builder.dart:358-366` — `_buildProviderStatusLine` injects provider config into mentor context. |
+| Configured provider / model / failover status | YES | `lib/features/mentor/services/mentor_context_builder.dart` — `_buildProviderStatusLine` injects provider config into mentor context. |
 
 **Gap:** Provider configuration is now injected into the agent context
-(`mentor_context_builder.dart:358-366`), so the agent can reason about the
+(`mentor_context_builder.dart`), so the agent can reason about the
 active provider and failover status. No remaining open gap for this scenario.
 
 ## Comprehension rubric
@@ -59,13 +58,13 @@ active provider and failover status. No remaining open gap for this scenario.
 
 ## Validation Results
 
-Traced against code at `lib/features/mentor/services/mentor_service.dart:337-385`
-(`_checkAndHandlePlanningIntent`, `_handleRescheduleIntent`, `_extractPlanProposal`),
+Traced against code at `lib/features/mentor/services/mentor_service.dart`
+(`_checkAndHandlePlanningIntent`),
 `lib/features/mentor/services/tools/modify_plan_tool.dart`,
-`lib/features/planner/services/planner_service.dart:603` (`rescheduleLesson`).
+`lib/features/planner/services/planner_service.dart` (`rescheduleLesson`).
 
 - Step 1: PASS — pace acceleration parsed, confirmation enforced.
-- Step 2: PASS — `add_subject_to_plan` agent tool is now registered at `llm_agent_providers.dart:176` and delegates to `PlannerService.addSubjectToPlan`.
+- Step 2: PASS — `add_subject_to_plan` agent tool is now registered at `llm_agent_providers.dart` and delegates to `PlannerService.addSubjectToPlan`.
 - Step 3: PASS — provider config via Settings + B4 failover.
 - Step 4: PASS — reschedule intent extraction + confirmation.
 - Step 5: PASS — session persistence is immediate.
@@ -73,4 +72,4 @@ Traced against code at `lib/features/mentor/services/mentor_service.dart:337-385
 Tool audit: `schedule_lesson`, `modify_plan`, `get_lesson_history`, `switch_provider` all reachable.
 RESULT: all needed tools available (0 missing).
 Context audit: provider config now injected (resolved — no open issue).
-**Last re-traced:** 2026-10-20 against commit `dc19534` (`scenario_validation_test.dart` Steps 1–5, `llm_agent_providers.dart:176`, `mentor_context_builder.dart:358-366`).
+**Last re-traced:** 2026-12-31 against commit `f11219e01`

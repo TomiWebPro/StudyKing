@@ -2485,22 +2485,48 @@ void main() {
     });
 
     test('preserves figures when text exceeds truncation ceiling', () async {
-      // Replicate the truncation invariant: a non-error ExtractionResult with
-      // figures must carry them through even when the text exceeds the ceiling.
-      // _truncateIfExceeds (private) is exercised via extractText for real;
-      // here we assert the figures field is independent of text length.
-      final figures = [
-        SourceFigure(pageNumber: 1, bytes: Uint8List.fromList([1])),
-      ];
-      final longText = 'a' * (DocumentExtractor.maxCharsPerSource + 100);
-      final result = ExtractionResult(
-        text: longText,
-        extractionMethod: 'test',
-        figures: figures,
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(
+          PdfExtractionResult(
+            text: 'a' * (DocumentExtractor.maxCharsPerSource + 100),
+            extractionMethod: 'pdf_text',
+            pageCount: 1,
+            images: [
+              PdfPageImage(
+                pageNumber: 1,
+                bytes: jpegBytes,
+                filter: 'DCTDecode',
+                name: 'Figure 1',
+              ),
+            ],
+          ),
+        ),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_long');
+      addTearDown(() => dir.delete(recursive: true));
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+
+      final outcome = await extractor.extractText(
+        rawContent: 'file://$filePath',
+        pickedFilePath: filePath,
+        sourceType: SourceType.pdf,
       );
 
-      expect(result.figures, figures);
-      expect(result.figures.length, 1);
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
+      expect(result.truncated, isTrue);
+      expect(result.text, hasLength(DocumentExtractor.maxCharsPerSource));
+      expect(result.figures.single.pageNumber, 1);
+      expect(result.figures.single.mimeType, 'image/jpeg');
+      expect(result.figures.single.bytes, jpegBytes);
     });
   });
 

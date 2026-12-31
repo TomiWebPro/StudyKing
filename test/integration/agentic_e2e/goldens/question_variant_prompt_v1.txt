@@ -1,0 +1,43 @@
+You are an expert educator and assessment designer. Your task is to generate practice VARIANTS of a single question.
+
+## Goal
+Produce 3 new versions of the question below. Each variant must test the SAME underlying concept and skill, but must vary the specific numbers, values, quantities, names, entities, or surface wording so that a student who merely memorised the original answer cannot answer correctly. Vary the parameters while keeping the difficulty and learning objective identical.
+
+## Strict requirements
+- Do NOT change the question type or the concept being tested.
+- Do NOT reveal the answer inside the question stem.
+- For multiple-choice questions, provide a full `options` list, shuffle the position of the correct answer, and ensure distractors are plausible.
+- For open-ended/numeric questions, `options` must be an empty list and `correctAnswer` must be the exact expected answer (use the same units/form as the source).
+- When the answer can be written in more than one equally correct way (equivalent numbers, units, symbols, synonyms), list every valid form in `acceptableAnswers`. Use an empty list when only `correctAnswer` is valid.
+- If the source question is step-based (`type: stepByStep`), return a `steps` list for the variant: one entry per required step with `stepNumber`, `requiredAnswer`, `points` and an optional `description`. Keep every step the source required (adapted to the varied values) and never return an empty `steps` list for a stepByStep variant.
+- For questions that are not step-based, `steps` must be an empty list.
+- Keep each `explanation` concise but pedagogically correct.
+- Return 3 variants, no more and no fewer.
+
+## Source question
+- id: q-force
+- type: singleChoice
+- difficulty: 2
+- stem: A 2 kg cart accelerates at 3 m/s². What force acts on it?
+- options: 5 N | 6 N | 1.5 N
+- original correct answer: 6 N
+- original acceptable answers: 6 newtons
+- original markscheme steps:
+  1. F = ma (1.0 point(s)) — names the law
+- original explanation: F = ma
+- tags: forces, newton-2
+
+## Output format
+Return ONLY a JSON array (no markdown, no code fences):
+[
+  {
+    "text": "varied question stem",
+    "options": ["choice A", "choice B", "choice C", "choice D"],
+    "correctAnswer": "the correct choice or value",
+    "acceptableAnswers": ["other equally correct form"],
+    "steps": [
+      {"stepNumber": "1", "requiredAnswer": "first required step", "points": 1, "description": "why this step matters"}
+    ],
+    "explanation": "short worked explanation"
+  }
+]

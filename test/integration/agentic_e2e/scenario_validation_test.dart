@@ -1983,10 +1983,37 @@ void main() {
       for (final name in scenarios) {
         final file = File('dry-run-test/$name.md');
         final content = file.readAsStringSync();
-        expect(content.contains('Last re-traced'), isTrue,
-            reason: '$name.md is missing a "Last re-traced" timestamp. '
-                'Add "**Last re-traced:** YYYY-MM-DD against commit `<hash>`" '
-                'to the end of the file.');
+        final today = DateTime.now();
+        expect(retraceMarkerProblem(content, today: today), isNull,
+            reason: '$name.md: re-trace the scenario against the current code, '
+                'then write "**Last re-traced:** YYYY-MM-DD against commit '
+                '`<hash>`" at the end of the file.');
+        // Age alone must not turn the suite red from one day to the next.
+        if (isRetraceStale(content, today: today)) {
+          // ignore: avoid_print
+          print('WARNING: $name.md was last re-traced more than '
+              '${retraceMaxAge.inDays} days ago; check its verdicts.');
+        }
+      }
+    });
+
+    test('the step table and the validation results agree', () {
+      for (final name in scenarios) {
+        final content = File('dry-run-test/$name.md').readAsStringSync();
+        final table = {
+          for (final m in RegExp(
+            r'^\| (\d+)\. .*\| (PASS|PARTIAL|FAIL) \|\s*$',
+            multiLine: true,
+          ).allMatches(content))
+            int.parse(m.group(1)!): m.group(2)!,
+        };
+        final results = {
+          for (final v in parseStepVerdicts(
+              _extractSection(content, '## Validation Results')!))
+            v.step: v.verdict,
+        };
+        expect(table, isNotEmpty, reason: name);
+        expect(results, table, reason: name);
       }
     });
 
@@ -2087,7 +2114,7 @@ void main() {
         // GitHub issue." This lint parses the Validation Results section of
         // each scenario .md with [parseStepVerdicts] and asserts that every
         // FAIL/PARTIAL has a GitHub issue reference (#NNNN or an issues URL)
-        // somewhere in the .md file. Scenarios where all steps are PASS need
+        // on its own lines. Scenarios where all steps are PASS need
         // no issue reference.
         //
         // Pre-existing unmapped verdicts are recorded in
@@ -2135,26 +2162,22 @@ void main() {
 
     test('step verdict freshness: cited code files exist at referenced paths', () {
       // Per §3.1 (validator loop): a scheduled agent re-traces scenarios against
-      // current code. This lint verifies that file:line references cited in the
-      // "Traced against code at" section and in step verdict text point to
-      // files that still exist in the repo. A missing file means the verdict
+      // current code. This lint verifies that every lib/ and test/ file the
+      // scenario cites still exists in the repo. A missing file means the verdict
       // is stale (the code moved or was deleted).
       final violations = <String>[];
-      final fileRefPattern = RegExp(r'`(lib/[a-z_/]+\.dart)(?::[\d,-]+)?`');
+      final fileRefPattern = RegExp(r'\b((?:lib|test)/[\w/]+\.dart)\b');
 
       for (final name in scenarios) {
         final file = File('dry-run-test/$name.md');
         final content = file.readAsStringSync();
 
-        final resultsSection = _extractSection(content, '## Validation Results');
-        if (resultsSection == null) continue;
-
-        for (final m in fileRefPattern.allMatches(resultsSection)) {
+        for (final m in fileRefPattern.allMatches(content)) {
           final path = m.group(1)!;
           final refFile = File(path);
           if (!refFile.existsSync()) {
             violations.add(
-              '$name.md: cites $path in Validation Results but the file '
+              '$name.md: cites $path but the file '
               'does not exist — verdict may be stale.',
             );
           }
@@ -2248,6 +2271,79 @@ void main() {
         );
       },
     );
+  });
+
+  group('verdict-to-issue mapping is per verdict (#3848)', () {
+    Set<String> keys(String results) =>
+        unmappedVerdictKeys('s', '## Validation Results\n\n$results');
+
+    test('one unrelated reference does not clear the other steps', () {
+      const results = '- Step 1: FAIL — a\n'
+          '- Step 2: FAIL — b\n'
+          '- Step 3: FAIL — c\n';
+      const all = {'s Step 1: FAIL', 's Step 2: FAIL', 's Step 3: FAIL'};
+      expect(keys('$results\nSee also #123.\n'), all);
+      expect(keys('Background: #123\n\n$results'), all);
+    });
+
+    test('a reference on the verdict or its continuation line maps it', () {
+      expect(
+        keys('- Step 1: FAIL — a (#11)\n'
+            '- Step 2: PARTIAL — b\n'
+            '  → Tracked by #12\n'
+            '- Step 3: FAIL — c\n'
+            '→ https://github.com/TomiWebPro/StudyKing/issues/13\n'),
+        isEmpty,
+      );
+      expect(
+        keys('- Step 1: FAIL — a\n- Step 2: FAIL — b (#12)\n'),
+        {'s Step 1: FAIL'},
+      );
+    });
+
+    test('PASS steps need no reference', () {
+      expect(keys('- Step 1: PASS — a\n- Step 2: PASS — b\n'), isEmpty);
+    });
+  });
+
+  group('trace freshness (#3695)', () {
+    final today = DateTime(2026, 12, 31);
+    String marker(String text) => 'x\n\n**Last re-traced:** $text\n';
+
+    test('a date and a commit hash are required', () {
+      expect(
+        retraceMarkerProblem(marker('2026-12-30 against commit `f11219e01`'),
+            today: today),
+        isNull,
+      );
+      for (final bad in [
+        'no marker at all',
+        marker('2026-12-30 against merged changes'),
+        marker('2026-12-30 against current HEAD'),
+        marker('2026-12-30 against commit `HEAD`'),
+        marker('2026-12-30 against commit `f1121`'),
+        marker('2026-12-30 against commit `not-a-hash`'),
+        marker('2026-02-31 against commit `f11219e01`'),
+        marker('soon against commit `f11219e01`'),
+        marker('2027-01-02 against commit `f11219e01`'),
+      ]) {
+        expect(retraceMarkerProblem(bad, today: today), isNotNull, reason: bad);
+      }
+    });
+
+    test('a trace is stale once it is older than the window', () {
+      String at(int days) {
+        final date = DateTime(today.year, today.month, today.day - days);
+        return marker('${date.toIso8601String().substring(0, 10)} '
+            'against commit `f11219e01`');
+      }
+
+      expect(isRetraceStale(at(retraceMaxAge.inDays), today: today), isFalse);
+      expect(
+        isRetraceStale(at(retraceMaxAge.inDays + 1), today: today),
+        isTrue,
+      );
+    });
   });
 
   group('Scenario coverage completeness', () {
@@ -2359,14 +2455,58 @@ bool hasGithubIssueReference(String content) =>
     _githubIssueRefPattern.hasMatch(content);
 
 /// Unmapped FAIL/PARTIAL verdicts of one scenario as baseline keys.
+///
+/// A reference counts for a verdict only on its own lines: from the verdict
+/// up to the next bullet or empty line (#3848).
 Set<String> unmappedVerdictKeys(String name, String content) {
-  if (hasGithubIssueReference(content)) return {};
   final section = _extractSection(content, '## Validation Results');
   if (section == null) return {};
+  final bullets = section.split(RegExp(r'\n(?=\s*\n|[-*] )'));
   return {
-    for (final v in parseStepVerdicts(section))
-      if (v.verdict != 'PASS') '$name Step ${v.step}: ${v.verdict}',
+    for (final bullet in bullets)
+      if (!hasGithubIssueReference(bullet))
+        for (final v in parseStepVerdicts(bullet))
+          if (v.verdict != 'PASS') '$name Step ${v.step}: ${v.verdict}',
   };
+}
+
+/// Age after which the verdicts of a scenario should be checked again.
+const Duration retraceMaxAge = Duration(days: 90);
+
+final RegExp _retraceMarkerPattern = RegExp(
+  r'^\*\*Last re-traced:\*\* (\d{4})-(\d{2})-(\d{2}) '
+  r'against commit `[0-9a-f]{7,40}`',
+  multiLine: true,
+);
+
+/// The date of the `Last re-traced` marker, null when the marker is missing,
+/// names no commit hash or no real date.
+DateTime? parseRetraceDate(String content) {
+  final match = _retraceMarkerPattern.firstMatch(content);
+  if (match == null) return null;
+  final [year, month, day] = [
+    for (var i = 1; i <= 3; i++) int.parse(match.group(i)!),
+  ];
+  final date = DateTime.utc(year, month, day);
+  return date.month == month && date.day == day ? date : null;
+}
+
+/// What is wrong with the `Last re-traced` marker, null when it is fine.
+String? retraceMarkerProblem(String content, {required DateTime today}) {
+  final date = parseRetraceDate(content);
+  if (date == null) return 'marker without a valid date and commit hash';
+  // One day of tolerance: the author may be in a time zone ahead of CI.
+  return date.isAfter(DateTime.utc(today.year, today.month, today.day + 1))
+      ? 'marker dated in the future'
+      : null;
+}
+
+/// Whether the trace is older than [retraceMaxAge] on [today].
+bool isRetraceStale(String content, {required DateTime today}) {
+  final date = parseRetraceDate(content);
+  return date == null ||
+      DateTime.utc(today.year, today.month, today.day).difference(date) >
+          retraceMaxAge;
 }
 
 /// §3.2 traceability violations for one scenario file's [content].

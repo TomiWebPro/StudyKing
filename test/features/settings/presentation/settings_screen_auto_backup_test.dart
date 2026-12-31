@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 
 import 'settings_screen_test_helpers.dart';
@@ -29,6 +31,36 @@ void main() {
     await tester.tap(find.text('Automatic Backup'));
     await tester.pumpAndSettle();
   }
+
+  Finder option(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.widgetWithText(ListTile, label),
+      );
+
+  testWidgets('the sheet offers every interval, never selected by default',
+      (tester) async {
+    fakeRepo.settings = SettingsBox();
+    await openAutoBackupSheet(tester);
+
+    expect(find.text('Back Up Now'), findsOneWidget);
+    expect(tester.widget<ListTile>(option('Never')).selected, isTrue);
+    expect(tester.widget<ListTile>(option('Daily')).selected, isFalse);
+    expect(tester.widget<ListTile>(option('Weekly')).selected, isFalse);
+  });
+
+  testWidgets('selecting the daily interval saves it and closes the sheet',
+      (tester) async {
+    fakeRepo.settings = SettingsBox();
+    addTearDown(() => fakeRepo.settings = SettingsBox());
+    await openAutoBackupSheet(tester);
+    expect(fakeRepo.settings.autoBackupIntervalDays, 0);
+
+    await tester.tap(option('Daily'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.settings.autoBackupIntervalDays, 1);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
 
   testWidgets(
     'auto-backup dialog opens with malformed persisted values (#1488)',

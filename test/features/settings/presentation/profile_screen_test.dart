@@ -826,12 +826,20 @@ void main() {
       expect(find.text('Learn Flutter'), findsOneWidget);
     });
 
-    testWidgets('handles profile load error gracefully', (tester) async {
+    testWidgets('a failed profile load shows the error, retry brings the form', (tester) async {
+      fakeRepo.setReturnFailure(true);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+
+      fakeRepo.setReturnFailure(false);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.error_outline), findsNothing);
       expect(find.byType(TextField), findsWidgets);
-      expect(find.byIcon(Icons.person), findsWidgets);
     });
 
     testWidgets('shows required asterisk for name field', (tester) async {

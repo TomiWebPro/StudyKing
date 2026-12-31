@@ -5,7 +5,6 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/features/llm_tasks/providers/llm_task_providers.dart';
-import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/core/errors/result.dart';
 
 class _FakeLlmTaskManager extends LlmTaskManager {
@@ -406,18 +405,6 @@ void main() {
     });
 
     group('llmTaskServiceProvider', () {
-      test('returns a LlmTaskService instance', () {
-        final container = ProviderContainer(
-          overrides: [
-            llmTaskManagerProvider.overrideWith((ref) => _FakeLlmTaskManager([])),
-          ],
-        );
-        addTearDown(() => container.dispose());
-
-        final service = container.read(llmTaskServiceProvider);
-        expect(service, isA<LlmTaskService>());
-      });
-
       test('service delegates to the overridden manager', () {
         final seeded = [
           _task(id: 't1', feature: 'chat', tokensUsed: 100, estimatedCost: 0.002),
