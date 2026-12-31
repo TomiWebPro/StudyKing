@@ -80,6 +80,8 @@ enum _AnswerVerdict { correct, incorrect, manualReview }
 
 class _LessonBlockCardState extends State<LessonBlockCard>
     with AutomaticKeepAliveClientMixin<LessonBlockCard> {
+  static final Logger _logger = const Logger('LessonBlockCard');
+
   /// Quiz and exercise state normally lives in the parent-owned
   /// [LessonBlockAnswerState] (see [LessonBlockCard.answerState]); the
   /// internal fallback below covers standalone use. Keeping those cards
@@ -536,7 +538,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         final grade = result.data;
         if (grade != null && !grade.needsManualReview) correct = grade.isCorrect;
       } catch (error, stack) {
-        const Logger('LessonBlockCard').w('Lesson grading failed', error, stack);
+        _logger.w('Lesson grading failed', error, stack);
       }
       if (!mounted) return;
       if (widget.block.id != block.id) {

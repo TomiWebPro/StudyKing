@@ -42,16 +42,17 @@ class PracticeSessionService {
   Duration get elapsed => _activeElapsed.elapsed;
 
   /// Starts (or restarts) the elapsed timer. When [startedAt] is given the
-  /// session keeps its original start time, so a resumed session's duration
-  /// and adherence minutes cover the whole study period (#3437).
-  void startTimer({DateTime? startedAt}) {
+  /// session keeps its original start time (#3437). [activeSoFar] is the study
+  /// time already spent: the time the app was closed is not part of it
+  /// (#4223).
+  void startTimer({DateTime? startedAt, Duration? activeSoFar}) {
     _timer?.cancel();
     _sessionStartTime = startedAt ?? _clock.now();
     // A fresh timer starts at zero; a resumed one keeps the elapsed time of
     // the study period it continues.
     elapsedNotifier.value = startedAt == null
         ? Duration.zero
-        : _clock.now().difference(_sessionStartTime);
+        : activeSoFar ?? _clock.now().difference(_sessionStartTime);
     // Canonical active-elapsed measurement (#2451): seed a resumed session
     // with the study period it continues so #3437's whole-period semantics
     // survive, then only foreground-active time accumulates.

@@ -37,6 +37,7 @@ class FakeMistakeReviewService extends MistakeReviewService {
     required String studentId,
     required String subjectId,
     DateTime? after,
+    Set<String>? questionIds,
   }) async {
     lastAfter = after;
     lastCallSet = true;

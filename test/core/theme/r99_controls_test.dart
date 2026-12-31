@@ -2,7 +2,6 @@
 // STUDYKING_SCREENSHOT_OUTPUT set they are written there, three times as large.
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/r99_controls.dart';

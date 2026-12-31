@@ -122,6 +122,7 @@ Future<bool> enforceStudyCapMidSession(
 
     final keepGoing = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.dailyLimitReached),
         content: Text(l10n.dailyLimitReachedBody),
@@ -137,6 +138,8 @@ Future<bool> enforceStudyCapMidSession(
         ],
       ),
     );
-    return keepGoing == true;
+    // Only the End Session button ends it; a dismissal is not a choice
+    // (#4141).
+    return keepGoing != false;
   }
 }

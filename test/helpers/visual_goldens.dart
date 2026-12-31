@@ -272,6 +272,56 @@ Future<void> runVisualMatrixCell(
   }
 }
 
+/// Checks the texts in [labels] by the color they are painted with.
+///
+/// Flutter samples a node's whole box and takes its two commonest colors. In a
+/// wide card with one short line these are the card and the page behind its
+/// round corners, and in a box that is scrolled half out of view the text is
+/// missing. For these labels the text color is compared with the nearest opaque
+/// [Material] instead; every other node keeps the sampled check.
+class PaintedTextContrastGuideline extends MinimumTextContrastGuideline {
+  PaintedTextContrastGuideline(this.labels);
+
+  final Set<String> labels;
+
+  @override
+  bool shouldSkipNode(SemanticsData data) =>
+      super.shouldSkipNode(data) || labels.contains(data.label);
+
+  @override
+  Future<Evaluation> evaluate(WidgetTester tester) async {
+    var result = await super.evaluate(tester);
+    for (final label in labels) {
+      for (final element in find.text(label).evaluate()) {
+        final text = tester.widget<RichText>(
+          find.descendant(
+            of: find.byElementPredicate((e) => e == element),
+            matching: find.byType(RichText),
+            matchRoot: true,
+          ),
+        );
+        Color? background;
+        element.visitAncestorElements((ancestor) {
+          final widget = ancestor.widget;
+          if (widget is Material && widget.color?.a == 1) {
+            background = widget.color;
+          }
+          return background == null;
+        });
+        final luminances = [
+          text.text.style!.color!.computeLuminance(),
+          background!.computeLuminance(),
+        ]..sort();
+        final ratio = (luminances.last + .05) / (luminances.first + .05);
+        if (ratio < 4.5) {
+          result += Evaluation.fail('$label has a contrast ratio of $ratio.');
+        }
+      }
+    }
+    return result;
+  }
+}
+
 /// Runs the accessibility guidelines against the tree currently mounted in
 /// [tester].
 ///

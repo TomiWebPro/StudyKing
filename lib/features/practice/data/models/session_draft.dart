@@ -64,6 +64,9 @@ class SessionDraft {
   final DateTime updatedAt;
   final int currentIndex;
 
+  /// Foreground study time so far. Null in drafts written before #4223.
+  final int? activeMs;
+
   /// The question order as served, so a resume restores the exact sequence
   /// (including difficulty reordering and injected retry variants).
   final List<String> questionIds;
@@ -86,6 +89,7 @@ class SessionDraft {
     required this.updatedAt,
     required this.currentIndex,
     required this.questionIds,
+    this.activeMs,
     this.answers = const [],
     this.pendingAnswers = const {},
     this.examConfig,
@@ -101,6 +105,7 @@ class SessionDraft {
     'kind': kind.name,
     'startedAt': startedAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
+    'activeMs': activeMs,
     'currentIndex': currentIndex,
     'questionIds': questionIds,
     'answers': [for (final a in answers) a.toJson()],
@@ -165,6 +170,7 @@ class SessionDraft {
       kind: kind,
       startedAt: parseDate(json['startedAt']),
       updatedAt: parseDate(json['updatedAt']),
+      activeMs: json['activeMs'] is int ? json['activeMs'] as int : null,
       currentIndex: currentIndex is int ? currentIndex : 0,
       questionIds: questionIds,
       answers: answers,

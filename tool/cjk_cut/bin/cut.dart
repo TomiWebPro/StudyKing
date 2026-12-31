@@ -56,7 +56,7 @@ void main(List<String> args) {
       long ? loca.getUint32(glyph * 4) : loca.getUint16(glyph * 2) * 2;
   Uint8List outline(int glyph) =>
       Uint8List.sublistView(tables['glyf']!, at(glyph), at(glyph + 1));
-  final glyphs = <int>[0, for (final c in wanted) glyphOf[c]!].toSet().toList();
+  final glyphs = <int>{0, for (final c in wanted) glyphOf[c]!}.toList();
   for (var i = 0; i < glyphs.length; i++) {
     _parts(outline(glyphs[i]), (part, _) {
       if (!glyphs.contains(part)) glyphs.add(part);

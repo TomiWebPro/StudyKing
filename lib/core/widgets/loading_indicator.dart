@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
@@ -92,6 +94,52 @@ class LoadingIndicator extends StatelessWidget {
   }
 }
 
+/// One card that is still loading: its outline, with bars where the icon, the
+/// title and the second line will be. It fills the size it is given. The 1999
+/// and 2077 pages keep their plain block.
+class SkeletonCard extends StatelessWidget {
+  const SkeletonCard({super.key, this.height});
+
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = height ?? double.infinity;
+    if (hasRoomBehind(context)) {
+      return ShimmerWidget(width: double.infinity, height: size);
+    }
+    Widget bar(double widthFactor, double thickness) => FractionallySizedBox(
+      widthFactor: widthFactor,
+      child: ShimmerWidget(width: double.infinity, height: thickness),
+    );
+    return Container(
+      width: double.infinity,
+      height: size,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        borderRadius: AppRadius.circularMd,
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        spacing: 16,
+        children: [
+          const ShimmerWidget(width: 24, height: 24),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [bar(0.6, 12), bar(0.35, 8)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A list placeholder for screens that load a sequence of cards.
 class CardListSkeleton extends StatelessWidget {
   const CardListSkeleton({
@@ -111,8 +159,7 @@ class CardListSkeleton extends StatelessWidget {
       child: Column(
         spacing: spacing,
         children: [
-          for (final height in heights)
-            ShimmerWidget(width: double.infinity, height: height),
+          for (final height in heights) SkeletonCard(height: height),
         ],
       ),
     );

@@ -147,7 +147,7 @@ void main() {
       expect(find.byType(FocusTraversalOrder), findsNWidgets(2));
     });
 
-    testWidgets('renders ElevatedButton for each nav action', (tester) async {
+    testWidgets('fills Next only and outlines Previous (#4277)', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeSessionNavButtons(
           onPrevious: () {},
@@ -156,7 +156,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(ElevatedButton), findsNWidgets(2));
+      expect(find.widgetWithText(ElevatedButton, 'Next'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'Previous'), findsOneWidget);
     });
 
     testWidgets('previous button is disabled when onPrevious is null', (tester) async {
@@ -168,8 +169,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final previousButton = tester.widget<ElevatedButton>(
-        find.widgetWithText(ElevatedButton, 'Previous'),
+      final previousButton = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Previous'),
       );
       expect(previousButton.onPressed, isNull);
     });

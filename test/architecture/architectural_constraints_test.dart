@@ -222,9 +222,16 @@ void main() {
         'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
-        'lib/features/mentor/presentation/widgets/',
-        // Dashboard aggregates data from practice and planner
-        'lib/features/dashboard/presentation/',
+        'lib/features/mentor/presentation/widgets/reported_feedback_panel.dart',
+        // Dashboard aggregates data from other features. Exact files only, so a
+        // new file with a cross-feature import fails the guard (#1175).
+        'lib/features/dashboard/presentation/dashboard_screen.dart',
+        'lib/features/dashboard/presentation/screens/topic_detail_screen.dart',
+        'lib/features/dashboard/presentation/widgets/export_section.dart',
+        'lib/features/dashboard/presentation/widgets/lessons_needing_review_card.dart',
+        'lib/features/dashboard/presentation/widgets/mastery_remaining_lessons_card.dart',
+        'lib/features/dashboard/presentation/widgets/next_up_card.dart',
+        'lib/features/dashboard/presentation/widgets/weak_areas_card.dart',
         // Intentional cross-feature imports accepted by the current architecture.
         'lib/features/ingestion/providers/ingestion_providers.dart',
         'lib/features/ingestion/services/content_pipeline.dart',
@@ -340,6 +347,10 @@ void main() {
         return imported;
       }
 
+      test('allowlist names exact files, never a directory (#1175)', () {
+        expect(allowlist.where((entry) => !entry.endsWith('.dart')), isEmpty);
+      });
+
       test('no feature imports from other features', () {
         final featureDir = Directory('$libDir/features');
         if (!featureDir.existsSync()) {
@@ -360,7 +371,7 @@ void main() {
 
         final violations = <String>[];
         for (final file in featureFiles) {
-          if (allowlist.any((a) => file.startsWith(a))) continue;
+          if (allowlist.contains(file)) continue;
 
           for (final importedFeature in crossFeatureImports(file)) {
             violations.add('$file → $importedFeature');
@@ -383,18 +394,7 @@ void main() {
             stale.add('$entry (missing)');
             continue;
           }
-          final files = type == FileSystemEntityType.directory
-              ? Directory(path)
-                  .listSync(recursive: true)
-                  .whereType<File>()
-                  .map((f) =>
-                      f.path.replaceAll(r'\', '/').substring(projectRoot.length + 1))
-                  .where((f) => f.endsWith('.dart'))
-                  .toList()
-              : [entry];
-          final stillViolates =
-              files.any((f) => crossFeatureImports(f).isNotEmpty);
-          if (!stillViolates) {
+          if (crossFeatureImports(entry).isEmpty) {
             stale.add('$entry (no cross-feature import)');
           }
         }

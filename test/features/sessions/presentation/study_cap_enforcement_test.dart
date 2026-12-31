@@ -206,6 +206,28 @@ void main() {
       expect(run.outcome, isFalse);
     });
 
+    testWidgets('tapping outside the dialog neither closes nor ends (#4141)', (
+      tester,
+    ) async {
+      final run = await _run(
+        tester,
+        (context) => enforceStudyCapMidSession(
+          context,
+          guard: _FakeCapGuard(midResults: [Result.success(true)]),
+          elapsed: const Duration(minutes: 31),
+        ),
+      );
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text(_l10n.dailyLimitReached), findsOneWidget);
+
+      await tester.tap(find.text(_l10n.continueAnyway));
+      await tester.pumpAndSettle();
+      await run.pending;
+      expect(run.outcome, isTrue);
+    });
+
     testWidgets('continue anyway keeps studying', (tester) async {
       final run = await _run(
         tester,

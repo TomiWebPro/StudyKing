@@ -202,11 +202,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       }
     } catch (e) {
       _logger.w('Failed to load questions', e);
-      if (mounted)
+      if (mounted) {
         setState(() {
           _loadFailed = true;
           _isLoading = false;
         });
+      }
     }
   }
 
@@ -224,14 +225,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   List<Question> get _filteredQuestions {
     final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
-      if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter)
+      if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter) {
         return false;
-      if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter)
+      }
+      if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter) {
         return false;
-      if (_sourceFilter.isNotEmpty && !q.sourceIds.contains(_sourceFilter))
+      }
+      if (_sourceFilter.isNotEmpty && !q.sourceIds.contains(_sourceFilter)) {
         return false;
-      if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
+      }
+      if (_modelFilter != null && _modelFilter! == _isAiGenerated(q)) {
         return false;
+      }
       if (query.isNotEmpty && !TextRetrieval.matches(q.text, query)) {
         return false;
       }
@@ -974,8 +979,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             : l10n.questionsCount(saved),
       );
       if (malformed > 0) parts.add(l10n.malformedRowsSkipped(malformed));
-      if (skippedConflict > 0)
+      if (skippedConflict > 0) {
         parts.add(l10n.duplicateRowsSkipped(skippedConflict));
+      }
       final message = parts.join(' — ');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2680,14 +2686,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                           if (!_selectionMode)
                                             PopupMenuButton<String>(
                                               onSelected: (v) {
-                                                if (v == 'edit')
+                                                if (v == 'edit') {
                                                   _editQuestion(q);
-                                                if (v == 'variants')
+                                                }
+                                                if (v == 'variants') {
                                                   _generateVariants(q);
-                                                if (v == 'approve')
+                                                }
+                                                if (v == 'approve') {
                                                   _approveQuestion(q);
-                                                if (v == 'delete')
+                                                }
+                                                if (v == 'delete') {
                                                   _deleteQuestion(q);
+                                                }
                                               },
                                               itemBuilder: (_) => [
                                                 PopupMenuItem(

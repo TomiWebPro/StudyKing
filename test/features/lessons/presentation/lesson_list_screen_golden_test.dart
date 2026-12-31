@@ -161,5 +161,9 @@ Widget buildLessonGolden(
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  visualMatrix('lesson_list', buildLessonGolden);
+  visualMatrix(
+    'lesson_list',
+    buildLessonGolden,
+    contrastGuideline: PaintedTextContrastGuideline({'Linear Equations'}),
+  );
 }

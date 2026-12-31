@@ -2479,9 +2479,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mentorGreeting => 'AI Mentor';
 
   @override
-  String get mentorSubtitle => 'Your personal AI academic assistant';
-
-  @override
   String get tutorEmptyTitle => 'What would you like to learn?';
 
   @override
@@ -7040,6 +7037,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notTested => 'Not tested';
+
+  @override
+  String get mentorMessageFailed => 'Your message could not be sent.';
 
   @override
   String get messageFailedRetry => 'Message failed. Tap to retry.';
