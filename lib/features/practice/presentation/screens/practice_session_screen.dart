@@ -133,6 +133,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// True once the student explicitly chose to practice the whole subject.
   bool _practiceWholeSubject = false;
   int _currentIndex = 0;
+  final ScrollController _questionScroll = ScrollController();
   int _previousIndex = 0;
   String? _currentAnswer;
   bool _isSubmitted = false;
@@ -1119,6 +1120,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         // it so the question on screen never changes silently (#3801) and
         // the variant is never swapped in as current (#1729).
         _currentIndex++;
+        _scrollToTop();
       }
     });
     // Persist the draft saved above together with the adjusted index.
@@ -1127,6 +1129,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
 
   /// Saves the current question's unsubmitted draft answer so Back/Next
   /// navigation never loses typed input.
+  /// A new question starts at the top (#4139).
+  void _scrollToTop() {
+    if (_questionScroll.hasClients) _questionScroll.jumpTo(0);
+  }
+
   void _saveDraftAnswer() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
     if (!_isSubmitted) {
@@ -1178,6 +1185,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       setState(() {
         _previousIndex = _currentIndex;
         _currentIndex++;
+        _scrollToTop();
         _restoreQuestionState();
       });
     } else {
@@ -1193,6 +1201,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       setState(() {
         _previousIndex = _currentIndex;
         _currentIndex--;
+        _scrollToTop();
         _restoreQuestionState();
       });
     }
@@ -1754,6 +1763,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     _sessionService.elapsedNotifier.removeListener(_onElapsedChanged);
     _sessionService.dispose();
+    _questionScroll.dispose();
     super.dispose();
   }
 
@@ -1980,6 +1990,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                   padding: ResponsiveUtils.screenPadding(context)
                       .add(const EdgeInsets.only(bottom: 80)),
                   child: ListView(
+                    controller: _questionScroll,
                     children: [
                       Consumer(
                         builder: (context, ref, _) {
