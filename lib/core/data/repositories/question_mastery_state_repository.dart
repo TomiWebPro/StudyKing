@@ -54,6 +54,27 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
     }
   }
 
+  /// Removes every student's row for [questionId] and returns the removed
+  /// rows, so a deletion can be undone (#4239).
+  Future<Result<List<QuestionMasteryState>>> deleteByQuestionId(
+      String questionId) async {
+    try {
+      final opened = await ensureOpen();
+      if (opened.isFailure) return Result.failure(opened.error);
+      final rows = box.toMap().entries
+          .where((e) => e.value.questionId == questionId)
+          .toList();
+      await box.deleteAll(rows.map((e) => e.key));
+      return Result.success([for (final e in rows) e.value]);
+    } catch (e) {
+      _logger.w('Error deleting question mastery states', e);
+      return Result.dataFailure(DataFailure(
+        DataFailureCode.storageDelete,
+        technicalDetail: e.toString(),
+      ));
+    }
+  }
+
   Future<Result<List<QuestionMasteryState>>> getAllForStudent(
       String studentId) async {
     try {

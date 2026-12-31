@@ -290,4 +290,18 @@ void main() {
       expect(result.data?.correctAnswer, 'Munich');
     });
   });
+
+  test('deleteByQuestionId removes and returns the evaluation (#4239)', () async {
+    final repo = QuestionEvaluationRepository()..attachBox(_FakeEvaluationBox());
+    for (final id in ['q1', 'q2']) {
+      await repo.saveEvaluation(
+          QuestionEvaluation.fromLegacy(questionId: id, correctAnswer: id));
+    }
+
+    final removed = await repo.deleteByQuestionId('q1');
+
+    expect(removed.data?.questionId, 'q1');
+    expect((await repo.getEvaluation('q1')).isFailure, isTrue);
+    expect((await repo.getEvaluation('q2')).isSuccess, isTrue);
+  });
 }
