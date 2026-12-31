@@ -45,8 +45,19 @@ Future<bool> showConfirmationDialog(
   }
   final result = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) {
+      // Enlarged text on a phone needs the width that margins would take.
+      final tight =
+          MediaQuery.sizeOf(ctx).width < 600 &&
+          MediaQuery.textScalerOf(ctx).scale(16) > 20;
+      return AlertDialog(
       scrollable: true,
+      insetPadding: tight
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 24)
+          : null,
+      titlePadding: tight ? const EdgeInsets.fromLTRB(16, 16, 16, 0) : null,
+      contentPadding: tight ? const EdgeInsets.all(16) : null,
+      actionsPadding: tight ? const EdgeInsets.fromLTRB(16, 0, 16, 16) : null,
       constraints: MediaQuery.sizeOf(ctx).width >= 640
           ? const BoxConstraints.tightFor(width: 560)
           : null,
@@ -64,7 +75,8 @@ Future<bool> showConfirmationDialog(
           : Text(title),
       content: Text(message),
       actions: answers(ctx),
-    ),
+      );
+    },
   );
   return result ?? false;
 }

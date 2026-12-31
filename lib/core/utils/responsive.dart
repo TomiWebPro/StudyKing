@@ -109,11 +109,13 @@ class ResponsiveUtils {
   static double iconSize(BuildContext context, double base) =>
       scaleFor(context, TextScaleRole.icon, base);
 
-  /// Equal-height cards within each row, with the final row sharing all columns.
+  /// Equal-height cards within each row. The final row shares all the width,
+  /// unless [keepColumnWidth] holds its cards to the width of the others.
   static Widget cardRows(
     List<Widget> cards, {
     required int columns,
     double gap = 12,
+    bool keepColumnWidth = false,
   }) {
     return Column(
       spacing: gap,
@@ -126,6 +128,9 @@ class ResponsiveUtils {
               children: [
                 for (final card in cards.skip(start).take(columns))
                   Expanded(child: card),
+                if (keepColumnWidth)
+                  for (var i = cards.length - start; i < columns; i++)
+                    const Expanded(child: SizedBox.shrink()),
               ],
             ),
           ),

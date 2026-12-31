@@ -140,20 +140,19 @@ void main() {
             final titleLeft = tester
                 .getTopLeft(find.text('Algebra Basics'))
                 .dx;
-            expect(
-              tester.getTopLeft(find.text(l10n.blocksCount(lesson.blocks.length))).dx,
-              titleLeft,
-              reason: 'block count indent: $reason',
-            );
+            final empty = lesson.blocks.isEmpty;
             final blockText = find.text(
               l10n.blocksCount(lesson.blocks.length),
             );
-            final blockLeft = tester.getTopLeft(blockText);
-            expect(
-              blockLeft.dx,
-              titleLeft,
-              reason: 'block count indent: $reason',
-            );
+            // An empty lesson only says it is unavailable (#4287).
+            expect(blockText, empty ? findsNothing : findsOneWidget);
+            if (!empty) {
+              expect(
+                tester.getTopLeft(blockText).dx,
+                titleLeft,
+                reason: 'block count indent: $reason',
+              );
+            }
             final badge = find.widgetWithText(
               StatusBadge,
               badgeLabel(l10n),
@@ -167,9 +166,10 @@ void main() {
               reason: 'badge starts left of the meta line: $reason',
             );
             final sameRun =
+                !empty &&
                 (badgeRect.center.dy - tester.getRect(blockText).center.dy)
-                    .abs() <
-                1;
+                        .abs() <
+                    1;
             if (!sameRun) {
               expect(
                 badgeLeft.dx,
@@ -379,19 +379,19 @@ void main() {
       ));
 
       final theme = Theme.of(tester.element(find.byType(LessonListItem)));
-      final meta = tester.widget<Text>(find.text('0 blocks'));
+      final meta = tester.widget<Text>(find.text('No content yet'));
       final title = tester.widget<Text>(find.text('Algebra Basics'));
       expect(meta.style?.color, theme.colorScheme.onSurfaceVariant);
       expect(title.style?.color, theme.colorScheme.onSurfaceVariant);
     });
 
-    testWidgets('renders zero block count correctly', (tester) async {
+    testWidgets('an empty lesson shows no block count (#4287)', (tester) async {
       final lesson = createLesson(blockCount: 0);
       await tester.pumpWidget(buildApp(
         LessonListItem(lesson: lesson, topicTitle: 'Topic 1'),
       ));
 
-      expect(find.text('0 blocks'), findsOneWidget);
+      expect(find.text('0 blocks'), findsNothing);
     });
   });
 }

@@ -438,7 +438,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               _tile(l10n.apiKeys, apiKey.isNotEmpty ? l10n.configured : l10n.notConfigured,
                   Icons.key, () => Navigator.pushNamed(context, AppRoutes.apiConfig)),
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,
-                  () => _showAiModelSelection(settings.selectedModel, apiKey, llmProvider, apiBaseUrl)),
+                  () => _showAiModelSelection(settings.selectedModel, apiKey, llmProvider, apiBaseUrl),
+                  warn: settings.selectedModel.isEmpty),
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
@@ -839,11 +840,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       );
 
-  Widget _tile(String title, String subtitle, IconData icon, VoidCallback? onTap) {
+  Widget _tile(
+    String title,
+    String subtitle,
+    IconData icon,
+    VoidCallback? onTap, {
+    bool warn = false,
+  }) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      subtitle: Text(subtitle),
+      // An icon, not a warning character that some fonts cannot draw (#4291).
+      subtitle: warn
+          ? Row(
+              spacing: 8,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: ResponsiveUtils.iconSize(context, AppIconSize.small),
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                Expanded(child: Text(subtitle)),
+              ],
+            )
+          : Text(subtitle),
       trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: onTap,
     );
@@ -859,7 +879,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
   String _getAiModelLabel(String model) {
     final l10n = AppLocalizations.of(context)!;
-    if (model.isEmpty) return '⚠ ${l10n.selectModelFromApi}';
+    if (model.isEmpty) return l10n.selectModelFromApi;
     // Render the canonical identity fields instead of re-splitting the id.
     final parsed = AiModel.fromId(model);
     if (parsed.vendor.isEmpty) return model;

@@ -123,8 +123,10 @@ Future<void> _sendMentorMessage(WidgetTester tester, String question) async {
 }
 
 void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
-  final banner = find.bySemanticsLabel(l10n.messageFailedRetry);
-  final message = find.text(l10n.messageFailedRetry);
+  final banner = find.bySemanticsLabel(
+    '${l10n.mentorMessageFailed} ${l10n.retry}',
+  );
+  final message = find.text(l10n.mentorMessageFailed);
   final colors = Theme.of(tester.element(banner)).colorScheme;
   expect(
     find.descendant(
@@ -199,7 +201,7 @@ void main() {
             ? '¿Cómo puedo practicar la pendiente?'
             : 'How can I practice finding the slope?';
         await _sendMentorMessage(tester, question);
-        await tester.tap(find.byTooltip(l10n.dismiss).first);
+        if (!retry) await tester.tap(find.byTooltip(l10n.dismiss).first);
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
         final questionText = find.textContaining(question, findRichText: true);
@@ -222,7 +224,9 @@ void main() {
         }
         if (retry) {
           _expectRetryColors(tester, l10n);
-          final banner = find.bySemanticsLabel(l10n.messageFailedRetry);
+          final banner = find.bySemanticsLabel(
+            '${l10n.mentorMessageFailed} ${l10n.retry}',
+          );
           expect(banner, findsOneWidget);
           final node = tester.getSemantics(banner);
           expect(node, isSemantics(
@@ -233,13 +237,18 @@ void main() {
           expect(node.hasChildren, isFalse);
           final action = find.widgetWithText(TextButton, l10n.retry);
           expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
-          expect(tester.getRect(find.text(l10n.messageFailedRetry)).right,
-              lessThanOrEqualTo(tester.getRect(action).left));
+          // Beside the words, or under them at large text (#4274).
+          expect(
+            tester
+                .getRect(find.text(l10n.mentorMessageFailed))
+                .overlaps(tester.getRect(action)),
+            isFalse,
+          );
         }
         expect(
           find.textContaining(
             retry
-                ? l10n.messageFailedRetry
+                ? l10n.mentorMessageFailed
                 : locale.languageCode == 'es'
                 ? 'Después dibuja'
                 : 'Now draw',
@@ -327,6 +336,18 @@ void main() {
     (tester, locale) async {
       final l10n = lookupAppLocalizations(locale);
       expect(find.text(l10n.upcomingLessons), findsOneWidget);
+      // Folded at large text until the heading is tapped (#4285).
+      final folded = find.byIcon(Icons.expand_more).evaluate().isNotEmpty;
+      expect(
+        find.text(l10n.rescheduleLesson),
+        folded ? findsNothing : findsOneWidget,
+      );
+      if (folded) {
+        await tester.tap(find.text(l10n.upcomingLessons));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(l10n.rescheduleLesson));
+        await tester.pumpAndSettle();
+      }
       expect(find.text(l10n.rescheduleLesson).hitTestable(), findsOneWidget);
       expect(find.byType(TextField).hitTestable(), findsOneWidget);
     },

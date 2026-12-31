@@ -355,19 +355,27 @@ class ChatBubble extends StatelessWidget {
       if ((city, onAsk) case (final city?, final onAsk?)) {
         return _offers(context, city, onAsk, lines.last);
       }
+      // The list reads as the rest of the talk does, with air between its
+      // points (#4268). The 1999 page keeps its own measure.
+      final item = R99Style.maybeOf(context) == null
+          ? text.bodyLarge?.copyWith(height: 1.45)
+          : text.bodyMedium;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final line in lines)
             if (line.startsWith('• '))
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('• ', style: text.bodyMedium),
-                  Expanded(
-                    child: Text(line.substring(2), style: text.bodyMedium),
-                  ),
-                ],
+              Padding(
+                padding: EdgeInsets.only(
+                  top: R99Style.maybeOf(context) == null ? 4 : 0,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('• ', style: item),
+                    Expanded(child: Text(line.substring(2), style: item)),
+                  ],
+                ),
               )
             else if (line.isEmpty)
               const SizedBox(height: 8)

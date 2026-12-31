@@ -28,7 +28,6 @@ void main() {
                     Text(l.progressReport),
                     Text(l.askMentorAnything),
                     Text(l.mentorGreeting),
-                    Text(l.mentorSubtitle),
                     Text(l.startingLesson),
                     Text(l.lessonComplete),
                     Text(l.inProgress),
@@ -51,7 +50,6 @@ void main() {
       expect(find.text('Progress Report'), findsOneWidget);
       expect(find.text('Ask your mentor anything...'), findsOneWidget);
       expect(find.text('AI Mentor'), findsOneWidget);
-      expect(find.text('Your personal AI academic assistant'), findsOneWidget);
       expect(find.text('Starting your lesson...'), findsOneWidget);
       expect(find.text('Lesson Complete'), findsOneWidget);
       expect(find.text('In Progress'), findsOneWidget);

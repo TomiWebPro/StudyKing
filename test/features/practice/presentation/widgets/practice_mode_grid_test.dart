@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -240,7 +241,7 @@ void main() {
       expect(called, isTrue);
     });
 
-    testWidgets('shows badge on spaced repetition when due count > 0', (tester) async {
+    testWidgets('says the due count once, in the subtitle (#4284)', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeModeGrid(
           isLoadingDueCounts: false,
@@ -255,7 +256,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('7'), findsOneWidget);
+      expect(find.text('7'), findsNothing);
       expect(find.text('7 due'), findsOneWidget);
     });
 
@@ -422,5 +423,30 @@ void main() {
 
       expect(find.text('Upload Materials'), findsOneWidget);
     });
+  });
+
+  testWidgets('the last card of a short row keeps the column width (#4299)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_buildTestApp(
+      PracticeModeGrid(
+        isLoadingDueCounts: false,
+        dueCounts: const {},
+        hasSubjects: true,
+        onQuickPractice: () {},
+        onSpacedRepetition: () {},
+        onTopicFocus: () {},
+        onWeakAreas: () {},
+        onMyQuestions: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final cards = find.byType(PracticeModeCard);
+    expect(cards, findsNWidgets(5));
+    expect(tester.getSize(cards.at(4)).width, tester.getSize(cards.at(0)).width);
   });
 }

@@ -26,6 +26,7 @@ class _FailingRecommendationsTracker extends FakeProgressTracker {
 }
 
 void main() {
+  settingsCtaAndShortcutTests();
   group('MentorScreen - Basic', () {
     testWidgets('renders app bar with mentor greeting', (tester) async {
       await tester.pumpWidget(buildMentorTestApp());
@@ -139,10 +140,15 @@ void main() {
       await tester.tap(find.byIcon(Icons.send_rounded));
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 50));
-        if (find.text('Sorry, I encountered an error. Please try again.').evaluate().isNotEmpty) break;
+        if (find.text('Your message could not be sent.').evaluate().isNotEmpty) break;
       }
 
-      expect(find.text('Sorry, I encountered an error. Please try again.'), findsOneWidget);
+      expect(find.text('Your message could not be sent.'), findsOneWidget);
+      // One failure, one explanation: no second error in the talk (#4296).
+      expect(
+        find.text('Sorry, I encountered an error. Please try again.'),
+        findsNothing,
+      );
     });
 
     testWidgets('shows stop control while sending', (tester) async {
@@ -586,5 +592,36 @@ void main() {
         },
       );
     }
+  });
+}
+
+void settingsCtaAndShortcutTests() {
+  testWidgets('a new talk offers the three starting actions (#238)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildMentorTestApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ActionChip), findsNWidgets(3));
+  });
+
+  testWidgets('the settings button survives a language switch (#4204)', (
+    tester,
+  ) async {
+    final service = FakeLlmService(hasApiKey: false);
+    await tester.pumpWidget(buildMentorTestApp(llmService: service));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Go to Settings'), findsOneWidget);
+
+    await tester.pumpWidget(
+      buildMentorTestApp(llmService: service, locale: const Locale('es')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.settings), findsOneWidget);
   });
 }

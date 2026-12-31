@@ -1128,6 +1128,7 @@ void main() {
     test('mentorInitFailedHint', () => expect(l10n.mentorInitFailedHint, 'Connectivity issue — configure AI provider in Settings'));
     test('mentorLessonEntry', () => expect(l10n.mentorLessonEntry('test_topic', 'test_date', 3), isNotEmpty));
     test('mentorLoadFailed', () => expect(l10n.mentorLoadFailed, 'Could not start the mentor.'));
+    test('mentorMessageFailed', () => expect(l10n.mentorMessageFailed, 'Your message could not be sent.'));
     test('mentorMessages', () => expect(l10n.mentorMessages, 'Mentor Messages'));
     test('mentorNewSessionAdded', () => expect(l10n.mentorNewSessionAdded, 'Great! I\'ve added a new study session to your schedule. You can check your planner for details.'));
     test('mentorNoLessonsScheduled', () => expect(l10n.mentorNoLessonsScheduled, 'You don\'t have any lessons scheduled yet. Would you like me to help you create a study plan? I can help you set up regular study sessions for your subjects.'));
@@ -1169,7 +1170,6 @@ void main() {
     test('mentorScheduleTopicNotFound', () => expect(l10n.mentorScheduleTopicNotFound('test_topic'), isNotEmpty));
     test('mentorShortHint', () => expect(l10n.mentorShortHint, 'Ask me'));
     test('mentorStartPracticing', () => expect(l10n.mentorStartPracticing, 'Start a practice session to see your stats!'));
-    test('mentorSubtitle', () => expect(l10n.mentorSubtitle, 'Your personal AI academic assistant'));
     test('mentorSystemPrompt', () => expect(l10n.mentorSystemPrompt, 'You are a knowledgeable and encouraging AI mentor for a student. Your role is to guide their learning journey, provide motivation, and help them develop effective study habits. Keep responses concise, supportive, and actionable.'));
     test('mentorSystemPromptScheduling', () => expect(l10n.mentorSystemPromptScheduling, 'IMPORTANT: When the student asks about scheduling lessons, creating plans, or rescheduling, your response should acknowledge the request and indicate that you will present a confirmation proposal. Do not state or imply that the scheduling or plan change has been committed or completed. Use conditional language such as "I can help with that", "Let me check availability", or "I\'ll prepare a proposal for you to confirm". After your response, the system will present a confirmation dialog to the student before any changes are applied.'));
     test('mentorToday', () => expect(l10n.mentorToday, 'today'));
@@ -3436,6 +3436,7 @@ void main() {
     test('mentorInitFailedHint', () => expect(l10n.mentorInitFailedHint, 'Problema de conexión — configura el proveedor de IA en Ajustes'));
     test('mentorLessonEntry', () => expect(l10n.mentorLessonEntry('test_topic', 'test_date', 3), isNotEmpty));
     test('mentorLoadFailed', () => expect(l10n.mentorLoadFailed, 'No se pudo iniciar el mentor.'));
+    test('mentorMessageFailed', () => expect(l10n.mentorMessageFailed, 'No se pudo enviar su mensaje.'));
     test('mentorMessages', () => expect(l10n.mentorMessages, 'Mensajes del mentor'));
     test('mentorNewSessionAdded', () => expect(l10n.mentorNewSessionAdded, '¡Genial! He agregado una nueva sesión de estudio a su horario. Puede revisar los detalles en su planificador.'));
     test('mentorNoLessonsScheduled', () => expect(l10n.mentorNoLessonsScheduled, 'Aún no tiene lecciones programadas. ¿Le gustaría que le ayude a crear un plan de estudio? Puedo ayudarle a establecer sesiones de estudio regulares para sus materias.'));
@@ -3477,7 +3478,6 @@ void main() {
     test('mentorScheduleTopicNotFound', () => expect(l10n.mentorScheduleTopicNotFound('test_topic'), isNotEmpty));
     test('mentorShortHint', () => expect(l10n.mentorShortHint, 'Pregúnteme'));
     test('mentorStartPracticing', () => expect(l10n.mentorStartPracticing, '¡Empieza una sesión de práctica para ver tus estadísticas!'));
-    test('mentorSubtitle', () => expect(l10n.mentorSubtitle, 'Su asistente académico personal IA'));
     test('mentorSystemPrompt', () => expect(l10n.mentorSystemPrompt, 'Eres un mentor de IA conocedor y alentador para un estudiante. Tu función es guiar su viaje de aprendizaje, proporcionar motivación y ayudarlos a desarrollar hábitos de estudio efectivos. Mantén las respuestas concisas, solidarias y procesables.'));
     test('mentorSystemPromptScheduling', () => expect(l10n.mentorSystemPromptScheduling, 'IMPORTANTE: Cuando el estudiante pregunte sobre programar lecciones, crear planes o reprogramar, tu respuesta debe reconocer la solicitud e indicar que presentarás una propuesta de confirmación. No digas ni impliques que la programación o el cambio de plan se ha comprometido o completado. Usa lenguaje condicional como "Puedo ayudarte con eso", "Déjame verificar la disponibilidad" o "Prepararé una propuesta para que la confirmes". Después de tu respuesta, el sistema presentará un diálogo de confirmación al estudiante antes de aplicar cualquier cambio.'));
     test('mentorToday', () => expect(l10n.mentorToday, 'hoy'));

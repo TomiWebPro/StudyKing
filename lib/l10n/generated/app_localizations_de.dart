@@ -2503,9 +2503,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get mentorGreeting => 'KI-Mentor';
 
   @override
-  String get mentorSubtitle => 'Dein persönlicher Lernassistent';
-
-  @override
   String get tutorEmptyTitle => 'Was möchtest du lernen?';
 
   @override
@@ -7087,6 +7084,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get notTested => 'Nicht getestet';
+
+  @override
+  String get mentorMessageFailed =>
+      'Deine Nachricht konnte nicht gesendet werden.';
 
   @override
   String get messageFailedRetry =>

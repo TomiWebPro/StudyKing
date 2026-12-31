@@ -718,7 +718,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.trending_up), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byIcon(Icons.trending_up),
+        ),
+        findsOneWidget,
+      );
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
       expect(find.byIcon(Icons.book_outlined), findsOneWidget);
     });
