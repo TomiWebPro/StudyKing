@@ -3646,7 +3646,7 @@ class _PerSubjectPrepSection extends ConsumerWidget {
   }
 }
 
-class _PrepCategoryRow extends StatelessWidget {
+class _PrepCategoryRow extends StatefulWidget {
   const _PrepCategoryRow({
     required this.category,
     required this.percent,
@@ -3668,7 +3668,25 @@ class _PrepCategoryRow extends StatelessWidget {
   final void Function(int)? onPercentChanged;
 
   @override
+  State<_PrepCategoryRow> createState() => _PrepCategoryRowState();
+}
+
+class _PrepCategoryRowState extends State<_PrepCategoryRow> {
+  /// The thumb while it is dragged; the budget is saved once, on release
+  /// (#2762).
+  int? _dragged;
+
+  @override
   Widget build(BuildContext context) {
+    final _PrepCategoryRow(
+      :category,
+      :cap,
+      :spent,
+      :remaining,
+      :cost,
+      :onPercentChanged,
+    ) = widget;
+    final percent = _dragged ?? widget.percent;
     final l10n = AppLocalizations.of(context)!;
     final label = _prepCategoryLabel(category, l10n);
 
@@ -3731,7 +3749,13 @@ class _PrepCategoryRow extends StatelessWidget {
                 activeColor: Theme.of(context).colorScheme.primary,
                 onChanged: onPercentChanged == null
                     ? null
-                    : (value) => onPercentChanged!(value.round()),
+                    : (value) => setState(() => _dragged = value.round()),
+                onChangeEnd: onPercentChanged == null
+                    ? null
+                    : (value) {
+                        onPercentChanged(value.round());
+                        setState(() => _dragged = null);
+                      },
               ),
             ),
 

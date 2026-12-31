@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
+import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -419,7 +421,7 @@ class ChatBubble extends StatelessWidget {
 
   String _evaluationSemanticLabel(BuildContext context, double score) {
     final l10n = _localizations(context);
-    final label = score >= 0.7
+    final label = score >= MasteryThresholds.defaultThreshold
         ? l10n.correctFeedback
         : (score <= 0.3 ? l10n.incorrectFeedback : l10n.partialLabel);
     return '$label, ${formatPercent(score * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}';
@@ -427,11 +429,14 @@ class ChatBubble extends StatelessWidget {
 
   Widget _buildEvaluationContent(BuildContext context, String content) {
     try {
-      final data = jsonDecode(content) as Map<String, dynamic>;
-      final score = (data['score'] as num).toDouble();
-      final explanation = data['explanation'] as String? ?? '';
+      // Refuses a score outside 0..1 instead of showing "800%" (#1750).
+      final evaluation = EvaluationResult.fromJson(
+        jsonDecode(content) as Map<String, dynamic>,
+      );
+      final score = evaluation.score;
+      final explanation = evaluation.explanation;
       final cs = Theme.of(context).colorScheme;
-      final evalColor = score >= 0.7
+      final evalColor = score >= MasteryThresholds.defaultThreshold
           ? cs.primary
           : score <= 0.3
           ? cs.error
@@ -445,7 +450,7 @@ class ChatBubble extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  score >= 0.7
+                  score >= MasteryThresholds.defaultThreshold
                       ? Icons.check_circle
                       : (score <= 0.3 ? Icons.cancel : Icons.info),
                   size: AppIconSize.inline,
