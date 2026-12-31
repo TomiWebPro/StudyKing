@@ -11,6 +11,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
+import 'package:studyking/core/utils/question_import_utils.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 
 import 'csv_utils_test.dart' show parseCsvRow;
@@ -127,6 +128,56 @@ void main() {
     createdAt: DateTime(2026, 3, 1),
     updatedAt: DateTime(2026, 3, 1),
   );
+
+  group('export safety and round trip', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('q_export_safe_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    final tricky = Question(
+      id: 'q-1',
+      text: 'Line one\nLine "two", with a comma\rand a CR',
+      type: QuestionType.multiChoice,
+      subjectId: 's,1',
+      topicId: 't1',
+      options: const ['a, b', 'x | y', '-5', "'-5", '[z]'],
+      tags: const ['algebra, linear', 'semi;colon'],
+      markscheme: Markscheme(correctAnswer: '-5'),
+      createdAt: DateTime.utc(2024),
+      updatedAt: DateTime.utc(2024),
+    );
+
+    test('CSV export then import keeps every value (#586)', () async {
+      final export =
+          await QuestionExportUtils.exportAsCsv([tricky], directory: tmp);
+
+      final imported =
+          await QuestionImportUtils.importFromCsv(export.data!.path!);
+
+      final q = imported.data!.questions.single;
+      expect(q.text, tricky.text);
+      expect(q.subjectId, tricky.subjectId);
+      expect(q.options, tricky.options);
+      expect(q.tags, tricky.tags);
+      expect(q.markscheme?.correctAnswer, '-5');
+      expect(q.createdAt, tricky.createdAt);
+    });
+
+    test('writes into a private directory, never a path that can be planted '
+        '(#4115)', () async {
+      final first =
+          await QuestionExportUtils.exportAsCsv([tricky], directory: tmp);
+      final second =
+          await QuestionExportUtils.exportAsJson([tricky], directory: tmp);
+
+      final parents = [first, second]
+          .map((r) => File(r.data!.path!).parent.path)
+          .toSet();
+      expect(parents, hasLength(2));
+      expect(parents, isNot(contains(tmp.path)));
+      expect(tmp.listSync().whereType<File>(), isEmpty);
+    });
+  });
 
   group('QuestionExportUtils', () {
     test('buildCsv produces header and one row per question', () {

@@ -728,6 +728,16 @@ void main() {
         expect(find.text('Incorrect'), findsNothing);
       });
 
+      testWidgets('an alternative the model accepted shows as correct (#2772)', (
+        tester,
+      ) async {
+        await tester.pumpWidget(buildWidget(
+          selectedAnswer: 'Option B', correctAnswer: 'Option A', isSubmitted: true, isCorrect: true,
+        ));
+        expect(find.text('Correct!'), findsOneWidget);
+        expect(find.text('Incorrect'), findsNothing);
+      });
+
       testWidgets('the model overrides a matching option', (tester) async {
         await tester.pumpWidget(buildWidget(
           selectedAnswer: 'Option A', correctAnswer: 'Option A', isSubmitted: true, isCorrect: false,

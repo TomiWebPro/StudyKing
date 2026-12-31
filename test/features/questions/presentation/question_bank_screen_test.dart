@@ -24,6 +24,11 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
         questionVariantServiceProvider,
         sourceRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -292,7 +297,44 @@ Future<void> _chooseDialogDropdown(
   await tester.pumpAndSettle();
 }
 
+class _FakeMasteryStateRepo extends QuestionMasteryStateRepository {
+  _FakeMasteryStateRepo(this.rows);
+
+  final List<QuestionMasteryState> rows;
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> deleteByQuestionId(
+    String questionId,
+  ) async {
+    final removed = rows.where((r) => r.questionId == questionId).toList();
+    rows.removeWhere((r) => r.questionId == questionId);
+    return Result.success(removed);
+  }
+
+  @override
+  Future<Result<void>> updateQuestionMasteryState(
+    QuestionMasteryState state,
+  ) async {
+    rows.add(state);
+    return Result.success(null);
+  }
+}
+
+class _FakeEvaluationRepo extends QuestionEvaluationRepository {
+  final deleted = <String>[];
+
+  @override
+  Future<Result<QuestionEvaluation?>> deleteByQuestionId(
+    String questionId,
+  ) async {
+    deleted.add(questionId);
+    return Result.success(null);
+  }
+}
+
 Widget _buildWidget({
+  QuestionMasteryStateRepository? masteryRepo,
+  QuestionEvaluationRepository? evaluationRepo,
   QuestionRepository? questionRepo,
   SubjectRepository? subjectRepo,
   TopicRepository? topicRepo,
@@ -303,6 +345,10 @@ Widget _buildWidget({
 }) {
   return ProviderScope(
     overrides: [
+      if (masteryRepo != null)
+        questionMasteryStateRepositoryProvider.overrideWithValue(masteryRepo),
+      if (evaluationRepo != null)
+        questionEvaluationRepositoryProvider.overrideWithValue(evaluationRepo),
       if (questionRepo != null)
         questionRepositoryProvider.overrideWithValue(questionRepo),
       if (subjectRepo != null)
@@ -3046,10 +3092,9 @@ void main() {
           await tapSave(tester);
 
           expect(stored.single.options, ['Alpha', 'Beta', 'Gamma', 'Delta']);
-          // The dialog stores the first correct option in correctAnswer with the
-          // rest as alternatives (#2442); MultiAnswerCodec decodes both halves.
-          expect(stored.single.markscheme?.correctAnswer, 'Beta');
-          expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+          // Every correct option is encoded into correctAnswer (#2765).
+          expect(stored.single.markscheme?.correctAnswer, 'Beta,Delta');
+          expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
         },
       );
 
@@ -3088,8 +3133,8 @@ void main() {
 
           // Unchanged save must not wipe the key (clearMarkscheme regression).
           expect(stored.single.markscheme, isNotNull);
-          expect(stored.single.markscheme?.correctAnswer, 'Beta');
-          expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+          expect(stored.single.markscheme?.correctAnswer, 'Beta,Delta');
+          expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
 
           // Reopening the saved question still checks both options.
           await tester.tap(find.text('Pick Beta and Delta'));
@@ -3134,12 +3179,8 @@ void main() {
 
         await tapSave(tester);
 
-        expect(stored.single.markscheme?.correctAnswer, 'Beta');
-        expect(stored.single.markscheme?.acceptableAnswers, [
-          'Gamma',
-          'Delta',
-          'Echo',
-        ]);
+        expect(stored.single.markscheme?.correctAnswer, 'Beta,Gamma,Delta,Echo');
+        expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
       });
 
       testWidgets('comma-containing options survive edit round-trip (#2442)', (
@@ -3177,8 +3218,8 @@ void main() {
         await tapSave(tester);
 
         expect(stored.single.options, ['Alpha, beta', 'Gamma, delta', 'Plain']);
-        expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
-        expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+        expect(stored.single.markscheme?.correctAnswer, '["Alpha, beta","Gamma, delta"]');
+        expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
       });
 
       testWidgets(
@@ -3228,8 +3269,8 @@ void main() {
 
           expect(stored, hasLength(1));
           expect(stored.single.type, QuestionType.multiChoice);
-          expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
-          expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+          expect(stored.single.markscheme?.correctAnswer, '["Alpha, beta","Gamma, delta"]');
+          expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
 
           // Reload via the edit dialog: both comma-containing options checked.
           await tester.tap(find.text('Pick comma options'));
@@ -3242,8 +3283,8 @@ void main() {
           expect(reloaded, [true, true]);
 
           await tapSave(tester);
-          expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
-          expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+          expect(stored.single.markscheme?.correctAnswer, '["Alpha, beta","Gamma, delta"]');
+          expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
         },
       );
 
@@ -3271,8 +3312,8 @@ void main() {
           await tapSave(tester);
 
           expect(stored.single.options, ['Beta', 'Gamma', 'Delta']);
-          expect(stored.single.markscheme?.correctAnswer, 'Beta');
-          expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+          expect(stored.single.markscheme?.correctAnswer, 'Beta,Delta');
+          expect(stored.single.markscheme?.acceptableAnswers, isEmpty);
         },
       );
 
@@ -3727,6 +3768,55 @@ void main() {
     });
   });
 
+  testWidgets('delete purges derived rows and Undo restores them (#4239)', (
+    tester,
+  ) async {
+    final target = mockQuestions.first;
+    final mastery = _FakeMasteryStateRepo([
+      for (final id in [target.id, 'other'])
+        QuestionMasteryState.initial(
+          studentId: 'student',
+          questionId: id,
+          now: DateTime(2024),
+        ),
+    ]);
+    final evaluations = _FakeEvaluationRepo();
+    await tester.pumpWidget(
+      _buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        masteryRepo: mastery,
+        evaluationRepo: evaluations,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final card = find
+        .ancestor(of: find.text(target.text), matching: find.byType(Card))
+        .first;
+    await tester.tap(
+      find.descendant(
+        of: card,
+        matching: find.byType(PopupMenuButton<String>),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(mastery.rows.map((r) => r.questionId), ['other']);
+    expect(evaluations.deleted, [target.id]);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+
+    expect(mastery.rows.map((r) => r.questionId), ['other', target.id]);
+  });
+
   group('QuestionBankScreen - edit preserves markscheme detail (#2178)', () {
     Question stepQuestion() => Question(
       id: 'step-q',
@@ -4154,7 +4244,10 @@ void main() {
         // removed once the share sheet is done with it. Contents are
         // captured while the share sheet still has the file.
         final sharedPath = sharePlatform.calls.single.files!.single.path;
-        expect(sharedPath, startsWith('${tmpDir.path}/questions_export_'));
+        // #4115: inside a private per-export directory, not the temp root.
+        expect(sharedPath, startsWith(tmpDir.path));
+        expect(sharedPath, contains('studyking-export-'));
+        expect(sharedPath, contains('questions_export_'));
         expect(sharedPath, endsWith('.csv'));
         final content = sharePlatform.sharedContents.single;
         expect(content, contains('eq1'));
@@ -4377,9 +4470,20 @@ void main() {
 
         await tapSave(tester);
 
+        // Nothing is saved without a key (#2766).
+        expect(find.text('Edit Question'), findsOneWidget);
+        expect(stored.single.options, ['A', 'B', 'C']);
+
+        final radio = find.byType(Radio<int?>).first;
+        await tester.ensureVisible(radio);
+        await tester.pumpAndSettle();
+        await tester.tap(radio);
+        await tester.pump();
+        await tapSave(tester);
+
         // The stale key is gone instead of surviving copyWith.
         expect(stored.single.options, ['A', 'C']);
-        expect(stored.single.markscheme, isNull);
+        expect(stored.single.markscheme?.correctAnswer, 'A');
       },
     );
 
