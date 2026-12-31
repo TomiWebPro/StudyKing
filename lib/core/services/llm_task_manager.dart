@@ -231,6 +231,33 @@ bool isPrepAttributionId(String? id) =>
 /// [LlmTask.sessionId]).
 const Symbol prepAttributionKey = #studykingPrepAttribution;
 
+/// Zone key of the [RunTaskScope] collecting the tasks of the current run.
+const Symbol runTaskScopeKey = #studykingRunTaskScope;
+
+/// Collects the ids of the tasks created by one agent run (#1761).
+///
+/// The task manager is shared by every LLM surface, so "every task created
+/// while the run was open" also catches concurrent runs. Only tasks created
+/// by code started through [run] are recorded; a nested scope reports to the
+/// scope it was created in too.
+class RunTaskScope {
+  RunTaskScope() : _outer = Zone.current[runTaskScopeKey] as RunTaskScope?;
+
+  final RunTaskScope? _outer;
+  final Set<String> _taskIds = <String>{};
+
+  /// Ids of the tasks created inside [run].
+  Set<String> get taskIds => _taskIds;
+
+  R run<R>(R Function() body) =>
+      runZoned(body, zoneValues: {runTaskScopeKey: this});
+
+  void _add(String taskId) {
+    _taskIds.add(taskId);
+    _outer?._add(taskId);
+  }
+}
+
 /// Totals of the per-call child tasks attributed to one agent run (#2211).
 ///
 /// Returned by [LlmTaskManager.attributeRunSpend] so callers can bridge the
@@ -574,6 +601,7 @@ class LlmTaskManager with InitGate {
       attributionId: sessionId == null ? ambientAttribution : null,
       parentTaskId: parentTaskId,
     ));
+    (Zone.current[runTaskScopeKey] as RunTaskScope?)?._add(id);
     _pruneTasksOverCap();
     _persist();
     _notify();
@@ -985,7 +1013,8 @@ class LlmTaskManager with InitGate {
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {
     _revision++;
-    for (final listener in _listeners) {
+    // A copy: a listener may remove itself while being notified (#1932).
+    for (final listener in List.of(_listeners)) {
       listener();
     }
   }

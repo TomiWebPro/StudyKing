@@ -224,6 +224,7 @@ void main() {
     test('backupEncryptionPasswordHint', () => expect(l10n.backupEncryptionPasswordHint, 'Leave empty for no encryption'));
     test('backupExportFailed', () => expect(l10n.backupExportFailed, 'Failed to export backup'));
     test('backupExportFailedWithError', () => expect(l10n.backupExportFailedWithError('test_error'), isNotEmpty));
+    test('backupExportTooLarge', () => expect(l10n.backupExportTooLarge, 'Backup not created: your data is larger than the app can restore. Your previous backup was kept.'));
     test('backupExported', () => expect(l10n.backupExported, 'Backup exported successfully'));
     test('backupFromNewerSchema', () => expect(l10n.backupFromNewerSchema, 'This backup was made by a newer app version. Update StudyKing and try again.'));
     test('backupIntervalDaily', () => expect(l10n.backupIntervalDaily, 'Daily'));
@@ -1835,7 +1836,7 @@ void main() {
     test('senderTutor', () => expect(l10n.senderTutor, 'Tutor'));
     test('senderYou', () => expect(l10n.senderYou, 'You'));
     test('sending', () => expect(l10n.sending, 'Sending'));
-    test('sensitiveDataWillBeExcluded', () => expect(l10n.sensitiveDataWillBeExcluded, 'Sensitive data will be excluded. You will need to re-enter your API key after restore.'));
+    test('sensitiveDataWillBeExcluded', () => expect(l10n.sensitiveDataWillBeExcluded, 'Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.'));
     test('sessionComplete', () => expect(l10n.sessionComplete, 'Session Complete'));
     test('sessionCompleted', () => expect(l10n.sessionCompleted(3), isNotEmpty));
     test('sessionDeleted', () => expect(l10n.sessionDeleted, 'Session deleted'));
@@ -2521,6 +2522,7 @@ void main() {
     test('backupEncryptionPasswordHint', () => expect(l10n.backupEncryptionPasswordHint, 'Dejar vacío sin cifrado'));
     test('backupExportFailed', () => expect(l10n.backupExportFailed, 'Error al exportar la copia'));
     test('backupExportFailedWithError', () => expect(l10n.backupExportFailedWithError('test_error'), isNotEmpty));
+    test('backupExportTooLarge', () => expect(l10n.backupExportTooLarge, 'No se creó la copia de seguridad: sus datos superan el tamaño que la aplicación puede restaurar. Se conservó la copia anterior.'));
     test('backupExported', () => expect(l10n.backupExported, 'Copia exportada exitosamente'));
     test('backupFromNewerSchema', () => expect(l10n.backupFromNewerSchema, 'Esta copia se creó con una versión más reciente de la app. Actualiza StudyKing e inténtalo de nuevo.'));
     test('backupIntervalDaily', () => expect(l10n.backupIntervalDaily, 'Diario'));
@@ -4132,7 +4134,7 @@ void main() {
     test('senderTutor', () => expect(l10n.senderTutor, 'Tutor'));
     test('senderYou', () => expect(l10n.senderYou, 'Usted'));
     test('sending', () => expect(l10n.sending, 'Enviando'));
-    test('sensitiveDataWillBeExcluded', () => expect(l10n.sensitiveDataWillBeExcluded, 'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.'));
+    test('sensitiveDataWillBeExcluded', () => expect(l10n.sensitiveDataWillBeExcluded, 'Los datos sensibles serán excluidos: su clave API, perfil, memoria del mentor e historial de chat no se incluyen, por lo que restaurar esta copia no los recuperará.'));
     test('sessionComplete', () => expect(l10n.sessionComplete, 'Sesión completada'));
     test('sessionCompleted', () => expect(l10n.sessionCompleted(3), isNotEmpty));
     test('sessionDeleted', () => expect(l10n.sessionDeleted, 'Sesión eliminada'));

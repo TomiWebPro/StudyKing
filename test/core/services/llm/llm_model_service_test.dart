@@ -472,6 +472,21 @@ void main() {
     });
   });
 
+  group('vendor-prefixed non-chat ids (#4159)', () {
+    test('the family prefix is read from the model segment', () {
+      for (final id in [
+        'whisper-1',
+        'openai/whisper-1',
+        ' OpenAI/TTS-1 ',
+        'openai/text-embedding-3-small',
+      ]) {
+        expect(AiModel.isChatCapableId(id), isFalse, reason: id);
+      }
+      expect(AiModel.isChatCapableId('openai/gpt-4o'), isTrue);
+      expect(AiModel.isChatCapableId('whisper-labs/gpt-4o'), isTrue);
+    });
+  });
+
   group('ModelIdentity', () {
     test('parses vendor and model from a namespaced id', () {
       final identity = ModelIdentity.parse('anthropic/claude-3.5-sonnet');

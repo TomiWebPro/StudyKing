@@ -815,6 +815,27 @@ void main() {
       }
     });
 
+    test('a rebuild disposes the superseded agent (#1764)', () async {
+      final container = _createContainer(apiKey: 'test-key');
+      addTearDown(() => container.dispose());
+
+      // The budget load rebuilds the agent once: start from the settled one.
+      container.read(llmAgentProvider('student-1'));
+      await _drainBudgetLoad();
+      final first = container.read(llmAgentProvider('student-1'))!;
+      await first.idleExecutor.initComplete;
+      expect(first.isDisposed, isFalse);
+
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('another-key');
+      final second = container.read(llmAgentProvider('student-1'))!;
+      await _drainBudgetLoad();
+
+      expect(identical(first, second), isFalse);
+      expect(first.isDisposed, isTrue);
+      expect(second.isDisposed, isFalse);
+    });
+
     test('returns null when apiKey is empty', () async {
       final container = _createContainer(apiKey: '');
       addTearDown(() => container.dispose());
@@ -1583,6 +1604,7 @@ void main() {
         currentKey: '',
         currentBaseUrl: 'https://my-proxy.example',
         currentModel: '',
+        keepCustomBaseUrl: true,
       );
       expect(kept.data!.baseUrl, 'https://my-proxy.example');
 
@@ -1593,9 +1615,27 @@ void main() {
         currentKey: '',
         currentBaseUrl: 'https://my-proxy.example',
         currentModel: '',
-        keepCustomBaseUrl: false,
       );
       expect(reset.data!.baseUrl, ApiConfig.openAIDefaultUrl);
+    });
+
+    test('a custom gateway never follows the switch to another provider (#4221)',
+        () async {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
+
+      final switched = await container
+          .read(providerSwitchControllerProvider)
+          .switchProvider(
+            from: LlmProvider.custom,
+            to: LlmProvider.openAI,
+            backup: false,
+            currentKey: '',
+            currentBaseUrl: 'https://gw.example/v1',
+            currentModel: '',
+          );
+
+      expect(switched.data!.baseUrl, ApiConfig.openAIDefaultUrl);
     });
   });
 

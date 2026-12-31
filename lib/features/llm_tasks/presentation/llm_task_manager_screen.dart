@@ -1094,8 +1094,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       // Vision Next-Term §0/§4.2: surface the human-readable
                       // description (e.g. "Pre-generate lesson: Organic Chemistry
                       // Chapter 3") so students can see WHERE their prep tokens go.
-                      // Fall back to the raw taskType only for legacy tasks that
-                      // carry no description.
+                      // Legacy tasks without one show the prep category, if any.
                       if (task.description != null)
                         Text(
                           task.description!,
@@ -1103,28 +1102,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                             color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         )
-                      else if (task.taskType != null)
+                      else if (PrepCategory.fromTaskTypeKey(task.taskType ?? '') !=
+                          null)
+                        // Only a known prep type has a student-facing label;
+                        // raw type keys and session ids stay internal (#4113).
                         Text(
-                          'Type: ${task.taskType}',
+                          _taskTypeFilterLabel(task.taskType!, l10n),
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      // #2171: sessionId is reserved for real teaching
-                      // sessions. Internal prep-attribution ids persisted
-                      // before the split are hidden by teachingSessionId so
-                      // they never render as a session chip.
-                      if (task.teachingSessionId != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Chip(
-                            label: Text(
-                              task.teachingSessionId!,
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                color: cs.secondary,
-                              ),
-                            ),
-                            visualDensity: VisualDensity.compact,
                           ),
                         ),
                     ],

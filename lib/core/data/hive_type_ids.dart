@@ -33,8 +33,10 @@ import 'package:studyking/features/teaching/data/adapters/lesson_feedback_adapte
 import 'package:studyking/features/teaching/data/adapters/lesson_recap_adapter.dart';
 import 'package:studyking/features/teaching/data/adapters/tutor_session_adapter.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_metric_model.dart';
 import 'legacy_type_30.dart';
+import 'legacy_type_5.dart';
 
 const int sessionTypeId = 36;
 
@@ -61,6 +63,40 @@ class _CompatibleMetricAdapter extends TypeAdapter<LegacyType30> {
       _metrics.write(writer, value as PlanAdherenceMetric);
 }
 
+/// Early builds used 5 for `ProfileData` in the profile box; it decodes into
+/// today's [UserProfile] instead of failing as a pending action (#1803).
+/// `ProfileData` kept a bool in field six, where an action keeps its date.
+class _CompatiblePendingActionAdapter extends TypeAdapter<LegacyType5> {
+  final _actions = PendingActionModelAdapter();
+  @override
+  int get typeId => _actions.typeId;
+  @override
+  LegacyType5 read(BinaryReader reader) {
+    final length = reader.readByte();
+    final fields = <int, dynamic>{
+      for (var i = 0; i < length; i++) reader.readByte(): reader.read(),
+    };
+    final notifications = fields[6];
+    if (notifications is! bool) {
+      return PendingActionModelAdapter.fromFields(fields);
+    }
+    return UserProfile(
+      id: fields[0] as String,
+      name: fields[1] as String? ?? '',
+      studentId: fields[2] as String?,
+      avatarIcon: fields[3] as String?,
+      learningGoal: fields[4] as String?,
+      preferredStudyTime: fields[5] as String?,
+      notificationsEnabled: notifications,
+      language: fields[7] as String? ?? '',
+    );
+  }
+
+  @override
+  void write(BinaryWriter writer, LegacyType5 value) =>
+      _actions.write(writer, value as PendingActionModel);
+}
+
 /// Preserve the concrete generic argument when passing adapters to Hive.
 void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(LearningPreferenceAdapter());
@@ -77,7 +113,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(LessonBlockAdapter());
   visit(EngagementNudgeModelAdapter());
   visit(MilestoneModelAdapter());
-  visit(PendingActionModelAdapter());
+  visit(_CompatiblePendingActionAdapter());
   visit(PersonalLearningPlanAdapter());
   visit(DailyPlanAdapter());
   visit(PlannedTopicAdapter());

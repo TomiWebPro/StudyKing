@@ -12,6 +12,10 @@ class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
+    return fromFields(fields);
+  }
+
+  static PendingActionModel fromFields(Map<int, dynamic> fields) {
     return PendingActionModel(
       id: fields[0] as String,
       studentId: fields[1] as String,

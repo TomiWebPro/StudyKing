@@ -133,7 +133,10 @@ class AiModel {
   /// [isChatCapable] in every listing factory.
   static bool isChatCapableId(String id) {
     final normalizedId = id.normalized;
-    if (_nonChatIdPrefixes.any(normalizedId.startsWith)) return false;
+    // Prefixes name the model, not the vendor: OpenRouter lists
+    // `openai/whisper-1` (#4159).
+    final model = normalizedId.split('/').last;
+    if (_nonChatIdPrefixes.any(model.startsWith)) return false;
     if (_nonChatIdFragments.any(normalizedId.contains)) return false;
     return true;
   }
