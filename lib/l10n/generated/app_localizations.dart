@@ -9536,6 +9536,12 @@ abstract class AppLocalizations {
   /// **'Delete Source'**
   String get deleteSourceTitle;
 
+  /// Shown in the delete source dialog when lessons were generated from it
+  ///
+  /// In en, this message translates to:
+  /// **'This also removes the lessons generated from this source.'**
+  String get deleteSourceLessonsNotice;
+
   /// Body for delete source confirmation dialog
   ///
   /// In en, this message translates to:
@@ -12784,6 +12790,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
   String get pipelineErrorTopicSuggestionFailed;
+
+  /// Error when question generation produced no usable question
+  ///
+  /// In en, this message translates to:
+  /// **'No usable questions were generated from this material. Please try again, or choose a different generation model.'**
+  String get pipelineErrorNoQuestionsGenerated;
 
   /// Content pipeline error: generated questions were persisted without topic attribution
   ///

@@ -297,13 +297,17 @@ class _FakeArtifactService extends SourceArtifactService {
   final List<GeneratedArtifacts> restored = [];
 
   @override
-  Future<Result<GeneratedArtifacts>> snapshotForSource(String sourceId) async {
+  Future<Result<GeneratedArtifacts>> snapshotForSource(String sourceId, {
+    List<String> lessonIds = const [],
+  }) async {
     snapshotCalls++;
     return Result.success(artifacts);
   }
 
   @override
-  Future<Result<void>> deleteForSource(String sourceId) async {
+  Future<Result<void>> deleteForSource(String sourceId, {
+    List<String> lessonIds = const [],
+  }) async {
     deleteForSourceCalls++;
     return Result.success(null);
   }

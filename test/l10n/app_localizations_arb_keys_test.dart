@@ -499,6 +499,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Delete Session'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, 'Are you sure you want to delete this session?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, 'Are you sure you want to delete this source?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'This also removes the lessons generated from this source.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Delete Source'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Delete study plan'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Delete Subject'));
@@ -1437,6 +1438,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Your API key is invalid or expired. Update it in Settings.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'The AI response was malformed. Try reprocessing.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'The selected model wasn\'t found. Try a different model.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No usable questions were generated from this material. Please try again, or choose a different generation model.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No readable text was found in this file. It may be a scanned or image-only document.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'You\'ve been rate-limited. Please wait a moment and try again.'));
@@ -2790,6 +2792,7 @@ void main() {
     test('deleteSession', () => expect(l10n.deleteSession, 'Eliminar sesión'));
     test('deleteSessionConfirmation', () => expect(l10n.deleteSessionConfirmation, '¿Está seguro de que desea eliminar esta sesión?'));
     test('deleteSourceBody', () => expect(l10n.deleteSourceBody, '¿Está seguro de que desea eliminar esta fuente?'));
+    test('deleteSourceLessonsNotice', () => expect(l10n.deleteSourceLessonsNotice, 'También se eliminarán las lecciones generadas a partir de esta fuente.'));
     test('deleteSourceTitle', () => expect(l10n.deleteSourceTitle, 'Eliminar fuente'));
     test('deleteStudyPlan', () => expect(l10n.deleteStudyPlan, 'Eliminar plan de estudio'));
     test('deleteSubject', () => expect(l10n.deleteSubject, 'Eliminar materia'));
@@ -3728,6 +3731,7 @@ void main() {
     test('pipelineErrorInvalidApiKey', () => expect(l10n.pipelineErrorInvalidApiKey, 'Su clave de API no es válida o expiró. Actualícela en Ajustes.'));
     test('pipelineErrorMalformedResponse', () => expect(l10n.pipelineErrorMalformedResponse, 'La respuesta de la IA tenía un formato incorrecto. Intente reprocesarla.'));
     test('pipelineErrorModelNotFound', () => expect(l10n.pipelineErrorModelNotFound, 'No se encontró el modelo seleccionado. Pruebe con otro modelo.'));
+    test('pipelineErrorNoQuestionsGenerated', () => expect(l10n.pipelineErrorNoQuestionsGenerated, 'No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.'));
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.'));
     test('pipelineErrorQuestionGenerationWithoutTopic', () => expect(l10n.pipelineErrorQuestionGenerationWithoutTopic(3), isNotEmpty));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'Ha superado el límite de solicitudes. Espere un momento e inténtelo de nuevo.'));

@@ -7325,6 +7325,7 @@
   "@deleteSourceTitle": {
     "description": "Title for delete source confirmation dialog"
   },
+  "deleteSourceLessonsNotice": "También se eliminarán las lecciones generadas a partir de esta fuente.",
   "deleteSourceBody": "¿Está seguro de que desea eliminar esta fuente?",
   "@deleteSourceBody": {
     "description": "Body for delete source confirmation dialog"
@@ -9936,6 +9937,7 @@
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
+  "pipelineErrorNoQuestionsGenerated": "No se generaron preguntas utilizables a partir de este material. Vuelva a intentarlo o elija otro modelo de generación.",
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {
     "description": "Content pipeline error: generated questions were persisted without topic attribution",

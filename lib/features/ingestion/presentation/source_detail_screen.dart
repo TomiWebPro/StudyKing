@@ -1547,6 +1547,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(l10n.deleteSourceBody),
+              if (source.generatedLessonIds.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(l10n.deleteSourceLessonsNotice),
+              ],
               if (hasQuestions) ...[
                 const SizedBox(height: 12),
                 CheckboxListTile(
@@ -1606,7 +1610,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     // (#1201). A failed snapshot must not block the source delete; the
     // cascade below still removes whatever is on disk.
     final artifactsResult =
-        await _artifactService.snapshotForSource(widget.sourceId);
+        await _artifactService.snapshotForSource(
+        widget.sourceId,
+        lessonIds: source.generatedLessonIds,
+      );
     final artifacts = artifactsResult.isSuccess
         ? artifactsResult.data!
         : const GeneratedArtifacts();
@@ -1662,7 +1669,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       // #1201: generated flashcards/study guides/concept maps must not
       // outlive the source they were generated from.
       final artifactsDeleted =
-          await _artifactService.deleteForSource(widget.sourceId);
+          await _artifactService.deleteForSource(
+        widget.sourceId,
+        lessonIds: source.generatedLessonIds,
+      );
       if (artifactsDeleted.isFailure) {
         _logger.w(
           'Failed to delete generated artifacts for ${widget.sourceId}',
