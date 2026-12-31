@@ -3839,6 +3839,18 @@ abstract class AppLocalizations {
   /// **'Coverage'**
   String get coverage;
 
+  /// Plan summary metric label
+  ///
+  /// In en, this message translates to:
+  /// **'Review topics'**
+  String get summaryReviewTopics;
+
+  /// Plan summary metric label
+  ///
+  /// In en, this message translates to:
+  /// **'New topics'**
+  String get summaryNewTopics;
+
   /// Label showing focus areas
   ///
   /// In en, this message translates to:
@@ -4450,12 +4462,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 question} other{{count} questions}}'**
   String questionsCountMetric(int count);
-
-  /// Abbreviated question count (e.g., 5Q)
-  ///
-  /// In en, this message translates to:
-  /// **'{count}Q'**
-  String questionsAbbreviation(int count);
 
   /// Metric label for minutes
   ///
@@ -5571,12 +5577,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Generate Roadmap'**
   String get generateRoadmap;
-
-  /// Title for list of roadmaps
-  ///
-  /// In en, this message translates to:
-  /// **'My Roadmaps'**
-  String get myRoadmaps;
 
   /// Section title for milestones
   ///
@@ -7294,6 +7294,12 @@ abstract class AppLocalizations {
   /// **'Time conflict with existing scheduled lesson'**
   String get timeConflict;
 
+  /// Booking a lesson in the past is refused
+  ///
+  /// In en, this message translates to:
+  /// **'That time has already passed. Choose a later time.'**
+  String get lessonTimeInPast;
+
   /// Success message when plan is generated
   ///
   /// In en, this message translates to:
@@ -8050,6 +8056,12 @@ abstract class AppLocalizations {
   /// **'How would you like to catch up?'**
   String get catchUpTitle;
 
+  /// Commits the selected catch-up strategy
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get catchUpApply;
+
   /// Description for catch-up bottom sheet
   ///
   /// In en, this message translates to:
@@ -8062,11 +8074,29 @@ abstract class AppLocalizations {
   /// **'Redistribute across remaining days'**
   String get catchUpRedistribute;
 
+  /// Effect of redistributing missed work
+  ///
+  /// In en, this message translates to:
+  /// **'Spreads the missed work over the remaining days. Your end date stays the same.'**
+  String get catchUpRedistributeHint;
+
   /// Extend plan option in catch-up sheet
   ///
   /// In en, this message translates to:
   /// **'Extend plan by {days, plural, =1{1 day} other{{days} days}}'**
   String catchUpExtend(int days);
+
+  /// Effect of regenerating the plan
+  ///
+  /// In en, this message translates to:
+  /// **'Builds a new plan from today and replaces your current schedule.'**
+  String get catchUpRegenerateHint;
+
+  /// Effect of extending the plan
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{Adds 1 day} other{Adds {days} days}} to the end of your plan for the missed work.'**
+  String catchUpExtendHint(int days);
 
   /// Success message after extending plan
   ///

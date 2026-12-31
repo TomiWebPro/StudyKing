@@ -2825,6 +2825,10 @@
   "@coverage": {
     "description": "Label for coverage percentage"
   },
+  "summaryReviewTopics": "Review topics",
+  "@summaryReviewTopics": {"description":"Plan summary metric label"},
+  "summaryNewTopics": "New topics",
+  "@summaryNewTopics": {"description":"Plan summary metric label"},
   "focusLabel": "Focus: {areas}",
   "@focusLabel": {
     "description": "Label showing focus areas",
@@ -3357,15 +3361,6 @@
   "questionsCountMetric": "{count, plural, =1{1 question} other{{count} questions}}",
   "@questionsCountMetric": {
     "description": "Metric label for question count",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "questionsAbbreviation": "{count}Q",
-  "@questionsAbbreviation": {
-    "description": "Abbreviated question count (e.g., 5Q)",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4238,10 +4233,6 @@
   "generateRoadmap": "Generate Roadmap",
   "@generateRoadmap": {
     "description": "Button to generate a roadmap"
-  },
-  "myRoadmaps": "My Roadmaps",
-  "@myRoadmaps": {
-    "description": "Title for list of roadmaps"
   },
   "milestones": "Milestones",
   "@milestones": {
@@ -5622,6 +5613,8 @@
   "@timeConflict": {
     "description": "Error message when a lesson time conflicts with an existing scheduled lesson"
   },
+  "lessonTimeInPast": "That time has already passed. Choose a later time.",
+  "@lessonTimeInPast": {"description":"Booking a lesson in the past is refused"},
   "planGeneratedSuccessfully": "Plan generated successfully",
   "@planGeneratedSuccessfully": {
     "description": "Success message when plan is generated"
@@ -6263,6 +6256,8 @@
   "@catchUpTitle": {
     "description": "Title for catch-up bottom sheet"
   },
+  "catchUpApply": "Apply",
+  "@catchUpApply": {"description":"Commits the selected catch-up strategy"},
   "catchUpDescription": "You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:",
   "@catchUpDescription": {
     "description": "Description for catch-up bottom sheet",
@@ -6274,6 +6269,8 @@
   "@catchUpRedistribute": {
     "description": "Redistribute workload option in catch-up sheet"
   },
+  "catchUpRedistributeHint": "Spreads the missed work over the remaining days. Your end date stays the same.",
+  "@catchUpRedistributeHint": {"description":"Effect of redistributing missed work"},
   "catchUpExtend": "Extend plan by {days, plural, =1{1 day} other{{days} days}}",
   "@catchUpExtend": {
     "description": "Extend plan option in catch-up sheet",
@@ -6281,6 +6278,10 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpRegenerateHint": "Builds a new plan from today and replaces your current schedule.",
+  "@catchUpRegenerateHint": {"description":"Effect of regenerating the plan"},
+  "catchUpExtendHint": "{days, plural, =1{Adds 1 day} other{Adds {days} days}} to the end of your plan for the missed work.",
+  "@catchUpExtendHint": {"description":"Effect of extending the plan","placeholders":{"days":{"type":"int"}}},
   "planExtended": "Study plan extended by {days, plural, =1{1 day} other{{days} days}}",
   "@planExtended": {
     "description": "Success message after extending plan",

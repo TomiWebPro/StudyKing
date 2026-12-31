@@ -73,7 +73,6 @@ void main() {
                     Text(l.roadmapGoal),
                     Text(l.roadmapGoalHint),
                     Text(l.generateRoadmap),
-                    Text(l.myRoadmaps),
                     Text(l.milestones),
                     Text(l.milestone),
                     Text(l.targetCompletion),
@@ -95,7 +94,6 @@ void main() {
       expect(find.text('Learning Goal'), findsOneWidget);
       expect(find.text('e.g., I want to learn Python in 90 days'), findsOneWidget);
       expect(find.text('Generate Roadmap'), findsOneWidget);
-      expect(find.text('My Roadmaps'), findsOneWidget);
       expect(find.text('Milestones'), findsOneWidget);
       expect(find.text('Milestone'), findsOneWidget);
       expect(find.text('Target Completion'), findsOneWidget);

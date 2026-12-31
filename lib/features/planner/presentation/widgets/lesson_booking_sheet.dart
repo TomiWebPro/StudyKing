@@ -62,6 +62,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _hasConflict = false;
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
+
   /// Identity of the latest conflict check (#2310): every check bumps it and
   /// only the check whose revision is still current may write
   /// [_hasConflict] / [_conflictCheckFailed] / [_isCheckingConflict]. Without
@@ -148,7 +149,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           // initialDate/initialDuration) must win, so never overwrite a
           // value the caller explicitly provided.
           if (widget.initialDate == null) {
-            _selectedDate = _nextAvailableDate(_selectedDate, availability);
+            // The next time the preferred hour comes round: today's may
+            // already have passed (#2300).
+            final next = nextDailyOccurrence(
+              (widget.clock ?? SystemClock()).now(),
+              availability.preferredStartHour,
+              0,
+            );
+            _selectedDate = _nextAvailableDate(next, availability);
             _selectedTime = TimeOfDay(
               hour: availability.preferredStartHour,
               minute: 0,
@@ -185,7 +193,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   ) {
     var candidate = date;
     for (var i = 0; i < 366 && !availability.isAvailableOn(candidate); i++) {
-      candidate = candidate.add(const Duration(days: 1));
+      candidate = addCalendarDays(candidate, 1);
     }
     return candidate;
   }
@@ -243,175 +251,143 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       padding: EdgeInsets.only(
         bottom: MediaQuery.viewInsetsOf(context).bottom,
       ).add(ResponsiveUtils.screenPadding(context)),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.3,
-                ),
-                borderRadius: BorderRadius.circular(AppRadius.mark),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(l10n.scheduleLesson, style: theme.textTheme.titleLarge),
-          const SizedBox(height: 4),
-          Text(
-            widget.topicTitle,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 24),
-          ListTile(
-            leading: const Icon(Icons.calendar_today),
-            title: Text(l10n.date),
-            subtitle: Text(
-              DateFormat.yMd(l10n.localeName).format(_selectedDate),
-            ),
-            trailing: TextButton(
-              onPressed: () async {
-                final picked = await showDatePicker(
-                  context: context,
-                  initialDate: pickerInitialDate,
-                  firstDate: firstDate,
-                  lastDate: lastDate,
-                );
-                // The sheet route can be removed while the picker is open;
-                // resuming after that must not setState on a disposed State.
-                if (!mounted) return;
-                if (picked != null) {
-                  setState(() {
-                    _selectedDate = picked;
-                    _outsideAvailability = _computeOutsideAvailability();
-                  });
-                  _checkConflicts(_buildScheduledTime());
-                }
-              },
-              child: Text(l10n.change),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.access_time),
-            title: Text(l10n.time),
-            subtitle: Text(_selectedTime.format(context)),
-            trailing: TextButton(
-              onPressed: () async {
-                final picked = await showTimePicker(
-                  context: context,
-                  initialTime: _selectedTime,
-                );
-                if (!mounted) return;
-                if (picked != null) {
-                  setState(() {
-                    _selectedTime = picked;
-                    _outsideAvailability = _computeOutsideAvailability();
-                  });
-                  _checkConflicts(_buildScheduledTime());
-                }
-              },
-              child: Text(l10n.change),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.timer),
-            title: Text(l10n.duration),
-            subtitle: Text(l10n.minutesValue(_durationMinutes)),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Semantics(
-                  button: true,
-                  label: l10n.decreaseDuration,
-                  child: IconButton(
-                    icon: const Icon(Icons.remove_circle_outline),
-                    tooltip: l10n.decreaseDuration,
-                    onPressed: _durationMinutes > 15
-                        ? () {
-                            setState(() => _durationMinutes -= 15);
-                            _checkConflicts(_buildScheduledTime());
-                          }
-                        : null,
-                  ),
-                ),
-                Semantics(
-                  button: true,
-                  label: l10n.increaseDuration,
-                  child: IconButton(
-                    icon: const Icon(Icons.add_circle_outline),
-                    tooltip: l10n.increaseDuration,
-                    onPressed: _durationMinutes < 120
-                        ? () {
-                            setState(() => _durationMinutes += 15);
-                            _checkConflicts(_buildScheduledTime());
-                          }
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_outsideAvailability)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+      // Scrolls, so large text or the keyboard cannot cut off the action
+      // (#4133).
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
               child: Container(
-                padding: const EdgeInsets.all(8),
+                width: 40,
+                height: 4,
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.event_busy,
-                      size: AppIconSize.inline,
-                      color: theme.colorScheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _outsideWarningText(l10n, _availability),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onErrorContainer,
-                        ),
-                      ),
-                    ),
-                  ],
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.3,
+                  ),
+                  borderRadius: BorderRadius.circular(AppRadius.mark),
                 ),
               ),
             ),
-          if (_hasConflict || _conflictCheckFailed)
-            // Appears after a pick, so it is announced (#4013).
-            Semantics(
-              container: true,
-              liveRegion: true,
-              child: Padding(
+            const SizedBox(height: 16),
+            Text(l10n.scheduleLesson, style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              widget.topicTitle,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 24),
+            ListTile(
+              leading: const Icon(Icons.calendar_today),
+              title: Text(l10n.date),
+              subtitle: Text(
+                DateFormat.yMd(l10n.localeName).format(_selectedDate),
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: pickerInitialDate,
+                    firstDate: firstDate,
+                    lastDate: lastDate,
+                  );
+                  // The sheet route can be removed while the picker is open;
+                  // resuming after that must not setState on a disposed State.
+                  if (!mounted) return;
+                  if (picked != null) {
+                    setState(() {
+                      _selectedDate = picked;
+                      _outsideAvailability = _computeOutsideAvailability();
+                    });
+                    _checkConflicts(_buildScheduledTime());
+                  }
+                },
+                child: Text(l10n.change),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.access_time),
+              title: Text(l10n.time),
+              subtitle: Text(_selectedTime.format(context)),
+              trailing: TextButton(
+                onPressed: () async {
+                  final picked = await showTimePicker(
+                    context: context,
+                    initialTime: _selectedTime,
+                  );
+                  if (!mounted) return;
+                  if (picked != null) {
+                    setState(() {
+                      _selectedTime = picked;
+                      _outsideAvailability = _computeOutsideAvailability();
+                    });
+                    _checkConflicts(_buildScheduledTime());
+                  }
+                },
+                child: Text(l10n.change),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.timer),
+              title: Text(l10n.duration),
+              subtitle: Text(l10n.minutesValue(_durationMinutes)),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(
+                    button: true,
+                    label: l10n.decreaseDuration,
+                    child: IconButton(
+                      icon: const Icon(Icons.remove_circle_outline),
+                      tooltip: l10n.decreaseDuration,
+                      onPressed: _durationMinutes > 15
+                          ? () {
+                              setState(() => _durationMinutes -= 15);
+                              _checkConflicts(_buildScheduledTime());
+                            }
+                          : null,
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: l10n.increaseDuration,
+                    child: IconButton(
+                      icon: const Icon(Icons.add_circle_outline),
+                      tooltip: l10n.increaseDuration,
+                      onPressed: _durationMinutes < 120
+                          ? () {
+                              setState(() => _durationMinutes += 15);
+                              _checkConflicts(_buildScheduledTime());
+                            }
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_outsideAvailability)
+              Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.errorContainer,
-                    borderRadius: AppRadius.circularSm,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        Icons.warning_amber_rounded,
+                        Icons.event_busy,
                         size: AppIconSize.inline,
                         color: theme.colorScheme.onErrorContainer,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          _conflictCheckFailed
-                              ? l10n.errorOccurred
-                              : l10n.timeConflict,
+                          _outsideWarningText(l10n, _availability),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.colorScheme.onErrorContainer,
                           ),
@@ -421,28 +397,64 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   ),
                 ),
               ),
-            ),
-          Semantics(
-            liveRegion: true,
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _isScheduling || _isCheckingConflict
-                    ? null
-                    : _schedule,
-                icon: _isScheduling
-                    ? ResponsiveUtils.loaderInTouchTarget(
-                        size: AppIconSize.inline,
-                      )
-                    : const Icon(Icons.check),
-                label: Text(
-                  _isScheduling ? l10n.scheduling : l10n.scheduleLesson,
+            if (_hasConflict || _conflictCheckFailed)
+              // Appears after a pick, so it is announced (#4013).
+              Semantics(
+                container: true,
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.errorContainer,
+                      borderRadius: AppRadius.circularSm,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: AppIconSize.inline,
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _conflictCheckFailed
+                                ? l10n.errorOccurred
+                                : l10n.timeConflict,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Semantics(
+              liveRegion: true,
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _isScheduling || _isCheckingConflict
+                      ? null
+                      : _schedule,
+                  icon: _isScheduling
+                      ? ResponsiveUtils.loaderInTouchTarget(
+                          size: AppIconSize.inline,
+                        )
+                      : const Icon(Icons.check),
+                  label: Text(
+                    _isScheduling ? l10n.scheduling : l10n.scheduleLesson,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-        ],
+            const SizedBox(height: 24),
+          ],
+        ),
       ),
     );
   }
@@ -508,6 +520,21 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Future<void> _schedule() async {
     if (_isCheckingConflict) return;
     final l10n = AppLocalizations.of(context)!;
+    final now = (widget.clock ?? SystemClock()).now();
+    final thisMinute = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      now.minute,
+    );
+    // A lesson in the past would be missed the moment it is booked (#2300).
+    if (_buildScheduledTime().isBefore(thisMinute)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.lessonTimeInPast)));
+      return;
+    }
     if (_outsideAvailability) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_outsideWarningText(l10n, _availability))),
