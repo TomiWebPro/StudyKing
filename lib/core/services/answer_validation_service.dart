@@ -8,6 +8,8 @@ import 'llm_answer_evaluator.dart';
 /// The only submission boundary for practice, exams and inline practice.
 /// A null verdict is ungraded and must never be written as a failed attempt.
 extension QuestionGrading on LlmAnswerEvaluator {
+  static final Logger _logger = const Logger('QuestionGrading');
+
   Future<bool?> gradeQuestion(Question question, String answer, {String? mediaType}) async {
     final key = question.markscheme;
     if (key == null ||
@@ -48,7 +50,7 @@ extension QuestionGrading on LlmAnswerEvaluator {
       }
       return grade.isCorrect;
     } catch (error, stack) {
-      const Logger('QuestionGrading').w('Model grading failed', error, stack);
+      _logger.w('Model grading failed', error, stack);
       return null;
     }
   }

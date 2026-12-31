@@ -163,6 +163,32 @@ List<ModuleLogger> findModuleLoggers(String source) {
   return found;
 }
 
+final RegExp _loggerConstruction = RegExp(r'\bLogger\s*\(');
+
+/// Lines (1-based) of every `Logger(` construction in [source] that is not a
+/// declaration: inside a class or function only a `static` field may build
+/// one; at module level a declaration is judged by the allowlist above. A
+/// declaration may continue over several lines. (#4138)
+List<int> findInlineLoggers(String source) {
+  final code = codeOnly(source);
+  final found = <int>[];
+  for (final match in _loggerConstruction.allMatches(code)) {
+    final before = code.substring(0, match.start);
+    final start = before.lastIndexOf(RegExp(r'[;{}]')) + 1;
+    final statement = before.substring(start);
+    final depth =
+        '{'.allMatches(before).length - '}'.allMatches(before).length;
+    final declaration = RegExp(r'=\s*(?:const\s+)?$').hasMatch(statement);
+    final isStatic = RegExp(r'\bstatic\b').hasMatch(statement);
+    // The class's own constructor, in logger.dart.
+    final constructor = RegExp(r'^\s*const\s+$').hasMatch(statement) &&
+        code.substring(match.end).trimLeft().startsWith('this.');
+    if (constructor || (declaration && (depth == 0 || isStatic))) continue;
+    found.add('\n'.allMatches(before).length + 1);
+  }
+  return found;
+}
+
 // Source fixtures for the scanner tests, kept outside the test blocks: the
 // fixtures contain brace lines on purpose, which would otherwise end the
 // vacuous-gate's heuristic block scan before the test's expect().
@@ -187,6 +213,16 @@ const _scannerSourceWithBracesInStrings =
     "final _top = const Logger('Top');\n"
     'class Real {\n'
     "  static final _inner = const Logger('Real');\n"
+    '}\n';
+
+const _scannerSourceWithInlineLoggers =
+    'class Holder {\n'
+    '  static final Logger _inner =\n'
+    "      const Logger('Holder');\n"
+    '  void run() {\n'
+    "    const Logger('Inline').w('x');\n"
+    "    final local = const Logger('Local');\n"
+    '  }\n'
     '}\n';
 
 void main() {
@@ -231,6 +267,26 @@ void main() {
             'These allowlist entries no longer match a declaration; '
             'prune them so the ratchet stays honest: $stale',
       );
+    });
+
+    test('lib/ builds no Logger outside a declaration (#4138)', () {
+      final inline = <String>[];
+      for (final entity in Directory('lib').listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final path = entity.path.replaceAll(r'\', '/');
+        for (final line in findInlineLoggers(entity.readAsStringSync())) {
+          inline.add('$path:$line');
+        }
+      }
+      expect(
+        inline,
+        isEmpty,
+        reason: 'Declare a `static final Logger` on the owning type.',
+      );
+    });
+
+    test('the scanner flags inline and non-static loggers', () {
+      expect(findInlineLoggers(_scannerSourceWithInlineLoggers), [5, 6]);
     });
 
     test('the scanner flags module-level declarations only', () {
