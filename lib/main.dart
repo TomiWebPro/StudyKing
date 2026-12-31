@@ -69,6 +69,8 @@ import 'core/routes/tab_navigator.dart';
 import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
 import 'core/services/notification_service.dart';
+import 'features/planner/providers/day_boundary_providers.dart'
+    show dayBoundaryProvider;
 import 'features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'features/teaching/data/models/tutor_session_model.dart';
@@ -1527,6 +1529,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       return;
     }
     if (state == AppLifecycleState.resumed && _initialized) {
+      // Timers sleep with the app: the day may have changed meanwhile.
+      if (ref.exists(dayBoundaryProvider)) {
+        ref.read(dayBoundaryProvider.notifier).refresh();
+      }
       _runAutoBackupCheck();
       // Resuming the app is real activity: refresh lastActivityAt
       // so the welcome-back banner and absence gates clear instead

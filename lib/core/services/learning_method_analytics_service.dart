@@ -163,7 +163,9 @@ class LearningMethodAnalyticsService {
       });
   Future<Result<Map<String, dynamic>>> getLearningInsights(String studentId) async {
     return Result.capture(() async {
-      final pref = (await getPreference(studentId)).data ?? LearningPreference.empty(studentId);
+      // A record that is not there is a success with an empty preference; a
+      // failed read must not look like one (#1807).
+      final pref = (await getPreference(studentId)).requireData();
 
       final insights = <String, dynamic>{
         'preferredBlockType': pref.preferredBlockType,

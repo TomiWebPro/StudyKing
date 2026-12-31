@@ -1,5 +1,6 @@
 import '../../l10n/generated/app_localizations.dart';
 import '../errors/data_failure.dart';
+import '../services/mastery_thresholds.dart';
 
 String badgeName(String badgeId, AppLocalizations l10n) {
   return switch (badgeId) {
@@ -33,6 +34,9 @@ String planRecommendationReason(
   double reviewUrgency,
   AppLocalizations? l10n,
 ) {
+  if (reviewUrgency > MasteryThresholds.urgentReviewThreshold) {
+    return l10n?.planAtRisk ?? 'At risk — review overdue';
+  }
   if (accuracy >= 0.9) {
     return l10n?.planHighMastery ?? 'High mastery — ready to advance';
   }

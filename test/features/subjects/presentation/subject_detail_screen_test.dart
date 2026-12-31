@@ -11,6 +11,8 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show ShellTab, shellTabRequestProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -980,8 +982,9 @@ void main() {
       expect(find.text('Upload Mock'), findsOneWidget);
     });
 
-    testWidgets('dashboard in bottom sheet navigates to dashboard', (tester) async {
-      // This route needs an initialized, persisted identity (#588).
+    testWidgets('dashboard in bottom sheet asks for the home tab and never '
+        'grows the stack (#2280)', (tester) async {
+      // This action needs an initialized, persisted identity (#588).
       await tester.pumpWidget(ProviderScope(
         overrides: [
           studentIdServiceProvider.overrideWithValue(
@@ -991,25 +994,33 @@ void main() {
         child: _buildTestApp(),
       ));
       await tester.pump();
+      final asked = <ShellTab>[];
+      ProviderScope.containerOf(tester.element(find.byType(SubjectDetailScreen)))
+          .listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
 
-      final iconButtons = find.byType(IconButton);
-      IconButton? moreVert;
-      for (final el in iconButtons.evaluate()) {
-        final btn = el.widget as IconButton;
-        if (btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert) {
-          moreVert = btn;
-          break;
-        }
+      for (var visit = 1; visit <= 2; visit++) {
+        tester
+            .widgetList<IconButton>(find.byType(IconButton))
+            .firstWhere((btn) =>
+                btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert)
+            .onPressed!
+            .call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Dashboard'));
+        await tester.pumpAndSettle();
+
+        expect(asked, List.filled(visit, ShellTab.home));
+        expect(find.text('Dashboard Mock'), findsNothing);
+        // The sheet is gone and nothing took its place.
+        expect(
+          Navigator.of(tester.element(find.byType(SubjectDetailScreen)))
+              .canPop(),
+          isFalse,
+        );
       }
-
-      moreVert!.onPressed!.call();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.text('Dashboard'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Dashboard Mock'), findsOneWidget);
     });
 
     testWidgets('session details dialog shows session info with correct answers', (tester) async {

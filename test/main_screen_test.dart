@@ -143,6 +143,13 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 
   @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async {
+    return Result.success({for (final id in subjectIds) id: 0});
+  }
+
+  @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     return Result.success([]);
   }
