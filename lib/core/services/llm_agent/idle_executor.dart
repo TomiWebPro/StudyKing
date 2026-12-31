@@ -586,9 +586,11 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   /// budget, so the owning provider never has to rebuild (and dispose) this
   /// executor mid-run (issue #574). Rebuilds the [PrepBudgetService] around
   /// the same meter and re-binds the quiet-hours predicate to [budget].
-  void updatePrepBudget(PrepBudget budget) {
+  void updatePrepBudget(PrepBudget budget, {PrepBudgetService? service}) {
     final meter = _usageMeter;
-    if (meter != null) {
+    if (service != null) {
+      _prepBudgetService = service;
+    } else if (meter != null) {
       _prepBudgetService = PrepBudgetService(meter: meter, budget: budget);
     }
     _shouldDeferForQuietHours = budget.shouldDeferForQuietHours;
@@ -1400,6 +1402,8 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
         () => next.taskFn!(),
         zoneValues: {
           prepAttributionKey: attributionId,
+          // A prep run is never part of the agent turn that queued it (#1761).
+          runTaskScopeKey: null,
           // #3442: the lease taken above is the single reservation for this
           // run - prep tools reuse it (reservePrepBudget) instead of
           // reserving the same estimate again in their own category.
@@ -1749,7 +1753,8 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   void addListener(VoidCallback listener) => _listeners.add(listener);
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {
-    for (final listener in _listeners) {
+    // A copy: a listener may remove itself while being notified (#1932).
+    for (final listener in List.of(_listeners)) {
       listener();
     }
   }

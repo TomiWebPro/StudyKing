@@ -174,6 +174,16 @@ class SettingsRepository {
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
+    if(!_keys.isDurable){
+      // The Hive entries are the only copy that survives a reload: keep them.
+      // A SettingsBox object still becomes a map so writes are not refused.
+      if(stored is SettingsBox){
+        await box.put(_settingsKey,{...stored.toJson(),
+          if(stored.apiKey.isNotEmpty)'apiKey':stored.apiKey,
+          if(stored.backupApiKey.isNotEmpty)'backupApiKey':stored.backupApiKey});
+      }
+      return Result.success(null);
+    }
     // Secure storage now holds every secret, so the plaintext Hive copies are
     // removed as one atomic batch (#331): a failing write must not leave the
     // settings record half-rewritten. Master's #1162 filtering is preserved:
@@ -308,7 +318,21 @@ class SettingsRepository {
   // API keys live in secure storage, never in the settings box: these must
   // keep working when the settings box failed to open (#2082).
   Future<Result<void>> saveApiKey({required String service,required String key}) async {
-    return _keys.saveForService(service,key);
+    final saved = await _keys.saveForService(service,key);
+    final box = _settingsBox;
+    if (saved.isFailure || _keys.isDurable || box == null || !box.isOpen) {
+      return saved;
+    }
+    // The kept legacy copy would otherwise bring the old key back after a
+    // reload (#1791).
+    final name = service == 'default' ? 'apiKey' : 'apiKey_$service';
+    return _settingsWriteQueue.run(_settingsQueueKey, () => Result.capture(() async {
+      await box.delete(name);
+      final stored = box.get(_settingsKey);
+      if (stored is Map && stored.containsKey(name)) {
+        await box.put(_settingsKey, Map<String, dynamic>.from(stored)..remove(name));
+      }
+    }, context: 'removeLegacyApiKey'));
   }
 
   Future<Result<String?>> getApiKey({required String service}) async {
