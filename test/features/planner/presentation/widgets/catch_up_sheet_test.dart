@@ -118,9 +118,9 @@ void main() {
     });
   }
 
-  testWidgets('Cancel closes the sheet without a strategy', (tester) async {
+  testWidgets('the close button leaves without a strategy', (tester) async {
     final applied = await open(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
     expect(find.byType(CatchUpSheet), findsNothing);
     expect(applied, isEmpty);

@@ -107,12 +107,22 @@ class _CatchUpSheetState extends State<CatchUpSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  l10n.catchUpTitle,
-                  style: theme.textTheme.titleLarge,
-                ),
+              // The way out is in view before any scrolling, at any text size.
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        l10n.catchUpTitle,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const CloseButton(),
+                ],
               ),
               const SizedBox(height: 8),
               Text(
@@ -147,11 +157,6 @@ class _CatchUpSheetState extends State<CatchUpSheet> {
                     : null,
                 onPressed: () => unawaited(_apply()),
                 child: Text(l10n.catchUpApply),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(l10n.cancel),
               ),
             ],
           ),
