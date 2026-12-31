@@ -181,10 +181,10 @@ void main() {
       await pumpWithSettings(tester, readStudyTotals: () async =>
           reads++ == 0 ? null : (sessions: 7, questions: 4, time: const Duration(hours: 1)));
 
+      await scrollToWidget(tester, find.text('Total Study Time'));
       expect(find.text('0 sessions'), findsNothing);
       expect(find.text('Something went wrong'), findsNWidgets(2));
 
-      await scrollToWidget(tester, find.text('Total Study Sessions'));
       await tester.tap(find.text('Total Study Sessions'));
       await tester.pumpAndSettle();
       expect(find.text('7 sessions'), findsOneWidget);
