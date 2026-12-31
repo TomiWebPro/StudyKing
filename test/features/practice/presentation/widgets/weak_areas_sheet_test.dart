@@ -253,5 +253,47 @@ void main() {
       expect(selected, isNotNull);
       expect(selected!.id, 'Mathematics');
     });
+
+    testWidgets('both states can be closed without practising (#4343)', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final weak in [
+        <MasteryState>[],
+        [_weakTopic('t1')],
+      ]) {
+        Subject? selected;
+        await tester.pumpWidget(
+          _buildTestApp(
+            Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => WeakAreasSheet.show(
+                  context,
+                  subjects: [
+                    _subject(id: 'Mathematics', topicIds: ['t1']),
+                  ],
+                  onSubjectSelected: (s) => selected = s,
+                ),
+                child: const Text('Show Sheet'),
+              ),
+            ),
+            FakeMasteryGraphService(weakTopics: weak),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Show Sheet'));
+        await tester.pumpAndSettle();
+        expect(find.byType(WeakAreasSheet), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(WeakAreasSheet), findsNothing);
+        expect(selected, isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
   });
 }

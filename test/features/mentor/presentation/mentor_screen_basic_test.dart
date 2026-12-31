@@ -605,6 +605,50 @@ void settingsCtaAndShortcutTests() {
     expect(find.byType(ActionChip), findsNWidgets(3));
   });
 
+  testWidgets('the starting actions grow with the text (#4339)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    for (final locale in visualLocales) {
+      final icons = <double>[];
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(
+          visualApp(
+            MentorCapabilities(
+              onSchedule: () {},
+              onProgress: () {},
+              onTopics: () {},
+            ),
+            locale,
+            ThemeMode.light,
+            scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (final chip in find.byType(ActionChip).evaluate()) {
+          final within = find.byElementPredicate((e) => e == chip);
+          final outline = tester.getRect(
+            find.descendant(of: within, matching: find.byType(Material)).first,
+          );
+          final label = tester.getRect(
+            find.descendant(of: within, matching: find.byType(Text)),
+          );
+          expect(label.top - outline.top, greaterThanOrEqualTo(6));
+          expect(outline.bottom - label.bottom, greaterThanOrEqualTo(6));
+        }
+        final icon = tester.getRect(find.byIcon(Icons.schedule));
+        icons.add(icon.height);
+        expect(
+          icon.center.dy,
+          closeTo(tester.getCenter(find.byType(Text).first).dy, 1),
+        );
+      }
+      expect(icons.last, greaterThan(icons.first));
+    }
+  });
+
   testWidgets('the settings button survives a language switch (#4204)', (
     tester,
   ) async {

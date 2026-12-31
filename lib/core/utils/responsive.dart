@@ -45,12 +45,22 @@ class ResponsiveUtils {
   static const double smMax = 840;
   static const double mdMax = 1200;
 
+  /// Windows less high than this are phones on their side.
+  static const double shortMax = 480;
+
   static ScreenBreakpoint breakpointOf(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     if (width < xsMax) return ScreenBreakpoint.xs;
     if (width < smMax) return ScreenBreakpoint.sm;
     if (width < mdMax) return ScreenBreakpoint.md;
     return ScreenBreakpoint.lg;
+  }
+
+  /// Whether a short, wide window has more room beside the page than below it,
+  /// so that navigation belongs at the side (#4331).
+  static bool isShortLandscape(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width >= xsMax && size.height < shortMax;
   }
 
   /// Full-region loading indicator. Inline progress stays small. The ring

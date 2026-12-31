@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/sheet_header.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -32,11 +33,8 @@ class SubjectSelectionSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title ?? l10n.selectSubject,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 16),
+            SheetHeader(title: title ?? l10n.selectSubject),
+            const SizedBox(height: 4),
             ...subjects.map((subject) {
               final subtitle = subtitleBuilder?.call(subject) ?? subject.code;
               void select() {

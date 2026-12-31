@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -295,6 +296,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('3'), findsOneWidget);
+    });
+
+    testWidgets('only a mode that can start points onward (#4335)', (
+      tester,
+    ) async {
+      PracticeModeCard card({VoidCallback? onTap}) => PracticeModeCard(
+        icon: Icons.flash_on,
+        title: 'Quick Practice',
+        subtitle: '10 random questions',
+        color: Colors.blue,
+        badge: 3,
+        onTap: onTap,
+        onTapDisabled: () {},
+      );
+      for (final direction in TextDirection.values) {
+        for (final scale in [1.0, 2.0]) {
+          await tester.pumpWidget(
+            _buildTestApp(
+              Center(
+                child: SizedBox(
+                  width: 142,
+                  child: Directionality(
+                    textDirection: direction,
+                    child: card(onTap: () {}),
+                  ),
+                ),
+              ),
+              textScale: scale,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final arrow = tester.getRect(find.byType(DirectionalChevron));
+          final whole = tester.getRect(find.byType(PracticeModeCard));
+          final glyph = tester.getRect(find.byIcon(Icons.flash_on));
+          expect(
+            arrow.center.dx > whole.center.dx,
+            direction == TextDirection.ltr,
+          );
+          expect(arrow.overlaps(glyph), isFalse);
+          expect(arrow.overlaps(tester.getRect(find.text('3'))), isFalse);
+        }
+      }
+
+      await tester.pumpWidget(_buildTestApp(card()));
+      await tester.pumpAndSettle();
+      expect(find.byType(DirectionalChevron), findsNothing);
     });
   });
 }

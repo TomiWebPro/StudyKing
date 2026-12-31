@@ -6,6 +6,7 @@ import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/focus_ring.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -137,8 +138,6 @@ class PracticeModeCard extends StatelessWidget {
             background: Theme.of(context).colorScheme.error,
             foreground: Theme.of(context).colorScheme.onError,
           );
-    // Longer compact forms (e.g. Spanish thousands) can cover the icon.
-    final inlineBadge = (badgeLabel?.length ?? 0) > 3;
     final leading = RowLeading.tile(
       context,
       icon,
@@ -174,7 +173,7 @@ class PracticeModeCard extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    if (statusBadge != null && inlineBadge)
+                    if (statusBadge != null)
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,
@@ -203,12 +202,15 @@ class PracticeModeCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (statusBadge != null && !inlineBadge)
-                Positioned.directional(
-                  textDirection: Directionality.of(context),
+              // Tells a mode from the figures above, which look alike (#4335).
+              if (isAvailable)
+                PositionedDirectional(
                   top: 8,
                   end: 8,
-                  child: statusBadge,
+                  child: DirectionalChevron(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+                  ),
                 ),
             ],
           ),

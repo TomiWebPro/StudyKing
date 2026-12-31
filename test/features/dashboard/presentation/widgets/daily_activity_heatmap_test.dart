@@ -1,5 +1,6 @@
 import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -729,6 +730,62 @@ void main() {
         }
       });
     }
+
+    testWidgets('a mirrored layout keeps the order of figures (#4314)', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 900);
+      addTearDown(tester.view.reset);
+      // Where the words are drawn, line by line and from left to right.
+      double place(String text, String part) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(text, findRichText: true),
+        );
+        final start = text.indexOf(part);
+        final box = paragraph
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: start,
+                extentOffset: start + part.length,
+              ),
+            )
+            .first;
+        return box.top * 1000 + box.left;
+      }
+
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('es'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MediaQuery(
+                  data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                  child: Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: DailyActivityHeatmap(
+                      now: DateTime(2026, 10, 20),
+                      dailyTrend: const [],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const readout = '20 oct 2026: 0 preguntas';
+        expect(place(readout, '20 '), lessThan(place(readout, 'oct')));
+        expect(place(readout, 'oct'), lessThan(place(readout, '2026')));
+        expect(place('0 preguntas', '0'), lessThan(place('0 preguntas', 'p')));
+        expect(place('31+', '31'), lessThan(place('31+', '+')));
+        expect(tester.takeException(), isNull);
+      }
+    });
 
     testWidgets("axis labels keep 2x text and the date stands out (#4297 #4271)", (
       tester,
