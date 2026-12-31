@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -24,8 +26,13 @@ class _HiveSubjectRepository extends SubjectRepository {
   final Set<String> failToUnlink = {};
   bool failSubjectDelete = false;
 
+  /// Holds the topics box back, so a link pauses between reading the subject
+  /// and writing it.
+  Completer<void>? topicsGate;
+
   @override
   Future<Box<T>> openSubjectBox<T>(String boxName) async {
+    if (boxName == HiveBoxNames.topics) await topicsGate?.future;
     if (failToOpen.contains(boxName)) {
       throw StateError('cannot open $boxName');
     }
@@ -221,6 +228,47 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('cannot open'));
+    });
+  });
+
+  // Production has several repository instances: the pipeline links topics
+  // while the subject screen deletes.
+  group('deleting while a topic is linked (#4201)', () {
+    test('a link in progress does not bring the subject back', () async {
+      await seedSubjectWithDependents();
+      await topics.put('new', _topic('new', ''));
+      final pipeline = _HiveSubjectRepository();
+      final gate = pipeline.topicsGate = Completer<void>();
+
+      final link = pipeline.addTopicToSubject('s1', 'new');
+      await pumpEventQueue();
+      final delete = repository.deleteSubject('s1');
+      await pumpEventQueue();
+      gate.complete();
+      await link;
+      final deleted = await delete;
+
+      expect(deleted.isSuccess, isTrue, reason: deleted.error);
+      expect(subjects.get('s1'), isNull);
+      expect(topics.values.where((t) => t.subjectId == 's1'), isEmpty);
+    });
+
+    test('a link queued behind the delete reports the missing subject',
+        () async {
+      await seedSubjectWithDependents();
+      await topics.put('new', _topic('new', ''));
+
+      final delete = repository.deleteSubject('s1');
+      final linked = await _HiveSubjectRepository().addTopicToSubject(
+        's1',
+        'new',
+      );
+      await delete;
+
+      expect(linked.isFailure, isTrue);
+      expect(linked.error, contains('Subject_not_found'));
+      expect(subjects.get('s1'), isNull);
+      expect(topics.get('new')!.subjectId, isEmpty);
     });
   });
 
