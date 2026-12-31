@@ -491,7 +491,7 @@ void main() {
         expect(result.data!.missedMinutes, 20);
       });
 
-      test('missedMinutes and feedback follow the injected clock (#1736)',
+      test('missedMinutes follows the injected clock (#1736)',
           () async {
         // Pinned far from the wall clock, on both sides of midnight and
         // across the late-March DST change.
