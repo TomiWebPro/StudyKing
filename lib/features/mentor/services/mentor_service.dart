@@ -727,6 +727,7 @@ class MentorService {
           _pendingSchedule = await _scheduleHandler.extractScheduleProposal(
             '',
             decision.durationMinutes ?? 0,
+            requestedTime: decision.requestedTime,
           );
           return null;
         }
@@ -739,6 +740,7 @@ class MentorService {
           _pendingSchedule = await _scheduleHandler.extractScheduleProposal(
             '',
             decision.durationMinutes ?? 0,
+            requestedTime: decision.requestedTime,
           );
           return null;
         }
@@ -747,6 +749,7 @@ class MentorService {
           decision.durationMinutes ?? 0,
           topicId: topic.topicId,
           subjectId: topic.subjectId,
+          requestedTime: decision.requestedTime,
         );
         return null;
       case MentorPlanningIntent.plan:

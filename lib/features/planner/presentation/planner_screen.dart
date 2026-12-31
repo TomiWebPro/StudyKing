@@ -284,6 +284,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   });
                   return;
                 }
+                if (days != null && (days < 1 || days > 365)) {
+                  setDialogState(() {
+                    daysError = l10n.roadmapDaysRange;
+                  });
+                  return;
+                }
                 Navigator.pop(ctx, {
                   'goal': goal,
                   'days': daysStr.isNotEmpty ? daysStr : '30',
@@ -421,9 +427,17 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         final l = AppLocalizations.of(context)!;
         showAppSnackBar(
           context,
-          next.error!.contains('{') || next.error!.contains('Exception')
-              ? l.somethingWentWrong
-              : next.error!,
+          switch (next.error!) {
+            'failedToLoadPlan' ||
+            'failedToLoadRoadmaps' ||
+            'failedToLoadPendingActions' ||
+            'failedToCheckAdherence' => l.plannerLoadFailed,
+            'failedToSwitchPlan' => l.planSwitchFailed,
+            final message
+                when message.contains('{') || message.contains('Exception') =>
+              l.somethingWentWrong,
+            final message => message,
+          },
           kind: AppSnackBarKind.error,
         );
         ref.read(plannerProvider.notifier).clearMessages();

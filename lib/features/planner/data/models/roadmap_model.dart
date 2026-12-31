@@ -45,6 +45,13 @@ class RoadmapModel extends HiveObject {
     this.plannedVsActual,
   });
 
+  /// Status after a change of progress, in both directions: a roadmap below
+  /// 100 % is not completed any more (#1241).
+  static String statusFor(double percentage, String current) {
+    if (percentage >= 100) return 'completed';
+    return current == 'completed' ? 'active' : current;
+  }
+
   RoadmapModel copyWith({
     String? id,
     String? studentId,
