@@ -2784,6 +2784,8 @@
   "@coverage": {
     "description": "Label for coverage percentage"
   },
+  "summaryReviewTopics": "Temas de repaso",
+  "summaryNewTopics": "Temas nuevos",
   "focusLabel": "Enfoque: {areas}",
   "@focusLabel": {
     "description": "Label showing focus areas",
@@ -4166,10 +4168,6 @@
   "@generateRoadmap": {
     "description": "Button to generate a roadmap"
   },
-  "myRoadmaps": "Mis rutas de aprendizaje",
-  "@myRoadmaps": {
-    "description": "Title for list of roadmaps"
-  },
   "milestones": "Hitos",
   "@milestones": {
     "description": "Section title for milestones"
@@ -5525,6 +5523,7 @@
   "@timeConflict": {
     "description": "Error message when a lesson time conflicts with an existing scheduled lesson"
   },
+  "lessonTimeInPast": "Esa hora ya ha pasado. Elija una hora posterior.",
   "planGeneratedSuccessfully": "Plan generado exitosamente",
   "@planGeneratedSuccessfully": {
     "description": "Success message when plan is generated"
@@ -6158,6 +6157,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up sheet"
   },
+  "catchUpApply": "Aplicar",
   "catchUpDescription": "Estuvo ausente durante {days, plural, =1{1 día} other{{days} días}}. Elija una estrategia:",
   "@catchUpDescription": {
     "description": "Description for catch-up sheet",
@@ -6169,6 +6169,7 @@
   "@catchUpRedistribute": {
     "description": "Opción de redistribuir carga de trabajo"
   },
+  "catchUpRedistributeHint": "Reparte el trabajo pendiente entre los días restantes. La fecha final no cambia.",
   "catchUpExtend": "Extender plan por {days, plural, =1{1 día} other{{days} días}}",
   "@catchUpExtend": {
     "description": "Opción de extender el plan",
@@ -6176,6 +6177,8 @@
       "days": { "type": "int" }
     }
   },
+  "catchUpRegenerateHint": "Crea un plan nuevo a partir de hoy y sustituye su calendario actual.",
+  "catchUpExtendHint": "{days, plural, =1{Añade 1 día} other{Añade {days} días}} al final de su plan para el trabajo pendiente.",
   "planExtended": "Plan de estudio extendido por {days, plural, =1{1 día} other{{days} días}}",
   "@planExtended": {
     "description": "Success message after extending plan",

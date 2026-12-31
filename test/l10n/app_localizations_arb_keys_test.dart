@@ -1207,7 +1207,6 @@ void main() {
     test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Move up'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Multiple Choice'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Multiple Select'));
-    test('myRoadmaps', () => expect(l10n.myRoadmaps, 'My Roadmaps'));
     test('mySubjects', () => expect(l10n.mySubjects, 'My Subjects'));
     test('myUploads', () => expect(l10n.myUploads, 'My Uploads'));
     test('nameIsRequired', () => expect(l10n.nameIsRequired, 'Name is required'));
@@ -3498,7 +3497,6 @@ void main() {
     test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Mover hacia arriba'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Opción múltiple'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Selección múltiple'));
-    test('myRoadmaps', () => expect(l10n.myRoadmaps, 'Mis rutas de aprendizaje'));
     test('mySubjects', () => expect(l10n.mySubjects, 'Mis materias'));
     test('myUploads', () => expect(l10n.myUploads, 'Mis cargas'));
     test('nameIsRequired', () => expect(l10n.nameIsRequired, 'El nombre es obligatorio'));

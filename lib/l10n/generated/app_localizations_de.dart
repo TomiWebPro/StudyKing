@@ -2282,6 +2282,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get coverage => 'Abdeckung';
 
   @override
+  String get summaryReviewTopics => 'Wiederholungsthemen';
+
+  @override
+  String get summaryNewTopics => 'Neue Themen';
+
+  @override
   String focusLabel(String areas) {
     return 'Schwerpunkt: $areas';
   }
@@ -3389,9 +3395,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get generateRoadmap => 'Roadmap erzeugen';
 
   @override
-  String get myRoadmaps => 'Meine Roadmaps';
-
-  @override
   String get milestones => 'Meilensteine';
 
   @override
@@ -4418,6 +4421,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get timeConflict => 'Zeitkonflikt mit einer geplanten Lektion';
 
   @override
+  String get lessonTimeInPast =>
+      'Diese Uhrzeit ist bereits vorbei. Wähle eine spätere Zeit.';
+
+  @override
   String get planGeneratedSuccessfully => 'Plan erstellt';
 
   @override
@@ -4917,6 +4924,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get catchUpTitle => 'Wie möchtest du aufholen?';
 
   @override
+  String get catchUpApply => 'Anwenden';
+
+  @override
   String catchUpDescription(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4931,6 +4941,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get catchUpRedistribute => 'Auf die übrigen Tage verteilen';
 
   @override
+  String get catchUpRedistributeHint =>
+      'Verteilt das Versäumte auf die verbleibenden Tage. Das Enddatum bleibt gleich.';
+
+  @override
   String catchUpExtend(int days) {
     String _temp0 = intl.Intl.pluralLogic(
       days,
@@ -4939,6 +4953,21 @@ class AppLocalizationsDe extends AppLocalizations {
       one: '1 Tag',
     );
     return 'Plan um $_temp0 verlängern';
+  }
+
+  @override
+  String get catchUpRegenerateHint =>
+      'Erstellt ab heute einen neuen Plan und ersetzt den bisherigen Zeitplan.';
+
+  @override
+  String catchUpExtendHint(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Hängt $days Tage',
+      one: 'Hängt 1 Tag',
+    );
+    return '$_temp0 für das Versäumte an das Ende des Plans an.';
   }
 
   @override
