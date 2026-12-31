@@ -7001,6 +7001,10 @@
       }
     }
   },
+  "backupExportTooLarge": "Backup not created: your data is larger than the app can restore. Your previous backup was kept.",
+  "@backupExportTooLarge": {
+    "description": "Export refused because restore would reject the file as too large"
+  },
   "backupPartialWarning": "These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?",
   "@backupPartialWarning": {
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
@@ -8464,7 +8468,7 @@
   "@includeSensitiveData": {
     "description": "Explicit opt-in action to keep credentials in the backup export"
   },
-  "sensitiveDataWillBeExcluded": "Sensitive data will be excluded. You will need to re-enter your API key after restore.",
+  "sensitiveDataWillBeExcluded": "Sensitive data will be excluded: your API key, profile, mentor memory and chat history are left out, so restoring this backup will not bring them back.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
   },

@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/legacy_type_5.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'accessibility_preferences.dart';
@@ -5,7 +6,7 @@ import 'accessibility_preferences.dart';
 part 'user_profile_model.g.dart';
 
 @HiveType(typeId: 10)
-class UserProfile extends HiveObject {
+class UserProfile extends HiveObject implements LegacyType5 {
   @HiveField(0)
   final String id;
 

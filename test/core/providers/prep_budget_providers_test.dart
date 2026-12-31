@@ -205,6 +205,71 @@ void main() {
       });
     });
 
+    // Issue #2421: a setter must not write the deny-all placeholder over the
+    // saved configuration.
+    test('edits after a failed load leave the persisted budget unchanged',
+        () async {
+      final saved = PrepBudget(
+        enabled: false,
+        caps: {PrepCategory.background: 10000},
+        quietHoursStart: 22,
+        quietHoursEnd: 7,
+        disabledSubjects: {'math'},
+      );
+      final fakeRepo = FakePrepBudgetRepositoryImpl()
+        ..current = saved
+        ..shouldFail = true;
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+
+      final results = [
+        await controller.setEnabled(true),
+        await controller.setCategoryCap(PrepCategory.pdfIngestion, 1),
+        await controller.setQuietHours(),
+        await controller.setSubjectPrepEnabled('math', true),
+      ];
+
+      expect(results.every((r) => r.isFailure), isTrue);
+      expect(fakeRepo.saveCallCount, 0);
+      expect(fakeRepo.current, same(saved));
+    });
+
+    // Issue #2677: loads run one after another, so an older result can never
+    // replace a newer one.
+    test('a reload during the first load does not overlap it', () async {
+      final gate = Completer<void>();
+      final fakeRepo = FakePrepBudgetRepositoryImpl()..initGate = gate;
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+
+      final reloaded = controller.reload();
+      await _waitForLoad();
+      expect(fakeRepo.initCallCount, 1);
+      expect(controller.isLoading, isTrue);
+
+      fakeRepo.current = PrepBudget(
+        enabled: false,
+        caps: {PrepCategory.background: 5},
+      );
+      gate.complete();
+      await reloaded;
+
+      expect(fakeRepo.initCallCount, 2);
+      expect(controller.isLoading, isFalse);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+    });
+
     test('setEnabled persists through repository', () async {
       final fakeRepo = FakePrepBudgetRepositoryImpl();
       final container = ProviderContainer(

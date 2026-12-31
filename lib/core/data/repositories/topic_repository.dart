@@ -314,4 +314,7 @@ class _TopicBoxTarget implements AtomicBoxTarget {
   Future<void> deleteKeys(Iterable<dynamic> keys) async {
     await _box.deleteAll(keys.toList());
   }
+
+  @override
+  Future<void> flush() => _box.flush();
 }

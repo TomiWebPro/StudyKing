@@ -3,6 +3,9 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/atomic_box_batch.dart';
 
 class _FakeTarget implements AtomicBoxTarget {
+  @override
+  Future<void> flush() async {}
+
   _FakeTarget([Map<dynamic, dynamic>? initial])
       : data = Map<dynamic, dynamic>.of(initial ?? {});
 
@@ -53,6 +56,9 @@ class _FakeBox implements Box<dynamic> {
       data.remove(key);
     }
   }
+
+  @override
+  Future<void> flush() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -119,7 +121,9 @@ class ProviderSwitchController {
   /// Resolves the complete provider-scoped state for switching from [from] to
   /// [to]: the active key is remembered under [from], the key stored for [to]
   /// is restored, the model follows the reset policy, and the base URL
-  /// follows the provider defaults unless the current custom host is kept.
+  /// resets to the provider default. Keeping the current custom host is
+  /// opt-in via [keepCustomBaseUrl]: otherwise the incoming provider's key
+  /// would be sent to the outgoing provider's host (#4221).
   ///
   /// An explicit [apiKey], [baseUrl] or [model] wins over stored state. Only
   /// credentials are persisted here; applying the result to the live
@@ -135,7 +139,7 @@ class ProviderSwitchController {
     String? baseUrl,
     String? model,
     bool resetModel = true,
-    bool keepCustomBaseUrl = true,
+    bool keepCustomBaseUrl = false,
   }) async {
     final remembered = await rememberKey(
       provider: from,
@@ -868,6 +872,8 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   ref.onDispose(
     () => idleExecutor.removeTaskReconstructor(prepToolReconstructor),
   );
+  // A rebuild (locale, key or budget change) supersedes this agent (#1764).
+  ref.onDispose(() => unawaited(agent.dispose()));
 
   return agent;
 });
