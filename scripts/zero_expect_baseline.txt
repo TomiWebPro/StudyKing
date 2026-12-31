@@ -42,7 +42,6 @@ test/features/subjects/data/repositories/subject_repository_test.dart::delete wi
 test/features/teaching/data/repositories/conversation_repository_test.dart::init can be called multiple times without error
 test/features/teaching/presentation/widgets/voice_bar_test.dart::stream subscription lifecycle - emit after dispose is safe
 test/helpers/visual_goldens_test.dart::a missing baseline is skipped (untracked golden fixtures)
-test/integration/agentic_e2e/prompt_regression_test.dart::matches golden transcript v1
 test/l10n/app_localizations_coverage_test.dart::every app_en.arb key has a corresponding app_es.arb key
 test/l10n/app_localizations_coverage_test.dart::every app_es.arb key has a corresponding app_en.arb key
 test/l10n/app_localizations_final_coverage_widget_test.dart::all supported locales render without error
