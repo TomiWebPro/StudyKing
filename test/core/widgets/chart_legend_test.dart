@@ -112,4 +112,30 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets("swatches grow with the text and stop at twice (#4283)", (
+    tester,
+  ) async {
+    for (final (scale, side) in [(1.0, 10.0), (1.5, 15.0), (3.0, 20.0)]) {
+      await tester.pumpWidget(
+        visualApp(
+          const ChartLegendEntry(label: "Series", color: Colors.blue),
+          const Locale("en"),
+          ThemeMode.light,
+          scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSize(
+          find.descendant(
+            of: find.byType(ChartLegendEntry),
+            matching: find.byType(DecoratedBox),
+          ),
+        ),
+        Size.square(side),
+      );
+    }
+  });
 }
