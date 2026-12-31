@@ -85,10 +85,7 @@ class MasteryProgressCard extends StatelessWidget {
           : data.totalTopics - masteredTopics - weakTopics,
     );
     final avgAccuracy = filtered
-        ? (masteryStates.isNotEmpty
-              ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
-                    masteryStates.length
-              : 0.0)
+        ? MasteryState.pooledAccuracy(masteryStates)
         : data.averageAccuracy;
     final avgReadiness = filtered
         ? (masteryStates.isNotEmpty

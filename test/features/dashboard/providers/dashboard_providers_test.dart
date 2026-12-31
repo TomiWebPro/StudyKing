@@ -1,3 +1,5 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -11,6 +13,7 @@ import 'package:studyking/core/data/repositories/plan_adherence_repository.dart'
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../helpers/fakes.dart' show FakeSessionRepository;
 
@@ -71,6 +74,22 @@ void main() {
         container.read(dashboardStudyProgressTrackerProvider),
         same(container.read(studyProgressTrackerProvider)),
       );
+    });
+
+    test('the export service follows the tracker to a new language (#1743)', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('en'));
+
+      final before = container.read(dashboardExportServiceProvider);
+      expect(container.read(dashboardExportServiceProvider), same(before));
+
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('de'));
+
+      expect(container.read(dashboardExportServiceProvider),
+          isNot(same(before)));
     });
 
     test('dashboardStudyProgressTrackerProvider uses overridden attemptRepo for stats', () async {

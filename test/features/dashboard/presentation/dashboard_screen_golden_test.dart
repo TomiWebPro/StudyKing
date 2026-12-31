@@ -132,7 +132,7 @@ MasteryState _masteryState({
   required String topicId,
   double accuracy = 0.0,
   int totalAttempts = 0,
-  int correctAttempts = 0,
+  int? correctAttempts,
   MasteryLevel masteryLevel = MasteryLevel.novice,
 }) {
   return MasteryState(
@@ -140,7 +140,7 @@ MasteryState _masteryState({
     topicId: topicId,
     accuracy: accuracy,
     totalAttempts: totalAttempts,
-    correctAttempts: correctAttempts,
+    correctAttempts: correctAttempts ?? (accuracy * totalAttempts).round(),
     masteryLevel: masteryLevel,
     lastAttempt: _kFixedDate,
     lastUpdated: _kFixedDate,
@@ -363,6 +363,13 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     return Result.success(0);
+  }
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async {
+    return Result.success({for (final id in subjectIds) id: 0});
   }
 
   @override

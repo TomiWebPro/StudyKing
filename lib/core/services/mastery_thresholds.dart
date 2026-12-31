@@ -39,6 +39,11 @@ class MasteryThresholds {
   }) =>
       scoreForLevel(level) >= threshold;
 
+  /// Above this review urgency a review goes before everything else, whatever
+  /// the accuracy. Shared by the class and the reason of a recommendation, so
+  /// an overdue topic is not praised as "good progress" (#1703).
+  static const double urgentReviewThreshold = 0.8;
+
   /// Minimum attempts before a state's accuracy counts as evidence.
   ///
   /// Mirrors the evidence bar of `MasteryCalculationService`'s level gate:
