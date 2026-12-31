@@ -1103,11 +1103,14 @@ void main() {
 
       expect(find.text('1 / 2'), findsWidgets);
 
+      tester.takeAnnouncements();
       await tester.tap(find.byIcon(Icons.chevron_right));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('Second slide'), findsAtLeastNWidgets(1));
+      // A screen reader hears that the page changed (#3677).
+      expect(tester.takeAnnouncements().map((a) => a.message), ['2 / 2']);
     });
 
     testWidgets('close button exits the full screen dialog', (tester) async {

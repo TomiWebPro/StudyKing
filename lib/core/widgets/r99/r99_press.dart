@@ -553,6 +553,8 @@ class R99Floating extends StatelessWidget {
             label: label,
           );
     final tooltip = this.tooltip;
-    return tooltip == null ? button : Tooltip(message: tooltip, child: button);
+    if (tooltip == null) return button;
+    // One node, so that the button itself has the name.
+    return MergeSemantics(child: Tooltip(message: tooltip, child: button));
   }
 }

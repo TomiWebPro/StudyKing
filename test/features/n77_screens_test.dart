@@ -66,7 +66,9 @@ Future<void> _lightRoom(WidgetTester tester) async {
 
 void main() {
   setUpAll(() async {
-    await loadAppFonts();
+    // With the face of the device: the boxes a test shows otherwise are twice
+    // as wide as its letters.
+    await loadAppFonts(device: true);
     // Held here, so that it is not read again for every screen.
     if (exportingScreenshots) await N77Scene.take(rootBundle);
   });
@@ -118,6 +120,13 @@ void main() {
       });
     }
   }
+
+  sweepRoomScreens(
+    'n77',
+    _screens,
+    wrap: (mode, app) =>
+        R99Surroundings(place: _where(mode), hidden: _shown, child: app),
+  );
 
   testWidgets('a confirmation is asked in a frame', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -186,5 +195,23 @@ void main() {
       expect(page.left, aside ? greaterThan(400) : 0);
       expect(page.right, size.width);
     }
+  });
+
+  testWidgets('a subject keeps its due count at 2x text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    tester.platformDispatcher
+      ..textScaleFactorTestValue = 2
+      ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      _screens['subject_list_screen']!(const Locale('en'), ThemeMode.dark, 2),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('12'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

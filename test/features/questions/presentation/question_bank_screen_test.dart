@@ -1146,6 +1146,65 @@ void main() {
       },
     );
 
+    testWidgets('questions without a subject can be found and assigned to one '
+        '(#3956)', (tester) async {
+      final orphan = Question(
+        id: 'orphan',
+        text: 'What does a prism do?',
+        type: QuestionType.typedAnswer,
+        markscheme: Markscheme(
+          questionId: 'orphan',
+          correctAnswer: 'It splits light',
+        ),
+        subjectId: '',
+        topicId: '',
+        sourceIds: const ['src-none'],
+        createdAt: DateTime(2024, 4, 1),
+        updatedAt: DateTime(2024, 4, 1),
+      );
+      final repo = _FakeQuestionRepo([...mockQuestions, orphan]);
+      await tester.pumpWidget(
+        _buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('All subjects').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'No subject (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Questions: 1'), findsOneWidget);
+
+      await tester.tap(find.text('What does a prism do?'));
+      await tester.pumpAndSettle();
+      final subjectField = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'Subject',
+      );
+      await tester.ensureVisible(subjectField);
+      await tester.tap(subjectField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Physics').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final saved = (await repo.getAll()).data!;
+      expect(saved.singleWhere((q) => q.id == 'orphan').subjectId, 'sub1');
+
+      // Nothing is left without a subject, so the choice is gone again.
+      await tester.tap(find.text('No subject (0)'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'All subjects'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'No subject (0)'), findsNothing);
+    });
+
     testWidgets('filter by subject and search together', (tester) async {
       await tester.pumpWidget(
         _buildWidget(

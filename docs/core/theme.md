@@ -33,6 +33,9 @@ Users can toggle between light, dark, and system themes in Settings. The current
 - Base font size is configurable (10–30 range, clamped via `UiConfig.minFontSize` / `maxFontSize`)
 - Combined with system text scale factor, clamped to 1.0–2.0 range
 - Applied via `MediaQuery.textScaler` override in `StudyKingApp.builder`
+- One exception: Flutter caps the labels of the bottom `NavigationBar` at 1.3x,
+  because five names at 2.0x do not fit a phone. A long press shows the name at
+  the full size (#3422)
 
 ### Bold Text
 

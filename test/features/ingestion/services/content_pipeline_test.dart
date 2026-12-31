@@ -103,7 +103,7 @@ class QuestionAnsweringLlmService extends FakeLlmService {
     final spanish =
         lookupAppLocalizations(const Locale('es')).generateQuestionSystemPrompt;
     return Result.success(
-      systemPrompt == generation || systemPrompt == spanish
+      systemPrompt!.startsWith(generation) || systemPrompt.startsWith(spanish)
           ? usableQuestionReply
           : response,
     );

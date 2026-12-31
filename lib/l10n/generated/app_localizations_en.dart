@@ -1342,6 +1342,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subjectCreatedSuccessfully => 'Subject created successfully';
 
   @override
+  String get subjectCreatedApiKeyUnreadable =>
+      'Subject created, but your saved API key could not be read. Check it in Settings. You can still upload material.';
+
+  @override
   String uploadPrompt(String subject) {
     return 'Would you like to upload study material for $subject?';
   }
@@ -2203,6 +2207,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get subjectOptional => 'Subject (optional)';
+
+  @override
+  String get subjectAutoDetectHint =>
+      'Without a subject, the AI looks for the one that fits.';
 
   @override
   String get none => 'None';
@@ -5510,6 +5518,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No AI model is configured. Please go to Settings and select a model provider before generating questions.';
 
   @override
+  String get uploadTopicsUnavailable =>
+      'The topics of this subject could not be read, so nothing was uploaded. Try again, or save the material without analysis.';
+
+  @override
   String get generateQuestionsFromContent =>
       'Generate questions from this content';
 
@@ -6153,6 +6165,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get allSubjects => 'All subjects';
+
+  @override
+  String unassignedQuestionsFilter(int count) {
+    return 'No subject ($count)';
+  }
 
   @override
   String get allTypes => 'All types';
@@ -8108,7 +8125,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pipelineErrorEncryptedFile =>
-      'This document is password-protected or encrypted, so its content cannot be read.';
+      'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.';
 
   @override
   String get pipelineErrorNoTextFound =>
@@ -8856,4 +8873,12 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get backupFromNewerSchema =>
       'This backup was made by a newer app version. Update StudyKing and try again.';
+
+  @override
+  String studyWeekDays(String days) {
+    return 'Days studied this week: $days';
+  }
+
+  @override
+  String get studyWeekEmpty => 'No study days yet this week';
 }

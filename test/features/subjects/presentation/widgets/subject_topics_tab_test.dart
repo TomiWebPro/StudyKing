@@ -229,6 +229,13 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
     if (getAllReturnsFailure) return Result.failure('dependencies box broken');
     return Result.success(_storage.values.toList());
   }
+
+  @override
+  Future<Result<List<TopicDependency>>> getAll() => getAllDependencies();
+
+  @override
+  Future<Result<void>> put(String key, TopicDependency item) =>
+      updateTopicDependency(item);
 }
 
 /// Renders the session-cached title map so a test can observe what
@@ -757,7 +764,7 @@ void main() {
       expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
     });
 
-    testWidgets('delete topic shows failure snackbar and keeps subject link when unlink fails',
+    testWidgets('a failed unlink keeps both the topic and its subject link (#2245)',
         (tester) async {
       fakeTopicRepo.seed(Topic(
         id: 't-1',
@@ -769,11 +776,13 @@ void main() {
       fakeSubjectRepo.seed(
           Subject(id: 'sub-1', name: 'Math', topicIds: ['t-1']));
       fakeSubjectRepo.removeTopicReturnsFailure = true;
+      final artifactService = _FakeArtifactService();
 
       await tester.pumpWidget(_buildTestApp(
         topicRepo: fakeTopicRepo,
         subjectRepo: fakeSubjectRepo,
         depRepo: fakeDepRepo,
+        artifactService: artifactService,
       ));
       await tester.pumpAndSettle();
 
@@ -788,8 +797,10 @@ void main() {
       // Failure is surfaced, not masked as success.
       expect(find.textContaining('Failed to delete topic'), findsOneWidget);
       expect(find.text('Topic deleted'), findsNothing);
-      // The topic was deleted but the subject link was kept.
-      expect(fakeTopicRepo.hasKey('t-1'), isFalse);
+      // The deletion was undone, so no dangling id stays in the subject.
+      expect(fakeTopicRepo.hasKey('t-1'), isTrue);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(artifactService.deleteForTopicCalls, 0);
       final subject = await fakeSubjectRepo.get('sub-1');
       expect(subject.data?.topicIds, contains('t-1'));
       expect(fakeSubjectRepo.removeTopicCalls, ['t-1']);

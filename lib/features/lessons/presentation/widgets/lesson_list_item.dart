@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -140,7 +139,7 @@ class LessonListItem extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   // "0 blocks" says no more than the badge beside it (#4287).
-                  if (!unavailable || hasRoomBehind(context))
+                  if (!unavailable)
                     Text(
                       l10n.blocksCount(lesson.blocks.length),
                       style: textStyle,

@@ -24,8 +24,14 @@ const double defaultMinutesPerDay = 30.0;
 const int defaultMaxQuestionsPerTopic = 10;
 const int defaultSessionDurationMinutes = 30;
 const int lateNightHour = 22;
+const int lateNightEndHour = 6;
 const int msPerSecond = 1000;
 const int msPerMinute = 60000;
+
+/// Whether [time] lies in the night, from [lateNightHour] over midnight to
+/// [lateNightEndHour]. The one definition for every late-night check (#1596).
+bool isLateNight(DateTime time) =>
+    time.hour >= lateNightHour || time.hour < lateNightEndHour;
 
 /// A dimension of daily plan adherence a record may or may not observe.
 ///

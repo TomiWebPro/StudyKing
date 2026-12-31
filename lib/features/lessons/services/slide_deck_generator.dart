@@ -4,6 +4,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/untrusted_content.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -915,7 +916,8 @@ class SlideDeckGenerator {
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
         'Total source length: $totalLength characters.\n\n'
-        'Source content${sampled ? ' (sampled excerpts; each excerpt is labelled with its absolute character range)' : ''}:\n$visible\n\n'
+        'Source content${sampled ? ' (sampled excerpts; each excerpt is labelled with its absolute character range)' : ''}:\n'
+        '${untrustedContentBlock('source material', visible)}\n\n'
         'Return a JSON object with a "chapters" array. Each chapter should have:\n'
         '- "title": the chapter/section title\n'
         '- "sections": an array of subsection titles within the chapter\n'
@@ -986,8 +988,9 @@ class SlideDeckGenerator {
   }
 
   String _structureAnalysisSystemPrompt() {
-    return 'You are a document structure analyzer. Identify chapter and section boundaries '
-        'in educational content. Return valid JSON only.';
+    return withUntrustedContentDirective(
+        'You are a document structure analyzer. Identify chapter and section boundaries '
+        'in educational content. Return valid JSON only.');
   }
 
   String _buildChapterSlidePrompt({
@@ -1012,10 +1015,12 @@ class SlideDeckGenerator {
         : '';
 
     return 'Generate a progressive slide deck for this chapter of a textbook.\n\n'
-        'Topic: $topicTitle\n'
-        'Chapter: $chapterTitle$sectionInfo$partInfo\n'
+        'Topic: $topicTitle$partInfo\n'
         'Style: $style\n\n'
-        'Chapter content:\n$chapterContent\n\n'
+        // Titles come from the document's headings, so they are fenced too.
+        '${untrustedContentBlock('chapter outline', 'Chapter: $chapterTitle$sectionInfo')}\n\n'
+        'Chapter content:\n'
+        '${untrustedContentBlock('chapter content', chapterContent)}\n\n'
         'Create slides that progressively build understanding:\n'
         '1. Start with a title slide for the chapter\n'
         '2. Concept slides explaining key ideas\n'
@@ -1036,8 +1041,9 @@ class SlideDeckGenerator {
   }
 
   String _chapterSlideSystemPrompt(String localeName) {
-    return 'You are an educational content designer. Generate structured slide decks '
-        'for textbook chapters in $localeName. Return valid JSON only.';
+    return withUntrustedContentDirective(
+        'You are an educational content designer. Generate structured slide decks '
+        'for textbook chapters in $localeName. Return valid JSON only.');
   }
 
   // Never split a UTF-16 surrogate pair between requests.

@@ -804,10 +804,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       children: [
         Row(
           children: [
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(fontWeight: AppWeight.emphasis),
+            Flexible(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: AppWeight.emphasis),
+              ),
             ),
             if (required) ...[
               const SizedBox(width: 4),

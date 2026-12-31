@@ -1571,6 +1571,7 @@
   "@subjectCreatedSuccessfully": {
     "description": "Snackbar message when subject is created"
   },
+  "subjectCreatedApiKeyUnreadable": "La materia se creó, pero no se pudo leer su clave de API guardada. Revísela en Configuración. Aún puede subir material.",
   "uploadPrompt": "¿Desea subir material de estudio para {subject}?",
   "@uploadPrompt": {
     "description": "Prompt after creating a subject",
@@ -2713,6 +2714,7 @@
   "@subjectOptional": {
     "description": "Label for subject dropdown"
   },
+  "subjectAutoDetectHint": "Si no elige una materia, la IA busca la que corresponde.",
   "none": "Ninguno",
   "@none": {
     "description": "Dropdown option for no selection"
@@ -6782,6 +6784,7 @@
   "@modelNotConfigured": {
     "description": "Error shown when user tries to generate questions without configuring a model"
   },
+  "uploadTopicsUnavailable": "No se pudieron leer los temas de esta materia, así que no se subió nada. Inténtelo de nuevo o guarde el material sin analizarlo.",
   "generateQuestionsFromContent": "Generar preguntas desde este contenido",
   "@generateQuestionsFromContent": {
     "description": "Checkbox label to enable question generation during upload"
@@ -7562,6 +7565,7 @@
   "@allSubjects": {
     "description": "Filter label showing all subjects"
   },
+  "unassignedQuestionsFilter": "Sin materia ({count})",
   "allTypes": "Todos los tipos",
   "@allTypes": {
     "description": "Filter label showing all question types"
@@ -10020,7 +10024,7 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
-  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido. Quite la contraseña o suba una copia sin protección.",
   "@pipelineErrorEncryptedFile": {
     "description": "Content pipeline error: encrypted source file"
   },
@@ -10607,5 +10611,7 @@
   "invalidBackupFormat": "El archivo de copia de seguridad tiene un formato no válido",
   "backupPasswordRequired": "Esta copia está protegida. Ingrese su contraseña.",
   "backupDecryptionFailed": "No se pudo descifrar la copia. Revise la contraseña.",
-  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo."
+  "backupFromNewerSchema": "Esta copia se creó con una versión más reciente de la app. Actualice StudyKing e inténtelo de nuevo.",
+  "studyWeekDays": "Días de estudio de esta semana: {days}",
+  "studyWeekEmpty": "Esta semana aún no hay días de estudio"
 }

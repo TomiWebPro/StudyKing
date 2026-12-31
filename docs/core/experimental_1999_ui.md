@@ -83,7 +83,7 @@ The clock on the tower, the light over the town and the week on Home go by the c
 - **The sun.** `Sun.over` works out how high it stands over the reader, right to about a minute of time. `R99Hour.under` gives the town the light for that: deep night with stars, dawn, a clear hour, a warm evening. Dark mode stays dark and light mode stays bright whatever the sun does, so by night the sky never gets brighter than dusk, and by day never darker than mist; by day the lamps of the town burn only while the sun is down.
 - **The place** is the town that the time zone of the device is named after (`ReaderPlaceService`, `placeOfTimeZone`). That takes no permission and no network, and nothing about it is stored or sent. In a zone as wide as China the sun of that town can be up to three hours ahead of the one overhead, far in the west. Without a place the window keeps the light of its plate.
 - **No weather.** The rain rises, whatever falls outside: that is what this room is about.
-- **The week** (`R99WeekRuler`). The mark stands at the line of today's date at midnight and has come to the line of tomorrow when the day is over. So midnight is one more small step and no jump.
+- **The week** (`R99WeekRuler`). The mark stands at the line of today's date at midnight and has come to the line of tomorrow when the day is over. So midnight is one more small step and no jump. The covers of both interfaces also say in words which days are lit (`studyWeek`), for screen readers. At large text the names of the days turn into initials.
 
 ### The way in
 
@@ -185,6 +185,8 @@ The theme puts all this into every button (`R99Press`, through `ButtonStyle.back
 `test/features/r99_screens_test.dart` lays out every registered screen in this style at 375 and 1440 px, by night and by day. With `STUDYKING_SCREENSHOT_OUTPUT` set to a folder it also writes them there as pictures.
 
 ## Credits
+
+Art direction and collaborative frontend work on this interface: **[@Zyyandrop](https://github.com/Zyyandrop)**.
 
 The visual rules follow the **re1999-design** skill by Wendystar, <https://github.com/Wendystar0628/AI-All-Round-Bench/tree/77f0315e89535c2416559132444c9a2b9475d900/topics/%E5%AE%A1%E7%BE%8E%E5%85%A8%E8%83%BD/%E8%AE%BE%E8%AE%A1/re1999-design-skill>, at commit `77f0315e89535c2416559132444c9a2b9475d900`. That folder names no license, so nothing from it is copied into this repository: neither its text, nor its templates, nor its pictures.
 

@@ -218,4 +218,82 @@ void main() {
     marksAt(8);
     expect(tester.hasRunningAnimations, isFalse);
   });
+
+  testWidgets('the poster title follows the text size of the student (#4218)', (
+    tester,
+  ) async {
+    Future<double> height(double scale, {double width = 343}) async {
+      await tester.pumpWidget(
+        _app(
+          Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: const R99PosterTitle(
+                  style: R99Style.night,
+                  text: 'Rain',
+                  size: 40,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      return tester.getSize(find.text('Rain', findRichText: true)).height;
+    }
+
+    final heights = [
+      for (final scale in [1.0, 1.5, 2.0]) await height(scale),
+    ];
+    expect(heights[1] / heights[0], closeTo(1.5, 0.05));
+    expect(heights[2] / heights[0], closeTo(2, 0.05));
+    // No word is broken: it grows as far as it stands on one line.
+    expect(await height(2, width: 200), lessThan(heights[2]));
+  });
+
+  testWidgets('the week ruler follows it too, with initials where it is tight '
+      '(#4242)', (tester) async {
+    Future<void> show(double scale) => tester.pumpWidget(
+      _app(
+        SizedBox(
+          width: 288,
+          child: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: R99WeekRuler(
+              style: R99Style.night,
+              today: 2,
+              days: [
+                for (final (i, label) in const [
+                  'Mon',
+                  'Tue',
+                  'Wed',
+                  'Thu',
+                  'Fri',
+                  'Sat',
+                  'Sun',
+                ].indexed)
+                  R99RulerDay(
+                    label: label,
+                    initial: label[0],
+                    number: '${20 + i}',
+                    active: false,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(1);
+    expect(find.text('Wed'), findsOneWidget);
+    final small = tester.getSize(find.text('22')).height;
+    await show(2);
+    expect(find.text('Wed'), findsNothing);
+    expect(find.text('W'), findsOneWidget);
+    expect(tester.getSize(find.text('22')).height, closeTo(small * 2, 2));
+    expect(tester.takeException(), isNull);
+  });
 }

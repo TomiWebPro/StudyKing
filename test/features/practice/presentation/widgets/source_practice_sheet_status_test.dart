@@ -14,6 +14,45 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('SourcePracticeSheet status labels', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets('status and count wrap at 2x text on a 320 dp phone, $locale '
+          '(#4202)', (tester) async {
+        tester.view.physicalSize = const Size(320, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final l10n = await AppLocalizations.delegate.load(locale);
+        const status = ProcessingStatus.generatingFlashcards;
+        await tester.pumpWidget(MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: 2,
+            maxScaleFactor: 2,
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SourcePracticeSheet(
+              sources: const [
+                SourceItemData(
+                  id: 's1',
+                  title: 'Notes',
+                  questionCount: 12,
+                  status: status,
+                ),
+              ],
+              onSourceSelected: (_, __) {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text(l10n.generatingFlashcards), findsOneWidget);
+        expect(find.text(l10n.questionsCount(12)), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('shows pending status label', (tester) async {
       final sources = [
         const SourceItemData(id: 's1', title: 'Source 1', questionCount: 0, status: ProcessingStatus.pending),

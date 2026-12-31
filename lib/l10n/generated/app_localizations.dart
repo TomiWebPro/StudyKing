@@ -2223,6 +2223,12 @@ abstract class AppLocalizations {
   /// **'Subject created successfully'**
   String get subjectCreatedSuccessfully;
 
+  /// Shown after creating a subject when the stored API key exists or may exist but could not be read
+  ///
+  /// In en, this message translates to:
+  /// **'Subject created, but your saved API key could not be read. Check it in Settings. You can still upload material.'**
+  String get subjectCreatedApiKeyUnreadable;
+
   /// Prompt after creating a subject
   ///
   /// In en, this message translates to:
@@ -3748,6 +3754,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Subject (optional)'**
   String get subjectOptional;
+
+  /// Helper text below the subject picker of the upload form while no subject is selected
+  ///
+  /// In en, this message translates to:
+  /// **'Without a subject, the AI looks for the one that fits.'**
+  String get subjectAutoDetectHint;
 
   /// Dropdown option for no selection
   ///
@@ -8828,6 +8840,12 @@ abstract class AppLocalizations {
   /// **'No AI model is configured. Please go to Settings and select a model provider before generating questions.'**
   String get modelNotConfigured;
 
+  /// Upload error: the topics needed to classify the material could not be read
+  ///
+  /// In en, this message translates to:
+  /// **'The topics of this subject could not be read, so nothing was uploaded. Try again, or save the material without analysis.'**
+  String get uploadTopicsUnavailable;
+
   /// Checkbox label to enable question generation during upload
   ///
   /// In en, this message translates to:
@@ -9901,6 +9919,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All subjects'**
   String get allSubjects;
+
+  /// Question bank filter: questions that belong to no subject, with their number
+  ///
+  /// In en, this message translates to:
+  /// **'No subject ({count})'**
+  String unassignedQuestionsFilter(int count);
 
   /// Filter label showing all question types
   ///
@@ -12962,7 +12986,7 @@ abstract class AppLocalizations {
   /// Content pipeline error: encrypted source file
   ///
   /// In en, this message translates to:
-  /// **'This document is password-protected or encrypted, so its content cannot be read.'**
+  /// **'This document is password-protected or encrypted, so its content cannot be read. Remove the password or upload an unlocked copy.'**
   String get pipelineErrorEncryptedFile;
 
   /// Content pipeline error: file has no extractable text
@@ -14098,6 +14122,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
   String get backupFromNewerSchema;
+
+  /// Read by screen readers for the week strip on the home cover
+  ///
+  /// In en, this message translates to:
+  /// **'Days studied this week: {days}'**
+  String studyWeekDays(String days);
+
+  /// Read by screen readers when no day of the week strip is marked
+  ///
+  /// In en, this message translates to:
+  /// **'No study days yet this week'**
+  String get studyWeekEmpty;
 }
 
 class _AppLocalizationsDelegate

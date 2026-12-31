@@ -110,7 +110,12 @@ class SourcePracticeSheet extends StatelessWidget {
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          // #4202: at large text sizes the label wraps and
+                          // the count moves below it.
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -123,13 +128,11 @@ class SourcePracticeSheet extends StatelessWidget {
                                   style: Theme.of(context).textTheme.labelSmall?.copyWith(color: statusColor, fontWeight: AppWeight.medium),
                                 ),
                               ),
-                              if (source.questionCount > 0) ...[
-                                const SizedBox(width: 8),
+                              if (source.questionCount > 0)
                                 Text(
                                   l10n.questionsCount(source.questionCount),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              ],
                             ],
                           ),
                         ],

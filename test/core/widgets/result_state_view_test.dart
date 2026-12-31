@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsFlag;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -84,5 +86,33 @@ void main() {
       expect(find.text('custom boom'), findsOneWidget);
       expect(find.byType(ErrorRetryWidget), findsNothing);
     });
+  });
+
+  testWidgets('a failed load is announced in place of the loading (#4165)', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    Widget view(Result<int>? result) => _app(
+      ResultStateView<int>(
+        result: result,
+        dataBuilder: (data) => Text('data $data'),
+        emptyBuilder: () => const Text('empty'),
+        onRetry: () {},
+      ),
+    );
+    List<String> live() => [
+      for (final node in find.semantics.byFlag(SemanticsFlag.isLiveRegion).evaluate())
+        node.label,
+    ];
+    await tester.pumpWidget(view(null));
+    expect(live(), ['Loading...']);
+    await tester.pumpWidget(view(Result.failure('offline')));
+    await tester.pump();
+    expect(live(), hasLength(1));
+    expect(live().single, isNot('Loading...'));
+    await tester.pumpWidget(view(Result.success(3)));
+    await tester.pump();
+    expect(live(), isEmpty);
+    handle.dispose();
   });
 }
