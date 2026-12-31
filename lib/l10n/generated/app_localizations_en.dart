@@ -513,6 +513,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardLoadFailed => 'Could not load the dashboard.';
 
   @override
+  String get planSwitchFailed => 'Could not switch the study plan.';
+
+  @override
   String get plannerLoadFailed => 'Could not load the planner.';
 
   @override
@@ -4418,6 +4421,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get milestoneUpdated => 'Milestone updated';
+
+  @override
+  String get roadmapDaysRange => 'Enter a number of days from 1 to 365.';
 
   @override
   String get enterValidNumber => 'Enter a valid number';

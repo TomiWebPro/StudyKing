@@ -519,6 +519,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dashboardLoadFailed => 'Übersicht konnte nicht geladen werden.';
 
   @override
+  String get planSwitchFailed => 'Der Lernplan konnte nicht gewechselt werden.';
+
+  @override
   String get plannerLoadFailed => 'Planer konnte nicht geladen werden.';
 
   @override
@@ -4450,6 +4453,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get milestoneUpdated => 'Meilenstein geändert';
+
+  @override
+  String get roadmapDaysRange =>
+      'Gib eine Anzahl von Tagen zwischen 1 und 365 ein.';
 
   @override
   String get enterValidNumber => 'Gib eine gültige Zahl ein';

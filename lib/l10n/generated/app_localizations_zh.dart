@@ -497,6 +497,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboardLoadFailed => '无法加载仪表盘。';
 
   @override
+  String get planSwitchFailed => '无法切换学习计划。';
+
+  @override
   String get plannerLoadFailed => '无法加载计划。';
 
   @override
@@ -4246,6 +4249,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get milestoneUpdated => '里程碑已更新';
+
+  @override
+  String get roadmapDaysRange => '请输入 1 到 365 之间的天数。';
 
   @override
   String get enterValidNumber => '请输入有效的数字';

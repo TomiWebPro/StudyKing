@@ -522,6 +522,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dashboardLoadFailed => 'No se pudo cargar el panel.';
 
   @override
+  String get planSwitchFailed => 'No se pudo cambiar de plan de estudio.';
+
+  @override
   String get plannerLoadFailed => 'No se pudo cargar el planificador.';
 
   @override
@@ -4477,6 +4480,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get milestoneUpdated => 'Hito actualizado';
+
+  @override
+  String get roadmapDaysRange => 'Introduzca un número de días entre 1 y 365.';
 
   @override
   String get enterValidNumber => 'Ingrese un número válido';

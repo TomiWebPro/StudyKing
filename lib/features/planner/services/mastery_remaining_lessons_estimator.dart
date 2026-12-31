@@ -258,11 +258,13 @@ class MasteryRemainingLessonsEstimator {
       total += uncoveredLessons;
       totalMin += uncoveredLessons;
 
+      // Mastery records can outlive their topics, so the syllabus count may
+      // be below the number of records that were summed (#1740).
       final progressDenominator =
-          syllabusTopicCount > 0 ? syllabusTopicCount : covered;
+          syllabusTopicCount > covered ? syllabusTopicCount : covered;
       final avgProgress = progressDenominator > 0
           ? (progressSum / progressDenominator).clamp(0.0, 1.0)
-          : (covered == 0 ? 0.0 : 1.0);
+          : 0.0;
 
       return Result.success(RemainingLessonsEstimate(
         total,
