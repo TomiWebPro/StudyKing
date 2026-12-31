@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 
 void main() {
@@ -13,7 +12,6 @@ void main() {
       expect(profile.avatarIcon, isNull);
       expect(profile.notificationsEnabled, isTrue);
       expect(profile.language, '');
-      expect(profile.accessibilityPrefs, isNull);
     });
 
     test('creates with all fields', () {
@@ -23,10 +21,8 @@ void main() {
         studentId: 'STU123',
         avatarIcon: 'https://example.com/avatar.png',
         learningGoal: 'Master IB Physics',
-        preferredStudyTime: 'Evening',
         notificationsEnabled: false,
         language: 'es',
-        accessibilityPrefs: AccessibilityPreferences(highContrast: true),
       );
 
       expect(profile.id, '2');
@@ -34,11 +30,8 @@ void main() {
       expect(profile.studentId, 'STU123');
       expect(profile.avatarIcon, 'https://example.com/avatar.png');
       expect(profile.learningGoal, 'Master IB Physics');
-      expect(profile.preferredStudyTime, 'Evening');
       expect(profile.notificationsEnabled, isFalse);
       expect(profile.language, 'es');
-      expect(profile.accessibilityPrefs, isNotNull);
-      expect(profile.accessibilityPrefs!.highContrast, isTrue);
     });
 
     group('toJson', () {
@@ -49,7 +42,6 @@ void main() {
           studentId: 'STU001',
           avatarIcon: 'https://example.com/avatar.png',
           learningGoal: 'Learn Flutter',
-          preferredStudyTime: 'Morning',
           notificationsEnabled: false,
           language: 'en',
         );
@@ -61,10 +53,8 @@ void main() {
         expect(json['studentId'], 'STU001');
         expect(json['avatarIcon'], 'https://example.com/avatar.png');
         expect(json['learningGoal'], 'Learn Flutter');
-        expect(json['preferredStudyTime'], 'Morning');
         expect(json['notificationsEnabled'], isFalse);
         expect(json['language'], 'en');
-        expect(json['accessibilityPrefs'], isNull);
       });
 
       test('serializes default values', () {
@@ -73,7 +63,6 @@ void main() {
 
         expect(json['notificationsEnabled'], isTrue);
         expect(json['language'], '');
-        expect(json['accessibilityPrefs'], isNull);
       });
     });
 
@@ -99,8 +88,19 @@ void main() {
         expect(profile.avatarIcon, isNull);
         expect(profile.notificationsEnabled, isFalse);
         expect(profile.language, 'es');
-        expect(profile.accessibilityPrefs, isNotNull);
-        expect(profile.accessibilityPrefs!.highContrast, isTrue);
+      });
+
+      test('leaves out the retired preferences of an old backup (#3953)', () {
+        final json = UserProfile.fromJson({
+          'id': '1',
+          'name': 'Alice',
+          'preferredStudyTime': 'evening',
+          'accessibilityPrefs': {'highContrast': true},
+        }).toJson();
+
+        expect(json['name'], 'Alice');
+        expect(json.containsKey('preferredStudyTime'), isFalse);
+        expect(json.containsKey('accessibilityPrefs'), isFalse);
       });
 
       test('deserializes with missing fields', () {
@@ -117,7 +117,6 @@ void main() {
         expect(profile.avatarIcon, isNull);
         expect(profile.notificationsEnabled, isTrue);
         expect(profile.language, '');
-        expect(profile.accessibilityPrefs, isNull);
       });
 
       test('deserializes with wrong types', () {
@@ -135,7 +134,6 @@ void main() {
         expect(profile.name, '');
         expect(profile.notificationsEnabled, isTrue);
         expect(profile.language, '');
-        expect(profile.accessibilityPrefs, isNull);
       });
 
       test('drops non-string optional fields instead of throwing (#1700)', () {
@@ -155,7 +153,6 @@ void main() {
         expect(profile.studentId, isNull);
         expect(profile.avatarIcon, isNull);
         expect(profile.learningGoal, isNull);
-        expect(profile.preferredStudyTime, isNull);
       });
 
       test('deserializes empty json', () {
@@ -167,7 +164,6 @@ void main() {
         expect(profile.studentId, isNull);
         expect(profile.notificationsEnabled, isTrue);
         expect(profile.language, '');
-        expect(profile.accessibilityPrefs, isNull);
       });
     });
 
@@ -212,10 +208,8 @@ void main() {
           studentId: 'STU-RT-001',
           avatarIcon: 'avatar_icon',
           learningGoal: 'Master Physics',
-          preferredStudyTime: 'Morning',
           notificationsEnabled: false,
           language: 'es',
-          accessibilityPrefs: AccessibilityPreferences(highContrast: true, reduceMotion: true),
         );
         final json = original.toJson();
         final restored = UserProfile.fromJson(json);
@@ -224,11 +218,8 @@ void main() {
         expect(restored.studentId, original.studentId);
         expect(restored.avatarIcon, original.avatarIcon);
         expect(restored.learningGoal, original.learningGoal);
-        expect(restored.preferredStudyTime, original.preferredStudyTime);
         expect(restored.notificationsEnabled, original.notificationsEnabled);
         expect(restored.language, original.language);
-        expect(restored.accessibilityPrefs?.highContrast, original.accessibilityPrefs?.highContrast);
-        expect(restored.accessibilityPrefs?.reduceMotion, original.accessibilityPrefs?.reduceMotion);
       });
 
       test('toJson/fromJson round-trip with defaults', () {
@@ -237,7 +228,6 @@ void main() {
         final restored = UserProfile.fromJson(json);
         expect(restored.notificationsEnabled, isTrue);
         expect(restored.language, '');
-        expect(restored.accessibilityPrefs, isNull);
         expect(restored.studentId, isNull);
       });
     });

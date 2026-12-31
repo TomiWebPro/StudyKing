@@ -955,7 +955,6 @@ void main() {
       await tester.pumpWidget(_buildTestApp(
         InlinePracticeWidget(
           subjectId: 'sub-2',
-          topicId: 'top-1',
           sessionType: FocusSessionType.quickPractice,
           onComplete: _noopOnComplete,
         ),

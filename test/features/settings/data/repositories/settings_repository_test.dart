@@ -5,7 +5,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -456,7 +455,6 @@ void main() {
     setUpAll(() {
       Hive.registerAdapter(SettingsBoxAdapter());
       Hive.registerAdapter(UserProfileAdapter());
-      Hive.registerAdapter(AccessibilityPreferencesAdapter());
     });
 
     setUp(() async {

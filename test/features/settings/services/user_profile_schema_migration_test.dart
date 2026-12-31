@@ -42,7 +42,7 @@ class _LegacyUserProfileAdapter extends TypeAdapter<UserProfile> {
       ..writeByte(4)
       ..write(obj.learningGoal)
       ..writeByte(5)
-      ..write(obj.preferredStudyTime);
+      ..write(null);
   }
 }
 

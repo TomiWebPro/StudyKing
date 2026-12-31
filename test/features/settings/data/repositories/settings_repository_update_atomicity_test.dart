@@ -8,7 +8,6 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -207,15 +206,6 @@ void main() {
       Hive.registerAdapter(UserProfileAdapter());
     } catch (e, st) {
       _logger.w('UserProfileAdapter already registered: $e', e, st);
-    }
-    try {
-      Hive.registerAdapter(AccessibilityPreferencesAdapter());
-    } catch (e, st) {
-      _logger.w(
-        'AccessibilityPreferencesAdapter already registered: $e',
-        e,
-        st,
-      );
     }
   });
 

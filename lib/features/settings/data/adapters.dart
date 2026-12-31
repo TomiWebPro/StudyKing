@@ -1,6 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'adapters/legacy_safe_settings_box_adapter.dart';
-import 'models/accessibility_preferences.dart';
+import 'adapters/retired_accessibility_preferences_adapter.dart';
 import 'models/user_profile_model.dart';
 
 /// Registers every Hive adapter owned by the settings feature.
@@ -20,6 +20,6 @@ void registerSettingsAdapters() {
     Hive.registerAdapter(UserProfileAdapter());
   }
   if (!Hive.isAdapterRegistered(34)) {
-    Hive.registerAdapter(AccessibilityPreferencesAdapter());
+    Hive.registerAdapter(RetiredAccessibilityPreferencesAdapter());
   }
 }

@@ -26,7 +26,7 @@ void main() {
     expect(Hive.isAdapterRegistered(4), isTrue, reason: 'SettingsBox');
     expect(Hive.isAdapterRegistered(10), isTrue, reason: 'UserProfile');
     expect(Hive.isAdapterRegistered(34), isTrue,
-        reason: 'AccessibilityPreferences');
+        reason: 'retired AccessibilityPreferences in old profiles');
   });
 
   test('registerSettingsAdapters is idempotent', () {

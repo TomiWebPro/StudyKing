@@ -69,7 +69,6 @@ void main() {
 
     expect(profile.name, 'Ada');
     expect(profile.studentId, 'student-1');
-    expect(profile.preferredStudyTime, 'evening');
     expect(profile.notificationsEnabled, isFalse);
     expect(profile.language, 'de');
 
