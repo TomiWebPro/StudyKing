@@ -119,7 +119,7 @@ class ExplainDifferentlyTool extends AgentTool {
       };
     }
 
-    final explanation = result.data ?? '';
+    final explanation = result.requireData();
     final blockType = _styleToBlockType(style);
 
     return {
@@ -193,6 +193,13 @@ class ExplainDifferentlyTool extends AgentTool {
     if (llmResult.isFailure) {
       return Result.failure(llmResult.error ?? 'LLM call failed');
     }
-    return Result.success(llmResult.data ?? '');
+    // An HTTP 200 with empty content is not an explanation (#2739): reporting
+    // it as one would store a blank lesson block and tell the student that a
+    // new explanation exists.
+    final explanation = llmResult.data ?? '';
+    if (explanation.trim().isEmpty) {
+      return Result.failure('LLM returned an empty explanation');
+    }
+    return Result.success(explanation);
   }
 }
