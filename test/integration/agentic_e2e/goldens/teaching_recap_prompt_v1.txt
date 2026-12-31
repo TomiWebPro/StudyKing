@@ -1,0 +1,16 @@
+--- systemPrompt ---
+You are a tutor writing a structured end-of-lesson recap that records how the class went.
+IMPORTANT: Respond in the same language as the student (locale: en). Do not use English unless the student does.
+--- userPrompt ---
+Write a structured recap of this tutoring lesson about "Newton's Laws".
+The student answered 8 exercises with 6 correct (confidence 75%).
+
+Conversation transcript:
+Student: Why does the cart stop?
+Tutor: Friction.
+
+Respond with ONLY a JSON object (no markdown fences) using these exact keys:
+- "topicsCovered": array of short strings (concepts covered)
+- "struggles": array of short strings (misconceptions or difficulties observed)
+- "homework": array of short strings (exercises or practice assigned)
+- "summary": a 2-4 sentence narrative of how the class went

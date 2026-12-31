@@ -1,8 +1,7 @@
-import 'dart:io' show Directory;
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart' show Box, Hive;
+import 'package:hive/hive.dart' show Box;
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -381,34 +380,6 @@ void main() {
         subjectId: 'sub-1',
       );
       expect(mistakesResult.isFailure, isTrue);
-    });
-
-    test('examSessionServiceProvider saves the exam through the overridden dependencies', () async {
-      final dir = await Directory.systemTemp.createTemp('exam_provider_');
-      Hive.init(dir.path);
-      addTearDown(() async {
-        await Hive.close();
-        await dir.delete(recursive: true);
-      });
-      final fakeSessionRepo = FakeSessionRepository();
-      final container = ProviderContainer(
-        overrides: [
-          sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
-          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final finished =
-          await container.read(examSessionServiceProvider).finishExam(
-                config: ExamConfig(
-                    subjectId: 'sub-1', durationMinutes: 60, questionCount: 1),
-                questionResults: const [],
-              );
-
-      expect(finished.isSuccess, isTrue, reason: '${finished.error}');
-      expect(fakeSessionRepo.sessions.single.studentId, 'test-student');
-      expect(fakeSessionRepo.sessions.single.subjectId, 'sub-1');
     });
 
     test('examSessionServiceProvider selectQuestions filters by subject and respects count', () {

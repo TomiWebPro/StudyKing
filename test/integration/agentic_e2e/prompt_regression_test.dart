@@ -5,11 +5,11 @@
 /// > change require explicit re-baselining with a reviewer note (optimise
 /// > prompts deliberately, not by drift)."
 ///
-/// This test renders each prompt template (teaching system prompt, lesson-plan
-/// prompt, AgentLoop system prompt format) with deterministic inputs and
-/// asserts it matches a committed golden transcript file. When a developer
-/// changes a prompt template, the golden no longer matches and the test fails
-/// — forcing an explicit re-baselining with a reviewer note.
+/// This test renders each prompt template in [promptGoldens] with deterministic
+/// inputs and asserts it matches a committed golden transcript file. When a
+/// developer changes a prompt template, the golden no longer matches and the
+/// test fails — forcing an explicit re-baselining with a reviewer note. A new
+/// prompt builder gets an entry in [promptGoldens].
 ///
 /// Golden files live under `test/integration/agentic_e2e/goldens/`.
 /// The version integer is embedded in the file name
@@ -25,7 +25,24 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm_agent/llm_agent.dart';
+import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/questions/services/question_variant_prompts.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -37,11 +54,53 @@ import '../../helpers/hive_init_helper.dart';
 import 'fakes.dart';
 import 'scenario_validation_test.dart' show buildMentorContextWithProviderConfig;
 import '../../features/mentor/services/mentor_service_test.dart'
-    show createMentorService, FakeProgressTracker;
+    show createMentorService, FakeLlmService, FakeProgressTracker;
 
 /// Directory where golden transcript files are stored.
 final Directory goldensDir =
     Directory('test/integration/agentic_e2e/goldens');
+
+/// Every prompt template with a golden: file name (with the version) → renderer.
+///
+/// Reviewer notes:
+/// - teaching_tutor_prompt v3: the chart syntax gained an axis line (#4302).
+///   Since v2 the tutor receives the supported math, chart and table syntax.
+final Map<String, Future<String> Function()> promptGoldens = {
+  'teaching_tutor_prompt_v3': () async => renderTeachingTutorPrompt(),
+  'teaching_lesson_plan_prompt_v1': () async => renderLessonPlanPrompt(),
+  'teaching_summary_prompt_v1': () async => _transcript(_promptSet.summary(
+        topicTitle: "Newton's Laws",
+        exerciseCount: 8,
+        correctCount: 6,
+        confidenceRating: 0.75,
+        adaptivePace: 1.2,
+      )),
+  'teaching_recap_prompt_v1': () async => _transcript(_promptSet.recap(
+        topicTitle: "Newton's Laws",
+        exerciseCount: 8,
+        correctCount: 6,
+        confidencePercent: 75,
+        conversation: 'Student: Why does the cart stop?\nTutor: Friction.',
+      )),
+  'teaching_evaluate_exercise_prompt_v1': () async =>
+      _transcript(_promptSet.evaluateExercise(
+        question: 'A 2 kg cart accelerates at 3 m/s². What force acts on it?',
+        studentAnswer: '6 N',
+        subjectId: 'IB Physics',
+        topicTitle: "Newton's Laws",
+      )),
+  'question_variant_prompt_v1': () async => renderVariantPrompt(),
+  'lesson_agent_prompt_v1': captureLessonAgentPrompt,
+  'agent_loop_system_prompt_v1': captureAgentLoopSystemPrompt,
+  'mentor_agent_system_prompt_v1': captureMentorAgentPrompt,
+  'mentor_chat_prompt_v1': captureMentorChatPrompt,
+};
+
+const _promptSet = ConversationPromptSet(localeName: 'en');
+
+String _transcript(PromptEntry entry) =>
+    '--- systemPrompt ---\n${entry.systemPrompt}\n'
+    '--- userPrompt ---\n${entry.userPrompt}';
 
 /// Renders the teaching system + user prompt for a fixed set of test
 /// parameters and returns the full text.
@@ -50,27 +109,23 @@ final Directory goldensDir =
 /// Any change to `ConversationPromptSet` rendering will cause the golden
 /// comparison to fail.
 String renderTeachingTutorPrompt() {
-  const promptSet = ConversationPromptSet(localeName: 'en');
-  final entry = promptSet.tutorMessage(
+  final entry = _promptSet.tutorMessage(
     subjectId: 'IB Physics',
     topicTitle: "Newton's Laws",
     adaptivePace: 1.0,
     phase: ConversationPhase.teaching,
   );
-  return '--- systemPrompt ---\n${entry.systemPrompt}\n'
-      '--- userPrompt ---\n${entry.userPrompt}';
+  return _transcript(entry);
 }
 
 /// Renders the lesson-plan prompt for a fixed set of test parameters.
 String renderLessonPlanPrompt() {
-  const promptSet = ConversationPromptSet(localeName: 'en');
-  final entry = promptSet.lessonPlan(
+  final entry = _promptSet.lessonPlan(
     subjectId: 'IB Physics',
     topicTitle: "Newton's Laws",
     durationMinutes: 45,
   );
-  return '--- systemPrompt ---\n${entry.systemPrompt}\n'
-      '--- userPrompt ---\n${entry.userPrompt}';
+  return _transcript(entry);
 }
 
 /// A simple, deterministic tool used to render the AgentLoop system prompt
@@ -123,6 +178,7 @@ class _RecordingLlmService extends LlmService {
         );
 
   final List<String> systemPrompts = [];
+  final List<String> messages = [];
 
   @override
   Future<Result<String>> chat({
@@ -138,6 +194,7 @@ class _RecordingLlmService extends LlmService {
     bool cacheable = true,
   }) async {
     systemPrompts.add(systemPrompt ?? '');
+    messages.add(message);
     // Valid JSON without a tool name: the legacy inline-JSON fallback parses
     // it cleanly (no warning) and finds no tool call, so the loop finishes.
     return Result.success('{"reply": "ok"}');
@@ -161,6 +218,116 @@ Future<String> captureAgentLoopSystemPrompt() async {
     systemPrompt: 'BASE PROMPT',
   );
   return llm.systemPrompts.single;
+}
+
+/// Renders the variant prompt for a question that fills every optional line.
+String renderVariantPrompt() => buildVariantGenerationPrompt(
+      count: 3,
+      source: Question(
+        id: 'q-force',
+        text: 'A 2 kg cart accelerates at 3 m/s². What force acts on it?',
+        type: QuestionType.singleChoice,
+        subjectId: 'physics',
+        topicId: 'newton',
+        difficulty: 2,
+        options: const ['5 N', '6 N', '1.5 N'],
+        tags: const ['forces', 'newton-2'],
+        explanation: 'F = ma',
+        markscheme: Markscheme(
+          questionId: 'q-force',
+          correctAnswer: '6 N',
+          acceptableAnswers: const ['6 newtons'],
+          steps: [
+            MarkSchemeStep(
+              stepNumber: '1',
+              requiredAnswer: 'F = ma',
+              points: 1,
+              description: 'names the law',
+            ),
+          ],
+        ),
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    );
+
+/// The prompts [LessonAgentService.generateLesson] sends. The fake answer has
+/// no lesson blocks, so the call ends before anything is stored.
+Future<String> captureLessonAgentPrompt() async {
+  final llm = _RecordingLlmService();
+  await LessonAgentService(
+    llmService: llm,
+    modelId: 'golden-model',
+    lessonRepository: LessonRepository(),
+    database: DatabaseService(
+      topicRepository: TopicRepository(),
+      questionRepository: QuestionRepository(),
+      attemptRepository: AttemptRepository(),
+      lessonRepository: LessonRepository(),
+      sessionRepository: SessionRepository(),
+      subjectRepository: SubjectRepository(),
+      conversationRepository: ConversationRepository(),
+      tutorSessionRepository: TutorSessionRepository(),
+    ),
+  ).generateLesson(
+    subjectId: 'physics',
+    topicId: 'newton',
+    topicTitle: "Newton's Laws",
+    localeName: 'en',
+  );
+  return '--- systemPrompt ---\n${llm.systemPrompts.single}\n'
+      '--- userPrompt ---\n${llm.messages.single}';
+}
+
+/// [LlmAgent] that keeps the system prompt instead of running the loop.
+class _RecordingAgent extends LlmAgent {
+  _RecordingAgent()
+      : super(
+          loop: AgentLoop(
+            llmService: _NoopLlmService(),
+            modelId: 'golden-model',
+            toolRegistry: ToolRegistry(),
+          ),
+          toolRegistry: ToolRegistry(),
+          memoryStore: AgentMemoryStore(),
+          idleExecutor: IdleExecutor(),
+          studentId: 'test-student',
+        );
+
+  final List<String> systemPrompts = [];
+
+  @override
+  Future<void> initMemory() async {}
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String systemPrompt,
+    String feature = 'agent',
+    List<Map<String, String>>? history,
+    Future<void> Function(AgentToolCall call)? onToolCall,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    systemPrompts.add(systemPrompt);
+    yield 'ok';
+  }
+}
+
+/// The system prompt the mentor hands to its agent for a new student: persona,
+/// context, onboarding note and the two agent rules.
+Future<String> captureMentorAgentPrompt() async {
+  final agent = _RecordingAgent();
+  await createMentorService(agent: agent).chat('Hello').drain<void>();
+  return agent.systemPrompts.single;
+}
+
+/// The prompts the mentor sends without an agent.
+Future<String> captureMentorChatPrompt() async {
+  final llm = FakeLlmService(apiKey: 'golden');
+  await createMentorService(llmService: llm).chat('Hello').drain<void>();
+  return '--- systemPrompt ---\n${llm.capturedSystemPrompt}\n'
+      '--- userPrompt ---\n${llm.capturedMessage}';
 }
 
 /// Asserts that [actual] matches the golden file at [goldenPath].
@@ -204,8 +371,8 @@ Future<void> assertMatchesGolden(
   }
 
   final expected = (await file.readAsString()).replaceAll('\r\n', '\n');
-  if (actual != expected) {
-    final diff = _diffStrings(expected, actual);
+  final diff = promptDrift(expected, actual);
+  if (diff != null) {
     fail(
       'Prompt drift detected in golden: $goldenPath\n'
       'Expected and actual prompts differ:\n$diff\n\n'
@@ -216,8 +383,9 @@ Future<void> assertMatchesGolden(
   }
 }
 
-/// Produces a simple line-by-line diff of two strings for drift messages.
-String _diffStrings(String expected, String actual) {
+/// Line-by-line difference of two prompts, null when they are the same.
+String? promptDrift(String expected, String actual) {
+  if (expected == actual) return null;
   final expLines = expected.split('\n');
   final actLines = actual.split('\n');
   final maxLen = expLines.length > actLines.length
@@ -242,40 +410,32 @@ void main() {
   });
 
   group('Prompt regression harness', () {
-    group('teaching system prompt (tutorMessage)', () {
-      // Reviewer note for v3: the chart syntax gained an axis line (#4302). Since
-      // v2 the tutor receives the supported math,
-      // chart and table syntax. The lesson plan template stays at v1.
-      test('matches golden transcript v3', () async {
-        final rendered = renderTeachingTutorPrompt();
-        expect(rendered, isNotEmpty);
-        await assertMatchesGolden(
-          rendered,
-          '${goldensDir.path}/teaching_tutor_prompt_v3.txt',
-        );
+    for (final MapEntry(key: name, value: render) in promptGoldens.entries) {
+      test('$name matches its golden and renders the same twice', () async {
+        final rendered = await render();
+        await assertMatchesGolden(rendered, '${goldensDir.path}/$name.txt');
+        expect(await render(), rendered);
+        // One changed character is drift, so the comparison above can fail.
+        expect(promptDrift(rendered, '${rendered}x'), isNotNull);
       });
+    }
 
+    test('every golden file belongs to a prompt template', () {
+      final files = goldensDir
+          .listSync()
+          .map((file) => file.uri.pathSegments.last)
+          .toSet();
+      expect(files, {for (final name in promptGoldens.keys) '$name.txt'});
+    });
+
+    group('teaching system prompt (tutorMessage)', () {
       test('version is tracked on ConversationPromptSet', () {
         const set = ConversationPromptSet(localeName: 'en');
         expect(set.version, 3);
       });
-
-      test('rendering is deterministic across calls', () {
-        final a = renderTeachingTutorPrompt();
-        final b = renderTeachingTutorPrompt();
-        expect(a, b);
-      });
     });
 
     group('lesson plan prompt', () {
-      test('matches golden transcript v1', () async {
-        final rendered = renderLessonPlanPrompt();
-        await assertMatchesGolden(
-          rendered,
-          '${goldensDir.path}/teaching_lesson_plan_prompt_v1.txt',
-        );
-      });
-
       test('uses the lesson-plan template, not the tutor template', () {
         // `ConversationPromptSet.version` is a single global field
         // (prompts.dart), so a version assertion here would duplicate the
@@ -300,19 +460,6 @@ void main() {
     });
 
     group('AgentLoop system prompt wrapper', () {
-      test('matches golden transcript v1 (production builder output)',
-          () async {
-        // captureAgentLoopSystemPrompt runs AgentLoop.run, so this golden is
-        // the real output of AgentLoop._buildAgentSystemPrompt: base prompt +
-        // TOOL_CALL / ARGUMENTS instruction + tool-registry JSON.
-        final systemPrompt = await captureAgentLoopSystemPrompt();
-        expect(systemPrompt, contains('BASE PROMPT'));
-        await assertMatchesGolden(
-          systemPrompt,
-          '${goldensDir.path}/agent_loop_system_prompt_v1.txt',
-        );
-      });
-
       test('tool descriptions are JSON-serialisable', () {
         final registry = ToolRegistry()..register(_GoldenTestTool());
         final descriptions = registry.toolDescriptions;

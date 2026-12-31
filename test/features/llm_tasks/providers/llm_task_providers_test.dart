@@ -5,7 +5,6 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/features/llm_tasks/providers/llm_task_providers.dart';
-import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/core/errors/result.dart';
 
 class _FakeLlmTaskManager extends LlmTaskManager {

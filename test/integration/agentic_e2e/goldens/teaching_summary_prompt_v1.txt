@@ -1,0 +1,13 @@
+--- systemPrompt ---
+You are a tutor writing lesson notes.
+IMPORTANT: Respond in the same language as the student (locale: en). Do not use English unless the student does.
+--- userPrompt ---
+Summarize what was covered in this lesson about "Newton's Laws".
+Include:
+1. Key concepts explained
+2. Questions answered (8 exercises, 6 correct)
+3. Student's apparent understanding level (confidence: 75%)
+4. Adaptive pace used (1.2x)
+5. Recommendations for next lesson
+
+Keep it concise and constructive.

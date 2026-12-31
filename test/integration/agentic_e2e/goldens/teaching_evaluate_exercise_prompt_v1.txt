@@ -1,0 +1,20 @@
+--- systemPrompt ---
+You are an expert academic evaluator. Return only valid JSON.
+IMPORTANT: Respond in the same language as the student (locale: en). Do not use English unless the student does.
+--- userPrompt ---
+Evaluate this student answer for the subject "IB Physics" on topic "Newton's Laws".
+
+Question: A 2 kg cart accelerates at 3 m/s². What force acts on it?
+
+Student Answer: 6 N
+
+Return a JSON object with:
+{
+  "score": <0.0 to 1.0>,
+  "explanation": "<detailed feedback explaining what was correct/incorrect>",
+  "partialCredit": <optional 0.0-1.0 for partially correct parts>,
+  "conceptBreakdown": {<optional map of concept name to mastery score 0.0-1.0>},
+  "correctAnswer": "<the correct answer to the exercise question>",
+  "type": "<question type: typedAnswer|singleChoice|multiChoice|essay|mathExpression>",
+  "options": [<for singleChoice/multiChoice, list of answer options; otherwise empty>]
+}
