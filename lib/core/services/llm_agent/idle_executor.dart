@@ -586,9 +586,11 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   /// budget, so the owning provider never has to rebuild (and dispose) this
   /// executor mid-run (issue #574). Rebuilds the [PrepBudgetService] around
   /// the same meter and re-binds the quiet-hours predicate to [budget].
-  void updatePrepBudget(PrepBudget budget) {
+  void updatePrepBudget(PrepBudget budget, {PrepBudgetService? service}) {
     final meter = _usageMeter;
-    if (meter != null) {
+    if (service != null) {
+      _prepBudgetService = service;
+    } else if (meter != null) {
       _prepBudgetService = PrepBudgetService(meter: meter, budget: budget);
     }
     _shouldDeferForQuietHours = budget.shouldDeferForQuietHours;

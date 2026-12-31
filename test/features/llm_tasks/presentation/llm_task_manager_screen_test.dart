@@ -1242,7 +1242,7 @@ void main() {
       expect(find.text('Model: claude-3-opus'), findsOneWidget);
     });
 
-    testWidgets('task card shows taskType label when present', (tester) async {
+    testWidgets('task card shows no raw taskType for an unknown key (#4113)', (tester) async {
       final id = manager.createTask(
         feature: 'mentor',
         modelId: 'gpt-4',
@@ -1254,7 +1254,8 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      expect(find.text('Type: mentor'), findsOneWidget);
+      expect(find.textContaining('Type:'), findsNothing);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsOneWidget);
     });
 
     testWidgets('task card hides taskType label when null', (tester) async {
@@ -1290,9 +1291,8 @@ void main() {
         findsOneWidget,
       );
       // When a description is present, the raw taskType label is suppressed in
-      // favour of the human-readable line (legacy tasks without a description
-      // still show the "Type:" fallback).
-      expect(find.text('Type: lesson_prep'), findsNothing);
+      // favour of the human-readable line.
+      expect(find.textContaining('Type:'), findsNothing);
     });
 
     testWidgets('task card falls back to taskType when description is null',
@@ -1308,8 +1308,10 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      // Legacy task (no description) still shows the "Type:" fallback label.
-      expect(find.text('Type: lesson_prep'), findsOneWidget);
+      // Legacy task (no description) shows the localized prep category.
+      expect(find.textContaining('Type:'), findsNothing);
+      final l10n = AppLocalizations.of(tester.element(find.byType(Card)))!;
+      expect(find.text(l10n.prepCategoryLessonPrep), findsWidgets);
     });
 
     // =====================
@@ -1425,8 +1427,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Both task cards should be visible initially
-      expect(find.text('Type: mentor'), findsOneWidget);
-      expect(find.text('Type: tutor'), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('tutor')), findsOneWidget);
 
       // Open dropdown and select 'mentor'
       await tester.tap(find.byType(DropdownMenu<String>).first);
@@ -1436,8 +1438,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Only the mentor task card should remain
-      expect(find.text('Type: mentor'), findsOneWidget);
-      expect(find.text('Type: tutor'), findsNothing);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('tutor')), findsNothing);
 
       // Tap outside to close dropdown
       await tester.tapAt(Offset.zero);
@@ -1465,8 +1467,8 @@ void main() {
       await tester.tap(find.widgetWithText(MenuItemButton, 'mentor').last);
       await tester.pumpAndSettle();
 
-      expect(find.text('Type: mentor'), findsOneWidget);
-      expect(find.text('Type: tutor'), findsNothing);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('tutor')), findsNothing);
 
       // Clear filter
       await tester.tap(find.byType(DropdownMenu<String>).first);
@@ -1474,8 +1476,8 @@ void main() {
       await tester.tap(find.widgetWithText(MenuItemButton, 'All types').last);
       await tester.pumpAndSettle();
 
-      expect(find.text('Type: mentor'), findsOneWidget);
-      expect(find.text('Type: tutor'), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('tutor')), findsOneWidget);
     });
 
     // =====================
@@ -1578,8 +1580,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // Only the pdf_ingestion task should remain
-      expect(find.text('Type: pdf_ingestion'), findsOneWidget);
-      expect(find.text('Type: mentor'), findsNothing);
+      expect(find.byType(Card), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('prep')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('mentor')), findsNothing);
 
       // Tap outside to close dropdown
       await tester.tapAt(Offset.zero);
@@ -1742,14 +1745,16 @@ void main() {
       expect(find.byType(Card), findsNWidgets(2));
     });
 
-    testWidgets('session pill is displayed on task cards with sessionId',
+    testWidgets('task cards never show the session id (#4113)',
         (tester) async {
       manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_pill_test');
 
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pumpAndSettle();
 
-      expect(find.text('sess_pill_test'), findsWidgets);
+      expect(find.byType(Card), findsOneWidget);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('sess_pill_test')), findsNothing);
+      expect(find.byType(Chip), findsOneWidget); // the active-task counter
     });
 
     testWidgets('session pill is not displayed when sessionId is null',
@@ -1833,7 +1838,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Should show 2 tutor tasks
-      expect(find.text('Type: tutor'), findsNWidgets(2));
+      expect(find.byType(Card), findsNWidgets(2));
 
       // Now also filter by session 'sess_001' (second DropdownMenu)
       await tester.tap(find.byType(DropdownMenu<String>).last);
@@ -1843,8 +1848,7 @@ void main() {
 
       // Only the tutor task with sess_001 should remain
       expect(find.byType(Card), findsOneWidget);
-      expect(find.text('Type: tutor'), findsOneWidget);
-      expect(find.text('sess_001'), findsWidgets);
+      expect(find.descendant(of: find.byType(Card), matching: find.text('teaching')), findsOneWidget);
     });
 
     // =====================
