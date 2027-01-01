@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';

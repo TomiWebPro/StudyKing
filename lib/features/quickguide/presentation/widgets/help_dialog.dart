@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 

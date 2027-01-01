@@ -280,6 +280,9 @@ Future<void> snap(
     'upload_filled',
     'llm_task_manager_filter',
     'llm_task_manager_session',
+    'session_tracker_end',
+    'planner_create',
+    'planner_roadmap_edit',
   }.contains(name.replaceFirst(RegExp(r'_(768|800|844|1024|1440)$'), ''));
   if (t.any(find.byType(DatePickerDialog))) {
     // Flutter's stock date grid uses seven 45.7dp columns on phones.

@@ -414,11 +414,12 @@ Future<void> expectAccessible(
 }
 
 /// The contrast guideline takes the most common dark and light pixels around a
-/// text as its two colours. The Windows rasteriser leaves so many partly
-/// covered pixels on small text that an edge blend can outnumber the real text
-/// colour, failing text that passes comfortably. Painting larger makes the
-/// solid colour dominate again.
-final double contrastSupersampling = Platform.isWindows ? 3 : 1;
+/// text as its two colours. Headless rasterisers leave so many partly covered
+/// pixels on small text that an edge blend can outnumber the real text colour,
+/// failing text that passes comfortably. Painting larger makes the solid
+/// colour dominate again. This applies to both Windows and the Linux CI
+/// software rasteriser, so supersample on every platform.
+const double contrastSupersampling = 3;
 
 /// Lays [app] out at [size] but paints it [factor] times
 /// larger. Font sizes, and so the guideline's thresholds, stay the same.

@@ -45,8 +45,22 @@ jobs:
       # writes every result as JSON (also when tests fail), which the next
       # step converts to the JUnit XML Codecov Test Analytics expects.
       # Flutter itself has no JUnit reporter.
+      #
+      # The heavy high-DPR golden suites run in the Screen goldens workflow
+      # (determinism + committed SHA-256 manifest) and render thousands of
+      # PNGs; exclude them here so coverage stays within its time budget.
       - name: Run tests with coverage
-        run: flutter test --coverage --file-reporter json:test-results.json
+        run: |
+          mapfile -t test_files < <(
+            find test -name '*_test.dart' \
+              ! -name '*_golden_test.dart' \
+              ! -name 'languages_screens_test.dart' \
+              ! -name 'r99_screens_test.dart' \
+              ! -name 'n77_screens_test.dart' \
+              ! -name 'screen_golden_matrix_test.dart' \
+            | sort
+          )
+          flutter test --coverage --file-reporter json:test-results.json "${test_files[@]}"
 
       # Issue #2661: the runner is in UTC, where no clock ever changes and the
       # daylight-saving regressions are skipped. Run them in the zones they
