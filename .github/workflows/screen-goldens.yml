@@ -65,9 +65,11 @@ jobs:
         run: bash scripts/check_screen_goldens.sh flutter
 
   golden-hashes:
-    runs-on: ubuntu-latest
+    # The manifest is generated on Windows (matching the committed hashes);
+    # the Linux rasteriser renders different antialiased glyph pixels.
+    runs-on: windows-latest
     # The full baseline regeneration includes the language/1999/2077 suites.
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -88,6 +90,7 @@ jobs:
       # locally. Export-only gallery images (r99 controls, notices) are not
       # part of test/goldens/SHA256SUMS.
       - name: Regenerate golden PNG baselines
+        shell: bash
         run: |
           mapfile -t golden_tests < <(find test -name '*_golden_test.dart' | sort)
           flutter test --update-goldens "${golden_tests[@]}" \
@@ -97,4 +100,4 @@ jobs:
             test/features/n77_screens_test.dart
 
       - name: Verify committed golden SHA-256 manifest
-        run: python3 scripts/golden_hashes.py check --manifest test/goldens/SHA256SUMS
+        run: python scripts/golden_hashes.py check --manifest test/goldens/SHA256SUMS

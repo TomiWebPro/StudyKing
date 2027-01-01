@@ -240,7 +240,12 @@ Future<void> runScreenGoldenEntry(
     );
   }
   expect(
-    await layoutsDiffer(en, wide),
+    await layoutsDiffer(
+      en,
+      wide,
+      narrowPixelRatio: goldenPixelRatioFor(phone),
+      widePixelRatio: goldenPixelRatioFor(desktop),
+    ),
     isTrue,
     reason:
         '${entry.name}: ${phone.width.toInt()} and ${desktop.width.toInt()} '
@@ -335,14 +340,27 @@ void _reportOverflow(ScreenGoldenEntry entry, List<String> overflowed) {
 /// places the same content on a wider canvas, which keeps the profile; an
 /// adaptive screen reflows it.
 @visibleForTesting
-Future<bool> layoutsDiffer(Uint8List narrowPng, Uint8List widePng) async {
+Future<bool> layoutsDiffer(
+  Uint8List narrowPng,
+  Uint8List widePng, {
+  double narrowPixelRatio = 1,
+  double widePixelRatio = 1,
+}) async {
   final narrow = await _decodeRgba(narrowPng);
   final wide = await _decodeRgba(widePng);
-  if (narrow.height != wide.height) return true;
-  final narrowProfile = _rowProfile(narrow);
-  final wideProfile = _rowProfile(wide);
-  for (var y = 0; y < narrowProfile.length; y++) {
-    if ((narrowProfile[y] - wideProfile[y]).abs() > 1) return true;
+  final narrowProfile = _rowProfile(narrow, narrowPixelRatio);
+  final wideProfile = _rowProfile(wide, widePixelRatio);
+  final sharedRows = narrowProfile.length < wideProfile.length
+      ? narrowProfile.length
+      : wideProfile.length;
+  // Sampling at logical resolution from different DPRs can shift a few
+  // antialiased glyph pixels; reflows move whole rows of ink by many pixels.
+  final tolerance = (narrow.width / narrowPixelRatio * 0.02).ceil().clamp(
+    2,
+    64,
+  );
+  for (var y = 0; y < sharedRows; y++) {
+    if ((narrowProfile[y] - wideProfile[y]).abs() > tolerance) return true;
   }
   return false;
 }
@@ -384,13 +402,17 @@ Future<_RgbaImage> _decodeRgba(Uint8List png) async {
 /// Sampled every second pixel in each direction: the profile only needs to
 /// tell "same layout" from "reflowed layout", and the full-resolution walk
 /// over 1200x800@2x renders is the most expensive part of the matrix.
-List<int> _rowProfile(_RgbaImage image) {
+List<int> _rowProfile(_RgbaImage image, double pixelRatio) {
   final background = _mostCommonColor(image);
+  final logicalWidth = (image.width / pixelRatio).round();
+  final logicalHeight = (image.height / pixelRatio).round();
   final profile = <int>[];
-  for (var y = 0; y < image.height; y += 2) {
+  for (var y = 0; y < logicalHeight; y += 2) {
+    final py = (y * pixelRatio).floor().clamp(0, image.height - 1);
     var ink = 0;
-    for (var x = 0; x < image.width; x += 2) {
-      if (_colorAt(image, x, y) != background) ink++;
+    for (var x = 0; x < logicalWidth; x += 2) {
+      final px = (x * pixelRatio).floor().clamp(0, image.width - 1);
+      if (_colorAt(image, px, py) != background) ink++;
     }
     profile.add(ink);
   }
