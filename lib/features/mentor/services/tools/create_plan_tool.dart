@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';

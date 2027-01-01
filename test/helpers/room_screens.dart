@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,12 +39,50 @@ import '../features/screen_golden_matrix_test.dart' show screenGoldenEntries;
 import '../features/teaching/presentation/tutor_screen_golden_test.dart'
     show buildTutorGolden;
 
-/// What differs between the two: the theme, and what a
-/// question is printed on.
-typedef RoomLook = ({
-  GoldenTheme theme,
-  Widget Function(Widget child) sheet,
-});
+/// What differs between the two: the theme, what a question is printed on, and
+/// any accessibility media flags the variant turns on.
+class RoomLook {
+  const RoomLook({
+    required this.theme,
+    required this.sheet,
+    this.boldText = false,
+    this.highContrast = false,
+    this.disableAnimations = false,
+  });
+
+  final GoldenTheme theme;
+  final Widget Function(Widget child) sheet;
+  final bool boldText;
+  final bool highContrast;
+  final bool disableAnimations;
+}
+
+/// A [ThemeData] with bundled fallback faces for symbols and Chinese glyphs.
+ThemeData withGoldenFallback(ThemeData theme) => theme.copyWith(
+  textTheme: theme.textTheme.apply(
+    fontFamilyFallback: const ['GoldenSymbols', 'GoldenHan'],
+  ),
+  primaryTextTheme: theme.primaryTextTheme.apply(
+    fontFamilyFallback: const ['GoldenSymbols', 'GoldenHan'],
+  ),
+  listTileTheme: theme.listTileTheme.copyWith(
+    titleTextStyle: theme.listTileTheme.titleTextStyle?.copyWith(
+      fontFamilyFallback: const ['GoldenSymbols', 'GoldenHan'],
+    ),
+    subtitleTextStyle: theme.listTileTheme.subtitleTextStyle?.copyWith(
+      fontFamilyFallback: const ['GoldenSymbols', 'GoldenHan'],
+    ),
+  ),
+);
+
+/// Loads the bundled fallback faces used by [withGoldenFallback].
+Future<void> loadGoldenFallbackFonts() async {
+  final symbols = FontLoader('GoldenSymbols')
+    ..addFont(rootBundle.load('assets/fonts/NotoSerifText.ttf'));
+  final han = FontLoader('GoldenHan')
+    ..addFont(rootBundle.load('assets/fonts/NotoSerifHans.ttf'));
+  await Future.wait([symbols.load(), han.load()]);
+}
 
 typedef ScreenBuild = Widget Function(Locale, ThemeMode, double);
 
@@ -76,19 +114,27 @@ Future<void> loadAppFonts({bool? device}) async {
   await loadScreenshotFonts();
 }
 
-Widget roomApp(
-  RoomLook look,
-  ThemeMode mode,
-  Widget home, [
-  Locale? locale,
-]) => MaterialApp(
-  debugShowCheckedModeBanner: false,
-  locale: locale,
-  theme: look.theme(mode),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
-  home: home,
-);
+Widget roomApp(RoomLook look, ThemeMode mode, Widget home, [Locale? locale]) =>
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      locale: locale,
+      theme: look.theme(mode),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            boldText: media.boldText || look.boldText,
+            highContrast: media.highContrast || look.highContrast,
+            disableAnimations:
+                media.disableAnimations || look.disableAnimations,
+          ),
+          child: child!,
+        );
+      },
+      home: home,
+    );
 
 /// A tab as the shell shows it, room and navigation included.
 ScreenBuild _tab(RoomLook look, int index, ScreenBuild build) =>
@@ -98,6 +144,7 @@ ScreenBuild _tab(RoomLook look, int index, ScreenBuild build) =>
       StudyKingShell(
         selectedIndex: index,
         onSelected: (_) {},
+        clock: goldenClock,
         bodyContent: R99Place(
           cover: index == ShellTab.home.index,
           page: index,
@@ -120,6 +167,7 @@ ScreenBuild _pushed(
         StudyKingShell(
           selectedIndex: on.index,
           onSelected: (_) {},
+          clock: goldenClock,
           bodyContent: R99Place(
             cover: true,
             page: on.index,
@@ -243,6 +291,13 @@ Map<String, ScreenBuild> roomScreens(RoomLook look) => {
     textScale: scale,
     shell: true,
   ),
+  'settings_screen': (locale, mode, scale) => buildDashboardGolden(
+    locale: locale,
+    theme: mode,
+    textScale: scale,
+    shell: true,
+    variant: 'settings',
+  ),
   'practice': _tab(
     look,
     2,
@@ -291,7 +346,7 @@ Future<void> exportScreen(
   WidgetTester tester,
   GlobalKey key,
   String name, {
-  double pixelRatio = 1,
+  double pixelRatio = 2,
 }) async {
   final png = await tester.runAsync(() async {
     final boundary =
@@ -322,36 +377,41 @@ void sweepRoomScreens(
 }) {
   for (final MapEntry(key: name, value: build) in screens.entries) {
     for (final (locale, scale, mode) in roomSweep) {
-      testWidgets('$name 375 ${locale.languageCode} ${scale}x', (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = phone;
-        // The size of the device reaches the room and the navigation too, not
-        // only the page.
-        tester.platformDispatcher
-          ..textScaleFactorTestValue = scale
-          ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
-            disableAnimations: true,
+      testWidgets(
+        '$name ${phone.width.toInt()} ${locale.languageCode} ${scale}x',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = phone;
+          // The size of the device reaches the room and the navigation too, not
+          // only the page.
+          tester.platformDispatcher
+            ..textScaleFactorTestValue = scale
+            ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+              disableAnimations: true,
+            );
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
+          final app = build(locale, mode, scale);
+          final key = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(key: key, child: wrap?.call(mode, app) ?? app),
           );
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearAllTestValues);
-        final app = build(locale, mode, scale);
-        final key = GlobalKey();
-        await tester.pumpWidget(
-          RepaintBoundary(key: key, child: wrap?.call(mode, app) ?? app),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        if (exportingScreenshots) {
-          await hangPictures(tester);
           await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          if (exportingScreenshots) {
+            await hangPictures(tester);
+            await tester.pumpAndSettle();
+          }
           await exportScreen(
             tester,
             key,
-            'goldens/${look}_${name}_375_${locale.languageCode}_${scale}x.png',
+            '$goldenScreensRoot/themes/$look/sweep_${name}_'
+            '${locale.languageCode}_${mode.name}_${scale}x.png',
+            pixelRatio: goldenPixelRatioFor(phone),
           );
-        }
-        await expectAccessible(tester, checkContrast: false);
-      });
+          await expectAccessible(tester, checkContrast: false);
+        },
+      );
     }
   }
 }

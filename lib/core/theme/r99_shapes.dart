@@ -1,6 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 /// Closed diamond around [center].
 Path r99Diamond(Offset center, double radius) => Path()

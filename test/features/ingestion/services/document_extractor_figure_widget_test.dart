@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';

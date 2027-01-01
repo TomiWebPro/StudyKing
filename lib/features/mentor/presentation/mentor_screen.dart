@@ -1,7 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';

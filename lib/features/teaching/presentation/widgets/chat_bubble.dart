@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';

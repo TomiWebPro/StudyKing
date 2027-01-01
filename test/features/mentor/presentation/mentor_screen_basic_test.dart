@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

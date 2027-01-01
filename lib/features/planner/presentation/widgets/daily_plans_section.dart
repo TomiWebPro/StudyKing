@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

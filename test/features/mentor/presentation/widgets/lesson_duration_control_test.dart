@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';

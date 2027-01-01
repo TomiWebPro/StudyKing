@@ -21,7 +21,7 @@
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart'
@@ -34,7 +34,8 @@ import '../../settings/presentation/settings_screen_test_helpers.dart'
     show FakeDataBackupService, ReadyStudentIdService, FakePrepBudgetRepository;
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show prepBudgetRepositoryProvider;
-import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/main.dart' show StudyKingShell;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,7 +53,11 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart'
     show ApiCredential;
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiKeyProvider, settingsProvider, SettingsController, engagementAdherenceRepoProvider;
+    show
+        apiKeyProvider,
+        settingsProvider,
+        SettingsController,
+        engagementAdherenceRepoProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -215,7 +220,10 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
        );
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     return Result.success(
       overallStats ??
           {
@@ -276,7 +284,9 @@ class FakeInstrumentationService extends InstrumentationService {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> exportInstrumentationData(String studentId) async {
+  Future<Result<Map<String, dynamic>>> exportInstrumentationData(
+    String studentId,
+  ) async {
     return Result.success(<String, dynamic>{});
   }
 }
@@ -315,7 +325,10 @@ class FakeSessionRepository extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+  Future<Result<List<Session>>> getByDate(
+    String studentId,
+    DateTime date,
+  ) async {
     return Result.success([]);
   }
 }
@@ -347,10 +360,9 @@ class _FakeReadinessScorer extends ReadinessScorer {
   @override
   Future<Result<List<ScoredQuestion>>> scoreQuestions(
     List<Question> questions,
-  ) async =>
-      Result.success(
-        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
-      );
+  ) async => Result.success(
+    questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+  );
 }
 
 class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
@@ -471,8 +483,7 @@ class FakeFocusSessionRepository extends FocusSessionRepository {
   @override
   Future<Result<PartialResult<FocusSession?>>> getLatest(
     String studentId,
-  ) async =>
-      Result.success(const PartialResult(null));
+  ) async => Result.success(const PartialResult(null));
 }
 
 /// Fake LearningMethodAnalyticsService that returns empty insights,
@@ -564,7 +575,9 @@ Widget buildDashboardGolden({
         (ref) => SettingsController(_FakeGoldenSettingsRepository()),
       ),
       if (prepBudget)
-        prepBudgetRepositoryProvider.overrideWith((ref) => FakePrepBudgetRepository()),
+        prepBudgetRepositoryProvider.overrideWith(
+          (ref) => FakePrepBudgetRepository(),
+        ),
       if (configured)
         apiKeyProvider.overrideWith((ref) => const ApiCredential('test-key')),
       if (variant == 'restore')
@@ -679,12 +692,14 @@ Widget buildDashboardGolden({
       focusSessionRepositoryProvider.overrideWith(
         (ref) async => FakeFocusSessionRepository(),
       ),
-      subjectListProvider.overrideWith((ref) async => <Subject>[
-        if (nextUp) ...[
-          Subject(id: 'math', name: 'Mathematics', createdAt: _kFixedDate),
-          Subject(id: 'physics', name: 'Physics', createdAt: _kFixedDate),
+      subjectListProvider.overrideWith(
+        (ref) async => <Subject>[
+          if (nextUp) ...[
+            Subject(id: 'math', name: 'Mathematics', createdAt: _kFixedDate),
+            Subject(id: 'physics', name: 'Physics', createdAt: _kFixedDate),
+          ],
         ],
-      ]),
+      ),
       if (nextUp) ...[
         dashboardChecklistProgressProvider(studentId).overrideWith(
           (ref) async => const ChecklistProgress(
@@ -695,21 +710,43 @@ Widget buildDashboardGolden({
             hasScheduledLessons: true,
           ),
         ),
-        topicTitlesProvider.overrideWith((ref) async => {
-          'linear': 'Linear equations',
-          'forces': 'Forces and motion',
-        }),
-        dashboardAllMasteryProvider.overrideWith((ref, id) async => [
-          _masteryState(topicId: 'linear', accuracy: 0.4, totalAttempts: 5)
-              .copyWith(subjectId: 'math'),
-          _masteryState(topicId: 'forces', accuracy: 0.3, totalAttempts: 10)
-              .copyWith(subjectId: 'physics'),
-        ]),
-        dashboardDueReviewsProvider.overrideWith((ref, id) async =>
-            const DueReviewsData(totalDue: 7, subjectBreakdown: [
-              SubjectDueCount(subjectId: 'math', subjectName: 'Mathematics', dueCount: 5),
-              SubjectDueCount(subjectId: 'physics', subjectName: 'Physics', dueCount: 2),
-            ])),
+        topicTitlesProvider.overrideWith(
+          (ref) async => {
+            'linear': 'Linear equations',
+            'forces': 'Forces and motion',
+          },
+        ),
+        dashboardAllMasteryProvider.overrideWith(
+          (ref, id) async => [
+            _masteryState(
+              topicId: 'linear',
+              accuracy: 0.4,
+              totalAttempts: 5,
+            ).copyWith(subjectId: 'math'),
+            _masteryState(
+              topicId: 'forces',
+              accuracy: 0.3,
+              totalAttempts: 10,
+            ).copyWith(subjectId: 'physics'),
+          ],
+        ),
+        dashboardDueReviewsProvider.overrideWith(
+          (ref, id) async => const DueReviewsData(
+            totalDue: 7,
+            subjectBreakdown: [
+              SubjectDueCount(
+                subjectId: 'math',
+                subjectName: 'Mathematics',
+                dueCount: 5,
+              ),
+              SubjectDueCount(
+                subjectId: 'physics',
+                subjectName: 'Physics',
+                dueCount: 2,
+              ),
+            ],
+          ),
+        ),
       ],
     ],
     child: screenGoldenApp(
@@ -719,15 +756,22 @@ Widget buildDashboardGolden({
           ? StudyKingShell(
               selectedIndex: 0,
               onSelected: (_) {},
-              bodyContent: DashboardScreen(studentId: studentId),
+              clock: goldenClock,
+              bodyContent: DashboardScreen(
+                studentId: studentId,
+                clock: goldenClock,
+              ),
             )
           : Scaffold(
               body: loading
                   ? TickerMode(
                       enabled: false,
-                      child: DashboardScreen(studentId: studentId),
+                      child: DashboardScreen(
+                        studentId: studentId,
+                        clock: goldenClock,
+                      ),
                     )
-                  : DashboardScreen(studentId: studentId),
+                  : DashboardScreen(studentId: studentId, clock: goldenClock),
             ),
       locale: locale,
       theme: theme,
@@ -763,6 +807,7 @@ void main() {
     'dashboard_loading_cards',
     buildDashboardLoadingGolden,
     (tester, _) => tester.ensureVisible(find.byType(SummaryRow)),
+    kind: GoldenKind.screen,
   );
   visualMatrix(
     'app_shell',
@@ -772,8 +817,9 @@ void main() {
       textScale: scale,
       shell: true,
     ),
-    sizes: const [phone, landscape, desktop],
-    sweep: const [phone, landscape, desktop],
+    kind: GoldenKind.screen,
+    sizes: const [phone, landscape, tablet, desktop],
+    sweep: const [phone, landscape, tablet, desktop],
   );
   for (final variant in [
     'settings',
@@ -790,12 +836,13 @@ void main() {
         shell: true,
         variant: variant,
       ),
-      sizes: const [phone, desktop],
+      kind: GoldenKind.screen,
+      sizes: const [phone, tablet, desktop],
       // The four variants are the accessibility configurations themselves
       // (highContrast, largeTargets, boldText, settings), so their combination
       // with 2.0x text is where the shell chrome can hide or overflow text.
       // Sweep only the phone at 2.0x: 4 variants x 2 locales x 2 modes = 16
-      // new cells; 1200px stays at 1x to bound golden growth (#274).
+      // new cells; tablet/desktop stay at 1x to bound golden growth (#274).
       sweep: const [phone],
       scales: const [2],
       checkPhoneAccessibility: variant != 'settings',
@@ -805,15 +852,9 @@ void main() {
     'dashboard_screen',
     (locale, mode, scale) =>
         buildDashboardGolden(locale: locale, theme: mode, textScale: scale),
-    sizes: const [
-      phone,
-      landscape,
-      Size(768, 1024),
-      desktop,
-      Size(1440, 900),
-      Size(1920, 1080),
-    ],
-    sweep: const [phone, landscape, desktop],
+    kind: GoldenKind.screen,
+    sizes: const [phone, landscape, tablet, desktop, Size(1920, 1080)],
+    sweep: const [phone, landscape, tablet, desktop],
   );
 }
 
@@ -847,11 +888,13 @@ class _StudyBackup extends FakeDataBackupService {
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
-    return Result.success(const RestoreOutcome(
-      appliedBoxes: 2,
-      appliedRecords: 2,
-      skippedRecords: 0,
-    ));
+    return Result.success(
+      const RestoreOutcome(
+        appliedBoxes: 2,
+        appliedRecords: 2,
+        skippedRecords: 0,
+      ),
+    );
   }
 
   @override
@@ -860,7 +903,11 @@ class _StudyBackup extends FakeDataBackupService {
         BackupSnapshot(
           boxData: {
             'subjects': [
-              {'id': 'math', 'name': 'Mathematics', 'studentId': 'previous-student'},
+              {
+                'id': 'math',
+                'name': 'Mathematics',
+                'studentId': 'previous-student',
+              },
             ],
             'questions': [
               {'id': 'q1', 'subjectId': 'math', 'text': 'Solve 3x + 2 = 14.'},

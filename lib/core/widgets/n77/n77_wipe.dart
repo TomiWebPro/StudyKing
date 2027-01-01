@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/n77_style.dart';
 
 /// Shows a page along an edge that goes over it at 45 degrees, with a line of

@@ -1,5 +1,5 @@
 import 'package:intl/intl.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import '../data/adapters/datetime_codec.dart';
 import '../../l10n/generated/app_localizations.dart';
 

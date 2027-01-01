@@ -5,7 +5,7 @@ import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 import 'dart:ui' show CheckedState;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

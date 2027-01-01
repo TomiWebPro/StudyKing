@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_to_image/flutter_to_image.dart';
 
@@ -23,6 +25,27 @@ void main() {
         ThemeMode.light,
       );
       expect(path, 'test/goldens/test_widget_en_375_light.png');
+    });
+
+    test('honours a custom golden directory', () {
+      final path = buildGoldenPath(
+        'card',
+        const Locale('en'),
+        const Size(390, 844),
+        ThemeMode.light,
+        directory: 'test/goldens/widgets',
+      );
+      expect(path, 'test/goldens/widgets/card_en_390_light.png');
+
+      final scaled = buildGoldenPathWithTextScale(
+        'card',
+        const Locale('en'),
+        const Size(390, 844),
+        2,
+        ThemeMode.dark,
+        directory: 'test/goldens/screens/',
+      );
+      expect(scaled, 'test/goldens/screens/card_en_390x2.0_dark.png');
     });
 
     test('handles es locale with dark theme', () {
@@ -74,65 +97,81 @@ void main() {
       expect(path, 'test/goldens/my_widget_en_375_light_rtl.png');
     });
 
-    test('null textDirection produces no direction suffix (backward compatible)', () {
-      final withoutDirection = buildGoldenPath(
-        'my_widget',
-        const Locale('en'),
-        const Size(375, 800),
-        ThemeMode.light,
-      );
-      final withNull = buildGoldenPath(
-        'my_widget',
-        const Locale('en'),
-        const Size(375, 800),
-        ThemeMode.light,
-        textDirection: null,
-      );
-      expect(withoutDirection, 'test/goldens/my_widget_en_375_light.png');
-      expect(withNull, equals(withoutDirection));
-    });
+    test(
+      'null textDirection produces no direction suffix (backward compatible)',
+      () {
+        final withoutDirection = buildGoldenPath(
+          'my_widget',
+          const Locale('en'),
+          const Size(375, 800),
+          ThemeMode.light,
+        );
+        final withNull = buildGoldenPath(
+          'my_widget',
+          const Locale('en'),
+          const Size(375, 800),
+          ThemeMode.light,
+          textDirection: null,
+        );
+        expect(withoutDirection, 'test/goldens/my_widget_en_375_light.png');
+        expect(withNull, equals(withoutDirection));
+      },
+    );
 
     test('ltr textDirection produces same path as null (no suffix)', () {
       final withNull = buildGoldenPath(
-        'card', const Locale('en'), const Size(375, 80), ThemeMode.light,
+        'card',
+        const Locale('en'),
+        const Size(375, 80),
+        ThemeMode.light,
       );
       final withLtr = buildGoldenPath(
-        'card', const Locale('en'), const Size(375, 80), ThemeMode.light,
+        'card',
+        const Locale('en'),
+        const Size(375, 80),
+        ThemeMode.light,
         textDirection: TextDirection.ltr,
       );
       expect(withLtr, equals(withNull));
     });
 
-    test('rtl and ltr produce distinct paths for same name/locale/width/theme', () {
-      final ltr = buildGoldenPath(
-        'widget', const Locale('en'), const Size(375, 800), ThemeMode.dark,
-      );
-      final rtl = buildGoldenPath(
-        'widget', const Locale('en'), const Size(375, 800), ThemeMode.dark,
-        textDirection: TextDirection.rtl,
-      );
-      expect(rtl, isNot(equals(ltr)));
-      expect(rtl, contains('_rtl.png'));
-      expect(ltr, isNot(contains('_rtl.png')));
-    });
+    test(
+      'rtl and ltr produce distinct paths for same name/locale/width/theme',
+      () {
+        final ltr = buildGoldenPath(
+          'widget',
+          const Locale('en'),
+          const Size(375, 800),
+          ThemeMode.dark,
+        );
+        final rtl = buildGoldenPath(
+          'widget',
+          const Locale('en'),
+          const Size(375, 800),
+          ThemeMode.dark,
+          textDirection: TextDirection.rtl,
+        );
+        expect(rtl, isNot(equals(ltr)));
+        expect(rtl, contains('_rtl.png'));
+        expect(ltr, isNot(contains('_rtl.png')));
+      },
+    );
   });
 
   group('renderGoldenMatrix', () {
     // renderGoldenMatrix calls renderWidgetToPng internally, so these tests
     // must use testWidgets for the Flutter test binding to be in "inTest" mode.
-    testWidgets('renders one PNG per locale x size combination', (tester) async {
+    testWidgets('renders one PNG per locale x size combination', (
+      tester,
+    ) async {
       final matrix = await renderGoldenMatrix(
         const Center(child: Text('Matrix')),
         locales: [const Locale('en'), const Locale('es')],
         sizes: [const Size(100, 100), const Size(200, 200)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath(
-          'matrix_test',
-          locale,
-          size,
-          theme,
-        ),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('matrix_test', locale, size, theme),
       );
 
       // 2 locales x 2 sizes = 4 entries
@@ -158,7 +197,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('x', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('x', locale, size, theme),
       );
 
       final esMatrix = await renderGoldenMatrix(
@@ -167,7 +207,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('x', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('x', locale, size, theme),
       );
 
       expect(enMatrix.keys.first, contains('_en_'));
@@ -182,7 +223,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('x', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('x', locale, size, theme),
       );
 
       expect(matrix, isEmpty);
@@ -195,20 +237,24 @@ void main() {
         sizes: const [],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('x', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('x', locale, size, theme),
       );
 
       expect(matrix, isEmpty);
     });
 
-    testWidgets('different pixel ratios produce different byte lengths', (tester) async {
+    testWidgets('different pixel ratios produce different byte lengths', (
+      tester,
+    ) async {
       final normal = await renderGoldenMatrix(
         Container(width: 100, height: 100, color: Colors.red),
         locales: [const Locale('en')],
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('pr', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('pr', locale, size, theme),
       );
 
       final highRes = await renderGoldenMatrix(
@@ -217,20 +263,27 @@ void main() {
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 3.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('pr', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('pr', locale, size, theme),
       );
 
-      expect(normal.values.first.length, isNot(equals(highRes.values.first.length)));
+      expect(
+        normal.values.first.length,
+        isNot(equals(highRes.values.first.length)),
+      );
     });
 
-    testWidgets('dark and light themes produce different bytes', (tester) async {
+    testWidgets('dark and light themes produce different bytes', (
+      tester,
+    ) async {
       final light = await renderGoldenMatrix(
         const Material(child: Center(child: Text('Theme'))),
         locales: [const Locale('en')],
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('theme', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('theme', locale, size, theme),
       );
 
       final dark = await renderGoldenMatrix(
@@ -239,7 +292,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeMode: ThemeMode.dark,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('theme', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('theme', locale, size, theme),
       );
 
       expect(light.values.first, isNotEmpty);
@@ -249,19 +303,17 @@ void main() {
   });
 
   group('renderGoldenMatrixFull', () {
-    testWidgets('renders one PNG per locale x size x theme combination', (tester) async {
+    testWidgets('renders one PNG per locale x size x theme combination', (
+      tester,
+    ) async {
       final matrix = await renderGoldenMatrixFull(
         const Material(child: Center(child: Text('Full'))),
         locales: [const Locale('en'), const Locale('es')],
         sizes: [const Size(100, 100), const Size(200, 200)],
         themeModes: [ThemeMode.light, ThemeMode.dark],
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath(
-          'full_test',
-          locale,
-          size,
-          theme,
-        ),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('full_test', locale, size, theme),
       );
 
       // 2 locales x 2 sizes x 2 themes = 8 entries
@@ -290,7 +342,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeModes: [ThemeMode.light],
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('loc_test', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('loc_test', locale, size, theme),
       );
 
       expect(matrix.keys.where((k) => k.contains('_en_')), hasLength(1));
@@ -304,7 +357,8 @@ void main() {
         sizes: [const Size(100, 100)],
         themeModes: [ThemeMode.light, ThemeMode.dark],
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('theme_test', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('theme_test', locale, size, theme),
       );
 
       final light = matrix.values.first;
@@ -314,53 +368,67 @@ void main() {
       expect(light, isNot(equals(dark)));
     });
 
-    testWidgets('returns empty map when themeModes list is empty', (tester) async {
+    testWidgets('returns empty map when themeModes list is empty', (
+      tester,
+    ) async {
       final matrix = await renderGoldenMatrixFull(
         const Center(child: Text('Empty')),
         locales: [const Locale('en')],
         sizes: [const Size(100, 100)],
         themeModes: const [],
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, theme) => buildGoldenPath('empty_theme', locale, size, theme),
+        pathBuilder: (locale, size, theme) =>
+            buildGoldenPath('empty_theme', locale, size, theme),
       );
 
       expect(matrix, isEmpty);
     });
 
-    testWidgets('textDirection rtl produces distinct _rtl-suffixed paths from ltr',
-        (tester) async {
-      // When the pathBuilder threads `textDirection` into `buildGoldenPath`,
-      // RTL and LTR renders must produce different paths — no collision.
-      final ltrMatrix = await renderGoldenMatrixFull(
-        const Material(child: Center(child: Text('Dir'))),
-        locales: [const Locale('en')],
-        sizes: [const Size(100, 100)],
-        themeModes: [ThemeMode.light],
-        pixelRatio: 1.0,
-        textDirection: TextDirection.ltr,
-        pathBuilder: (locale, size, theme) => buildGoldenPath(
-          'dirpath', locale, size, theme,
+    testWidgets(
+      'textDirection rtl produces distinct _rtl-suffixed paths from ltr',
+      (tester) async {
+        // When the pathBuilder threads `textDirection` into `buildGoldenPath`,
+        // RTL and LTR renders must produce different paths — no collision.
+        final ltrMatrix = await renderGoldenMatrixFull(
+          const Material(child: Center(child: Text('Dir'))),
+          locales: [const Locale('en')],
+          sizes: [const Size(100, 100)],
+          themeModes: [ThemeMode.light],
+          pixelRatio: 1.0,
           textDirection: TextDirection.ltr,
-        ),
-      );
+          pathBuilder: (locale, size, theme) => buildGoldenPath(
+            'dirpath',
+            locale,
+            size,
+            theme,
+            textDirection: TextDirection.ltr,
+          ),
+        );
 
-      final rtlMatrix = await renderGoldenMatrixFull(
-        const Material(child: Center(child: Text('Dir'))),
-        locales: [const Locale('en')],
-        sizes: [const Size(100, 100)],
-        themeModes: [ThemeMode.light],
-        pixelRatio: 1.0,
-        textDirection: TextDirection.rtl,
-        pathBuilder: (locale, size, theme) => buildGoldenPath(
-          'dirpath', locale, size, theme,
+        final rtlMatrix = await renderGoldenMatrixFull(
+          const Material(child: Center(child: Text('Dir'))),
+          locales: [const Locale('en')],
+          sizes: [const Size(100, 100)],
+          themeModes: [ThemeMode.light],
+          pixelRatio: 1.0,
           textDirection: TextDirection.rtl,
-        ),
-      );
+          pathBuilder: (locale, size, theme) => buildGoldenPath(
+            'dirpath',
+            locale,
+            size,
+            theme,
+            textDirection: TextDirection.rtl,
+          ),
+        );
 
-      expect(ltrMatrix.keys.first, 'test/goldens/dirpath_en_100_light.png');
-      expect(rtlMatrix.keys.first, 'test/goldens/dirpath_en_100_light_rtl.png');
-      expect(rtlMatrix.keys, isNot(equals(ltrMatrix.keys)));
-    });
+        expect(ltrMatrix.keys.first, 'test/goldens/dirpath_en_100_light.png');
+        expect(
+          rtlMatrix.keys.first,
+          'test/goldens/dirpath_en_100_light_rtl.png',
+        );
+        expect(rtlMatrix.keys, isNot(equals(ltrMatrix.keys)));
+      },
+    );
   });
 
   group('buildGoldenPathWithTextScale', () {
@@ -399,8 +467,20 @@ void main() {
     });
 
     test('produces distinct paths for distinct scales', () {
-      final a = buildGoldenPathWithTextScale('w', const Locale('en'), const Size(375, 80), 1.0, ThemeMode.light);
-      final b = buildGoldenPathWithTextScale('w', const Locale('en'), const Size(375, 80), 2.0, ThemeMode.light);
+      final a = buildGoldenPathWithTextScale(
+        'w',
+        const Locale('en'),
+        const Size(375, 80),
+        1.0,
+        ThemeMode.light,
+      );
+      final b = buildGoldenPathWithTextScale(
+        'w',
+        const Locale('en'),
+        const Size(375, 80),
+        2.0,
+        ThemeMode.light,
+      );
       expect(a, isNot(equals(b)));
       expect(a, contains('x1.0'));
       expect(b, contains('x2.0'));
@@ -413,30 +493,53 @@ void main() {
     // ---------------------------------------------------------------------------
     test('rtl textDirection appends _rtl suffix to path', () {
       final path = buildGoldenPathWithTextScale(
-        'card', const Locale('en'), const Size(375, 80), 1.0, ThemeMode.light,
+        'card',
+        const Locale('en'),
+        const Size(375, 80),
+        1.0,
+        ThemeMode.light,
         textDirection: TextDirection.rtl,
       );
       expect(path, 'test/goldens/card_en_375x1.0_light_rtl.png');
     });
 
-    test('null textDirection produces no direction suffix (backward compatible)', () {
-      final withoutDirection = buildGoldenPathWithTextScale(
-        'card', const Locale('en'), const Size(375, 80), 1.5, ThemeMode.dark,
-      );
-      final withNull = buildGoldenPathWithTextScale(
-        'card', const Locale('en'), const Size(375, 80), 1.5, ThemeMode.dark,
-        textDirection: null,
-      );
-      expect(withoutDirection, 'test/goldens/card_en_375x1.5_dark.png');
-      expect(withNull, equals(withoutDirection));
-    });
+    test(
+      'null textDirection produces no direction suffix (backward compatible)',
+      () {
+        final withoutDirection = buildGoldenPathWithTextScale(
+          'card',
+          const Locale('en'),
+          const Size(375, 80),
+          1.5,
+          ThemeMode.dark,
+        );
+        final withNull = buildGoldenPathWithTextScale(
+          'card',
+          const Locale('en'),
+          const Size(375, 80),
+          1.5,
+          ThemeMode.dark,
+          textDirection: null,
+        );
+        expect(withoutDirection, 'test/goldens/card_en_375x1.5_dark.png');
+        expect(withNull, equals(withoutDirection));
+      },
+    );
 
     test('ltr textDirection produces same path as null (no suffix)', () {
       final withNull = buildGoldenPathWithTextScale(
-        'w', const Locale('es'), const Size(1200, 80), 2.0, ThemeMode.light,
+        'w',
+        const Locale('es'),
+        const Size(1200, 80),
+        2.0,
+        ThemeMode.light,
       );
       final withLtr = buildGoldenPathWithTextScale(
-        'w', const Locale('es'), const Size(1200, 80), 2.0, ThemeMode.light,
+        'w',
+        const Locale('es'),
+        const Size(1200, 80),
+        2.0,
+        ThemeMode.light,
         textDirection: TextDirection.ltr,
       );
       expect(withLtr, equals(withNull));
@@ -447,7 +550,9 @@ void main() {
     // renderGoldenTextScaleSweep calls renderWidgetToPng internally, so these
     // tests must use testWidgets for the Flutter test binding to be in the
     // "in test" mode that AutomatedTestWidgetsFlutterBinding asserts.
-    testWidgets('renders one PNG per textScale with distinct scale paths', (tester) async {
+    testWidgets('renders one PNG per textScale with distinct scale paths', (
+      tester,
+    ) async {
       final result = await renderGoldenTextScaleSweep(
         Container(width: 100, height: 100, color: Colors.red),
         locale: const Locale('en'),
@@ -455,9 +560,14 @@ void main() {
         textScales: [1.0, 1.5, 2.0],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (locale, size, textScale, theme) => buildGoldenPathWithTextScale(
-          'sweep', locale, size, textScale, theme,
-        ),
+        pathBuilder: (locale, size, textScale, theme) =>
+            buildGoldenPathWithTextScale(
+              'sweep',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       // 3 scales -> 3 entries
@@ -478,7 +588,9 @@ void main() {
       expect(result.keys.where((k) => k.contains('x2.0')), hasLength(1));
     });
 
-    testWidgets('produces distinct bytes for different text scales', (tester) async {
+    testWidgets('produces distinct bytes for different text scales', (
+      tester,
+    ) async {
       final small = await renderGoldenTextScaleSweep(
         const Center(child: Text('Scale')),
         locale: const Locale('en'),
@@ -486,7 +598,8 @@ void main() {
         textScales: [1.0],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (l, s, ts, t) => buildGoldenPathWithTextScale('sc', l, s, ts, t),
+        pathBuilder: (l, s, ts, t) =>
+            buildGoldenPathWithTextScale('sc', l, s, ts, t),
       );
 
       final large = await renderGoldenTextScaleSweep(
@@ -496,12 +609,16 @@ void main() {
         textScales: [3.0],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (l, s, ts, t) => buildGoldenPathWithTextScale('sc', l, s, ts, t),
+        pathBuilder: (l, s, ts, t) =>
+            buildGoldenPathWithTextScale('sc', l, s, ts, t),
       );
 
       expect(small.values.first, isNotEmpty);
       expect(large.values.first, isNotEmpty);
-      expect(small.values.first.length, isNot(equals(large.values.first.length)));
+      expect(
+        small.values.first.length,
+        isNot(equals(large.values.first.length)),
+      );
     });
 
     testWidgets('returns empty map when textScales is empty', (tester) async {
@@ -512,49 +629,68 @@ void main() {
         textScales: const [],
         themeMode: ThemeMode.light,
         pixelRatio: 1.0,
-        pathBuilder: (l, s, ts, t) => buildGoldenPathWithTextScale('x', l, s, ts, t),
+        pathBuilder: (l, s, ts, t) =>
+            buildGoldenPathWithTextScale('x', l, s, ts, t),
       );
 
       expect(result, isEmpty);
     });
 
-    testWidgets('textDirection rtl produces distinct _rtl-suffixed paths from ltr',
-        (tester) async {
-      // When the pathBuilder threads `textDirection` into
-      // `buildGoldenPathWithTextScale`, RTL and LTR sweeps must produce
-      // different paths — no collision on the same golden file.
-      final ltrSweep = await renderGoldenTextScaleSweep(
-        const Material(child: Center(child: Text('Dir'))),
-        locale: const Locale('en'),
-        size: const Size(100, 100),
-        textScales: [1.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        textDirection: TextDirection.ltr,
-        pathBuilder: (locale, size, textScale, theme) => buildGoldenPathWithTextScale(
-          'sweep_dir', locale, size, textScale, theme,
+    testWidgets(
+      'textDirection rtl produces distinct _rtl-suffixed paths from ltr',
+      (tester) async {
+        // When the pathBuilder threads `textDirection` into
+        // `buildGoldenPathWithTextScale`, RTL and LTR sweeps must produce
+        // different paths — no collision on the same golden file.
+        final ltrSweep = await renderGoldenTextScaleSweep(
+          const Material(child: Center(child: Text('Dir'))),
+          locale: const Locale('en'),
+          size: const Size(100, 100),
+          textScales: [1.0],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
           textDirection: TextDirection.ltr,
-        ),
-      );
+          pathBuilder: (locale, size, textScale, theme) =>
+              buildGoldenPathWithTextScale(
+                'sweep_dir',
+                locale,
+                size,
+                textScale,
+                theme,
+                textDirection: TextDirection.ltr,
+              ),
+        );
 
-      final rtlSweep = await renderGoldenTextScaleSweep(
-        const Material(child: Center(child: Text('Dir'))),
-        locale: const Locale('en'),
-        size: const Size(100, 100),
-        textScales: [1.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        textDirection: TextDirection.rtl,
-        pathBuilder: (locale, size, textScale, theme) => buildGoldenPathWithTextScale(
-          'sweep_dir', locale, size, textScale, theme,
+        final rtlSweep = await renderGoldenTextScaleSweep(
+          const Material(child: Center(child: Text('Dir'))),
+          locale: const Locale('en'),
+          size: const Size(100, 100),
+          textScales: [1.0],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
           textDirection: TextDirection.rtl,
-        ),
-      );
+          pathBuilder: (locale, size, textScale, theme) =>
+              buildGoldenPathWithTextScale(
+                'sweep_dir',
+                locale,
+                size,
+                textScale,
+                theme,
+                textDirection: TextDirection.rtl,
+              ),
+        );
 
-      expect(ltrSweep.keys.first, 'test/goldens/sweep_dir_en_100x1.0_light.png');
-      expect(rtlSweep.keys.first, 'test/goldens/sweep_dir_en_100x1.0_light_rtl.png');
-      expect(rtlSweep.keys, isNot(equals(ltrSweep.keys)));
-    });
+        expect(
+          ltrSweep.keys.first,
+          'test/goldens/sweep_dir_en_100x1.0_light.png',
+        );
+        expect(
+          rtlSweep.keys.first,
+          'test/goldens/sweep_dir_en_100x1.0_light_rtl.png',
+        );
+        expect(rtlSweep.keys, isNot(equals(ltrSweep.keys)));
+      },
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -590,31 +726,33 @@ void main() {
       );
     }
 
-    testWidgets('rtl produces different bytes from ltr for a direction-sensitive widget',
-        (tester) async {
-      final ltr = await renderGoldenMatrix(
-        directionSensitiveBox(),
-        locales: [const Locale('en')],
-        sizes: [const Size(100, 50)],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        pathBuilder: (l, s, t) => buildGoldenPath('dir', l, s, t),
-      );
-      final rtl = await renderGoldenMatrix(
-        directionSensitiveBox(),
-        locales: [const Locale('en')],
-        sizes: [const Size(100, 50)],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        textDirection: TextDirection.rtl,
-        pathBuilder: (l, s, t) => buildGoldenPath('dir', l, s, t),
-      );
+    testWidgets(
+      'rtl produces different bytes from ltr for a direction-sensitive widget',
+      (tester) async {
+        final ltr = await renderGoldenMatrix(
+          directionSensitiveBox(),
+          locales: [const Locale('en')],
+          sizes: [const Size(100, 50)],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
+          pathBuilder: (l, s, t) => buildGoldenPath('dir', l, s, t),
+        );
+        final rtl = await renderGoldenMatrix(
+          directionSensitiveBox(),
+          locales: [const Locale('en')],
+          sizes: [const Size(100, 50)],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
+          textDirection: TextDirection.rtl,
+          pathBuilder: (l, s, t) => buildGoldenPath('dir', l, s, t),
+        );
 
-      expect(ltr.values.first, isNotEmpty);
-      expect(rtl.values.first, isNotEmpty);
-      // The Row's `start`-aligned children flip sides, so the pixels differ.
-      expect(rtl.values.first, isNot(equals(ltr.values.first)));
-    });
+        expect(ltr.values.first, isNotEmpty);
+        expect(rtl.values.first, isNotEmpty);
+        // The Row's `start`-aligned children flip sides, so the pixels differ.
+        expect(rtl.values.first, isNot(equals(ltr.values.first)));
+      },
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -633,18 +771,15 @@ void main() {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Demo'),
-          actions: [
-            Tooltip(
-              message: 'Action',
-              child: const Icon(Icons.star),
-            ),
-          ],
+          actions: [Tooltip(message: 'Action', child: const Icon(Icons.star))],
         ),
         body: const Center(child: Text('Body')),
       );
     }
 
-    testWidgets('renders one PNG per locale x size for a single theme', (tester) async {
+    testWidgets('renders one PNG per locale x size for a single theme', (
+      tester,
+    ) async {
       final matrix = await renderScreenGoldenMatrix(
         (_, __) => tooltipScreen(),
         locales: [const Locale('en'), const Locale('es')],
@@ -676,7 +811,9 @@ void main() {
       expect(matrix.keys.where((k) => k.contains('_dark.png')), isEmpty);
     });
 
-    testWidgets('builds a fresh screen per cell (no shared Overlay entry)', (tester) async {
+    testWidgets('builds a fresh screen per cell (no shared Overlay entry)', (
+      tester,
+    ) async {
       var buildCount = 0;
       final matrix = await renderScreenGoldenMatrix(
         (_, __) {
@@ -737,7 +874,9 @@ void main() {
       /// A Scaffold with a leading (left) red box and trailing (right) blue box.
       /// In LTR the leading icon is on the left; in RTL it moves to the right.
       Widget directionSensitiveScreen(Locale locale, ThemeMode theme) {
-        final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+        final themeData = theme == ThemeMode.dark
+            ? ThemeData.dark()
+            : ThemeData.light();
         return Theme(
           data: themeData,
           child: Scaffold(
@@ -808,18 +947,15 @@ void main() {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Demo'),
-          actions: [
-            Tooltip(
-              message: 'Action',
-              child: const Icon(Icons.star),
-            ),
-          ],
+          actions: [Tooltip(message: 'Action', child: const Icon(Icons.star))],
         ),
         body: const Center(child: Text('Body')),
       );
     }
 
-    testWidgets('renders one PNG per locale x size x theme combination', (tester) async {
+    testWidgets('renders one PNG per locale x size x theme combination', (
+      tester,
+    ) async {
       final matrix = await renderScreenGoldenMatrixFull(
         (_, __) => tooltipScreen(),
         locales: [const Locale('en'), const Locale('es')],
@@ -853,7 +989,9 @@ void main() {
       expect(matrix.keys.where((k) => k.contains('_dark.png')), hasLength(4));
     });
 
-    testWidgets('builds a fresh screen per cell (no shared Overlay entry)', (tester) async {
+    testWidgets('builds a fresh screen per cell (no shared Overlay entry)', (
+      tester,
+    ) async {
       var buildCount = 0;
       final matrix = await renderScreenGoldenMatrixFull(
         (_, __) {
@@ -878,7 +1016,9 @@ void main() {
       }
     });
 
-    testWidgets('returns empty map when a dimension list is empty', (tester) async {
+    testWidgets('returns empty map when a dimension list is empty', (
+      tester,
+    ) async {
       final matrix = await renderScreenGoldenMatrixFull(
         (_, __) => tooltipScreen(),
         locales: const [],
@@ -900,20 +1040,17 @@ void main() {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Demo'),
-          actions: [
-            Tooltip(
-              message: 'Action',
-              child: const Icon(Icons.star),
-            ),
-          ],
+          actions: [Tooltip(message: 'Action', child: const Icon(Icons.star))],
         ),
         body: const Center(child: Text('Body')),
       );
     }
 
-    testWidgets('renders one PNG per textScale with distinct paths', (tester) async {
+    testWidgets('renders one PNG per textScale with distinct paths', (
+      tester,
+    ) async {
       final result = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(375, 800),
         textScales: [1.0, 1.5, 2.0],
@@ -922,7 +1059,13 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sweep', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'sweep',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       expect(result.length, 3);
@@ -943,7 +1086,7 @@ void main() {
 
     testWidgets('returns empty map when textScales is empty', (tester) async {
       final result = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(375, 800),
         textScales: const [],
@@ -951,40 +1094,57 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('empty', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'empty',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       expect(result, isEmpty);
     });
 
-    testWidgets('builds a fresh screen per cell (Tooltip in AppBar does not crash)', (tester) async {
-      var buildCount = 0;
-      final result = await renderScreenGoldenTextScaleSweep(
-        (_, __) {
-          buildCount++;
-          return tooltipScreen();
-        },
-        locale: const Locale('en'),
-        size: const Size(375, 800),
-        textScales: [1.0, 2.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        localizationsDelegates: _kTestDelegates,
-        supportedLocales: const [Locale('en')],
-        pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('fresh', locale, size, textScale, theme),
-      );
+    testWidgets(
+      'builds a fresh screen per cell (Tooltip in AppBar does not crash)',
+      (tester) async {
+        var buildCount = 0;
+        final result = await renderScreenGoldenTextScaleSweep(
+          (_, __) {
+            buildCount++;
+            return tooltipScreen();
+          },
+          locale: const Locale('en'),
+          size: const Size(375, 800),
+          textScales: [1.0, 2.0],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
+          localizationsDelegates: _kTestDelegates,
+          supportedLocales: const [Locale('en')],
+          pathBuilder: (locale, size, textScale, theme) =>
+              buildGoldenPathWithTextScale(
+                'fresh',
+                locale,
+                size,
+                textScale,
+                theme,
+              ),
+        );
 
-      expect(result.length, 2);
-      expect(buildCount, 2);
-      for (final entry in result.entries) {
-        expect(entry.value, isNotEmpty);
-      }
-    });
+        expect(result.length, 2);
+        expect(buildCount, 2);
+        for (final entry in result.entries) {
+          expect(entry.value, isNotEmpty);
+        }
+      },
+    );
 
-    testWidgets('different text scales produce different byte lengths', (tester) async {
+    testWidgets('different text scales produce different byte lengths', (
+      tester,
+    ) async {
       final small = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(200, 200),
         textScales: [1.0],
@@ -993,11 +1153,17 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('small', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'small',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       final large = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(200, 200),
         textScales: [3.0],
@@ -1006,17 +1172,28 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('large', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'large',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       expect(small.values.first, isNotEmpty);
       expect(large.values.first, isNotEmpty);
-      expect(small.values.first.length, isNot(equals(large.values.first.length)));
+      expect(
+        small.values.first.length,
+        isNot(equals(large.values.first.length)),
+      );
     });
 
-    testWidgets('honors brightness for ThemeMode.system (dark vs light)', (tester) async {
+    testWidgets('honors brightness for ThemeMode.system (dark vs light)', (
+      tester,
+    ) async {
       final systemDark = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(100, 100),
         textScales: [1.0],
@@ -1026,11 +1203,17 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sys_dark', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'sys_dark',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       final systemLight = await renderScreenGoldenTextScaleSweep(
-  (locale, theme) => tooltipScreen(),
+        (locale, theme) => tooltipScreen(),
         locale: const Locale('en'),
         size: const Size(100, 100),
         textScales: [1.0],
@@ -1040,7 +1223,13 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sys_light', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'sys_light',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       expect(systemDark.values.first, isNotEmpty);
@@ -1062,7 +1251,9 @@ void main() {
     /// A Scaffold with a leading (left) red box and trailing (right) blue box.
     /// In LTR the leading icon is on the left; in RTL it moves to the right.
     Widget directionSensitiveScreen(Locale locale, ThemeMode theme) {
-      final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+      final themeData = theme == ThemeMode.dark
+          ? ThemeData.dark()
+          : ThemeData.light();
       return Theme(
         data: themeData,
         child: Scaffold(
@@ -1085,40 +1276,44 @@ void main() {
       );
     }
 
-    testWidgets('RTL produces different bytes from LTR for direction-sensitive screens',
-        (tester) async {
-      final ltr = await renderScreenGoldenMatrixFull(
-        directionSensitiveScreen,
-        locales: [const Locale('en')],
-        sizes: [const Size(375, 800)],
-        themeModes: [ThemeMode.light],
-        pixelRatio: 1.0,
-        textDirection: TextDirection.ltr,
-        localizationsDelegates: _kTestDelegates,
-        supportedLocales: const [Locale('en')],
-        pathBuilder: (locale, size, theme) =>
-            buildGoldenPath('dir_ltr', locale, size, theme),
-      );
+    testWidgets(
+      'RTL produces different bytes from LTR for direction-sensitive screens',
+      (tester) async {
+        final ltr = await renderScreenGoldenMatrixFull(
+          directionSensitiveScreen,
+          locales: [const Locale('en')],
+          sizes: [const Size(375, 800)],
+          themeModes: [ThemeMode.light],
+          pixelRatio: 1.0,
+          textDirection: TextDirection.ltr,
+          localizationsDelegates: _kTestDelegates,
+          supportedLocales: const [Locale('en')],
+          pathBuilder: (locale, size, theme) =>
+              buildGoldenPath('dir_ltr', locale, size, theme),
+        );
 
-      final rtl = await renderScreenGoldenMatrixFull(
-        directionSensitiveScreen,
-        locales: [const Locale('en')],
-        sizes: [const Size(375, 800)],
-        themeModes: [ThemeMode.light],
-        pixelRatio: 1.0,
-        textDirection: TextDirection.rtl,
-        localizationsDelegates: _kTestDelegates,
-        supportedLocales: const [Locale('en')],
-        pathBuilder: (locale, size, theme) =>
-            buildGoldenPath('dir_rtl', locale, size, theme),
-      );
+        final rtl = await renderScreenGoldenMatrixFull(
+          directionSensitiveScreen,
+          locales: [const Locale('en')],
+          sizes: [const Size(375, 800)],
+          themeModes: [ThemeMode.light],
+          pixelRatio: 1.0,
+          textDirection: TextDirection.rtl,
+          localizationsDelegates: _kTestDelegates,
+          supportedLocales: const [Locale('en')],
+          pathBuilder: (locale, size, theme) =>
+              buildGoldenPath('dir_rtl', locale, size, theme),
+        );
 
-      expect(ltr.values.first, isNotEmpty);
-      expect(rtl.values.first, isNotEmpty);
-      expect(rtl.values.first, isNot(equals(ltr.values.first)));
-    });
+        expect(ltr.values.first, isNotEmpty);
+        expect(rtl.values.first, isNotEmpty);
+        expect(rtl.values.first, isNot(equals(ltr.values.first)));
+      },
+    );
 
-    testWidgets('textDirection threads through without error (default LTR)', (tester) async {
+    testWidgets('textDirection threads through without error (default LTR)', (
+      tester,
+    ) async {
       final matrix = await renderScreenGoldenMatrixFull(
         directionSensitiveScreen,
         locales: [const Locale('en')],
@@ -1141,7 +1336,9 @@ void main() {
 
   group('renderScreenGoldenTextScaleSweep textDirection', () {
     Widget directionSensitiveScreen(Locale locale, ThemeMode theme) {
-      final themeData = theme == ThemeMode.dark ? ThemeData.dark() : ThemeData.light();
+      final themeData = theme == ThemeMode.dark
+          ? ThemeData.dark()
+          : ThemeData.light();
       return Theme(
         data: themeData,
         child: Scaffold(
@@ -1164,42 +1361,58 @@ void main() {
       );
     }
 
-    testWidgets('RTL produces different bytes from LTR for direction-sensitive screens',
-        (tester) async {
-      final ltr = await renderScreenGoldenTextScaleSweep(
-        directionSensitiveScreen,
-        locale: const Locale('en'),
-        size: const Size(375, 800),
-        textScales: [1.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        textDirection: TextDirection.ltr,
-        localizationsDelegates: _kTestDelegates,
-        supportedLocales: const [Locale('en')],
-        pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sweep_dir_ltr', locale, size, textScale, theme),
-      );
+    testWidgets(
+      'RTL produces different bytes from LTR for direction-sensitive screens',
+      (tester) async {
+        final ltr = await renderScreenGoldenTextScaleSweep(
+          directionSensitiveScreen,
+          locale: const Locale('en'),
+          size: const Size(375, 800),
+          textScales: [1.0],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
+          textDirection: TextDirection.ltr,
+          localizationsDelegates: _kTestDelegates,
+          supportedLocales: const [Locale('en')],
+          pathBuilder: (locale, size, textScale, theme) =>
+              buildGoldenPathWithTextScale(
+                'sweep_dir_ltr',
+                locale,
+                size,
+                textScale,
+                theme,
+              ),
+        );
 
-      final rtl = await renderScreenGoldenTextScaleSweep(
-        directionSensitiveScreen,
-        locale: const Locale('en'),
-        size: const Size(375, 800),
-        textScales: [1.0],
-        themeMode: ThemeMode.light,
-        pixelRatio: 1.0,
-        textDirection: TextDirection.rtl,
-        localizationsDelegates: _kTestDelegates,
-        supportedLocales: const [Locale('en')],
-        pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sweep_dir_rtl', locale, size, textScale, theme),
-      );
+        final rtl = await renderScreenGoldenTextScaleSweep(
+          directionSensitiveScreen,
+          locale: const Locale('en'),
+          size: const Size(375, 800),
+          textScales: [1.0],
+          themeMode: ThemeMode.light,
+          pixelRatio: 1.0,
+          textDirection: TextDirection.rtl,
+          localizationsDelegates: _kTestDelegates,
+          supportedLocales: const [Locale('en')],
+          pathBuilder: (locale, size, textScale, theme) =>
+              buildGoldenPathWithTextScale(
+                'sweep_dir_rtl',
+                locale,
+                size,
+                textScale,
+                theme,
+              ),
+        );
 
-      expect(ltr.values.first, isNotEmpty);
-      expect(rtl.values.first, isNotEmpty);
-      expect(rtl.values.first, isNot(equals(ltr.values.first)));
-    });
+        expect(ltr.values.first, isNotEmpty);
+        expect(rtl.values.first, isNotEmpty);
+        expect(rtl.values.first, isNot(equals(ltr.values.first)));
+      },
+    );
 
-    testWidgets('threads through without error for multiple scales', (tester) async {
+    testWidgets('threads through without error for multiple scales', (
+      tester,
+    ) async {
       final sweeps = await renderScreenGoldenTextScaleSweep(
         directionSensitiveScreen,
         locale: const Locale('en'),
@@ -1211,7 +1424,13 @@ void main() {
         localizationsDelegates: _kTestDelegates,
         supportedLocales: const [Locale('en')],
         pathBuilder: (locale, size, textScale, theme) =>
-            buildGoldenPathWithTextScale('sweep_rtl', locale, size, textScale, theme),
+            buildGoldenPathWithTextScale(
+              'sweep_rtl',
+              locale,
+              size,
+              textScale,
+              theme,
+            ),
       );
 
       expect(sweeps.length, 3);

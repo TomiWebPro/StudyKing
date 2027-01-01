@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';

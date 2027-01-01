@@ -1,5 +1,5 @@
 import '../../../helpers/model_grader.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

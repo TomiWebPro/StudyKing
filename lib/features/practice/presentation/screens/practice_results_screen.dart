@@ -1,5 +1,4 @@
-// ignore_for_file: discarded_futures, unawaited_futures
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
@@ -20,6 +19,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+
 class QuestionReviewData {
   final Question question;
   final String? userAnswer;
@@ -55,6 +55,9 @@ class PracticeResultsScreen extends StatelessWidget {
   final Map<String, double> topicBreakdown;
   final List<QuestionReviewData>? reviewQuestions;
 
+  /// Local clock used for the 1999 result stamp date.
+  final DateTime Function() clock;
+
   const PracticeResultsScreen({
     super.key,
     required this.totalQuestions,
@@ -63,6 +66,7 @@ class PracticeResultsScreen extends StatelessWidget {
     this.answeredQuestions,
     this.topicBreakdown = const {},
     this.reviewQuestions,
+    this.clock = DateTime.now,
   });
 
   List<QuestionReviewData> get _answeredReviewQuestions =>
@@ -102,115 +106,135 @@ class PracticeResultsScreen extends StatelessWidget {
         // Makes the FocusTraversalOrder below count (#3440).
         policy: OrderedTraversalPolicy(),
         child: SingleChildScrollView(
-            padding: !hasRoomBehind(context)
-                ? ResponsiveUtils.screenPadding(context)
-                // Label and figure of a row must be read together.
-                : ResponsiveUtils.screenPadding(context).add(
-                    EdgeInsets.symmetric(
-                      horizontal: ResponsiveUtils.columnInset(context, 920),
+          padding: !hasRoomBehind(context)
+              ? ResponsiveUtils.screenPadding(context)
+              // Label and figure of a row must be read together.
+              : ResponsiveUtils.screenPadding(context).add(
+                  EdgeInsets.symmetric(
+                    horizontal: ResponsiveUtils.columnInset(context, 920),
+                  ),
+                ),
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (archive != null)
+                _verdict(context, archive, l10n)
+              else if (city != null)
+                _score(context, city, l10n)
+              else
+                Text(
+                  l10n.practiceComplete,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                  ),
+                ),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+              if (city != null)
+                N77Strip(
+                  style: city,
+                  items: [
+                    (
+                      l10n.totalQuestions,
+                      formatDecimal(totalQuestions.toDouble(), l10n.localeName),
                     ),
+                    (
+                      l10n.correctAnswers,
+                      formatDecimal(correctAnswers.toDouble(), l10n.localeName),
+                    ),
+                  ],
+                )
+              else ...[
+                MergeSemantics(
+                  child: _buildStatRow(
+                    context,
+                    l10n.totalQuestions,
+                    formatDecimal(totalQuestions.toDouble(), l10n.localeName),
                   ),
-            physics: const AlwaysScrollableScrollPhysics(),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (archive != null)
-                  _verdict(context, archive, l10n)
-                else if (city != null)
-                  _score(context, city, l10n)
-                else
-                  Text(
-                    l10n.practiceComplete,
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
+                ),
+                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+                MergeSemantics(
+                  child: _buildStatRow(
+                    context,
+                    l10n.correctAnswers,
+                    '${formatDecimal(correctAnswers.toDouble(), l10n.localeName)} / ${formatDecimal(totalQuestions.toDouble(), l10n.localeName)}',
                   ),
+                ),
+              ],
+              // Told by the figure at the top.
+              if (!hasRoomBehind(context)) ...[
+                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+                MergeSemantics(
+                  child: _buildStatRow(
+                    context,
+                    l10n.accuracy,
+                    formatPercentWhole(accuracy, l10n.localeName),
+                  ),
+                ),
+              ],
+              if (topicBreakdown.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+                Text(
+                  l10n.topicBreakdown,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: AppWeight.title,
+                  ),
+                ),
+                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 if (city != null)
-                  N77Strip(
-                    style: city,
-                    items: [
-                      (l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
-                      (l10n.correctAnswers, formatDecimal(correctAnswers.toDouble(), l10n.localeName)),
-                    ],
-                  )
-                else ...[
-                  MergeSemantics(
-                    child: _buildStatRow(context, l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
-                  ),
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  MergeSemantics(
-                    child: _buildStatRow(context, l10n.correctAnswers, '${formatDecimal(correctAnswers.toDouble(), l10n.localeName)} / ${formatDecimal(totalQuestions.toDouble(), l10n.localeName)}'),
-                  ),
-                ],
-                // Told by the figure at the top.
-                if (!hasRoomBehind(context)) ...[
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  MergeSemantics(
-                    child: _buildStatRow(context, l10n.accuracy, formatPercentWhole(accuracy, l10n.localeName)),
-                  ),
-                ],
-                if (topicBreakdown.isNotEmpty) ...[
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  Text(
-                    l10n.topicBreakdown,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
-                  ),
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  if (city != null)
-                    _topics(context, city, l10n)
-                  else
-                    ...topicBreakdown.entries.map((e) => _buildStatRow(
+                  _topics(context, city, l10n)
+                else
+                  ...topicBreakdown.entries.map(
+                    (e) => _buildStatRow(
                       context,
                       e.key,
                       formatPercentWhole(e.value * 100, l10n.localeName),
-                    )),
-                ],
-                if (_answeredReviewQuestions.isNotEmpty) ...[
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  _buildManualAiBreakdown(context),
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                ],
-                if (_answeredReviewQuestions.isNotEmpty) ...[
-                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                  _placed(
-                    city,
-                    Semantics(
-                      label: l10n.reviewMistakes,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _showReviewDialog(context),
-                        icon: const Icon(Icons.rate_review_outlined),
-                        label: Text(l10n.reviewMistakes),
-                      ),
                     ),
                   ),
-                ],
+              ],
+              if (_answeredReviewQuestions.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+                _buildManualAiBreakdown(context),
+                SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+              ],
+              if (_answeredReviewQuestions.isNotEmpty) ...[
+                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 _placed(
                   city,
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(1),
-                    child: Semantics(
-                      label: l10n.practiceAgain,
-                      child: ElevatedButton.icon(
-                        onPressed: onPracticeAgain,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(l10n.practiceAgain),
-                      ),
+                  Semantics(
+                    label: l10n.reviewMistakes,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showReviewDialog(context),
+                      icon: const Icon(Icons.rate_review_outlined),
+                      label: Text(l10n.reviewMistakes),
                     ),
                   ),
                 ),
               ],
-            ),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+              _placed(
+                city,
+                FocusTraversalOrder(
+                  order: const NumericFocusOrder(1),
+                  child: Semantics(
+                    label: l10n.practiceAgain,
+                    child: ElevatedButton.icon(
+                      onPressed: onPracticeAgain,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(l10n.practiceAgain),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
+        ),
       ),
     );
   }
 
   /// The result, and the stamp that makes it official.
-  Widget _verdict(
-    BuildContext context,
-    R99Style style,
-    AppLocalizations l10n,
-  ) {
+  Widget _verdict(BuildContext context, R99Style style, AppLocalizations l10n) {
     final wide = MediaQuery.sizeOf(context).width >= 560;
     final text = Theme.of(context).textTheme;
     return Row(
@@ -237,7 +261,7 @@ class PracticeResultsScreen extends StatelessWidget {
         R99Stamp(
           style: style,
           value: '$correctAnswers/$_accuracyDenominator',
-          date: DateFormat('dd . MM . yy', 'en').format(DateTime.now()),
+          date: DateFormat('dd . MM . yy', 'en').format(clock()),
           size: wide ? 176 : 124,
         ),
       ],
@@ -377,7 +401,9 @@ class PracticeResultsScreen extends StatelessWidget {
                         child: Row(
                           children: [
                             Icon(
-                              item.isCorrect ? Icons.check_circle : Icons.cancel,
+                              item.isCorrect
+                                  ? Icons.check_circle
+                                  : Icons.cancel,
                               color: item.isCorrect
                                   ? Theme.of(ctx).colorScheme.primary
                                   : Theme.of(ctx).colorScheme.error,
@@ -387,9 +413,8 @@ class PracticeResultsScreen extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 l10n.questionNumber(i + 1),
-                                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                                  fontWeight: AppWeight.title,
-                                ),
+                                style: Theme.of(ctx).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: AppWeight.title),
                               ),
                             ),
                             // The verdict must not rely on colour alone
@@ -399,12 +424,13 @@ class PracticeResultsScreen extends StatelessWidget {
                               item.isCorrect
                                   ? l10n.correctFeedback
                                   : l10n.incorrectFeedback,
-                              style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
-                                color: item.isCorrect
-                                    ? Theme.of(ctx).colorScheme.primary
-                                    : Theme.of(ctx).colorScheme.error,
-                                fontWeight: AppWeight.title,
-                              ),
+                              style: Theme.of(ctx).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: item.isCorrect
+                                        ? Theme.of(ctx).colorScheme.primary
+                                        : Theme.of(ctx).colorScheme.error,
+                                    fontWeight: AppWeight.title,
+                                  ),
                             ),
                           ],
                         ),
@@ -415,7 +441,8 @@ class PracticeResultsScreen extends StatelessWidget {
                         style: Theme.of(ctx).textTheme.bodyMedium,
                       ),
                       const SizedBox(height: 8),
-                      if (item.userAnswer != null && item.userAnswer!.isNotEmpty)
+                      if (item.userAnswer != null &&
+                          item.userAnswer!.isNotEmpty)
                         Text(
                           '${l10n.yourAnswer}: $userAnswer',
                           style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
@@ -464,15 +491,25 @@ class PracticeResultsScreen extends StatelessWidget {
       children: [
         Text(
           l10n.answerSourceBreakdown,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: AppWeight.title),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         if (manualQs.isNotEmpty) ...[
-          _buildStatRow(context, l10n.manual, '${manualQs.where((r) => r.isCorrect).length}/${manualQs.length} (${formatPercentWhole(manualQs.where((r) => r.isCorrect).length / manualQs.length * 100, l10n.localeName)})'),
+          _buildStatRow(
+            context,
+            l10n.manual,
+            '${manualQs.where((r) => r.isCorrect).length}/${manualQs.length} (${formatPercentWhole(manualQs.where((r) => r.isCorrect).length / manualQs.length * 100, l10n.localeName)})',
+          ),
         ],
         if (aiQs.isNotEmpty) ...[
           SizedBox(height: 4),
-          _buildStatRow(context, l10n.aiGenerated, '${aiQs.where((r) => r.isCorrect).length}/${aiQs.length} (${formatPercentWhole(aiQs.where((r) => r.isCorrect).length / aiQs.length * 100, l10n.localeName)})'),
+          _buildStatRow(
+            context,
+            l10n.aiGenerated,
+            '${aiQs.where((r) => r.isCorrect).length}/${aiQs.length} (${formatPercentWhole(aiQs.where((r) => r.isCorrect).length / aiQs.length * 100, l10n.localeName)})',
+          ),
         ],
       ],
     );
@@ -485,12 +522,18 @@ class PracticeResultsScreen extends StatelessWidget {
     final buffer = StringBuffer();
     buffer.writeln(l10n.sessionResults);
     buffer.writeln('${l10n.totalQuestions}: $totalQuestions');
-    buffer.writeln('${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}');
-    buffer.writeln('${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}');
+    buffer.writeln(
+      '${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}',
+    );
+    buffer.writeln(
+      '${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}',
+    );
     if (topicBreakdown.isNotEmpty) {
       buffer.writeln(l10n.topicBreakdown);
       for (final entry in topicBreakdown.entries) {
-        buffer.writeln('${entry.key}: ${formatPercentWhole(entry.value * 100, l10n.localeName)}');
+        buffer.writeln(
+          '${entry.key}: ${formatPercentWhole(entry.value * 100, l10n.localeName)}',
+        );
       }
     }
     final answeredReviews = _answeredReviewQuestions;
@@ -498,15 +541,20 @@ class PracticeResultsScreen extends StatelessWidget {
       final manualQs = answeredReviews.where((r) => r.isManual).toList();
       final aiQs = answeredReviews.where((r) => !r.isManual).toList();
       if (manualQs.isNotEmpty) {
-        buffer.writeln('${l10n.manual}: ${manualQs.where((r) => r.isCorrect).length}/${manualQs.length}');
+        buffer.writeln(
+          '${l10n.manual}: ${manualQs.where((r) => r.isCorrect).length}/${manualQs.length}',
+        );
       }
       if (aiQs.isNotEmpty) {
-        buffer.writeln('${l10n.aiGenerated}: ${aiQs.where((r) => r.isCorrect).length}/${aiQs.length}');
+        buffer.writeln(
+          '${l10n.aiGenerated}: ${aiQs.where((r) => r.isCorrect).length}/${aiQs.length}',
+        );
       }
     }
     final shareResult = await ShareHelper.shareWithOutcome(
       ShareParams(
-        text: buffer.toString(), subject: l10n.sessionResults,
+        text: buffer.toString(),
+        subject: l10n.sessionResults,
         sharePositionOrigin: defaultSharePositionOrigin(),
       ),
     );

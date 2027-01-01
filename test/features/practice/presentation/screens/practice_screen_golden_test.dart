@@ -17,7 +17,7 @@
 // See: docs/development/visual-testing.md
 // See: AGENTS.md — hand-written fakes, ProviderScope overrides, no Hive I/O.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
@@ -348,7 +348,10 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
       );
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     return Result.success(
       overallStats ??
           {
@@ -451,11 +454,13 @@ Widget buildPracticeGolden({
       topicRepositoryProvider.overrideWithValue(practice.FakeTopicRepository()),
       sourceRepositoryProvider.overrideWithValue(_PracticeSources()),
       questionRepositoryProvider.overrideWithValue(
-        _FakeQuestionRepository(importedOnly
-            ? _kQuestions
-                .map((q) => q.copyWith(topicId: '', model: 'study-model'))
-                .toList()
-            : _kQuestions),
+        _FakeQuestionRepository(
+          importedOnly
+              ? _kQuestions
+                    .map((q) => q.copyWith(topicId: '', model: 'study-model'))
+                    .toList()
+              : _kQuestions,
+        ),
       ),
       spacedRepetitionServiceProvider.overrideWithValue(
         _FakeSpacedRepetitionService(_kDueCounts),
@@ -523,7 +528,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final (width, count) in [
-      (375.0, 2),
+      (390.0, 2),
       (600.0, 3),
       (731.0, 4),
       (732.0, 4),
@@ -532,10 +537,7 @@ void main() {
     ]) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pumpWidget(
-        buildPracticeGolden(
-          locale: const Locale('en'),
-          theme: ThemeMode.light,
-        ),
+        buildPracticeGolden(locale: const Locale('en'), theme: ThemeMode.light),
       );
       await tester.pumpAndSettle();
       final cards = find.byType(PracticeModeCard);
@@ -556,10 +558,7 @@ void main() {
     for (final size in [phone, desktop]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
-        buildPracticeGolden(
-          locale: const Locale('en'),
-          theme: ThemeMode.light,
-        ),
+        buildPracticeGolden(locale: const Locale('en'), theme: ThemeMode.light),
       );
       await tester.pumpAndSettle();
       final grid = find.byType(PracticeModeGrid);
@@ -581,7 +580,7 @@ void main() {
     addTearDown(tester.view.reset);
     final l10n = lookupAppLocalizations(const Locale('es'));
     for (final (width, columns) in [
-      (375.0, 1),
+      (390.0, 1),
       (768.0, 2),
       (1200.0, 5),
       (1920.0, 5),
@@ -626,7 +625,9 @@ void main() {
     }
   });
 
-  testWidgets('nothing floats over the list once there are questions', (tester) async {
+  testWidgets('nothing floats over the list once there are questions', (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final size in [phone, const Size(768, 1024), desktop]) {
@@ -694,11 +695,13 @@ void main() {
       mode,
       scale,
     ),
-    sizes: const [phone, desktop],
+    kind: GoldenKind.widget,
+    sizes: const [phone, tablet, desktop],
   );
   visualMatrix(
     'practice_screen',
     (locale, mode, scale) =>
         buildPracticeGolden(locale: locale, theme: mode, textScale: scale),
+    kind: GoldenKind.screen,
   );
 }

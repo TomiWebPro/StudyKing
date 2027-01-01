@@ -125,6 +125,5 @@ __pycache__/
 website/dist/
 website/.astro/
 
-# Local responsive golden fixtures and Flutter comparison output
-/test/features/baselines/
+# Golden comparison output (local PNGs live under test/goldens/)
 /test/features/**/failures/

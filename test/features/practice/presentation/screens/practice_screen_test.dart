@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/core/routes/app_router.dart' show PracticeSessionArgs;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';

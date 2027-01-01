@@ -35,16 +35,24 @@ accepted criteria.
 
 | Screen / Widget | Golden test file | Matrix |
 |---|---|---|
-| `DashboardNavCard` | `test/features/dashboard/presentation/widgets/dashboard_nav_card_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep + RTL |
-| `SummaryRow` | `test/features/dashboard/presentation/widgets/summary_row_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| `DashboardScreen` | `test/features/dashboard/presentation/dashboard_screen_golden_test.dart` | en/es × 375/1200 × light/dark |
-| `PlannerScreen` | `test/features/planner/presentation/planner_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| `MentorScreen` | `test/features/mentor/presentation/mentor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| 24 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
-| 42 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
+| `DashboardNavCard` | `test/features/dashboard/presentation/widgets/dashboard_nav_card_golden_test.dart` | en/es × 390/1024/1440 × light/dark + text-scale sweep + RTL |
+| `SummaryRow` | `test/features/dashboard/presentation/widgets/summary_row_golden_test.dart` | en/es × 390/1024/1440 × light/dark + text-scale sweep |
+| `DashboardScreen` | `test/features/dashboard/presentation/dashboard_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark |
+| `PlannerScreen` | `test/features/planner/presentation/planner_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark + text-scale sweep |
+| `MentorScreen` | `test/features/mentor/presentation/mentor_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark + text-scale sweep |
+| `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark + text-scale sweep |
+| `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark + text-scale sweep |
+| `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 390/844/1024/1440/1920 × light/dark + text-scale sweep |
+| 24 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 390/1024/1440 × light/dark × 1.0/1.5/2.0 text scale + 320×640 at 1.0x (+ RTL for direction-sensitive screens) |
+| 42 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 390/1024/1440 × light/dark + 390px 2.0x text-scale sweep |
+| 1999 interface, all screens | `test/features/r99_screens_test.dart` | en/es × 390/1024/1440 × light/dark + phone 1.5x/2.0x sweep (`test/goldens/screens/themes/r99/`) |
+| 2077 interface, all screens | `test/features/n77_screens_test.dart` | en/es × 390/1024/1440 × light/dark + phone 1.5x/2.0x sweep (`test/goldens/screens/themes/n77/`) |
+| Chinese & German, all interfaces | `test/features/languages_screens_test.dart` | zh/de × standard/1999/2077 × every screen × 390/1024/1440 (`test/goldens/screens/languages/`) |
+| Visual settings | `test/features/visual_settings_golden_test.dart` | high contrast, bold text, large touch targets, reduced motion, font size 24 × main tabs/settings/profile × en/es × 390/1024/1440 (`test/goldens/screens/settings/`) |
+
+All screen and widget baselines are captured at high pixel density: phone
+viewports (390×844, 844×390 landscape) at 3x (1170×2532, 2532×1170) and
+tablet (1024×1366) / desktop (1440×900) at 2x (2048×2732, 2880×1800).
 
 The registry matrix covers every top-level screen that previously had no
 golden: `onboarding_dialog`, `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,
@@ -63,11 +71,14 @@ the populated planner calendar and subject statistics. Tab roots include the
 app shell. Each view runs the Android and iOS tap target, label and contrast
 checks and compares the whole viewport with its local PNG when available.
 
-| Viewport | Locale | Theme | Text scale |
-|---|---|---|---|
-| 375×800 | English | Light | 1× |
-| 800×375 | English | Light | 1× |
-| 768×1024 | Spanish | Dark | 1.5× |
+| Viewport | Locale | Theme | Text scale | Pixel ratio | PNG size |
+|---|---|---|---|---|---|
+| 390×844 phone | English | Light | 1× | 3× | 1170×2532 |
+| 844×390 landscape | English | Light | 1× | 3× | 2532×1170 |
+| 1024×1366 tablet | English | Light | 1× | 2× | 2048×2732 |
+| 1024×1366 tablet | Spanish | Dark | 1.5× | 2× | 2048×2732 |
+| 1440×900 desktop | English | Light | 1× | 2× | 2880×1800 |
+| 1440×900 desktop | Spanish | Dark | 1.5× | 2× | 2880×1800 |
 
 The Spanish API provider field and its open menu also run at 2× on the phone.
 `test/features/onboarding_flow_golden_test.dart` opens the modal over the
@@ -91,7 +102,7 @@ the screen behind the popup. Each interaction starts from a fresh page. The
 test waits for a foreground route or menu and checks the expected widget for
 named popups. Time, services, study materials, scheduled lessons and backup
 data come from test fixtures. No credentials, real calls or student data are
-needed. The PNG filenames in `test/features/baselines/popups/` identify the
+needed. The PNG filenames in `test/goldens/screens/flows/popups/` identify the
 screen and action.
 
 | Area | States covered |
@@ -104,8 +115,8 @@ screen and action.
 | Settings and profile | Preferences, account deletion, model configuration and errors, language, avatar, analytics, backup warnings, password, section selection, overwrite, identity mismatch and restore result |
 | History and question bank | Filters, menus, creation, editing, batch deletion, malformed CSV details, import and export prompts |
 
-The phone is the default. Fifteen flows additionally run in dark mode on an
-800×375 phone and a 768×1024 tablet. Loading indicators and the running
+The phone is the default (390×844 logical, 3× capture). Fifteen flows additionally run in dark mode on a 844×390 landscape phone, a 1024×1366 tablet and a 1440×900 desktop.
+Loading indicators and the running
 timer use fixed frame times. The stock Material date picker has seven
 45.7 dp day columns on phones. Calendar dialogs check the 44 dp minimum,
 labels and contrast. The remaining captures also check the Android 48 dp
@@ -140,9 +151,10 @@ screens, asserts RTL differs from LTR.
 All current registry entries fail on layout overflow, including at 2× text.
 
 Every entry is also rendered at the narrow 320×640 phone width, at 1.0x only
-(en/es × light/dark). 320dp is the narrowest supported phone width (`xs` is
-< 600dp); the text-scale sweep stays at 375/1200 because 320dp at 1.5x/2.0x
-overflows broadly and would only grow the tolerance list. Each narrow render verifies its pixel dimensions, and 1.0x narrow overflows
+(en/es × light/dark), and the matrix covers phone 390×844, tablet 1024×1366
+and desktop 1440×900. 320dp is the narrowest supported phone width (`xs` is
+< 600dp); the text-scale sweep stays at the three modern sizes because 320dp
+at 1.5x/2.0x overflows broadly and would only grow the tolerance list. Each narrow render verifies its pixel dimensions, and 1.0x narrow overflows
 fail even for entries that tolerate large-text overflows.
 
 ### Shared-widget registry
@@ -229,7 +241,7 @@ final png = await renderScreenToPng(
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
 );
-expectLater(png, matchesGoldenFile('test/goldens/my_screen_es_375_dark.png'));
+expectLater(png, matchesGoldenFile('test/goldens/screens/my_screen_es_390_dark.png'));
 ```
 
 If the screen does not include its own `Scaffold`, wrap it:
@@ -266,10 +278,10 @@ String buildGoldenPath(
 ```
 
 Returns a path following the convention:
-`test/goldens/<name>_<locale>_<width>_<theme>.png`
+`test/goldens/screens/<name>_<locale>_<width>_<theme>.png`
 
 When `textDirection` is `TextDirection.rtl`, a `_rtl` suffix is appended before
-the `.png` extension (e.g. `test/goldens/<name>_en_375_light_rtl.png`), giving
+the `.png` extension (e.g. `test/goldens/screens/<name>_en_390_light_rtl.png`), giving
 RTL goldens a distinct path from their LTR counterparts. When `null` or
 `TextDirection.ltr` (the default), no suffix is appended — LTR is the default
 direction and needs no token, preserving backward compatibility.
@@ -661,14 +673,20 @@ correctly classifies borderline grey-pairs, and constants equal their expected v
 ## Golden file path convention
 
 ```
-test/goldens/<widget_or_screen>_<locale>_<width>_<theme>.png
-test/goldens/<widget_or_screen>_<locale>_<width>_<theme>_rtl.png
+test/goldens/widgets/<widget>_<locale>_<width>_<theme>.png
+test/goldens/widgets/<widget>_<locale>_<width>_<theme>_rtl.png
+test/goldens/screens/<screen>_<locale>_<width>_<theme>.png
+test/goldens/screens/<screen>_<locale>_<width>_<theme>_rtl.png
 ```
+
+`test/goldens/widgets/` holds isolated widget/component fixtures.
+`test/goldens/screens/` holds whole user-facing screens, runs, states and
+flows. Screens keep their suite subfolders under `screens/`.
 
 | Field | Values | Example |
 |---|---|---|
 | `<locale>` | `en`, `es` | `en` |
-| `<width>` | phone `375`, desktop `1200` | `375` |
+| `<width>` | phone `390`, tablet `1024`, desktop `1440` | `390` |
 | `<theme>` | `light`, `dark` | `light` |
 | `<direction>` _(optional)_ | `_rtl` for `TextDirection.rtl` | `_rtl` |
 
@@ -676,12 +694,15 @@ The optional `_rtl` suffix is appended when a golden is rendered with
 `TextDirection.rtl` so that RTL and LTR variants for the same name × locale ×
 width × theme do not collide. LTR renders omit the suffix (backward compatible).
 
-**Example:** `test/goldens/lesson_list_es_375_dark.png` (LTR)
-**Example:** `test/goldens/lesson_list_es_375_dark_rtl.png` (RTL)
+**Example:** `test/goldens/screens/lesson_list_es_390_dark.png` (LTR)
+**Example:** `test/goldens/screens/lesson_list_es_390_dark_rtl.png` (RTL)
 
-Use `buildGoldenPath()` (and `buildGoldenPathWithTextScale()`) from the package
-to generate paths — they enforce the convention for you and thread the
-`textDirection` parameter into the `_rtl` suffix automatically.
+Use `goldenPath()` / `goldenPathWithTextScale()` from
+`test/helpers/visual_goldens.dart` (backed by `buildGoldenPath()` and
+`buildGoldenPathWithTextScale()` from the package) with an explicit
+`GoldenKind.widget` or `GoldenKind.screen` — they enforce the convention for
+you and thread the `textDirection` parameter into the `_rtl` suffix
+automatically.
 
 ---
 
@@ -689,9 +710,9 @@ to generate paths — they enforce the convention for you and thread the
 
 ### Are golden PNGs tracked in git?
 
-Keep all golden images local. Git ignores responsive, onboarding and popup
-baselines under `test/features/baselines/` and matrix fixtures under
-`test/goldens/`. The screen workflow never uploads images or differences.
+Keep all golden images local. Git ignores every PNG under `test/goldens/`
+(`widgets/`, `screens/` and their subfolders). The screen workflow never
+uploads images or differences.
 
 ### Generating goldens
 
@@ -717,7 +738,8 @@ unverified. Check for orphans with:
 ./scripts/check_orphan_goldens.sh
 ```
 
-It re-renders every golden variant in export mode and lists (never deletes)
+It re-renders every golden variant in export mode, walks the whole
+`test/goldens/` tree (`widgets/` and `screens/`), and lists (never deletes)
 PNGs that no test produces. Pass another checkout's directory to audit it
 without touching it: `./scripts/check_orphan_goldens.sh /path/to/test/goldens`.
 
@@ -754,6 +776,27 @@ the matrix is rendered twice and both runs must be byte-identical.
 The runner discards the temporary images. The variant-distinctness
 and determinism assertions inside the test run in the normal `flutter test`
 job as well, so the suite can fail in CI even without committed baselines.
+
+### Golden SHA-256 manifest
+
+PNG baselines stay untracked, but their identity is committed as one file:
+`test/goldens/SHA256SUMS`. It records the SHA-256 of every baseline PNG under
+`test/goldens/` as `<64-hex>  <relative path>` (sorted by POSIX path). Only
+this hash file is uploaded/committed when goldens are updated.
+
+```bash
+# After regenerating local golden PNGs:
+python3 scripts/golden_hashes.py write   # update test/goldens/SHA256SUMS
+python3 scripts/golden_hashes.py check   # verify local PNGs match it
+```
+
+The `golden-hashes` job in `.github/workflows/screen-goldens.yml` regenerates
+the same baseline PNGs with `flutter test --update-goldens` on the CI runner
+and runs `python3 scripts/golden_hashes.py check`. CI fails if any committed
+hash is missing, changed, or if the run produces unexpected PNGs. The manifest
+covers baseline fixtures produced by the golden suites; export-only gallery
+images from `scripts/generate_screenshots.ps1` (`widgets/r99/` controls and
+1999/2077 notice captures) are not part of it.
 
 ---
 
@@ -877,20 +920,20 @@ For each golden-tested screen, render across the following matrix:
 | Dimension | Values |
 |---|---|
 | **Locale** | `en`, `es` |
-| **Width** | `375` (phone), `1200` (desktop) |
+| **Width** | `390` (phone), `1024` (tablet), `1440` (desktop) |
 | **Theme** | `light`, `dark` |
 
 **Example matrix (8 files):**
 
 ```
-test/goldens/lesson_list_en_375_light.png
-test/goldens/lesson_list_en_375_dark.png
-test/goldens/lesson_list_en_1200_light.png
-test/goldens/lesson_list_en_1200_dark.png
-test/goldens/lesson_list_es_375_light.png
-test/goldens/lesson_list_es_375_dark.png
-test/goldens/lesson_list_es_1200_light.png
-test/goldens/lesson_list_es_1200_dark.png
+test/goldens/screens/lesson_list_en_390_light.png
+test/goldens/screens/lesson_list_en_390_dark.png
+test/goldens/screens/lesson_list_en_1440_light.png
+test/goldens/screens/lesson_list_en_1440_dark.png
+test/goldens/screens/lesson_list_es_390_light.png
+test/goldens/screens/lesson_list_es_390_dark.png
+test/goldens/screens/lesson_list_es_1440_light.png
+test/goldens/screens/lesson_list_es_1440_dark.png
 ```
 
 Use `renderGoldenMatrix` to render all combinations in one call, or loop
@@ -910,20 +953,24 @@ String buildGoldenPathWithTextScale(
   double textScale,
   ThemeMode theme, {
   TextDirection? textDirection,
+  String directory = 'test/goldens',
 })
 ```
 
 Returns a path following the convention:
-`test/goldens/<name>_<locale>_<width>x<textScale>_<theme>.png`
+`<directory>/<name>_<locale>_<width>x<textScale>_<theme>.png`
+
+`directory` overrides the golden root (default `test/goldens`), letting app
+suites separate `test/goldens/widgets/` from `test/goldens/screens/`.
 
 When `textDirection` is `TextDirection.rtl`, a `_rtl` suffix is appended before
-the `.png` extension (e.g. `test/goldens/<name>_en_375x1.0_light_rtl.png`),
+the `.png` extension (e.g. `test/goldens/screens/<name>_en_390x1.0_light_rtl.png`),
 giving RTL goldens a distinct path from their LTR counterparts. When `null` or
 `TextDirection.ltr` (the default), no suffix is appended (backward compatible).
 
 Used by `renderGoldenTextScaleSweep` (widget-level) and
 `renderScreenGoldenTextScaleSweep` (screen-level) to produce unique, sortable
-filenames for each text scale (e.g. `mentor_screen_en_1200x1.5_light.png`).
+filenames for each text scale (e.g. `mentor_screen_en_1440x1.5_light.png`).
 
 ---
 
@@ -1099,18 +1146,43 @@ Icons from the Flutter SDK, and prints the PNG count and the path to a fresh
 folder under `build/screenshots/`. These exports leave `test/goldens/` available
 for the usual baseline comparisons.
 
-Full-screen exports include phone (375 px wide), compact desktop (1200 ×
-800), portrait tablet (768 × 1024), laptop (1440 × 900), and wide desktop
-(1920 × 1080) in logical pixels. Each size runs in English and Spanish, in
-light and dark themes. Filenames include the logical width, so
-`tutor_screen_es_1920_dark.png` identifies the wide desktop export. Widget
-and text-scale sweeps use their existing fixture sizes.
+Full-screen exports include phone (390×844 @3x = 1170×2532), landscape
+(844×390 @3x), tablet (1024×1366 @2x = 2048×2732), and desktop
+(1440×900 @2x = 2880×1800), plus wide desktop (1920×1080). Filenames include
+the logical width, so `tutor_screen_es_1440_dark.png` identifies the desktop
+export. Widget and text-scale sweeps use their existing fixture sizes.
 
-Chinese and German have no baselines. `test/features/languages_screens_test.dart`
-lays out every registered page in both, in the three interface styles, at 375
-and 1440 px, and fails when anything overflows. With
-`STUDYKING_SCREENSHOT_OUTPUT` set it writes the pages as pictures. The controls
-of the 1999 interface in every state are written by
+Every supported language now has golden coverage:
+
+- English and Spanish run through the full screen matrix, responsive suite,
+  1999/2077 theme suites and visual-settings suite.
+- Chinese and German run through `test/features/languages_screens_test.dart`
+  for every registered screen/tab in all three interface styles
+  (standard/1999/2077) at phone, tablet and desktop, with bundled
+  `NotoSerifHans` fallback glyphs loaded for Chinese so the PNGs are readable.
+
+### Golden folder map
+
+| Folder | Contents |
+|---|---|
+| `test/goldens/widgets/` | Isolated widget/component fixtures (shared widgets, dashboard widgets, practice mode grid, lesson navigation, 1999 control gallery) |
+| `test/goldens/widgets/r99/` | 1999 interface button/control states exported by `r99_controls_test.dart` |
+| `test/goldens/screens/` | Full user-facing screen captures: screen registry matrix, per-screen suites, visual states and overlays (`en`/`es`, light/dark, text scales, RTL) |
+| `test/goldens/screens/themes/r99/` | 1999 interface across all screens, `en`/`es`, light/dark, phone/tablet/desktop, plus 1.5x/2.0x phone sweep |
+| `test/goldens/screens/themes/n77/` | 2077 interface across all screens, same matrix |
+| `test/goldens/screens/languages/` | Chinese and German across all screens × standard/1999/2077 × phone/tablet/desktop |
+| `test/goldens/screens/settings/` | High contrast, bold text, large touch targets, reduced motion and font size 24 × main tabs/settings/profile × en/es × phone/tablet/desktop |
+| `test/goldens/screens/flows/` | Responsive screen viewports (`responsive/`), onboarding flows (`onboarding/`) and popup flows (`popups/`) |
+
+The 1999/2077 suites and the language suites pump the real `StudyKingShell`
+tabs, rooms and Flutter widget trees at logical size with the shared 3x/2x
+capture ratio, so screenshots show the actual painted UI rather than 1x
+thumbnails.
+
+For a one-off gallery export (all screenshot suites copied to a fresh folder
+under `build/screenshots/`), run `./scripts/generate_screenshots.ps1`; it also
+includes the screen matrix, language, 1999/2077 and 1999-controls suites.
+The controls of the 1999 interface in every state are written by
 `test/core/theme/r99_controls_test.dart`.
 
 When adding a screenshot suite under `test/features/`, name it
@@ -1123,7 +1195,25 @@ through `expectVisualGolden` from `test/helpers/visual_goldens.dart`.
 
 1. Run with `--update-goldens`:
    ```bash
-   flutter test test/features/.../<name>_golden_test.dart --update-goldens
+   flutter test --update-goldens \
+     test/features/screen_golden_matrix_test.dart \
+     test/features/responsive_golden_test.dart \
+     test/features/onboarding_flow_golden_test.dart \
+     test/features/popup_golden_test.dart \
+     test/features/languages_screens_test.dart \
+     test/features/r99_screens_test.dart \
+     test/features/n77_screens_test.dart \
+     test/features/visual_settings_golden_test.dart \
+     test/features/visual_states_golden_test.dart
    ```
-2. Review the new golden PNGs visually (open them in an image viewer).
-3. Keep the updated PNGs local. Commit the test and application changes only.
+   Add every `*_golden_test.dart` file for the per-screen and widget suites.
+2. Review the new golden PNGs visually (open them in an image viewer or run
+   `./scripts/generate_screenshots.ps1` for a flat gallery). Check modern
+   phone, tablet and desktop files; the PNG pixel dimensions should be
+   1170×2532 (phone), 2048×2732 (tablet) and 2880×1800 (desktop).
+3. Update the committed hash manifest and keep the PNGs local:
+   ```bash
+   python3 scripts/golden_hashes.py write
+   git add test/goldens/SHA256SUMS
+   ```
+   Commit the test, app, documentation and `SHA256SUMS` changes only.

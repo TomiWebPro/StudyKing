@@ -6,7 +6,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/screen-goldens.yml'
-      - 'test/features/**/*golden*test.dart'
+      - 'scripts/golden_hashes.py'
+      - 'test/goldens/SHA256SUMS'
+      - 'test/**/*golden*test.dart'
+      - 'test/features/screen_golden_matrix_test.dart'
+      - 'test/features/*_screens_test.dart'
       - 'test/architecture/responsive_golden_coverage_test.dart'
       - 'test/architecture/golden_registry_doc_test.dart'
       - 'assets/fonts/**'
@@ -17,9 +21,8 @@ on:
       - 'test/features/ingestion/presentation/upload_screen_test.dart'
       - 'lib/l10n/**'
       - 'lib/core/widgets/**'
-      - 'test/helpers/screen_golden_registry.dart'
-      - 'test/helpers/visual_goldens.dart'
-      - 'test/helpers/fake_lesson_call.dart'
+      - 'test/helpers/**'
+      - 'test/core/theme/r99_controls_test.dart'
       - 'packages/flutter_to_image/**'
       - 'lib/**/presentation/**'
       - 'lib/core/theme/**'
@@ -60,3 +63,41 @@ jobs:
 
       - name: Render twice and compare
         run: bash scripts/check_screen_goldens.sh flutter
+
+  golden-hashes:
+    # The manifest is generated on Windows (matching the committed hashes);
+    # the Linux rasteriser renders different antialiased glyph pixels.
+    runs-on: windows-latest
+    # The full baseline regeneration includes the language/1999/2077 suites.
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+
+      - name: Precache artifacts
+        run: flutter precache
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Regenerate every baseline fixture with the same tests developers run
+      # locally. Export-only gallery images (r99 controls, notices) are not
+      # part of test/goldens/SHA256SUMS.
+      - name: Regenerate golden PNG baselines
+        shell: bash
+        run: |
+          mapfile -t golden_tests < <(find test -name '*_golden_test.dart' | sort)
+          flutter test --update-goldens "${golden_tests[@]}" \
+            test/features/screen_golden_matrix_test.dart \
+            test/features/languages_screens_test.dart \
+            test/features/r99_screens_test.dart \
+            test/features/n77_screens_test.dart
+
+      - name: Verify committed golden SHA-256 manifest
+        run: python scripts/golden_hashes.py check --manifest test/goldens/SHA256SUMS

@@ -4,7 +4,7 @@ import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -953,7 +953,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.light,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
-              if (saved) _closeSheet(sheet);
+              if (saved && sheet.mounted) _closeSheet(sheet);
             },
           ),
           ListTile(
@@ -962,7 +962,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.dark,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
-              if (saved) _closeSheet(sheet);
+              if (saved && sheet.mounted) _closeSheet(sheet);
             },
           ),
           ListTile(
@@ -971,7 +971,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             selected: currentMode == ThemeMode.system,
             onTap: () async {
               final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
-              if (saved) _closeSheet(sheet);
+              if (saved && sheet.mounted) _closeSheet(sheet);
             },
           ),
         ],
@@ -1231,7 +1231,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       if (mounted) {
                         setState(() {});
                       }
-                      _closeSheet(sheet);
+                      if (sheet.mounted) _closeSheet(sheet);
                     },
                   ))
               .toList(),
@@ -1269,7 +1269,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                       final saved = await _persistSettings(
                           SettingsUpdate(dailyCapMinutes: m), l10n);
-                      if (saved) _closeSheet(sheet);
+                      if (saved && sheet.mounted) _closeSheet(sheet);
                     },
                   ))
               .toList(),
@@ -1494,7 +1494,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       : null,
                   onTap: () async {
                     final saved = await _persistSettings(SettingsUpdate(breakDurationSeconds: s), l10n);
-                    if (saved) _closeSheet(sheet);
+                    if (saved && sheet.mounted) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1519,7 +1519,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srMinIntervalDays: d), l10n);
-                    if (saved) _closeSheet(sheet);
+                    if (saved && sheet.mounted) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1544,7 +1544,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srMaxIntervalDays: d), l10n);
-                    if (saved) _closeSheet(sheet);
+                    if (saved && sheet.mounted) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1574,7 +1574,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onTap: () async {
                     final saved = await _persistSettings(
                         SettingsUpdate(srDailyReviewLimit: d), l10n);
-                    if (saved) _closeSheet(sheet);
+                    if (saved && sheet.mounted) _closeSheet(sheet);
                   },
                 ))
             .toList(),
@@ -1597,7 +1597,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       : null,
                   onTap: () async {
                     final saved = await _persistSettings(SettingsUpdate(sessionDurationMinutes: m), l10n);
-                    if (saved) _closeSheet(sheet);
+                    if (saved && sheet.mounted) _closeSheet(sheet);
                   },
                 ))
             .toList(),

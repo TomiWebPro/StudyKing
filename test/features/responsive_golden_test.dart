@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/app_providers.dart' show ShellTab;
 import 'package:studyking/core/services/llm/llm_provider_profile.dart'
     show LlmProvider;
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/main.dart' show StudyKingShell;
 
 import '../helpers/screen_golden_registry.dart';
@@ -27,6 +28,7 @@ Widget Function(Widget) _tab(ShellTab tab) =>
     (screen) => StudyKingShell(
       selectedIndex: tab.index,
       onSelected: (_) {},
+      clock: goldenClock,
       bodyContent: screen,
     );
 
@@ -86,6 +88,21 @@ final responsiveScreens = <String, ScreenGoldenBuilder>{
   'tutor_screen': buildTutorGolden,
 };
 
+/// Contrast checks that need the painted text style instead of 3x3 pixel
+/// sampling: a semantic box can span a wide row while the text is only one
+/// short line, so the surrounding background outnumbers the glyphs.
+AccessibilityGuideline _contrastGuideline(String name, Locale locale) {
+  final l10n = lookupAppLocalizations(locale);
+  return switch (name) {
+    'tutor_screen' => TutorContrastGuideline(),
+    'session_tracker_screen' => PaintedTextContrastGuideline({
+      l10n.noActiveSession,
+      l10n.tapStartToBegin,
+    }),
+    _ => textContrastGuideline,
+  };
+}
+
 Widget focusStateGolden({bool interrupted = false, String? cap}) =>
     screenGoldenApp(
       _tab(ShellTab.focus)(
@@ -123,7 +140,10 @@ void main() {
     for (final (size, locale, mode, scale) in const [
       (phone, Locale('en'), ThemeMode.light, 1.0),
       (landscape, Locale('en'), ThemeMode.light, 1.0),
-      (Size(768, 1024), Locale('es'), ThemeMode.dark, 1.5),
+      (tablet, Locale('en'), ThemeMode.light, 1.0),
+      (tablet, Locale('es'), ThemeMode.dark, 1.5),
+      (desktop, Locale('en'), ThemeMode.light, 1.0),
+      (desktop, Locale('es'), ThemeMode.dark, 1.5),
     ]) {
       testWidgets('$name $size $locale ${mode.name} $scale', (tester) async {
         tester.view.devicePixelRatio = 1;
@@ -139,25 +159,26 @@ void main() {
           const Duration(seconds: 5),
         );
         expect(tester.takeException(), isNull);
-        await expectLocalViewport(boundary, '${name}_${size.width.toInt()}');
-        // At 1x the chip outline can outnumber solid 11sp text pixels.
-        // Measure the actual hit targets before supersampling contrast.
-        if (name == 'focus_timer_screen' && size == phone) {
-          await expectAccessible(tester, checkContrast: false);
+        await expectLocalViewport(
+          boundary,
+          'responsive/${name}_${size.width.toInt()}_'
+          '${locale.languageCode}_${mode.name}_${scale.toStringAsFixed(1)}x',
+        );
+        // Measure tap targets and labels on the actual size first, then check
+        // contrast on a larger painting when the Windows rasteriser would
+        // otherwise let antialiased edge pixels outnumber the text colour.
+        await expectAccessible(tester, checkContrast: false);
+        if (contrastSupersampling > 1) {
           await pumpForContrast(
             tester,
             build(locale, mode, scale),
             size,
-            factor: 3,
+            factor: contrastSupersampling,
           );
-          await expectLater(tester, meetsGuideline(textContrastGuideline));
-          return;
         }
-        await expectAccessible(
+        await expectLater(
           tester,
-          contrastGuideline: name == 'tutor_screen'
-              ? TutorContrastGuideline()
-              : textContrastGuideline,
+          meetsGuideline(_contrastGuideline(name, locale)),
         );
       });
     }
@@ -186,10 +207,10 @@ void main() {
       tester.getSize(field).height,
       greaterThanOrEqualTo(kMinInteractiveDimension),
     );
-    await expectLocalViewport(boundary, 'provider_2x');
+    await expectLocalViewport(boundary, 'responsive/provider_2x');
     await tester.tap(field);
     await tester.pumpAndSettle();
     expect(find.text('OpenRouter').hitTestable(), findsOneWidget);
-    await expectLocalViewport(boundary, 'provider_menu_2x');
+    await expectLocalViewport(boundary, 'responsive/provider_menu_2x');
   });
 }

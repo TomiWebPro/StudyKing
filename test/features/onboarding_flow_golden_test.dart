@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -15,7 +15,8 @@ void main() {
     (phone, Locale('en'), ThemeMode.light, 1.0),
     (narrow, Locale('es'), ThemeMode.dark, 2.0),
     (landscape, Locale('es'), ThemeMode.light, 1.5),
-    (Size(768, 1024), Locale('en'), ThemeMode.dark, 1.5),
+    (tablet, Locale('en'), ThemeMode.dark, 1.5),
+    (desktop, Locale('en'), ThemeMode.light, 1.0),
   ]) {
     testWidgets('onboarding over dashboard $size $locale ${mode.name} $scale', (
       tester,
@@ -80,7 +81,10 @@ void main() {
           await expectAccessible(tester);
         }
         if (size == phone || page == 3 || page == titles.length - 1) {
-          await expectLocalViewport(boundary, 'onboarding_${size.width.toInt()}_$page');
+          await expectLocalViewport(
+            boundary,
+            'onboarding/onboarding_${size.width.toInt()}_$page',
+          );
         }
         await tester.tap(action);
         await tester.pumpAndSettle();

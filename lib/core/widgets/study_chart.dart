@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:studyking/core/constants/app_radius.dart';

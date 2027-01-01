@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';

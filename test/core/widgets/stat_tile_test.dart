@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';

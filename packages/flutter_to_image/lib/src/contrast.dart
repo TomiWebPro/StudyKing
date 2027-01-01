@@ -8,7 +8,7 @@ library;
 
 import 'dart:math' show pow;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 /// WCAG 2.1 AA contrast-ratio threshold for **normal** text (< 18.6 px).
 ///

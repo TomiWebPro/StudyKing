@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
     show flashcardDueCountProvider;
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/routes/app_router.dart';

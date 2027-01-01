@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ClipOp;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/r99/r99_depth.dart';
 import 'package:studyking/core/widgets/r99/r99_film.dart';
 

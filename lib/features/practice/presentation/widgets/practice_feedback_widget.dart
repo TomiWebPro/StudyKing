@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';

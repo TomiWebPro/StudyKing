@@ -9,11 +9,12 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show databaseProvider;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,7 +87,9 @@ Widget buildMentorGolden(
         settingsProvider.overrideWith(
           (ref) => SettingsController(FakeSettingsRepo()),
         ),
-        studentAvailabilityRepositoryProvider.overrideWithValue(NoAvailabilityRepo()),
+        studentAvailabilityRepositoryProvider.overrideWithValue(
+          NoAvailabilityRepo(),
+        ),
         plannerServiceProvider.overrideWithValue(
           FakePlannerService(lessons: lessons, clock: clock),
         ),
@@ -132,15 +135,15 @@ void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
     find.descendant(
       of: banner,
       matching: find.byWidgetPredicate(
-        (widget) => widget is Container && widget.color == colors.errorContainer,
+        (widget) =>
+            widget is Container && widget.color == colors.errorContainer,
       ),
     ),
     findsOneWidget,
   );
-  final icon = tester.widget<Icon>(find.descendant(
-    of: banner,
-    matching: find.byIcon(Icons.error_outline),
-  ));
+  final icon = tester.widget<Icon>(
+    find.descendant(of: banner, matching: find.byIcon(Icons.error_outline)),
+  );
   final action = tester.widget<TextButton>(
     find.widgetWithText(TextButton, l10n.retry),
   );
@@ -151,7 +154,7 @@ void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  visualMatrix('mentor_screen', buildMentorGolden);
+  visualMatrix('mentor_screen', buildMentorGolden, kind: GoldenKind.screen);
 
   for (final (label, theme) in [
     ('dark', AppTheme.darkTheme()),
@@ -159,25 +162,29 @@ void main() {
     ('high-contrast dark', AppTheme.highContrastDarkTheme()),
   ]) {
     for (final size in [phone, desktop]) {
-      testWidgets(
-        'mentor retry colors in $label at ${size.width}px',
-        (tester) async {
-          tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize = size;
-          addTearDown(tester.view.reset);
-          const locale = Locale('en');
-          await tester.pumpWidget(buildMentorGolden(
+      testWidgets('mentor retry colors in $label at ${size.width}px', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        const locale = Locale('en');
+        await tester.pumpWidget(
+          buildMentorGolden(
             locale,
             ThemeMode.light,
             1,
             llm: FakeLlmService(shouldThrow: true),
             themeOverride: theme,
-          ));
-          await tester.pumpAndSettle();
-          await _sendMentorMessage(tester, 'How can I practice finding the slope?');
-          _expectRetryColors(tester, lookupAppLocalizations(locale));
-        },
-      );
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _sendMentorMessage(
+          tester,
+          'How can I practice finding the slope?',
+        );
+        _expectRetryColors(tester, lookupAppLocalizations(locale));
+      });
     }
   }
 
@@ -229,11 +236,10 @@ void main() {
           );
           expect(banner, findsOneWidget);
           final node = tester.getSemantics(banner);
-          expect(node, isSemantics(
-            isLiveRegion: true,
-            isButton: true,
-            hasTapAction: true,
-          ));
+          expect(
+            node,
+            isSemantics(isLiveRegion: true, isButton: true, hasTapAction: true),
+          );
           expect(node.hasChildren, isFalse);
           final action = find.widgetWithText(TextButton, l10n.retry);
           expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
@@ -257,6 +263,7 @@ void main() {
           findsWidgets,
         );
       },
+      kind: GoldenKind.screen,
       modes: const [ThemeMode.light, ThemeMode.dark],
       scales: const [1, 2],
       desktopModes: retry
@@ -276,51 +283,45 @@ void main() {
     for (final size in [phone, desktop]) {
       for (final largeTargets in [false, true]) {
         final minHeight = largeTargets ? 56.0 : 48.0;
-        testWidgets(
-          'reschedule target is at least ${minHeight}dp '
-          'in ${locale.languageCode} at ${size.width}px',
-          (tester) async {
-            tester.view.devicePixelRatio = 1;
-            tester.view.physicalSize = size;
-            addTearDown(tester.view.reset);
-            final lesson = upcomingLesson(locale);
-            final theme = AppTheme.lightTheme(largeTouchTargets: largeTargets);
-            await tester.pumpWidget(
-              buildMentorGolden(
-                locale,
-                ThemeMode.light,
-                1,
-                lessons: [lesson],
-                themeOverride: size == desktop
-                    ? theme.copyWith(visualDensity: VisualDensity.compact)
-                    : theme,
-              ),
-            );
-            await tester.pumpAndSettle();
+        testWidgets('reschedule target is at least ${minHeight}dp '
+            'in ${locale.languageCode} at ${size.width}px', (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          final lesson = upcomingLesson(locale);
+          final theme = AppTheme.lightTheme(largeTouchTargets: largeTargets);
+          await tester.pumpWidget(
+            buildMentorGolden(
+              locale,
+              ThemeMode.light,
+              1,
+              lessons: [lesson],
+              themeOverride: size == desktop
+                  ? theme.copyWith(visualDensity: VisualDensity.compact)
+                  : theme,
+            ),
+          );
+          await tester.pumpAndSettle();
 
-            final l10n = lookupAppLocalizations(locale);
-            final action = find.widgetWithText(
-              TextButton,
-              l10n.rescheduleLesson,
-            );
-            final label = find.text(l10n.rescheduleLesson);
-            final title = find.textContaining('${lesson.topicId} —');
-            expect(action.hitTestable(), findsOneWidget);
-            expect(label.hitTestable(), findsOneWidget);
-            expect(
-              tester.getSize(action).height,
-              greaterThanOrEqualTo(minHeight),
-            );
-            expect(
-              tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
-              isFalse,
-            );
-            expect(
-              tester.getRect(label).overlaps(tester.getRect(title)),
-              isFalse,
-            );
-          },
-        );
+          final l10n = lookupAppLocalizations(locale);
+          final action = find.widgetWithText(TextButton, l10n.rescheduleLesson);
+          final label = find.text(l10n.rescheduleLesson);
+          final title = find.textContaining('${lesson.topicId} —');
+          expect(action.hitTestable(), findsOneWidget);
+          expect(label.hitTestable(), findsOneWidget);
+          expect(
+            tester.getSize(action).height,
+            greaterThanOrEqualTo(minHeight),
+          );
+          expect(
+            tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+            isFalse,
+          );
+          expect(
+            tester.getRect(label).overlaps(tester.getRect(title)),
+            isFalse,
+          );
+        });
       }
     }
   }
@@ -351,6 +352,7 @@ void main() {
       expect(find.text(l10n.rescheduleLesson).hitTestable(), findsOneWidget);
       expect(find.byType(TextField).hitTestable(), findsOneWidget);
     },
+    kind: GoldenKind.screen,
     modes: const [ThemeMode.light, ThemeMode.dark],
     scales: const [1, 2],
   );

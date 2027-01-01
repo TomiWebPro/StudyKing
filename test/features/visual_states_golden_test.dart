@@ -1,7 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -382,7 +382,6 @@ void main() {
     },
   );
 
-
   testWidgets('mentor actions keep full labels and padded tap targets', (
     tester,
   ) async {
@@ -437,7 +436,8 @@ void main() {
       visualMatrix(
         '${screen.name}_${state.name}',
         (locale, theme, scale) => _surface(screen, state, locale, theme, scale),
-        sizes: const [phone, desktop],
+        kind: GoldenKind.screen,
+        sizes: const [phone, tablet, desktop],
         sweep: const [phone],
         scales: const [2],
       );
@@ -447,7 +447,8 @@ void main() {
     visualMatrix(
       'overlay_${overlay.name}',
       (locale, theme, scale) => _overlayApp(overlay, locale, theme, scale),
-      sizes: const [phone, desktop],
+      kind: GoldenKind.screen,
+      sizes: const [phone, tablet, desktop],
       sweep: const [phone],
       scales: const [2],
     );
@@ -488,7 +489,8 @@ void main() {
       theme,
       scale,
     ),
-    sizes: const [phone, desktop],
+    kind: GoldenKind.widget,
+    sizes: const [phone, tablet, desktop],
     sweep: const [],
   );
 }

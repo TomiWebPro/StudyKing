@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 /// Paints an explicit, high-contrast focus ring around [child] whenever it
 /// or one of its descendants holds keyboard focus (#3948).

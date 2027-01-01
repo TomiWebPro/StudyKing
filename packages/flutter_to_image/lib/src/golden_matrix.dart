@@ -1,17 +1,14 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 import 'file_io.dart';
 import 'renderer.dart';
 
 /// Builds a golden file path from locale, size, and theme.
-typedef GoldenPathBuilder = String Function(
-  Locale locale,
-  Size size,
-  ThemeMode theme,
-);
+typedef GoldenPathBuilder =
+    String Function(Locale locale, Size size, ThemeMode theme);
 
 /// Renders [widget] across a matrix of [locales] × [sizes] and returns a
 /// map of golden-path → PNG bytes.
@@ -109,6 +106,10 @@ Future<Map<String, Uint8List>> renderGoldenMatrixFull(
 /// Default path builder following the convention:
 /// `test/goldens/<name>_<locale>_<width>_<theme>.png`
 ///
+/// [directory] overrides the golden root, allowing suites to separate
+/// categories into subfolders (for example `test/goldens/widgets` and
+/// `test/goldens/screens`). It defaults to `test/goldens`.
+///
 /// Pass [textDirection] as [TextDirection.rtl] to append a `_rtl` suffix to the
 /// path (e.g. `test/goldens/<name>_en_375_light_rtl.png`), matching the
 /// convention used by RTL golden tests. When `null` or [TextDirection.ltr]
@@ -120,6 +121,7 @@ String buildGoldenPath(
   Size size,
   ThemeMode theme, {
   TextDirection? textDirection,
+  String directory = 'test/goldens',
 }) {
   final themeName = switch (theme) {
     ThemeMode.light => 'light',
@@ -127,7 +129,10 @@ String buildGoldenPath(
     ThemeMode.system => 'system',
   };
   final directionSuffix = textDirection == TextDirection.rtl ? '_rtl' : '';
-  return 'test/goldens/${name}_${locale.languageCode}_${size.width.toInt()}_$themeName$directionSuffix.png';
+  final root = directory.endsWith('/')
+      ? directory.substring(0, directory.length - 1)
+      : directory;
+  return '$root/${name}_${locale.languageCode}_${size.width.toInt()}_$themeName$directionSuffix.png';
 }
 
 /// Path builder for [renderGoldenTextScaleSweep].
@@ -136,12 +141,13 @@ String buildGoldenPath(
 /// golden file path. Use [buildGoldenPathWithTextScale] to follow the
 /// conventional `test/goldens/<name>_<locale>_<width>x<textScale>_<theme>.png`
 /// path.
-typedef TextScaleGoldenPathBuilder = String Function(
-  Locale locale,
-  Size size,
-  double textScale,
-  ThemeMode theme,
-);
+typedef TextScaleGoldenPathBuilder =
+    String Function(
+      Locale locale,
+      Size size,
+      double textScale,
+      ThemeMode theme,
+    );
 
 /// Default path convention for a text-scale sweep:
 /// `test/goldens/<name>_<locale>_<width>x<textScale>_<theme>.png`.
@@ -149,6 +155,9 @@ typedef TextScaleGoldenPathBuilder = String Function(
 /// `<textScale>` is written with one decimal place and an `x` separator
 /// (e.g. `x1.0`, `x1.5`, `x2.0`) so every scale yields a unique, sortable
 /// filename, mirroring [buildGoldenPath] but extending it with the scale.
+///
+/// [directory] overrides the golden root in the same way as
+/// [buildGoldenPath].
 ///
 /// Pass [textDirection] as [TextDirection.rtl] to append a `_rtl` suffix
 /// (e.g. `test/goldens/<name>_en_375x1.0_light_rtl.png`); when `null` or
@@ -160,6 +169,7 @@ String buildGoldenPathWithTextScale(
   double textScale,
   ThemeMode theme, {
   TextDirection? textDirection,
+  String directory = 'test/goldens',
 }) {
   final themeName = switch (theme) {
     ThemeMode.light => 'light',
@@ -168,7 +178,10 @@ String buildGoldenPathWithTextScale(
   };
   final scaleName = textScale.toStringAsFixed(1);
   final directionSuffix = textDirection == TextDirection.rtl ? '_rtl' : '';
-  return 'test/goldens/${name}_${locale.languageCode}_${size.width.toInt()}x${scaleName}_$themeName$directionSuffix.png';
+  final root = directory.endsWith('/')
+      ? directory.substring(0, directory.length - 1)
+      : directory;
+  return '$root/${name}_${locale.languageCode}_${size.width.toInt()}x${scaleName}_$themeName$directionSuffix.png';
 }
 
 /// Renders [widget] across a sweep of [textScales] (keeping locale, size, and
@@ -469,16 +482,19 @@ Map<String, String> saveGoldenPathBytes(
     try {
       // buildGoldenPath keys already start with test/goldens/.
       final prefix = outputDir.endsWith('/') ? outputDir : '$outputDir/';
-      final outputPath =
-          entry.key.startsWith(prefix) ? entry.key : '$prefix${entry.key}';
+      final outputPath = entry.key.startsWith(prefix)
+          ? entry.key
+          : '$prefix${entry.key}';
       savePng(entry.value, outputPath);
       saved[entry.key] = outputPath;
     } catch (e) {
       // Log but do not abort — one bad cell should not prevent the rest
       // of the matrix from being persisted.
       // ignore: avoid_print
-      print('[flutter_to_image] failed to save golden path '
-          '${entry.key}: $e');
+      print(
+        '[flutter_to_image] failed to save golden path '
+        '${entry.key}: $e',
+      );
     }
   }
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';

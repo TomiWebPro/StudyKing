@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -32,16 +32,87 @@ bool? debugGoldenCiOverride;
 
 bool get _isCi => debugGoldenCiOverride ?? Platform.environment['CI'] == 'true';
 
-const phone = Size(375, 800);
+/// Current mainstream phone (iPhone 14/15 class), rendered at 3x.
+const phone = Size(390, 844);
+
+/// Narrow overflow floor: not a current phone, kept as a robustness stress cell.
 const narrow = Size(320, 640);
-const landscape = Size(800, 375);
-const desktop = Size(1200, 800);
+
+/// Phone in landscape, rendered at 3x.
+const landscape = Size(844, 390);
+
+/// Tablet (iPad Pro 12.9 class), rendered at 2x.
+const tablet = Size(1024, 1366);
+
+/// Desktop / laptop, rendered at 2x.
+const desktop = Size(1440, 900);
 const visualLocales = [Locale('en'), Locale('es')];
 
-typedef GoldenTheme = ThemeData Function(
-  ThemeMode mode, {
-  bool largeTouchTargets,
-});
+/// Pinned wall time for golden fixtures so screens with clocks, dates, sun
+/// position or "today" calculations render identically on every machine and
+/// at every hour.
+final DateTime goldenFixedNow = DateTime.utc(2027, 1, 1, 10, 30);
+DateTime goldenClock() => goldenFixedNow;
+
+/// Golden roots separating isolated widget fixtures from full user-facing
+/// screens. Screens keep their theme/language/settings/flow subfolders.
+const goldenWidgetsRoot = 'test/goldens/widgets';
+const goldenScreensRoot = 'test/goldens/screens';
+const goldenFlowsRoot = '$goldenScreensRoot/flows';
+
+/// Whether a golden capture shows an isolated widget or a whole user-facing
+/// screen/flow.
+enum GoldenKind { widget, screen }
+
+String goldenRootFor(GoldenKind kind) => switch (kind) {
+  GoldenKind.widget => goldenWidgetsRoot,
+  GoldenKind.screen => goldenScreensRoot,
+};
+
+String goldenPath(
+  String name,
+  Locale locale,
+  Size size,
+  ThemeMode theme, {
+  required GoldenKind kind,
+  TextDirection? textDirection,
+}) => buildGoldenPath(
+  name,
+  locale,
+  size,
+  theme,
+  textDirection: textDirection,
+  directory: goldenRootFor(kind),
+);
+
+String goldenPathWithTextScale(
+  String name,
+  Locale locale,
+  Size size,
+  double textScale,
+  ThemeMode theme, {
+  required GoldenKind kind,
+  TextDirection? textDirection,
+}) => buildGoldenPathWithTextScale(
+  name,
+  locale,
+  size,
+  textScale,
+  theme,
+  textDirection: textDirection,
+  directory: goldenRootFor(kind),
+);
+
+/// Pixel ratio used for golden captures at [size].
+///
+/// Phone-class viewports (short side <= 500dp, including landscape phones)
+/// capture at 3x so a 390dp phone yields a 1170px-wide PNG. Tablets and
+/// desktops capture at 2x (e.g. 2048x2732 and 2880x1800).
+double goldenPixelRatioFor(Size size) =>
+    (size.width < size.height ? size.width : size.height) <= 500 ? 3 : 2;
+
+typedef GoldenTheme =
+    ThemeData Function(ThemeMode mode, {bool largeTouchTargets});
 
 ThemeData regularGoldenTheme(
   ThemeMode mode, {
@@ -107,10 +178,9 @@ Widget screenGoldenApp(
     darkTheme: resolvedTheme,
     themeMode: theme,
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-        boldText: boldText,
-      ),
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(textScale), boldText: boldText),
       child: child!,
     ),
     initialRoute: initialRoute ?? (pushed ? '/screen' : null),
@@ -134,14 +204,15 @@ Widget screenGoldenApp(
 void visualMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build, {
+  required GoldenKind kind,
   List<Size> sizes = const [
     phone,
-    Size(768, 1024),
+    landscape,
+    tablet,
     desktop,
-    Size(1440, 900),
     Size(1920, 1080),
   ],
-  List<Size> sweep = const [phone, desktop],
+  List<Size> sweep = const [phone, tablet, desktop],
   List<double> scales = const [1, 1.5, 2],
   bool assertTextScaleDiffers = true,
   bool checkPhoneAccessibility = false,
@@ -199,6 +270,7 @@ void visualMatrix(
         await runVisualMatrixCell(
           name,
           build,
+          kind: kind,
           locale: locale,
           size: size,
           swept: sweep.contains(size),
@@ -213,10 +285,10 @@ void visualMatrix(
 /// Renders and exports one [visualMatrix] cell.
 ///
 /// The 1.0x text scale is the baseline: it is exported once through
-/// [buildGoldenPath] and only re-rendered to assert it stays byte-identical
+/// [goldenPath] and only re-rendered to assert it stays byte-identical
 /// ([orderedEquals]) - exporting it again under the `_x1.0_` sweep name would
 /// write a duplicate PNG with zero extra coverage (see issue #271). Every
-/// other scale is exported through [buildGoldenPathWithTextScale].
+/// other scale is exported through [goldenPathWithTextScale].
 ///
 /// [exportGolden] is injectable so the sweep's export set can be asserted
 /// without writing golden files.
@@ -224,6 +296,7 @@ void visualMatrix(
 Future<void> runVisualMatrixCell(
   String name,
   Widget Function(Locale, ThemeMode, double) build, {
+  GoldenKind kind = GoldenKind.screen,
   required Locale locale,
   required Size size,
   required bool swept,
@@ -236,16 +309,16 @@ Future<void> runVisualMatrixCell(
     final png = await renderWidgetToPng(
       build(locale, mode, 1),
       size: size,
-      pixelRatio: 2,
+      pixelRatio: goldenPixelRatioFor(size),
     );
 
-    await exportGolden(png, buildGoldenPath(name, locale, size, mode));
+    await exportGolden(png, goldenPath(name, locale, size, mode, kind: kind));
     if (!swept) continue;
     for (final scale in scales) {
       final scaled = await renderWidgetToPng(
         build(locale, mode, scale),
         size: size,
-        pixelRatio: 2,
+        pixelRatio: goldenPixelRatioFor(size),
       );
 
       if (scale == 1) {
@@ -260,13 +333,14 @@ Future<void> runVisualMatrixCell(
         expect(
           listEquals(scaled, png),
           isFalse,
-          reason: '$name ${locale.languageCode} ${size.width} '
+          reason:
+              '$name ${locale.languageCode} ${size.width} '
               '${mode.name} ${scale}x must differ from the 1x render',
         );
       }
       await exportGolden(
         scaled,
-        buildGoldenPathWithTextScale(name, locale, size, scale, mode),
+        goldenPathWithTextScale(name, locale, size, scale, mode, kind: kind),
       );
     }
   }
@@ -346,11 +420,12 @@ Future<void> expectAccessible(
 }
 
 /// The contrast guideline takes the most common dark and light pixels around a
-/// text as its two colours. The Windows rasteriser leaves so many partly
-/// covered pixels on small text that an edge blend can outnumber the real text
-/// colour, failing text that passes comfortably. Painting larger makes the
-/// solid colour dominate again.
-final double contrastSupersampling = Platform.isWindows ? 3 : 1;
+/// text as its two colours. Headless rasterisers leave so many partly covered
+/// pixels on small text that an edge blend can outnumber the real text colour,
+/// failing text that passes comfortably. Painting larger makes the solid
+/// colour dominate again. This applies to both Windows and the Linux CI
+/// software rasteriser, so supersample on every platform.
+const double contrastSupersampling = 3;
 
 /// Lays [app] out at [size] but paints it [factor] times
 /// larger. Font sizes, and so the guideline's thresholds, stay the same.
@@ -427,6 +502,7 @@ void interactiveGoldens(
   String name,
   Widget Function(Locale, ThemeMode, double) build,
   Future<void> Function(WidgetTester, Locale) interact, {
+  required GoldenKind kind,
   List<ThemeMode> modes = const [ThemeMode.light],
   List<double> scales = const [1],
   List<ThemeMode>? desktopModes,
@@ -462,7 +538,9 @@ void interactiveGoldens(
             find.byKey(key),
           );
           final png = (await tester.runAsync(() async {
-            final image = await boundary.toImage(pixelRatio: 2);
+            final image = await boundary.toImage(
+              pixelRatio: goldenPixelRatioFor(size),
+            );
             try {
               final data = await image.toByteData(
                 format: ui.ImageByteFormat.png,
@@ -473,8 +551,15 @@ void interactiveGoldens(
             }
           }))!;
           final path = scale == 1
-              ? buildGoldenPath(name, locale, size, mode)
-              : buildGoldenPathWithTextScale(name, locale, size, scale, mode);
+              ? goldenPath(name, locale, size, mode, kind: kind)
+              : goldenPathWithTextScale(
+                  name,
+                  locale,
+                  size,
+                  scale,
+                  mode,
+                  kind: kind,
+                );
           if (mode == ThemeMode.light && scale == 1) {
             baseline = png;
           } else {
@@ -506,7 +591,9 @@ Future<void> loadScreenshotFonts() async {
     // The test engine otherwise draws extracted text and code as Ahem blocks.
     _loadFont(
       'monospace',
-      fonts.resolve('../../dart-sdk/bin/resources/devtools/assets/fonts/Roboto_Mono/'),
+      fonts.resolve(
+        '../../dart-sdk/bin/resources/devtools/assets/fonts/Roboto_Mono/',
+      ),
       ['robotomono-regular.ttf'],
     ),
   ]);
@@ -527,7 +614,8 @@ Future<void> _loadFont(String family, Uri directory, List<String> names) async {
     }
   }
   for (final name in names) {
-    final font = byLowerName[name.toLowerCase()] ??
+    final font =
+        byLowerName[name.toLowerCase()] ??
         File.fromUri(directory.resolve(name));
     if (!font.existsSync()) {
       throw StateError(
@@ -543,8 +631,9 @@ Future<void> _loadFont(String family, Uri directory, List<String> names) async {
 /// Kept next to the comparator so the baseline existence check resolves
 /// against the same root the comparator uses.
 final _packageRoot = _findPackageRoot();
-final _comparator =
-    LocalFileComparator(_packageRoot.uri.resolve('.goldens_root_placeholder'));
+final _comparator = LocalFileComparator(
+  _packageRoot.uri.resolve('.goldens_root_placeholder'),
+);
 
 Directory _findPackageRoot() {
   var directory = Directory.current;
@@ -560,18 +649,61 @@ Directory _findPackageRoot() {
 }
 
 /// Keep flow and accessibility assertions running on baseline-free checkouts.
-/// Flutter resolves matchesGoldenFile relative to the test in test/features.
+///
+/// Captures the [boundary] at [goldenPixelRatioFor] the boundary's logical
+/// size and writes `test/goldens/screens/flows/<name>.png` through
+/// [expectVisualGolden]. This gives phone baselines a 3x (1170x2532) PNG
+/// instead of the 1x `matchesGoldenFile` capture.
 Future<void> expectLocalViewport(GlobalKey boundary, String name) async {
-  final path = 'baselines/$name.png';
-  final file = File.fromUri(_packageRoot.uri.resolve('test/features/$path'));
-  if (!autoUpdateGoldenFiles && !file.existsSync()) {
+  final path = '$goldenFlowsRoot/$name.png';
+  final file = File.fromUri(_packageRoot.uri.resolve(path));
+  if (!autoUpdateGoldenFiles && !exportingScreenshots && !file.existsSync()) {
     missingGoldenBaselineSkips++;
     // Only the pixel comparison is skipped. The widget test still runs.
-    debugPrint('[golden] No local $path, skipping pixel comparison. '
-        'Run flutter test --update-goldens to generate it.');
+    debugPrint(
+      '[golden] No local $path, skipping pixel comparison. '
+      'Run flutter test --update-goldens to generate it.',
+    );
     return;
   }
-  await expectLater(find.byKey(boundary), matchesGoldenFile(path));
+  final png = (await TestWidgetsFlutterBinding.instance.runAsync<Uint8List>(
+    () async {
+      final object =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await object.toImage(
+        pixelRatio: goldenPixelRatioFor(object.size),
+      );
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    },
+  ))!;
+  if (autoUpdateGoldenFiles) {
+    file.parent.createSync(recursive: true);
+  }
+  await expectVisualGolden(png, path);
+}
+
+/// Where a baseline path lands inside `STUDYKING_SCREENSHOT_OUTPUT`.
+///
+/// Keeps the `widgets/` and `screens/` roots and their suite subfolders
+/// (`screens/themes/r99`, `screens/languages`, `screens/settings`,
+/// `screens/flows`) so exported screenshots keep the same organisation as the
+/// local baseline folders instead of colliding in a flat directory.
+String _exportRelativePath(Uri path) {
+  final raw = path.path;
+  for (final (prefix, replacement) in const [
+    ('test/goldens/', ''),
+    ('goldens/', ''),
+  ]) {
+    if (raw.startsWith(prefix)) {
+      return replacement + raw.substring(prefix.length);
+    }
+  }
+  return path.pathSegments.last;
 }
 
 Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
@@ -579,19 +711,22 @@ Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
   final output = _exportDirectory;
   if (output != null) {
     final file = File.fromUri(
-      Directory(output).absolute.uri.resolve(path.pathSegments.last),
+      Directory(output).absolute.uri.resolve(_exportRelativePath(path)),
     );
     savePng(png, file.path);
     return;
   }
 
   final uri = _comparator.getTestUri(path, null);
+  final target = File.fromUri(_packageRoot.uri.resolveUri(uri));
+  if (autoUpdateGoldenFiles) {
+    target.parent.createSync(recursive: true);
+  }
   // getTestUri returns the key unchanged and LocalFileComparator resolves
   // it against its basedir (the package root), so the existence check must
   // resolve against that same root: a bare File.fromUri(uri) uses the cwd
   // and silently skips every golden when tests run from a subdirectory.
-  if (!autoUpdateGoldenFiles &&
-      !File.fromUri(_packageRoot.uri.resolveUri(uri)).existsSync()) {
+  if (!autoUpdateGoldenFiles && !target.existsSync()) {
     // Golden PNGs are untracked fixtures (see test/goldens/.gitignore),
     // regenerated locally via `flutter test --update-goldens`. A clean
     // checkout (e.g. CI) has none, so there is nothing to compare against -

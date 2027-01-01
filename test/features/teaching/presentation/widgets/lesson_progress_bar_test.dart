@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/teaching/data/models/lesson_plan_model.dart';
 import 'package:studyking/features/teaching/presentation/widgets/lesson_progress_bar.dart';

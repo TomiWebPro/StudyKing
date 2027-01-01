@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import '../conversation_phase.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';

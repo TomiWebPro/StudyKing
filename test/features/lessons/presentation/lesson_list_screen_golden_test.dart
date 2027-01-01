@@ -9,7 +9,7 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -164,6 +164,7 @@ void main() {
   visualMatrix(
     'lesson_list',
     buildLessonGolden,
+    kind: GoldenKind.screen,
     contrastGuideline: PaintedTextContrastGuideline({'Linear Equations'}),
   );
 }
