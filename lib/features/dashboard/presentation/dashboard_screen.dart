@@ -66,7 +66,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class DashboardScreen extends ConsumerStatefulWidget {
   final String studentId;
 
-  const DashboardScreen({super.key, required this.studentId});
+  /// Local clock used by the date/week cover and relative mastery labels.
+  final DateTime Function() clock;
+
+  const DashboardScreen({
+    super.key,
+    required this.studentId,
+    this.clock = DateTime.now,
+  });
 
   @override
   ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
@@ -135,7 +142,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final studentId = widget.studentId;
 
     ref.listen(shellTabReselectedProvider, (_, request) {
-      if (request?.tab != ShellTab.home || !_scrollController.hasClients) return;
+      if (request?.tab != ShellTab.home || !_scrollController.hasClients) {
+        return;
+      }
       if (MediaQuery.disableAnimationsOf(context)) {
         _scrollController.jumpTo(0);
       } else {
@@ -283,8 +292,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final hasSelectedSyllabus =
         selectedSyllabus != null &&
         syllabusBreakdown.any((b) => b.subjectId == selectedSyllabus);
-    final effectiveSelectedSyllabus =
-        hasSelectedSyllabus ? selectedSyllabus : null;
+    final effectiveSelectedSyllabus = hasSelectedSyllabus
+        ? selectedSyllabus
+        : null;
     if (selectedSyllabus != null &&
         !hasSelectedSyllabus &&
         !syllabusBreakdownAsync.isLoading) {
@@ -437,7 +447,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
           ),
           loadingSkeleton: _cardSkeleton(305),
-          body: DailyActivityHeatmap(dailyTrend: dailyTrendData),
+          body: DailyActivityHeatmap(
+            dailyTrend: dailyTrendData,
+            now: widget.clock(),
+          ),
         ),
         SizedBox(height: vs),
         DashboardCard(
@@ -459,46 +472,47 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           ),
         ),
         if (!quiet || snapshotData?.isEmpty != true) ...[
-        SizedBox(height: vs),
-        DashboardCard(
-          key: const ValueKey('dashboard-mastery'),
-          asyncValue: snapshotAsync,
-          onRetry: _onRetry(dashboardMasterySnapshotProvider(studentId)),
-          errorWidget: ErrorRetryWidget(
-            title: l10n.dashboardLoadFailed,
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-mastery'),
+            asyncValue: snapshotAsync,
             onRetry: _onRetry(dashboardMasterySnapshotProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardMasterySnapshotProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(175),
+            body: MasteryProgressCard(
+              snapshot: snapshotData,
+              asOf: widget.clock(),
+              syllabusMastery: effectiveSelectedSyllabus == null
+                  ? null
+                  : allMasteryData
+                        .where(
+                          (m) =>
+                              selectedSyllabusTopicIds?.contains(m.topicId) ??
+                              false,
+                        )
+                        .toList(),
+              syllabusTotalTopics: effectiveSelectedSyllabus == null
+                  ? null
+                  : syllabusBreakdown
+                        .where((b) => b.subjectId == effectiveSelectedSyllabus)
+                        .firstOrNull
+                        ?.totalTopics,
+              subjectTitle: effectiveSelectedSyllabus == null
+                  ? null
+                  : syllabusBreakdown
+                        .where((b) => b.subjectId == effectiveSelectedSyllabus)
+                        .firstOrNull
+                        ?.subjectTitle,
+            ),
           ),
-          loadingSkeleton: _cardSkeleton(175),
-          body: MasteryProgressCard(
-            snapshot: snapshotData,
-            syllabusMastery: effectiveSelectedSyllabus == null
-                ? null
-                : allMasteryData
-                      .where(
-                        (m) =>
-                            selectedSyllabusTopicIds?.contains(m.topicId) ??
-                            false,
-                      )
-                      .toList(),
-            syllabusTotalTopics: effectiveSelectedSyllabus == null
-                ? null
-                : syllabusBreakdown
-                      .where((b) => b.subjectId == effectiveSelectedSyllabus)
-                      .firstOrNull
-                      ?.totalTopics,
-            subjectTitle: effectiveSelectedSyllabus == null
-                ? null
-                : syllabusBreakdown
-                      .where((b) => b.subjectId == effectiveSelectedSyllabus)
-                      .firstOrNull
-                      ?.subjectTitle,
-          ),
-        ),
         ],
         // Without a single answer it would be a guess.
         if (!quiet || allMasteryData.isNotEmpty) ...[
-        SizedBox(height: vs),
-        _buildRemainingLessonsCard(context, studentId),
+          SizedBox(height: vs),
+          _buildRemainingLessonsCard(context, studentId),
         ],
         if (syllabusGoalsAsync.isLoading || syllabusGoals.isNotEmpty) ...[
           SizedBox(height: vs),
@@ -670,18 +684,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           ),
         ],
         if (!quiet || badgesData.isNotEmpty || !badgesAsync.hasValue) ...[
-        SizedBox(height: vs),
-        DashboardCard(
-          key: const ValueKey('dashboard-badges'),
-          asyncValue: badgesAsync,
-          onRetry: _onRetry(dashboardBadgesProvider(studentId)),
-          errorWidget: ErrorRetryWidget(
-            title: l10n.dashboardLoadFailed,
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-badges'),
+            asyncValue: badgesAsync,
             onRetry: _onRetry(dashboardBadgesProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardBadgesProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(95),
+            body: BadgesCard(badges: badgesData),
           ),
-          loadingSkeleton: _cardSkeleton(95),
-          body: BadgesCard(badges: badgesData),
-        ),
         ],
         if (learningInsightsAsync.isLoading ||
             learningInsightsData?['hasData'] == true) ...[
@@ -720,11 +734,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       final links = [
         // In 2077 the navigation beside it has the same words.
         if (city == null)
-          (
-            Icons.timer_outlined,
-            l10n.focusTab,
-            () => _openTab(ShellTab.focus),
-          ),
+          (Icons.timer_outlined, l10n.focusTab, () => _openTab(ShellTab.focus)),
         (
           Icons.event_note_outlined,
           l10n.studyPlanner,
@@ -777,7 +787,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       dueReviews: dueReviews,
                       activeDays: activeDays,
                       onPractice: practice,
-                      links: [for (final (_, name, open) in links) (name, open)],
+                      links: [
+                        for (final (_, name, open) in links) (name, open),
+                      ],
+                      clock: widget.clock,
                     ),
                     R99Sheet(key: _belowCover, style: archive, child: below),
                   ] else if (city != null) ...[
@@ -789,6 +802,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       activeDays: activeDays,
                       onPractice: practice,
                       links: links,
+                      clock: widget.clock,
                     ),
                     N77Sheet(key: _belowCover, style: city, child: below),
                   ],

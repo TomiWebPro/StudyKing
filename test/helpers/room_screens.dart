@@ -144,6 +144,7 @@ ScreenBuild _tab(RoomLook look, int index, ScreenBuild build) =>
       StudyKingShell(
         selectedIndex: index,
         onSelected: (_) {},
+        clock: goldenClock,
         bodyContent: R99Place(
           cover: index == ShellTab.home.index,
           page: index,
@@ -166,6 +167,7 @@ ScreenBuild _pushed(
         StudyKingShell(
           selectedIndex: on.index,
           onSelected: (_) {},
+          clock: goldenClock,
           bodyContent: R99Place(
             cover: true,
             page: on.index,

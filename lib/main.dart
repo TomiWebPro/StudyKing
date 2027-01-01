@@ -9,7 +9,8 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
@@ -111,8 +112,9 @@ const Duration kPreRunAppTimeout = Duration(seconds: 15);
 /// resource (Hive boxes, database, settings) initialized successfully.
 enum AppStartupState { initializing, ready, failed }
 
-final _startupStateNotifier =
-    ValueNotifier<AppStartupState>(AppStartupState.initializing);
+final _startupStateNotifier = ValueNotifier<AppStartupState>(
+  AppStartupState.initializing,
+);
 
 AppStartupState get startupState => _startupStateNotifier.value;
 ValueNotifier<AppStartupState> get startupStateNotifier =>
@@ -132,8 +134,9 @@ Future<Result<void>> initializePreRunApp({
     // else runs, so startup failures leave a trail too. A missing sink is
     // not fatal: the app keeps running with console-only logging.
     try {
-      final supportDir =
-          await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+      final supportDir = await getApplicationSupportDirectory().timeout(
+        kPreRunAppTimeout,
+      );
       Logger.configurePersistentSink(
         LogFileSink(directory: Directory('${supportDir.path}/logs')),
       );
@@ -155,9 +158,10 @@ Future<Result<void>> initializePreRunApp({
 /// shell's guarded settings callback so a run can report freshly loaded
 /// settings; returns a [Result] so required-resource failures are
 /// reported as values, never as a discarded success.
-typedef StartupInitializer = Future<Result<void>> Function({
-  void Function(SettingsBox)? onSettingsLoaded,
-});
+typedef StartupInitializer =
+    Future<Result<void>> Function({
+      void Function(SettingsBox)? onSettingsLoaded,
+    });
 
 /// Cancellation handle for a startup run started by
 /// [runStartupWithTimeout]. Cancelling disarms the timeout timer so it
@@ -296,14 +300,15 @@ Future<void> runAutoBackupCheck({
   final inFlight = _autoBackupInFlight;
   if (inFlight != null) return inFlight;
   late final Future<void> run;
-  run = _performAutoBackupCheck(
-    settingsBox: settingsBox,
-    backupService: backupService,
-    now: now,
-    isWeb: isWeb,
-  ).whenComplete(() {
-    if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
-  });
+  run =
+      _performAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        now: now,
+        isWeb: isWeb,
+      ).whenComplete(() {
+        if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
+      });
   _autoBackupInFlight = run;
   return run;
 }
@@ -331,7 +336,8 @@ Future<void> _performAutoBackupCheck({
     final current = now ?? DateTime.now();
     final lastBackup = AutoBackupSettings.lastBackupDate(box);
     // Missing date => due once; otherwise compare whole calendar days.
-    final isDue = lastBackup == null ||
+    final isDue =
+        lastBackup == null ||
         calendarDaysBetween(current, lastBackup) >= intervalDays;
     if (!isDue) return;
     // Web has no persistent backup directory: never advance the stored
@@ -435,7 +441,8 @@ class StartupRepositories {
 
   Future<Result<SettingsRepository>> initialize({
     required bool Function() isCurrent,
-    @visibleForTesting Future<Result<StartupRepositoryPair>> Function()? prepare,
+    @visibleForTesting
+    Future<Result<StartupRepositoryPair>> Function()? prepare,
   }) async {
     final initialization = _initialization ??= (prepare ?? _prepare)();
     Result<StartupRepositoryPair>? result;
@@ -553,7 +560,10 @@ Future<Result<void>> _runAppInitialization({
   try {
     final initialized = await repositories.initialize(isCurrent: isCurrent);
     if (initialized.isFailure) {
-      return Result<void>.failure(initialized.error, errorKind: initialized.errorKind);
+      return Result<void>.failure(
+        initialized.error,
+        errorKind: initialized.errorKind,
+      );
     }
     final initSettingsRepo = initialized.data!;
     if (repositories.restoreRecoveryWarning) {
@@ -572,14 +582,13 @@ Future<Result<void>> _runAppInitialization({
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
 
-
     // Load saved locale. Resolved outside the profile read so the #3739
     // source reconciliation below can still render its reason in the user's
     // language when the profile cannot be loaded.
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    var initialLanguage = AppLocale.fromLocale(deviceLocale)
-        .locale
-        .languageCode;
+    var initialLanguage = AppLocale.fromLocale(
+      deviceLocale,
+    ).locale.languageCode;
     try {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
@@ -681,8 +690,7 @@ Future<Result<void>> _runAppInitialization({
     // the one the plugin keeps calling, and the scheduler/settings reuse
     // this instance instead of re-initializing the plugin with an
     // unwired callback (#309).
-    final appNotificationService =
-        notificationService ?? NotificationService();
+    final appNotificationService = notificationService ?? NotificationService();
     appNotificationService.setAppLocalizations(l10n);
     if (onNotificationTap != null) {
       final notifInitResult = await appNotificationService.init(
@@ -695,28 +703,22 @@ Future<Result<void>> _runAppInitialization({
         );
       }
     }
-    final secureBackupKeyResult =
-        await secureApiKeyService.getBackupApiKey();
+    final secureBackupKeyResult = await secureApiKeyService.getBackupApiKey();
     if (secureBackupKeyResult.isFailure) {
       _mainLogger.w(
         'Failed to load backup API key from secure storage: '
         '${secureBackupKeyResult.error}',
       );
     }
-    final jevKey = await secureApiKeyService
-        .getForService(JevClassifierDescriptor.credentialService);
+    final jevKey = await secureApiKeyService.getForService(
+      JevClassifierDescriptor.credentialService,
+    );
     if (jevKey.isFailure) {
       _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
     }
     if (superseded()) return _supersededStartupResult();
-    _effectiveJevApiKey = ApiCredential.resolve(
-      jevKey,
-      _effectiveJevApiKey,
-    );
-    _effectiveApiKey = ApiCredential.resolve(
-      secureKeyResult,
-      _effectiveApiKey,
-    );
+    _effectiveJevApiKey = ApiCredential.resolve(jevKey, _effectiveJevApiKey);
+    _effectiveApiKey = ApiCredential.resolve(secureKeyResult, _effectiveApiKey);
     _effectiveBackupApiKey = ApiCredential.resolve(
       secureBackupKeyResult,
       _effectiveBackupApiKey,
@@ -978,9 +980,7 @@ class StartupErrorScreen extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.delete_forever_outlined),
-                    label: Text(
-                      l10n?.resetLocalData ?? 'Reset local data',
-                    ),
+                    label: Text(l10n?.resetLocalData ?? 'Reset local data'),
                   ),
                 ],
               ],
@@ -1204,15 +1204,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _startupStateNotifier.value = AppStartupState.initializing;
 
     var restoreRecoveryWarning = false;
-    final StartupInitializer innerInitializer = widget.startupInitializer ??
+    final StartupInitializer innerInitializer =
+        widget.startupInitializer ??
         ({onSettingsLoaded}) => _runAppInitialization(
-              onSettingsLoaded: onSettingsLoaded,
-              onRestoreRecoveryWarning: () => restoreRecoveryWarning = true,
-              isCurrent: isCurrent,
-              repositories: _repositories,
-              notificationService: ref.read(notificationServiceProvider),
-              onNotificationTap: _handleNotificationPayload,
-            );
+          onSettingsLoaded: onSettingsLoaded,
+          onRestoreRecoveryWarning: () => restoreRecoveryWarning = true,
+          isCurrent: isCurrent,
+          repositories: _repositories,
+          notificationService: ref.read(notificationServiceProvider),
+          onNotificationTap: _handleNotificationPayload,
+        );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
     // remembering its kind so only permanent cases offer the reset action.
@@ -1262,9 +1263,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
           .then<void>((result) {
             if (!isCurrent()) return;
             if (result.isFailure) {
-              _mainLogger.w(
-                'Startup initialization failed: ${result.error}',
-              );
+              _mainLogger.w('Startup initialization failed: ${result.error}');
               _startupStateNotifier.value = AppStartupState.failed;
               setState(() {
                 _startupFailed = true;
@@ -1307,8 +1306,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void _applySavedLanguage() {
     final code = initialLanguageCode;
     if (code == null || code.isEmpty) return;
-    ref.read(localeProvider.notifier).state =
-        AppLocale.resolveSupportedLocale(code);
+    ref.read(localeProvider.notifier).state = AppLocale.resolveSupportedLocale(
+      code,
+    );
   }
 
   Future<void> _retryStartup() async {
@@ -1367,8 +1367,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
       ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
       ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
-      ref.read(taskModelConfigProvider.notifier).state =
-          TaskModelConfig.decode(settings.taskModelConfigJson);
+      ref.read(taskModelConfigProvider.notifier).state = TaskModelConfig.decode(
+        settings.taskModelConfigJson,
+      );
       final providerName = settings.llmProviderName;
       if (providerName.isNotEmpty) {
         final provider = LlmProvider.tryParse(providerName);
@@ -1548,13 +1549,15 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       final settings = ref.read(settingsProvider);
       final scheduler = _scheduler;
       if (scheduler != null) {
-        unawaited(scheduler.updateSettings(settings).then((result) {
-          if (result.isFailure) {
-            _mainLogger.w(
-              'Failed to sync engagement reminder settings: ${result.error}',
-            );
-          }
-        }));
+        unawaited(
+          scheduler.updateSettings(settings).then((result) {
+            if (result.isFailure) {
+              _mainLogger.w(
+                'Failed to sync engagement reminder settings: ${result.error}',
+              );
+            }
+          }),
+        );
       }
     }
   }
@@ -1592,10 +1595,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
-          textScaler: MediaQuery.textScalerOf(context).clamp(
-            minScaleFactor: 1.0,
-            maxScaleFactor: 2.0,
-          ),
+          textScaler: MediaQuery.textScalerOf(
+            context,
+          ).clamp(minScaleFactor: 1.0, maxScaleFactor: 2.0),
         ),
         child: child!,
       ),
@@ -1611,8 +1613,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Destructive recovery only when retrying can never succeed: a
       // transient Keystore read/write failure must stay Retry-only
       // (#1698, #3403).
-      final canResetLocalData =
-          _startupKeyFailureKind?.isPermanent ?? false;
+      final canResetLocalData = _startupKeyFailureKind?.isPermanent ?? false;
       return _buildStartupMaterialApp(
         locale: locale,
         home: StartupErrorScreen(
@@ -1837,10 +1838,9 @@ class AppMediaQueryOverrides extends StatelessWidget {
         disableAnimations: disableAnimations,
         // Documented contract (docs/core/theme.md): the combined system
         // text scale is clamped to the 1.0–2.0 range.
-        textScaler: MediaQuery.textScalerOf(context).clamp(
-          minScaleFactor: 1.0,
-          maxScaleFactor: 2.0,
-        ),
+        textScaler: MediaQuery.textScalerOf(
+          context,
+        ).clamp(minScaleFactor: 1.0, maxScaleFactor: 2.0),
       ),
       child: child,
     );
@@ -2100,11 +2100,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
             );
           }
         } catch (e, stackTrace) {
-          _mainLogger.w(
-            'Failed to read API-key banner state',
-            e,
-            stackTrace,
-          );
+          _mainLogger.w('Failed to read API-key banner state', e, stackTrace);
         }
       }
 
@@ -2180,8 +2176,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final fixedStudentId = widget.fixedStudentId;
       if (fixedStudentId != null && fixedStudentId.isNotEmpty) return;
 
-      final daysSinceLastActivity =
-          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
+      final daysSinceLastActivity = ref
+          .read(studentIdServiceProvider)
+          .getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
@@ -2222,9 +2219,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         if (extendResult.isFailure) {
           _mainLogger.w('Failed to extend plan: ${extendResult.error}');
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.failedToExtendPlan)),
-            );
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(l10n.failedToExtendPlan)));
           }
         }
       }
@@ -2243,17 +2240,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // check on a closed settings box (#2272) and ignored
       // MainScreen.fixedStudentId in widget tests (#2647).
       final studentId = _resolveStudentId();
-      final activeResult =
-          await db.tutorSessionRepository.getActiveSessions(studentId);
+      final activeResult = await db.tutorSessionRepository.getActiveSessions(
+        studentId,
+      );
       // A failed lookup is not an empty recovery list (#601).
       if (activeResult.isFailure) {
         _mainLogger.w('Failed to query active sessions: ${activeResult.error}');
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.somethingWentWrong),
-          action: SnackBarAction(label: l10n.retry, onPressed: _checkOrphanedSessions),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.somethingWentWrong),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _checkOrphanedSessions,
+            ),
+          ),
+        );
         return;
       }
       final activeSessions = activeResult.data ?? [];
@@ -2263,13 +2266,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // whose session is no longer active, so the stored list stays bounded.
       final activeIds = activeSessions.map((s) => s.id).toSet();
       final storedDismissed = _readDismissedOrphanSessionIds();
-      final dismissed =
-          storedDismissed.where(activeIds.contains).toList(growable: false);
+      final dismissed = storedDismissed
+          .where(activeIds.contains)
+          .toList(growable: false);
       if (dismissed.length != storedDismissed.length) {
         await _writeDismissedOrphanSessionIds(dismissed);
       }
-      final sessions =
-          activeSessions.where((s) => !dismissed.contains(s.id)).toList();
+      final sessions = activeSessions
+          .where((s) => !dismissed.contains(s.id))
+          .toList();
       if (sessions.isEmpty || !mounted) return;
 
       // Several sessions can be in progress; pick the newest deterministically
@@ -2314,12 +2319,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         case 'dismiss':
           // Persist the dismissal so the same lesson is not offered again on
           // every launch (#4156).
-          await _writeDismissedOrphanSessionIds(
-            [...dismissed, session.id],
-          );
+          await _writeDismissedOrphanSessionIds([...dismissed, session.id]);
         case 'discard':
           await _cancelOrphanedSession(
-              db.tutorSessionRepository, session, l10n);
+            db.tutorSessionRepository,
+            session,
+            l10n,
+          );
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
@@ -2329,7 +2335,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   /// Ids of interrupted lessons the student dismissed, read from the settings
   /// box so the orphan dialog stops re-prompting them every launch (#4156).
   List<String> _readDismissedOrphanSessionIds() {
-    final result = ref.read(settingsRepositoryProvider).readAuxiliaryValue(
+    final result = ref
+        .read(settingsRepositoryProvider)
+        .readAuxiliaryValue(
           _orphanedSessionDismissedIdsKey,
           defaultValue: const <dynamic>[],
         );
@@ -2565,48 +2573,53 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return ValueListenableBuilder<SettingsLoadState>(
       valueListenable: settingsLoadState,
       builder: (context, loadState, _) => StudyKingShell(
-      selectedIndex: selectedIndex,
-      onSelected: (index) {
-        // The tab that is open already goes back to its first page.
-        if (index == selectedIndex) {
-          _openFirstPage(ShellTab.values[index]);
-        } else {
-          ref.read(shellTabProvider.notifier).state = ShellTab.values[index];
-        }
-      },
-      bodyContent: bodyContent,
-      focusRemaining: focusRemaining,
-      // A failed settings load (#2646) renders above the API-key banner:
-      // running on defaults is the more fundamental problem, and both can
-      // be active at once.
-      banner: loadState.isError ||
-              (_apiKeyBannerEligible &&
-                  !_apiKeyBannerDismissed &&
-                  !providerConfig.canUseProvider)
-          ? Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SettingsLoadErrorBanner(),
-          if (_apiKeyBannerEligible &&
-              !_apiKeyBannerDismissed &&
-              !providerConfig.canUseProvider)
-            ApiKeyBanner(
-              onDismiss: () {
-                unawaited(
-                  _persistBannerDismissal(
-                    _bannerDismissedTimeKey,
-                    DateTime.now().millisecondsSinceEpoch,
-                  ),
-                );
-              },
-              onDontShowAgain: () {
-                unawaited(
-                  _persistBannerDismissal(_bannerPermanentlyDismissedKey, true),
-                );
-              },
-            ),
-        ],
-      ) : null,
+        selectedIndex: selectedIndex,
+        onSelected: (index) {
+          // The tab that is open already goes back to its first page.
+          if (index == selectedIndex) {
+            _openFirstPage(ShellTab.values[index]);
+          } else {
+            ref.read(shellTabProvider.notifier).state = ShellTab.values[index];
+          }
+        },
+        bodyContent: bodyContent,
+        focusRemaining: focusRemaining,
+        // A failed settings load (#2646) renders above the API-key banner:
+        // running on defaults is the more fundamental problem, and both can
+        // be active at once.
+        banner:
+            loadState.isError ||
+                (_apiKeyBannerEligible &&
+                    !_apiKeyBannerDismissed &&
+                    !providerConfig.canUseProvider)
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SettingsLoadErrorBanner(),
+                  if (_apiKeyBannerEligible &&
+                      !_apiKeyBannerDismissed &&
+                      !providerConfig.canUseProvider)
+                    ApiKeyBanner(
+                      onDismiss: () {
+                        unawaited(
+                          _persistBannerDismissal(
+                            _bannerDismissedTimeKey,
+                            DateTime.now().millisecondsSinceEpoch,
+                          ),
+                        );
+                      },
+                      onDontShowAgain: () {
+                        unawaited(
+                          _persistBannerDismissal(
+                            _bannerPermanentlyDismissedKey,
+                            true,
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              )
+            : null,
       ),
     );
   }
@@ -2621,6 +2634,7 @@ class StudyKingShell extends StatelessWidget {
     required this.bodyContent,
     this.banner,
     this.focusRemaining,
+    this.clock = DateTime.now,
   });
 
   final int selectedIndex;
@@ -2631,6 +2645,10 @@ class StudyKingShell extends StatelessWidget {
   /// What is left of a running focus session. Only an interface with a room
   /// shows it outside the page of the timer.
   final Countdown? focusRemaining;
+
+  /// Local wall clock; injected by golden tests so rooms and rails are
+  /// deterministic.
+  final DateTime Function() clock;
 
   @override
   Widget build(BuildContext context) => R99Cover(builder: _build);
@@ -2705,9 +2723,7 @@ class StudyKingShell extends StatelessWidget {
           child: Column(
             children: [
               if (banner != null) ...[
-                SizedBox(
-                  height: !roomy || page == R99Page.cover ? 0 : band,
-                ),
+                SizedBox(height: !roomy || page == R99Page.cover ? 0 : band),
                 banner!,
               ],
               Expanded(
@@ -2719,7 +2735,7 @@ class StudyKingShell extends StatelessWidget {
                               style: archive,
                               selectedIndex: selectedIndex,
                               onSelected: onSelected,
-                              year: DateTime.now().year,
+                              year: clock().year,
                               running: running,
                               items: [for (final d in destinations) d.label],
                             )
@@ -2730,6 +2746,7 @@ class StudyKingShell extends StatelessWidget {
                               onSelected: onSelected,
                               running: running,
                               items: _keys(destinations),
+                              clock: clock,
                             )
                           else
                             NavigationRail(
@@ -2744,9 +2761,9 @@ class StudyKingShell extends StatelessWidget {
                                   label: Tooltip(
                                     message: d.tooltip,
                                     child: SizedBox(
-                                      width: MediaQuery.textScalerOf(context)
-                                          .scale(96)
-                                          .clamp(96, 156),
+                                      width: MediaQuery.textScalerOf(
+                                        context,
+                                      ).scale(96).clamp(96, 156),
                                       child: Text(
                                         d.label,
                                         maxLines: 2,
@@ -2852,6 +2869,7 @@ class StudyKingShell extends StatelessWidget {
               railWidth: railWidth,
               remaining: focusRemaining,
               sunk: sunk,
+              clock: clock,
             )
           else if (city != null)
             N77Room(
@@ -2864,6 +2882,7 @@ class StudyKingShell extends StatelessWidget {
               pose: R99Cover.maybeOf(context)?.pose,
               stand: R99Cover.maybeOf(context)?.stand,
               foot: R99Cover.maybeOf(context)?.foot,
+              clock: clock,
             ),
           KeyedSubtree(key: const ValueKey('shell-chrome'), child: chrome),
         ],

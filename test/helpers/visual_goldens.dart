@@ -48,6 +48,12 @@ const tablet = Size(1024, 1366);
 const desktop = Size(1440, 900);
 const visualLocales = [Locale('en'), Locale('es')];
 
+/// Pinned wall time for golden fixtures so screens with clocks, dates, sun
+/// position or "today" calculations render identically on every machine and
+/// at every hour.
+final DateTime goldenFixedNow = DateTime.utc(2027, 1, 1, 10, 30);
+DateTime goldenClock() => goldenFixedNow;
+
 /// Golden roots separating isolated widget fixtures from full user-facing
 /// screens. Screens keep their theme/language/settings/flow subfolders.
 const goldenWidgetsRoot = 'test/goldens/widgets';

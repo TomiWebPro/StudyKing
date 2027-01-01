@@ -167,7 +167,8 @@ import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
+import '../helpers/visual_goldens.dart'
+    show goldenClock, goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart'
     as quickguide_helpers;
@@ -853,6 +854,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
         correctAnswers: 7,
         onPracticeAgain: () {},
         topicBreakdown: const {'Algebra': 0.8, 'Geometry': 0.5},
+        clock: goldenClock,
       ),
     ),
   ),

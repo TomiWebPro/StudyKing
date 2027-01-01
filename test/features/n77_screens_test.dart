@@ -45,7 +45,7 @@ final Map<String, ScreenBuild> _screens = roomScreens(_look);
 /// Somewhere where it is about half past ten now, in the morning or at night,
 /// so that the light is the same at whatever hour this runs.
 GeoPlace _where(ThemeMode mode) {
-  final now = DateTime.now().toUtc();
+  final now = goldenFixedNow;
   final then = mode == ThemeMode.light ? 10.5 : 22.5;
   return (latitude: 40, longitude: (then - now.hour - now.minute / 60) * 15);
 }

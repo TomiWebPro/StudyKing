@@ -756,15 +756,22 @@ Widget buildDashboardGolden({
           ? StudyKingShell(
               selectedIndex: 0,
               onSelected: (_) {},
-              bodyContent: DashboardScreen(studentId: studentId),
+              clock: goldenClock,
+              bodyContent: DashboardScreen(
+                studentId: studentId,
+                clock: goldenClock,
+              ),
             )
           : Scaffold(
               body: loading
                   ? TickerMode(
                       enabled: false,
-                      child: DashboardScreen(studentId: studentId),
+                      child: DashboardScreen(
+                        studentId: studentId,
+                        clock: goldenClock,
+                      ),
                     )
-                  : DashboardScreen(studentId: studentId),
+                  : DashboardScreen(studentId: studentId, clock: goldenClock),
             ),
       locale: locale,
       theme: theme,

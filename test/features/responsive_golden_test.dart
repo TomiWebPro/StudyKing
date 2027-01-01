@@ -28,6 +28,7 @@ Widget Function(Widget) _tab(ShellTab tab) =>
     (screen) => StudyKingShell(
       selectedIndex: tab.index,
       onSelected: (_) {},
+      clock: goldenClock,
       bodyContent: screen,
     );
 
