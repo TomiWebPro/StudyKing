@@ -777,6 +777,27 @@ The runner discards the temporary images. The variant-distinctness
 and determinism assertions inside the test run in the normal `flutter test`
 job as well, so the suite can fail in CI even without committed baselines.
 
+### Golden SHA-256 manifest
+
+PNG baselines stay untracked, but their identity is committed as one file:
+`test/goldens/SHA256SUMS`. It records the SHA-256 of every baseline PNG under
+`test/goldens/` as `<64-hex>  <relative path>` (sorted by POSIX path). Only
+this hash file is uploaded/committed when goldens are updated.
+
+```bash
+# After regenerating local golden PNGs:
+python3 scripts/golden_hashes.py write   # update test/goldens/SHA256SUMS
+python3 scripts/golden_hashes.py check   # verify local PNGs match it
+```
+
+The `golden-hashes` job in `.github/workflows/screen-goldens.yml` regenerates
+the same baseline PNGs with `flutter test --update-goldens` on the CI runner
+and runs `python3 scripts/golden_hashes.py check`. CI fails if any committed
+hash is missing, changed, or if the run produces unexpected PNGs. The manifest
+covers baseline fixtures produced by the golden suites; export-only gallery
+images from `scripts/generate_screenshots.ps1` (`widgets/r99/` controls and
+1999/2077 notice captures) are not part of it.
+
 ---
 
 ## Test patterns (per AGENTS.md)
@@ -1190,4 +1211,9 @@ through `expectVisualGolden` from `test/helpers/visual_goldens.dart`.
    `./scripts/generate_screenshots.ps1` for a flat gallery). Check modern
    phone, tablet and desktop files; the PNG pixel dimensions should be
    1170×2532 (phone), 2048×2732 (tablet) and 2880×1800 (desktop).
-3. Keep the updated PNGs local. Commit the test, app and documentation changes only.
+3. Update the committed hash manifest and keep the PNGs local:
+   ```bash
+   python3 scripts/golden_hashes.py write
+   git add test/goldens/SHA256SUMS
+   ```
+   Commit the test, app, documentation and `SHA256SUMS` changes only.

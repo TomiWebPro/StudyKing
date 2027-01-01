@@ -4,6 +4,21 @@
 baselines. They are intentionally ignored by git; regenerate them with
 `flutter test --update-goldens` from the repository root.
 
+`SHA256SUMS` is the one committed file in this folder: it records the SHA-256
+hash of every golden PNG, relative to this directory. Commit only that manifest
+when the goldens change; CI regenerates the same PNGs and fails unless every
+hash matches.
+
+```powershell
+# After regenerating local golden PNGs:
+python scripts/golden_hashes.py write   # update test/goldens/SHA256SUMS
+python scripts/golden_hashes.py check   # verify local PNGs match it
+```
+
+The manifest covers baseline PNGs produced by `flutter test --update-goldens`.
+The `widgets/r99/` control gallery and 1999/2077 notice images are export-only
+screenshots from `scripts/generate_screenshots.ps1`, not baseline fixtures.
+
 ## Layout
 
 Widget-only captures and full user-facing screen captures live in separate
@@ -48,6 +63,8 @@ flutter test --update-goldens test/features/screen_golden_matrix_test.dart `
 ```
 
 Add every `*_golden_test.dart` file for the per-screen/widget suites as well.
+Then run `python scripts/golden_hashes.py write` and commit the updated
+`test/goldens/SHA256SUMS` (never commit the PNGs).
 
 `./scripts/generate_screenshots.ps1` exports a review copy under
 `build/screenshots/<timestamp>/` preserving the `widgets/` and `screens/`
