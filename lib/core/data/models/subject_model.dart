@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:hive_flutter/hive_flutter.dart';
 
 /// Shared model used by 4 features (subjects, practice, ingestion, questions).

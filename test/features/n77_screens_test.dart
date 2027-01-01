@@ -5,7 +5,7 @@
 // With STUDYKING_SCREENSHOT_OUTPUT set, each cell is also written there as a
 // PNG, with the room, the city and the thing on the projector.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -29,7 +29,7 @@ ThemeData _city(ThemeMode mode, {bool largeTouchTargets = false}) =>
       largeTouchTargets: largeTouchTargets,
     );
 
-final RoomLook _look = (
+final RoomLook _look = RoomLook(
   theme: _city,
   sheet: (child) => Builder(
     builder: (context) => N77Panel(
@@ -47,10 +47,7 @@ final Map<String, ScreenBuild> _screens = roomScreens(_look);
 GeoPlace _where(ThemeMode mode) {
   final now = DateTime.now().toUtc();
   final then = mode == ThemeMode.light ? 10.5 : 22.5;
-  return (
-    latitude: 40,
-    longitude: (then - now.hour - now.minute / 60) * 15,
-  );
+  return (latitude: 40, longitude: (then - now.hour - now.minute / 60) * 15);
 }
 
 final _shown = ValueNotifier(false);
@@ -70,7 +67,7 @@ void main() {
     // as wide as its letters.
     await loadAppFonts(device: true);
     // Held here, so that it is not read again for every screen.
-    if (exportingScreenshots) await N77Scene.take(rootBundle);
+    await N77Scene.take(rootBundle);
   });
   setUp(() {
     goldenTheme = _city;
@@ -82,42 +79,54 @@ void main() {
   });
 
   for (final MapEntry(key: name, value: build) in _screens.entries) {
-    for (final size in [phone, const Size(1440, 900)]) {
-      testWidgets('$name ${size.width.toInt()}', (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = size;
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: true);
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearAllTestValues);
-        for (final mode in [ThemeMode.dark, ThemeMode.light]) {
-          final key = GlobalKey();
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pumpWidget(
-            RepaintBoundary(
-              key: key,
-              child: R99Surroundings(
-                place: _where(mode),
-                hidden: _shown,
-                child: build(const Locale('en'), mode, 1),
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      for (final size in [phone, tablet, desktop]) {
+        testWidgets('$name ${locale.languageCode} ${size.width.toInt()}', (
+          tester,
+        ) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(disableAnimations: true);
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
+          for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+            final key = GlobalKey();
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: key,
+                child: R99Surroundings(
+                  place: _where(mode),
+                  hidden: _shown,
+                  child: build(locale, mode, 1),
+                ),
               ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: '$name ${mode.name}');
-          if (exportingScreenshots) {
+            );
+            await tester.pumpAndSettle();
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$name ${mode.name}',
+            );
             await _lightRoom(tester);
             await tester.pumpAndSettle();
             await exportScreen(
               tester,
               key,
-              'goldens/n77_${name}_${size.width.toInt()}_${mode.name}.png',
+              '$goldenScreensRoot/themes/n77/${name}_${locale.languageCode}_'
+              '${size.width.toInt()}_${mode.name}.png',
+              pixelRatio: goldenPixelRatioFor(size),
             );
-            continue;
+            if (!exportingScreenshots) {
+              await expectLater(
+                tester,
+                meetsGuideline(androidTapTargetGuideline),
+              );
+            }
           }
-          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        }
-      });
+        });
+      }
     }
   }
 
@@ -167,7 +176,11 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(AlertDialog), findsOneWidget);
     if (exportingScreenshots) {
-      await exportScreen(tester, key, 'goldens/n77_notice_1440_dark.png');
+      await exportScreen(
+        tester,
+        key,
+        '$goldenScreensRoot/themes/n77/n77_notice_1440_dark.png',
+      );
     }
 
     await tester.tap(find.text('Delete'));

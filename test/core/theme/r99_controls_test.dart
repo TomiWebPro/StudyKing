@@ -1,7 +1,7 @@
 // The buttons of the 1999 interface in every state. With
 // STUDYKING_SCREENSHOT_OUTPUT set they are written there, three times as large.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/r99_controls.dart';
@@ -27,7 +27,7 @@ void main() {
         await exportScreen(
           tester,
           key,
-          'goldens/controls_${brightness.name}.png',
+          '$goldenWidgetsRoot/r99/controls_${brightness.name}.png',
           pixelRatio: 3,
         );
       }
@@ -54,7 +54,7 @@ void main() {
           ? exportScreen(
               tester,
               key,
-              'goldens/tap_${brightness.name}_$time.png',
+              '$goldenWidgetsRoot/r99/tap_${brightness.name}_$time.png',
               pixelRatio: 3,
             )
           : Future.value();

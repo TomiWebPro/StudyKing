@@ -2,7 +2,7 @@
 // (legend rendering, patterns on swatches) stay in
 // mermaid_diagram_test.dart; per AGENTS.md unit and widget tests must not
 // be mixed in one file.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/mermaid_diagram.dart';

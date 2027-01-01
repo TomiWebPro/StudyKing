@@ -23,7 +23,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../helpers/fakes.dart' show FakeSessionRepository;

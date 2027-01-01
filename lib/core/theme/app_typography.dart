@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 /// Body, label, title and strong emphasis, in increasing order of weight.
 /// Use the surrounding text theme for size, line height and color.

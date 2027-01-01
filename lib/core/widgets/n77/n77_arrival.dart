@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/scheduler.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/utils/sun.dart';

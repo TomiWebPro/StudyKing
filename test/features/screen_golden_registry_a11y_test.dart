@@ -2,7 +2,7 @@
 // (issue #3874): the pass must actually catch a too-small tap target and an
 // opted-out entry must be skipped loudly. The opt-out bookkeeping check lives
 // in screen_golden_registry_opt_out_test.dart (unit vs widget separation).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/screen_golden_registry.dart';

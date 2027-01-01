@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/database_service.dart';

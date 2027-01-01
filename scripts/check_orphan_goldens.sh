@@ -1,6 +1,6 @@
 #!/bin/bash
-# Check that every PNG in test/goldens/ is produced by at least one golden test
-# variant (#2314).
+# Check that every PNG in test/goldens/ (widgets/ and screens/) is produced by
+# at least one golden test variant (#2314).
 #
 # Golden PNGs are untracked local artifacts (see test/goldens/.gitignore),
 # regenerated with `flutter test --update-goldens`. When a golden test is
@@ -21,7 +21,7 @@ GOLDENS_DIR="${1:-test/goldens}"
 EXPORT_DIR="${2:-}"
 
 if [ ! -d "$GOLDENS_DIR" ] ||
-  [ -z "$(find "$GOLDENS_DIR" -maxdepth 1 -name '*.png' -print -quit)" ]; then
+  [ -z "$(find "$GOLDENS_DIR" -name '*.png' -print -quit)" ]; then
   echo "No golden PNGs in $GOLDENS_DIR - nothing to check."
   exit 0
 fi
@@ -36,15 +36,27 @@ if [ -z "$EXPORT_DIR" ]; then
   trap 'rm -rf "$EXPORT_DIR"' EXIT
 
   echo "Re-rendering golden test variants (this takes a few minutes)..."
-  mapfile -t GOLDEN_TESTS < <(find test -name '*_golden_test.dart' | sort)
+  mapfile -t GOLDEN_TESTS < <(
+    {
+      find test -name '*_golden_test.dart'
+      for extra in \
+        test/features/screen_golden_matrix_test.dart \
+        test/features/languages_screens_test.dart \
+        test/features/r99_screens_test.dart \
+        test/features/n77_screens_test.dart \
+        test/core/theme/r99_controls_test.dart; do
+        [ -f "$extra" ] && echo "$extra"
+      done
+    } | sort -u
+  )
   STUDYKING_SCREENSHOT_OUTPUT="$EXPORT_DIR" flutter test "${GOLDEN_TESTS[@]}"
 else
   echo "Reusing export dir $EXPORT_DIR (skipping re-render)."
 fi
 
 ORPHANS=$(comm -23 \
-  <(find "$GOLDENS_DIR" -maxdepth 1 -name '*.png' -printf '%f\n' | sort) \
-  <(find "$EXPORT_DIR" -maxdepth 1 -name '*.png' -printf '%f\n' | sort))
+  <(cd "$GOLDENS_DIR" && find . -name '*.png' -printf '%P\n' | sort) \
+  <(cd "$EXPORT_DIR" && find . -name '*.png' -printf '%P\n' | sort))
 
 if [ -n "$ORPHANS" ]; then
   echo ""

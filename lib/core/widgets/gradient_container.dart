@@ -1,5 +1,5 @@
 import 'package:studyking/core/constants/app_radius.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';

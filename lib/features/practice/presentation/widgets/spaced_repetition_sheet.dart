@@ -1,7 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/data/models/subject_model.dart';

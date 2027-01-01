@@ -1,7 +1,7 @@
 // What single pages do differently in the experimental 2077 interface: where
 // they end, what stands in their heads, and what is not said twice.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/n77_style.dart';
@@ -23,13 +23,15 @@ ThemeData _city(ThemeMode mode, {bool largeTouchTargets = false}) =>
       largeTouchTargets: largeTouchTargets,
     );
 
-final Map<String, ScreenBuild> _screens = roomScreens((
-  theme: _city,
-  sheet: (child) => Builder(
-    builder: (context) =>
-        N77Panel(style: N77Style.maybeOf(context)!, child: child),
+final Map<String, ScreenBuild> _screens = roomScreens(
+  RoomLook(
+    theme: _city,
+    sheet: (child) => Builder(
+      builder: (context) =>
+          N77Panel(style: N77Style.maybeOf(context)!, child: child),
+    ),
   ),
-));
+);
 
 Future<void> _open(WidgetTester tester, String name, Size size) async {
   tester.view

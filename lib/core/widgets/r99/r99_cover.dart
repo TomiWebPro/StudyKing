@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/scheduler.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 

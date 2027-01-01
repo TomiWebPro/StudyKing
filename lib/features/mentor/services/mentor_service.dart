@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:studyking/core/utils/llm_json.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/date_utils.dart';

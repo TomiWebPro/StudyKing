@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/practice_performance_card.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';

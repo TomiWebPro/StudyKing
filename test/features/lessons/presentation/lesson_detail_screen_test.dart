@@ -1,6 +1,6 @@
 import '../../../helpers/model_grader.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';

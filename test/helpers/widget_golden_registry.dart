@@ -15,7 +15,7 @@
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/widgets/settings_load_error_banner.dart';
@@ -63,6 +63,8 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_model.da
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import 'visual_goldens.dart';
+
 /// One shared widget fixture in the isolated golden suite.
 class WidgetGoldenEntry {
   const WidgetGoldenEntry({
@@ -72,6 +74,7 @@ class WidgetGoldenEntry {
     required this.build,
     this.inset = true,
     this.assertTextScaleDiffers = true,
+    this.kind = GoldenKind.widget,
   });
 
   /// Stable golden file prefix, e.g. `section_header`.
@@ -92,6 +95,12 @@ class WidgetGoldenEntry {
   /// When true the 2.0x render must differ from the 1.0x render. Only pure
   /// shape fixtures with no text may opt out.
   final bool assertTextScaleDiffers;
+
+  /// Whether the fixture captures a [GoldenKind.widget] component or a
+  /// [GoldenKind.screen] full-screen surface. Full-screen entries live in
+  /// `test/goldens/screens/` even though they are registered here because
+  /// they live in `lib/core/widgets/`.
+  final GoldenKind kind;
 }
 
 /// Every isolated golden fixture in the shared-widget suite.
@@ -114,6 +123,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['restart_required_screen.dart'],
     height: 800,
     inset: false,
+    kind: GoldenKind.screen,
     build: (context, l10n) => RestartRequiredScreen(onExit: () {}),
   ),
   WidgetGoldenEntry(
@@ -121,7 +131,8 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['mermaid_diagram.dart'],
     height: 430,
     build: (context, l10n) => const MermaidDiagram(
-      spec: 'pie title Study time\n"Math" : 40\n"Science" : 30\n'
+      spec:
+          'pie title Study time\n"Math" : 40\n"Science" : 30\n'
           '"Languages" : 20\n"History" : 10',
     ),
   ),
@@ -449,6 +460,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     // Tall enough for the whole column at 2.0x; 520dp overflowed by 5px.
     height: 700,
     inset: false,
+    kind: GoldenKind.screen,
     build: (context, l10n) => const NotFoundScreen(),
   ),
   WidgetGoldenEntry(
@@ -485,6 +497,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['splash_screen.dart'],
     height: 700,
     inset: false,
+    kind: GoldenKind.screen,
     build: (context, l10n) => const SplashScreen(),
   ),
   WidgetGoldenEntry(
@@ -558,6 +571,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['live_voice_dialog.dart'],
     height: 780,
     inset: false,
+    kind: GoldenKind.screen,
     build: (context, l10n) => LiveVoiceDialog(
       session: _FixtureLiveVoice(),
       lesson: LiveLesson(

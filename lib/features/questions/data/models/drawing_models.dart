@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 enum DrawingTool { freehand, line, rectangle, circle, plotPoint, eraser }
 

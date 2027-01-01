@@ -1,7 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';

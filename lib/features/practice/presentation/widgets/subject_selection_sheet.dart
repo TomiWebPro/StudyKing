@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/sheet_header.dart';
 import 'package:studyking/core/data/models/subject_model.dart';

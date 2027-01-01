@@ -11,7 +11,7 @@
 
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/providers/llm_providers.dart'
     show liveVoiceFactoryProvider;
 import '../../../helpers/fake_lesson_call.dart';
@@ -239,7 +239,6 @@ class _FakeVoiceService extends VoiceService {
   _FakeVoiceService(this.permission);
   final bool permission;
 
-
   @override
   Future<void> stopSpeaking() async {}
 
@@ -365,7 +364,9 @@ Widget buildTutorGolden(
             caption: 'Try dividing both sides of the equation by three.',
           ),
         ),
-        voiceServiceProvider.overrideWithValue(_FakeVoiceService(microphonePermission)),
+        voiceServiceProvider.overrideWithValue(
+          _FakeVoiceService(microphonePermission),
+        ),
         llmAgentProvider.overrideWith((ref, studentId) => null),
       ],
       child: TutorScreen(
@@ -520,6 +521,7 @@ void main() {
   visualMatrix(
     'tutor_screen',
     buildTutorGolden,
+    kind: GoldenKind.screen,
     contrastGuideline: TutorContrastGuideline(),
   );
 }

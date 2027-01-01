@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 class TestNavigatorObserver extends NavigatorObserver {
   final List<Route<dynamic>> pushedRoutes = [];

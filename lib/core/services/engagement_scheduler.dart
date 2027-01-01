@@ -1,6 +1,6 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/core/constants/app_constants.dart';

@@ -5,7 +5,7 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/core/theme/app_theme.dart';
@@ -34,7 +34,11 @@ void main() {
   setUpAll(loadScreenshotFonts);
   final anchorDate = DateTime(2026, 10, 20);
   // Tall enough for the axis labels at 2x; on the dashboard the page scrolls.
-  const sizes = [Size(375, 600), Size(1200, 480)];
+  final sizes = [
+    Size(phone.width, 600),
+    Size(tablet.width, 900),
+    Size(desktop.width, 480),
+  ];
 
   Widget build(
     Locale locale,
@@ -62,7 +66,13 @@ void main() {
     );
   }
 
-  visualMatrix('daily_activity_heatmap', build, sizes: sizes, sweep: sizes);
+  visualMatrix(
+    'daily_activity_heatmap',
+    build,
+    kind: GoldenKind.widget,
+    sizes: sizes,
+    sweep: sizes,
+  );
 
   for (final locale in visualLocales) {
     for (final size in sizes) {

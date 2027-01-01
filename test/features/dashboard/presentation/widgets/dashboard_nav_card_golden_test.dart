@@ -7,7 +7,7 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/dashboard_nav_card.dart';
@@ -16,8 +16,9 @@ import '../../../../helpers/visual_goldens.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  // The package's `buildGoldenPath` produces root-relative paths such as
-  // `test/goldens/dashboard_nav_card_en_375_light.png`. The default
+  // Widget goldens are written under `test/goldens/widgets/` with
+  // root-relative paths such as
+  // `test/goldens/widgets/dashboard_nav_card_en_390_light.png`. The default
   // `GoldenFileComparator` roots relative golden keys at the *test file's*
   // directory, so from `test/features/dashboard/.../widgets/` that would look
   // in the wrong place. Override it to root lookups at the project root.
@@ -40,26 +41,31 @@ void main() {
     }
 
     // Disabled stand-in: no chevron, not announced as a button.
-    // The 8-file matrix required by the issue: en/es x 375(phone)/1200(desktop)
-    // x light/dark.
+    // Modern phone, tablet and desktop widths, en/es x light/dark.
+    final phoneCard = Size(phone.width, 120);
+    final tabletCard = Size(tablet.width, 120);
+    final desktopCard = Size(desktop.width, 120);
     visualMatrix(
       'dashboard_nav_card',
       (locale, mode, scale) =>
           visualApp(buildCard(locale), locale, mode, scale),
-      sizes: const [Size(375, 120), Size(1200, 120)],
-      sweep: const [Size(375, 120), Size(1200, 120)],
+      kind: GoldenKind.widget,
+      sizes: [phoneCard, tabletCard, desktopCard],
+      sweep: [phoneCard, tabletCard, desktopCard],
     );
 
     // Enabled: the interactive affordance (chevron, ink) must be golden too,
-    // at scale 1 in both locales/modes and both widths.
+    // at scale 1 in both locales/modes and all three widths.
     visualMatrix(
       'dashboard_nav_card_enabled',
       (locale, mode, scale) =>
           visualApp(buildCard(locale, onTap: () {}), locale, mode, scale),
-      sizes: const [Size(375, 120), Size(1200, 120)],
+      kind: GoldenKind.widget,
+      sizes: [phoneCard, tabletCard, desktopCard],
       sweep: const [],
     );
-    for (final width in [375, 1200]) {
+    for (final width in [phone.width.toInt(), desktop.width.toInt()]) {
+      final cardSize = Size(width.toDouble(), 120);
       testWidgets('RTL navigation card $width', (tester) async {
         final png = await renderWidgetToPng(
           visualApp(
@@ -71,13 +77,20 @@ void main() {
             ThemeMode.light,
             1,
           ),
-          size: Size(width.toDouble(), 120),
-          pixelRatio: 2,
+          size: cardSize,
+          pixelRatio: goldenPixelRatioFor(cardSize),
         );
         await expectLater(
           expectVisualGolden(
             png,
-            'test/goldens/dashboard_nav_card_en_${width}_light_rtl.png',
+            goldenPath(
+              'dashboard_nav_card',
+              const Locale('en'),
+              cardSize,
+              ThemeMode.light,
+              kind: GoldenKind.widget,
+              textDirection: TextDirection.rtl,
+            ),
           ),
           completes,
         );
@@ -93,13 +106,20 @@ void main() {
             ThemeMode.light,
             1,
           ),
-          size: Size(width.toDouble(), 120),
-          pixelRatio: 2,
+          size: cardSize,
+          pixelRatio: goldenPixelRatioFor(cardSize),
         );
         await expectLater(
           expectVisualGolden(
             png,
-            'test/goldens/dashboard_nav_card_enabled_en_${width}_light_rtl.png',
+            goldenPath(
+              'dashboard_nav_card_enabled',
+              const Locale('en'),
+              cardSize,
+              ThemeMode.light,
+              kind: GoldenKind.widget,
+              textDirection: TextDirection.rtl,
+            ),
           ),
           completes,
         );

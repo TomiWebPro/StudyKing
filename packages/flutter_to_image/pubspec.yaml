@@ -11,10 +11,12 @@ environment:
   sdk: ^3.11.5
 
 dependencies:
+  cupertino_ui: ^1.1.8
   flutter:
     sdk: flutter
   flutter_test:
     sdk: flutter
+  material_ui: ^1.14.0
 
 # The package is itself exercised with flutter_test via its own test/ dir.
 dev_dependencies:

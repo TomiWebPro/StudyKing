@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 
 class DrawingPainter extends CustomPainter {

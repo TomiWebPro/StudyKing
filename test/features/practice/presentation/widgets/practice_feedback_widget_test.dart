@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';

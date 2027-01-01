@@ -10,7 +10,7 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -155,7 +155,9 @@ Widget buildPlannerGolden(
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
   final fixture = populated ? _physicsPlan(locale, studentId) : null;
-  final subjectRepo = FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics');
+  final subjectRepo = FakeSubjectRepository(
+    name: fixture?.$1.name ?? 'Physics',
+  );
   final plans = FakePlanRepository(plan: fixture?.$1);
   final adherence = FakeAdherenceRepo();
   if (fixture != null) {
@@ -201,7 +203,9 @@ Widget buildPlannerGolden(
     ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
-        studentAvailabilityRepositoryProvider.overrideWithValue(_WeeklySchedule()),
+        studentAvailabilityRepositoryProvider.overrideWithValue(
+          _WeeklySchedule(),
+        ),
         if (populated)
           syllabusProgressForCardsProvider(studentId).overrideWith(
             (_) async => {
@@ -429,6 +433,7 @@ void main() {
           expect(title.didExceedMaxLines, isFalse);
         }
       },
+      kind: GoldenKind.screen,
       modes: const [ThemeMode.light, ThemeMode.dark],
       scales: const [1, 2],
       desktopModes: const [ThemeMode.light, ThemeMode.dark],
@@ -438,13 +443,15 @@ void main() {
     'planner_screen',
     (locale, mode, scale) =>
         buildPlannerGolden(locale, mode, scale, 'test-student'),
+    kind: GoldenKind.screen,
   );
   for (final (tab, name) in [(1, 'calendar'), (2, 'roadmaps')]) {
     visualMatrix(
       'planner_$name',
       (locale, mode, scale) =>
           buildPlannerGolden(locale, mode, scale, 'test-student', tab: tab),
-      sizes: const [phone, desktop],
+      kind: GoldenKind.screen,
+      sizes: const [phone, tablet, desktop],
       sweep: const [],
     );
   }

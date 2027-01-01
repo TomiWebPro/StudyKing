@@ -612,7 +612,7 @@ void main() {
           isNull,
         );
         expect(
-          normalizeImportToLibPath('lib/features/lessons/x.dart', 'package:flutter/material.dart'),
+          normalizeImportToLibPath('lib/features/lessons/x.dart', 'package:material_ui/material_ui.dart'),
           isNull,
         );
       });

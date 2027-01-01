@@ -7,12 +7,13 @@
 // See docs/development/visual-testing.md and AGENTS.md (hand-written fakes,
 // ProviderScope overrides, no Hive I/O, fixed student id).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/extraction/asr_engine.dart' show NoopAsrEngine;
+import 'package:studyking/core/data/extraction/asr_engine.dart'
+    show NoopAsrEngine;
 import 'package:studyking/core/data/extraction/ocr_engine.dart' show OcrMode;
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -33,12 +34,15 @@ import 'package:studyking/core/providers/llm_providers.dart'
         backupModelProvider,
         llmServiceProvider,
         llmTaskManagerProvider;
-import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
-import 'package:studyking/core/providers/prep_budget_providers.dart' show prepBudgetServiceProvider;
+import 'package:studyking/core/providers/ocr_provider.dart'
+    show ocrModeProvider;
+import 'package:studyking/core/providers/prep_budget_providers.dart'
+    show prepBudgetServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdServiceProvider, studentIdValueProvider, voiceServiceProvider;
-import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/app_providers.dart'
     show
         apiBaseUrlProvider,
@@ -53,7 +57,8 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/routes/app_router.dart'
     show LessonDetailArgs, PracticeSessionArgs;
 import 'package:studyking/core/services/badge_service.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmProvider;
 import 'package:studyking/core/services/llm/model_router.dart'
     show TaskModelConfig;
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -116,7 +121,8 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
-import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
+    show subjectListProvider;
 import 'package:studyking/features/quickguide/presentation/quick_guide_screen.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart'
@@ -134,7 +140,10 @@ import 'package:studyking/features/practice/presentation/screens/practice_result
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
-    show questionRepositoryProvider, sourceRepositoryProvider, questionVariantServiceProvider;
+    show
+        questionRepositoryProvider,
+        sourceRepositoryProvider,
+        questionVariantServiceProvider;
 import 'package:studyking/features/sessions/presentation/session_history_screen.dart';
 import 'package:studyking/features/sessions/presentation/session_tracker_screen.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -160,7 +169,8 @@ import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import '../helpers/screen_golden_registry.dart';
 import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
-import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
+import 'quickguide/presentation/shared_screen_test_helpers.dart'
+    as quickguide_helpers;
 import 'package:studyking/core/utils/study_utils.dart';
 
 // ---------------------------------------------------------------------------
@@ -219,9 +229,8 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
   @override
   Future<Result<List<MasteryState>>> getAllMasteryStates(
     String studentId,
-  ) async => Result.success(
-    _states.where((s) => s.studentId == studentId).toList(),
-  );
+  ) async =>
+      Result.success(_states.where((s) => s.studentId == studentId).toList());
 }
 
 class _TaskHistory extends LlmTaskManager {
@@ -346,7 +355,9 @@ class _FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async =>
-      Result.success(_questions.where((q) => q.subjectId == subjectId).toList());
+      Result.success(
+        _questions.where((q) => q.subjectId == subjectId).toList(),
+      );
 
   @override
   Future<Result<Question?>> get(String key) async =>
@@ -423,7 +434,6 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
-
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -456,8 +466,9 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
-      Result.success(allMastery);
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async => Result.success(allMastery);
 
   @override
   Future<Result<MasteryState>> getTopicMastery(
@@ -502,10 +513,9 @@ class _FakeReadinessScorer extends ReadinessScorer {
   @override
   Future<Result<List<ScoredQuestion>>> scoreQuestions(
     List<Question> questions,
-  ) async =>
-      Result.success(
-        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
-      );
+  ) async => Result.success(
+    questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+  );
 }
 
 class _FakeDataBackupService extends DataBackupService {
@@ -705,9 +715,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  
-  Set<AdherenceDimension>? reportedDimensions,
-    }) async => Result.success(null);
+
+    Set<AdherenceDimension>? reportedDimensions,
+  }) async => Result.success(null);
 }
 
 class _FakeFlashcardRepository extends FlashcardRepository {
@@ -879,14 +889,9 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
               ]),
             ),
           ),
-          sessionRepositoryProvider.overrideWithValue(
-            _FakeSessionRepository(),
-          ),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
           subjectDigestProvider.overrideWith(
-            (ref) => {
-              's1': (due: 12, last: null),
-              's2': (due: 0, last: null),
-            },
+            (ref) => {'s1': (due: 12, last: null), 's2': (due: 0, last: null)},
           ),
         ],
         child: const SubjectListScreen(),
@@ -998,9 +1003,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           topicRepositoryProvider.overrideWithValue(
             _FakeTopicRepository([_topic('t1', 'Algebra')]),
           ),
-          lessonRepositoryProvider.overrideWithValue(
-            _FakeLessonRepository([]),
-          ),
+          lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository([])),
         ],
         child: SessionHistoryScreen(
           subjectRepository: _FakeSubjectRepository([
@@ -1280,9 +1283,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           settingsRepositoryProvider.overrideWithValue(
             _FakeSettingsRepository(),
           ),
-          dataBackupServiceProvider.overrideWithValue(
-            _FakeDataBackupService(),
-          ),
+          dataBackupServiceProvider.overrideWithValue(_FakeDataBackupService()),
           secureApiKeyServiceProvider.overrideWith(
             (ref) => _FakeSecureApiKeyService(),
           ),
@@ -1301,9 +1302,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
             (ref) => SettingsController(_FakeSettingsRepository()),
           ),
           dashboardInitProvider.overrideWith((ref) => Future.value()),
-          sessionRepositoryProvider.overrideWithValue(
-            _FakeSessionRepository(),
-          ),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
           masteryGraphServiceProvider.overrideWithValue(
             _FakeMasteryGraphService(
               allMastery: [
@@ -1454,9 +1453,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           backupLlmProviderProvider.overrideWith(
             (ref) => LlmProvider.openRouter,
           ),
-          backupApiKeyProvider.overrideWith(
-            (ref) => const ApiCredential(''),
-          ),
+          backupApiKeyProvider.overrideWith((ref) => const ApiCredential('')),
           backupBaseUrlProvider.overrideWith((ref) => ''),
           backupModelProvider.overrideWith((ref) => 'gpt-4o-mini'),
           secureApiKeyServiceProvider.overrideWith(

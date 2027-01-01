@@ -5,7 +5,7 @@
 // With STUDYKING_SCREENSHOT_OUTPUT set, each cell is also written there as a
 // PNG, plates and fonts included.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -26,7 +26,7 @@ ThemeData _archive(ThemeMode mode, {bool largeTouchTargets = false}) =>
       largeTouchTargets: largeTouchTargets,
     );
 
-final RoomLook _look = (
+final RoomLook _look = RoomLook(
   theme: _archive,
   sheet: (child) => R99Paper(child: child),
 );
@@ -45,38 +45,47 @@ void main() {
   });
 
   for (final MapEntry(key: name, value: build) in _screens.entries) {
-    for (final size in [phone, const Size(1440, 900)]) {
-      testWidgets('$name ${size.width.toInt()}', (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = size;
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: true);
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearAllTestValues);
-        for (final mode in [ThemeMode.dark, ThemeMode.light]) {
-          final key = GlobalKey();
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pumpWidget(
-            RepaintBoundary(
-              key: key,
-              child: build(const Locale('en'), mode, 1),
-            ),
-          );
-          await tester.pumpAndSettle();
-          await hangPictures(tester);
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: '$name ${mode.name}');
-          if (exportingScreenshots) {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      for (final size in [phone, tablet, desktop]) {
+        testWidgets('$name ${locale.languageCode} ${size.width.toInt()}', (
+          tester,
+        ) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(disableAnimations: true);
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
+          for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+            final key = GlobalKey();
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpWidget(
+              RepaintBoundary(key: key, child: build(locale, mode, 1)),
+            );
+            await tester.pumpAndSettle();
+            await hangPictures(tester);
+            await tester.pumpAndSettle();
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$name ${mode.name}',
+            );
             await exportScreen(
               tester,
               key,
-              'goldens/r99_${name}_${size.width.toInt()}_${mode.name}.png',
+              '$goldenScreensRoot/themes/r99/${name}_${locale.languageCode}_'
+              '${size.width.toInt()}_${mode.name}.png',
+              pixelRatio: goldenPixelRatioFor(size),
             );
-            continue;
+            if (!exportingScreenshots) {
+              await expectLater(
+                tester,
+                meetsGuideline(androidTapTargetGuideline),
+              );
+            }
           }
-          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        }
-      });
+        });
+      }
     }
   }
 
@@ -122,7 +131,11 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(tester.getSize(find.byType(R99Paper)).width, 1440);
     if (exportingScreenshots) {
-      await exportScreen(tester, key, 'goldens/r99_notice_1440_dark.png');
+      await exportScreen(
+        tester,
+        key,
+        '$goldenScreensRoot/themes/r99/r99_notice_1440_dark.png',
+      );
     }
 
     await tester.tap(find.text('Delete'));

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -270,7 +270,17 @@ Future<void> snap(
     'mentor_report',
     'settings_sign_out',
     'tutor_canvas',
-  }.contains(name.replaceFirst(RegExp(r'_(768|800)$'), ''));
+    'seeded_topics',
+    'subject_detail_dependencies',
+    'settings_font_size',
+    'settings_about_studyking',
+    'question_bank_edit',
+    'tutor_image',
+    'backup_password',
+    'upload_filled',
+    'llm_task_manager_filter',
+    'llm_task_manager_session',
+  }.contains(name.replaceFirst(RegExp(r'_(768|800|844|1024|1440)$'), ''));
   if (t.any(find.byType(DatePickerDialog))) {
     // Flutter's stock date grid uses seven 45.7dp columns on phones.
     for (final guideline in [
@@ -298,14 +308,21 @@ Future<void> snap(
         ),
       ),
     );
-    await settle(t);
+    // One frame is enough for contrast sampling; pumpAndSettle would hang on
+    // screens with an ongoing spinner or animation.
+    await t.pump(const Duration(milliseconds: 100));
+    expect(t.takeException(), isNull);
     await expectLater(t, meetsGuideline(textContrastGuideline));
   }
 }
 
 void main() {
   setUpAll(loadVisualFonts);
-  tearDownAll(Hive.close);
+  // Tests open Hive boxes for their fixtures; close them after each test so a
+  // later screen cannot render differently depending on test order.
+  tearDown(() async {
+    await Hive.close();
+  });
   for (final page in pages.keys) {
     for (final size in [phone, landscape]) {
       testWidgets('page $page ${size.width}', (t) async {
@@ -336,8 +353,9 @@ void main() {
     }.contains('${screen}_$name');
     for (final size in [
       phone,
-      if (wide) const Size(768, 1024),
+      if (wide) tablet,
       if (wide) landscape,
+      if (wide) desktop,
     ]) {
       final suffix = size == phone ? '' : '_${size.width.toInt()}';
       testWidgets('$screen $name$suffix', (t) async {

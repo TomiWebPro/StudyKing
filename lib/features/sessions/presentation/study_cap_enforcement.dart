@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 

@@ -5,7 +5,7 @@ import 'dart:typed_data' show Uint8List;
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';

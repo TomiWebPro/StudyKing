@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/r99/r99_film.dart';

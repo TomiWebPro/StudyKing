@@ -9,7 +9,7 @@
 //
 // See: docs/development/visual-testing.md
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -24,8 +24,9 @@ import '../../../../helpers/visual_goldens.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  // The package's `buildGoldenPath` produces root-relative paths such as
-  // `test/goldens/summary_row_en_375_light.png`. The default
+  // Widget goldens are written under `test/goldens/widgets/` with
+  // root-relative paths such as
+  // `test/goldens/widgets/summary_row_en_390_light.png`. The default
   // `GoldenFileComparator` roots relative golden keys at the *test file's*
   // directory, so from `test/features/dashboard/.../widgets/` that would look
   // in the wrong place. Override it to root lookups at the project root.
@@ -78,9 +79,8 @@ void main() {
         mode,
         scale,
       ),
-      sizes: state == 'summary_row'
-          ? const [phone, Size(900, 1024), desktop]
-          : const [phone, desktop],
+      kind: GoldenKind.widget,
+      sizes: const [phone, tablet, desktop],
       // The unit suffix only changes with text scale, so sweep the phone size
       // for the populated state (1x/1.5x/2x goldens).
       sweep: state == 'summary_row' ? const [phone] : const [],

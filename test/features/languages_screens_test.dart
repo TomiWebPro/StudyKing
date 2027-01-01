@@ -5,7 +5,7 @@
 // With STUDYKING_SCREENSHOT_OUTPUT set, each cell is also written there as a
 // PNG. For Chinese name a face that has it in STUDYKING_DEVICE_FONT.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -20,15 +20,18 @@ Brightness _of(ThemeMode mode) =>
     mode == ThemeMode.dark ? Brightness.dark : Brightness.light;
 
 final Map<String, RoomLook> _looks = {
-  'standard': (theme: regularGoldenTheme, sheet: (child) => Card(child: child)),
-  '1999': (
+  'standard': RoomLook(
+    theme: regularGoldenTheme,
+    sheet: (child) => Card(child: child),
+  ),
+  '1999': RoomLook(
     theme: (mode, {largeTouchTargets = false}) => AppTheme.archive1999Theme(
       brightness: _of(mode),
       largeTouchTargets: largeTouchTargets,
     ),
     sheet: (child) => R99Paper(child: child),
   ),
-  '2077': (
+  '2077': RoomLook(
     theme: (mode, {largeTouchTargets = false}) => AppTheme.city2077Theme(
       brightness: _of(mode),
       largeTouchTargets: largeTouchTargets,
@@ -44,7 +47,10 @@ final Map<String, RoomLook> _looks = {
 };
 
 void main() {
-  setUpAll(() => loadAppFonts(device: true));
+  setUpAll(() async {
+    await loadAppFonts(device: true);
+    await loadGoldenFallbackFonts();
+  });
   tearDown(() {
     goldenTheme = regularGoldenTheme;
     AppRadius.squareCorners = false;
@@ -52,12 +58,16 @@ void main() {
 
   for (final MapEntry(key: style, value: look) in _looks.entries) {
     for (final language in ['zh', 'de']) {
-      for (final MapEntry(key: name, value: build)
-          in roomScreens(look).entries) {
+      for (final MapEntry(key: name, value: build) in roomScreens(
+        look,
+      ).entries) {
         // What only the rooms show.
         if (style == 'standard' && name == 'states') continue;
         testWidgets('$style $language $name', (tester) async {
-          goldenTheme = look.theme;
+          goldenTheme = (mode, {largeTouchTargets = false}) =>
+              withGoldenFallback(
+                look.theme(mode, largeTouchTargets: largeTouchTargets),
+              );
           AppRadius.squareCorners = style != 'standard';
           tester.view.devicePixelRatio = 1;
           tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -66,7 +76,8 @@ void main() {
           addTearDown(tester.platformDispatcher.clearAllTestValues);
           for (final (size, mode) in [
             (phone, ThemeMode.dark),
-            (const Size(1440, 900), ThemeMode.light),
+            (tablet, ThemeMode.light),
+            (desktop, ThemeMode.light),
           ]) {
             tester.view.physicalSize = size;
             final key = GlobalKey();
@@ -83,16 +94,15 @@ void main() {
               isNull,
               reason: '$style $language $name ${size.width.toInt()}',
             );
-            if (exportingScreenshots) {
-              await hangPictures(tester);
-              await tester.pumpAndSettle();
-              await exportScreen(
-                tester,
-                key,
-                'goldens/${style}_${language}_${name}_'
-                '${size.width.toInt()}.png',
-              );
-            }
+            await hangPictures(tester);
+            await tester.pumpAndSettle();
+            await exportScreen(
+              tester,
+              key,
+              '$goldenScreensRoot/languages/${style}_${language}_${name}_'
+              '${size.width.toInt()}_${mode.name}.png',
+              pixelRatio: goldenPixelRatioFor(size),
+            );
           }
         });
       }

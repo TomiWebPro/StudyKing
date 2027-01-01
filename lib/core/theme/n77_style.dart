@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 
 /// Colours of the experimental 2077 interface: a room on the thirty-first
 /// floor, by night and by day.

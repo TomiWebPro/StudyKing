@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' hide LoadingIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/mastery_remaining_lessons_card.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
